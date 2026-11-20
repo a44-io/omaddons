@@ -724,6 +724,45 @@ TestCase {
     verify(findChild(view, "card_copy_command") !== null)
   }
 
+  // The problem card fills the content (design doc §2.1, UX-26): no view under it, so a
+  // view never adds its own "Couldn't read your addons" and a second Try again. Only
+  // another build's card keeps the last good answer's rows, inert, and only when there
+  // is one (omad-widget-plugin-3bcbh.15).
+  function test_a_problem_card_fills_the_content_but_another_builds_keeps_the_last_rows() {
+    view.viewComponents = { "updates": fakeView }
+    var kept = svc.summary
+    verify(child("content").visible, "a live answer shows its view")
+    // No omaddons on PATH: the card alone, whatever was read before.
+    svc.phase = "missing"
+    svc.phaseCard = Model.phaseCard("missing", { "binary": "omaddons" })
+    verify(child("phaseCard").visible)
+    verify(!child("content").visible, "missing: the card fills the content")
+    // No answer to show: the card alone, with or without one before.
+    var outcomes = ["timeout", "malformed", "stuck", "oversized"]
+    for (var i = 0; i < outcomes.length; i++) {
+      svc.phase = "unreachable"
+      svc.phaseCard = Model.phaseCard("unreachable", { "outcome": outcomes[i], "binary": "omaddons" })
+      verify(child("phaseCard").visible, outcomes[i])
+      verify(!child("content").visible, outcomes[i] + ": the card fills the content")
+    }
+    // Another build with nothing read before (a first run on 0.2.1): the card alone.
+    svc.summary = null
+    svc.phase = "incompatible"
+    svc.phaseCard = Model.phaseCard("incompatible", { "incompatible": { "kind": "too_old", "theirs": "1.1", "needs": "1.2" } })
+    verify(child("phaseCard").visible)
+    verify(!child("content").visible, "too old, nothing read: the card fills the content")
+    // Another build after a good answer: its rows stay under the card, inert.
+    svc.summary = kept
+    verify(child("content").visible, "too old after a good answer: the last rows stay")
+    verify(!child("content").enabled, "and they are inert")
+    // A compatible answer again: the view, live.
+    svc.phase = "ok"
+    svc.phaseCard = null
+    verify(!child("phaseCard").visible)
+    verify(child("content").visible)
+    verify(child("content").enabled)
+  }
+
   // An interrupted change, from `status` alone: a notice whose one action opens its
   // problem in Issues; the panel runs nothing by itself (1n2p.34).
   function test_an_interrupted_change_is_announced_and_its_action_runs_nothing() {

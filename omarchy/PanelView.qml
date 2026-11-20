@@ -1283,7 +1283,11 @@ Item {
             objectName: "content"
             // The view shown (tests and pages read it as `content.item`).
             readonly property var item: root.currentView
-            visible: !root.topPage
+            // Under a problem card only another build's last good answer stays, its rows
+            // inert; any other card fills the content alone, so a view never adds its own
+            // failure and a second Try again (design doc §2.1, UX-26;
+            // omad-widget-plugin-3bcbh.15).
+            visible: !root.topPage && (!root.cardMode || (root.phase === "incompatible" && !!root.summary))
             width: parent.width
             // Read-only: the rows stay visible, inert.
             enabled: !root.readOnly
