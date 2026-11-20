@@ -2506,4 +2506,3 @@ mod tests {
         insta::assert_json_snapshot!("builtin_rules_table", RulesTable::builtin());
     }
 }
-// lab: landing trial Y

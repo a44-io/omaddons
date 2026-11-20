@@ -114,8 +114,12 @@ if needs_gate "${files[@]}"; then
     # The gate runs in its own process group without the lock's descriptor: if this script
     # is killed, the gate is killed with it rather than running on in a checkout the next
     # landing is about to reuse.
+    #
+    # `env --default-signal`: a script's background job starts with SIGINT and SIGQUIT
+    # ignored, and an ignored signal stays ignored in every child. Without the reset, a
+    # test that expects a process to die of SIGINT sees it exit 0 instead.
     # shellcheck disable=SC2016  # the inner bash expands $1 and $@, not this shell
-    setsid bash -c 'cd "$1" && shift && exec scripts/gate.sh "$@"' _ "$cand" "${all[@]}" >"$log" 2>&1 9>&- &
+    setsid env --default-signal=INT,QUIT bash -c 'cd "$1" && shift && exec scripts/gate.sh "$@"' _ "$cand" "${all[@]}" >"$log" 2>&1 9>&- &
     gate=$!
     trap 'kill -- -"$gate" 2>/dev/null; exit 130' INT TERM HUP
     status=0
