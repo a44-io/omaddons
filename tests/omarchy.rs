@@ -956,6 +956,54 @@ fn the_human_output_names_the_widget_and_how_to_reinstall() {
     assert!(!String::from_utf8(dry.stdout).unwrap().contains("\nnext:\n"));
 }
 
+/// A dry run's headline names no version it cannot know (omad-8t7b6). Before the clone
+/// only the repository is known, so the preview of an add names the export, never the
+/// binary's own version, and the preview of a replacement calls the version it sees the
+/// older widget's. The real install names the version of the manifest it added.
+#[test]
+fn a_dry_runs_headline_names_where_the_widget_comes_from() {
+    let log = tlog!();
+    let desk = Desk::new();
+    let repo = desk.repo().display().to_string();
+    let headline = |args: &[&str]| -> String {
+        let text = human(&desk, args, &[]);
+        log.json(&format!("omaddons {}", args.join(" ")), &text);
+        log.json("tool calls", &desk.calls());
+        text.lines().next().unwrap_or_default().to_owned()
+    };
+
+    log.step("nothing installed: the dry run, then the install");
+    let line = headline(&["omarchy", "install", "--dry-run"]);
+    log.assert_eq(
+        "the dry run names the export",
+        &line,
+        &format!("would add the omaddons widget ({ID}) from {repo}"),
+    );
+    assert!(
+        !line.contains(env!("CARGO_PKG_VERSION")),
+        "the binary's version: {line}"
+    );
+    let line = headline(&["omarchy", "install"]);
+    log.assert_eq(
+        "the install names the added manifest's version",
+        &line,
+        &format!("installed the omaddons widget ({ID} {})", repo_version()),
+    );
+
+    log.step("an older widget rendered in its place: the dry run");
+    fs::remove_dir_all(desk.plugin()).unwrap();
+    desk.rendered();
+    let line = headline(&["omarchy", "install", "--dry-run"]);
+    log.assert_eq(
+        "the dry run calls the render the older widget",
+        &line,
+        &format!(
+            "would replace the older omaddons widget ({ID} {}) with the one from {repo}",
+            env!("CARGO_PKG_VERSION")
+        ),
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // `omarchy status`.
 

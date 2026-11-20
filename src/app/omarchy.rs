@@ -228,7 +228,35 @@ pub struct InstallData {
 #[derive(Debug)]
 pub struct InstallOutcome {
     data: InstallData,
+    /// The repository the widget is added from, for a dry run's headline (not in `data`).
+    repository: String,
     warnings: Vec<Warning>,
+}
+
+/// `omarchy install`'s headline. A dry run's `plugin` is the folder as it is now, so any
+/// version it holds is the installed widget's, and the one the clone will bring is not
+/// known yet: the preview of an add names where it comes from instead, and the preview of
+/// a replacement names the widget it moves out as the older one.
+fn install_headline(d: &InstallData, repository: &str) -> String {
+    let id = &d.plugin.id;
+    match (d.dry_run, d.installed) {
+        (_, Installed::Unchanged) => format!("{} is installed and current", widget(&d.plugin)),
+        (true, Installed::Fresh) => {
+            format!("would add the omaddons widget ({id}) from {repository}")
+        }
+        (true, Installed::Replaced) => {
+            let older = match &d.plugin.version {
+                Some(version) => format!("{id} {version}"),
+                None => id.clone(),
+            };
+            format!(
+                "would replace the older omaddons widget ({older}) with the one from {repository}"
+            )
+        }
+        (false, Installed::Fresh | Installed::Replaced) => {
+            format!("installed {}", widget(&d.plugin))
+        }
+    }
 }
 
 impl Outcome for InstallOutcome {
@@ -250,23 +278,7 @@ impl Outcome for InstallOutcome {
     /// `omarchy status` prints them.
     fn render_human(&self, w: &mut dyn Write, _style: &Style) -> std::io::Result<()> {
         let d = &self.data;
-        let what = format!(
-            "the omaddons widget ({} {})",
-            d.plugin.id,
-            d.plugin
-                .version
-                .as_deref()
-                .unwrap_or(env!("CARGO_PKG_VERSION"))
-        );
-        match (d.dry_run, d.installed) {
-            (true, Installed::Unchanged) | (false, Installed::Unchanged) => {
-                writeln!(w, "{what} is installed and current")?;
-            }
-            (true, _) => writeln!(w, "would install {what}")?,
-            (false, Installed::Fresh | Installed::Replaced) => {
-                writeln!(w, "installed {what}")?;
-            }
-        }
+        writeln!(w, "{}", install_headline(d, &self.repository))?;
         writeln!(w, "  path: {}", d.plugin.path.display())?;
         let section = d.plugin.section.unwrap_or(d.section).as_str();
         match d.enabled {
@@ -327,6 +339,7 @@ pub fn install(ctx: &Context, enable: bool, section: Section) -> Result<InstallO
             section,
             plugin: report.plugin,
         },
+        repository: report.repository,
         warnings: report.warnings,
     })
 }
@@ -410,4 +423,109 @@ pub fn remove(ctx: &Context) -> Result<RemoveOutcome> {
         path: removal.path,
         warnings: removal.warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REPO: &str = "https://github.com/a44-io/omaddons-omarchy.git";
+
+    /// The widget's folder as `describe` reads it: `version` its manifest's, if any.
+    fn plugin(version: Option<&str>) -> PluginInfo {
+        PluginInfo {
+            installed: version.is_some(),
+            path: PathBuf::from("/plugins/a44.omaddons"),
+            id: "a44.omaddons".to_owned(),
+            version: version.map(str::to_owned),
+            binary: None,
+            outdated: false,
+            enabled: false,
+            section: None,
+            context_matches: version.is_some(),
+            checkout: false,
+            commit: None,
+            context_known: false,
+            stale: None,
+            contract_min: None,
+        }
+    }
+
+    /// The first line `omarchy install` prints. A dry run names no version it cannot know
+    /// (the binary's own least of all): the preview of an add says where the widget comes
+    /// from, and that of a replacement calls the version it sees the older one's. A real
+    /// run names the manifest it added.
+    #[test]
+    fn the_install_headline_names_only_a_version_it_knows() {
+        let cases: [(&str, bool, Installed, Option<&str>, String); 6] = [
+            (
+                "dry run, nothing installed",
+                true,
+                Installed::Fresh,
+                None,
+                format!("would add the omaddons widget (a44.omaddons) from {REPO}"),
+            ),
+            (
+                "dry run, an older widget to replace",
+                true,
+                Installed::Replaced,
+                Some("0.2.1"),
+                format!(
+                    "would replace the older omaddons widget (a44.omaddons 0.2.1) with the one from {REPO}"
+                ),
+            ),
+            (
+                "dry run, an older widget with no version",
+                true,
+                Installed::Replaced,
+                None,
+                format!(
+                    "would replace the older omaddons widget (a44.omaddons) with the one from {REPO}"
+                ),
+            ),
+            (
+                "dry run, the checkout there",
+                true,
+                Installed::Unchanged,
+                Some("0.3.0"),
+                "the omaddons widget (a44.omaddons 0.3.0) is installed and current".to_owned(),
+            ),
+            (
+                "real, added",
+                false,
+                Installed::Fresh,
+                Some("0.0.0-unstamped"),
+                "installed the omaddons widget (a44.omaddons 0.0.0-unstamped)".to_owned(),
+            ),
+            (
+                "real, replaced",
+                false,
+                Installed::Replaced,
+                Some("0.3.0"),
+                "installed the omaddons widget (a44.omaddons 0.3.0)".to_owned(),
+            ),
+        ];
+        for (name, dry_run, installed, version, expected) in cases {
+            let outcome = InstallOutcome {
+                data: InstallData {
+                    dry_run,
+                    installed,
+                    enabled: Enabled::Yes,
+                    section: Section::Right,
+                    plugin: plugin(version),
+                },
+                repository: REPO.to_owned(),
+                warnings: Vec::new(),
+            };
+            let mut out = Vec::new();
+            outcome.render_human(&mut out, &Style::default()).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            let headline = text.lines().next().unwrap_or_default();
+            assert_eq!(headline, expected, "{name}: {text}");
+            assert!(
+                !headline.contains(env!("CARGO_PKG_VERSION")) || version.is_some(),
+                "{name}: the binary's version in {headline:?}"
+            );
+        }
+    }
 }

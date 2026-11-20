@@ -225,6 +225,10 @@ pub struct Report {
     pub enabled: Enabled,
     pub plugin: PluginInfo,
     pub warnings: Vec<Warning>,
+    /// The repository the widget is added from ([`WIDGET_REPOSITORY`], or
+    /// `OMADDONS_WIDGET_REPO`), which a dry run names: before the clone, no version is
+    /// known. For the human output only, never in the envelope.
+    pub repository: String,
 }
 
 /// What the widget's folder holds.
@@ -324,6 +328,7 @@ pub fn install(ctx: &Context, opts: Options) -> Result<Report> {
             enabled: enabled_now(placed),
             plugin: describe(&paths),
             warnings: Vec::new(),
+            repository: url,
         });
     }
 
@@ -371,6 +376,7 @@ pub fn install(ctx: &Context, opts: Options) -> Result<Report> {
         enabled,
         plugin: describe(&paths),
         warnings,
+        repository: url,
     })
 }
 
