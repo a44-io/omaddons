@@ -48,6 +48,15 @@ release() {
     scripts/release.sh "$argc_tag" ${argc_draft:+--draft} ${argc_notes:+--notes "$argc_notes"}
 }
 
+# @cmd Export the bar widget into a checkout of its plugin repository (a44-io/omaddons-omarchy) from a release tag, gated by Omarchy's plugin validator and the marketplace's own security baseline; commits there, never pushes
+# @arg checkout  The plugin repository's checkout (a real run needs it; with --dry-run, says what a commit there would change)
+# @flag --dry-run  Export HEAD as committed into a temporary directory (kept, printed on stdout) and run every gate; no checkout is touched
+# @flag --self-test  Plant each violation the gates refuse in a scratch copy, run a real export into a scratch checkout, and compare two exports
+# @meta require-tools bun,git
+widget-publish() {
+    scripts/widget-publish.sh ${argc_dry_run:+--dry-run} ${argc_self_test:+--self-test} ${argc_checkout:+"$argc_checkout"}
+}
+
 # @cmd Benchmark the checkpoint's timing targets with hyperfine on a synthetic home (never part of the gate)
 # @meta require-tools hyperfine,jq
 bench() {
