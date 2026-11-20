@@ -290,7 +290,11 @@ impl Outcome for InstallOutcome {
             Enabled::Skipped => writeln!(w, "  bar: left as it is (--no-enable)")?,
             Enabled::Failed => writeln!(w, "  bar: could not put it there (see the warning)")?,
         }
-        if let Some(binary) = &d.plugin.binary {
+        // A preview of an add or a replacement describes the checkout the run would add,
+        // not the folder as it is now (`plugin`, an older render's binary included): the
+        // checkout finds omaddons itself, and Omarchy updates it (omad-pn8oi).
+        let adds = d.dry_run && d.installed != Installed::Unchanged;
+        if let Some(binary) = d.plugin.binary.as_ref().filter(|_| !adds) {
             writeln!(
                 w,
                 "  runs: {} (with this session's omaddons directories)",
@@ -298,7 +302,7 @@ impl Outcome for InstallOutcome {
             )?;
         }
         // The checkout finds omaddons itself; Omarchy updates it.
-        if d.plugin.checkout {
+        if d.plugin.checkout || adds {
             writeln!(w, "  updates: omarchy plugin update {}", d.plugin.id)?;
         }
         // What to do next, once it is on the bar (1n2p.35): where, how to move it, and
@@ -526,6 +530,89 @@ mod tests {
                 !headline.contains(env!("CARGO_PKG_VERSION")) || version.is_some(),
                 "{name}: the binary's version in {headline:?}"
             );
+        }
+    }
+
+    /// The lines under the headline. A preview that adds or replaces the widget describes
+    /// the checkout it would add (no `runs:`, which an older render's `Build.js` gives;
+    /// `updates:` as after the install); the checkout already there, and a real run,
+    /// describe the folder as it is (omad-pn8oi).
+    #[test]
+    fn an_install_preview_describes_the_checkout_it_would_add() {
+        let render = PluginInfo {
+            binary: Some(PathBuf::from("/opt/omaddons-0.2.1/omaddons")),
+            ..plugin(Some("0.2.1"))
+        };
+        let checkout = PluginInfo {
+            checkout: true,
+            ..plugin(Some("0.3.0"))
+        };
+        let runs =
+            "  runs: /opt/omaddons-0.2.1/omaddons (with this session's omaddons directories)";
+        let updates = "  updates: omarchy plugin update a44.omaddons";
+        // (name, dry run, installed, plugin, a runs: line, an updates: line)
+        let cases: [(&str, bool, Installed, &PluginInfo, bool, bool); 5] = [
+            (
+                "dry run, a render to replace",
+                true,
+                Installed::Replaced,
+                &render,
+                false,
+                true,
+            ),
+            (
+                "dry run, nothing installed",
+                true,
+                Installed::Fresh,
+                &plugin(None),
+                false,
+                true,
+            ),
+            (
+                "dry run, the checkout there",
+                true,
+                Installed::Unchanged,
+                &checkout,
+                false,
+                true,
+            ),
+            (
+                "real, replaced by the checkout",
+                false,
+                Installed::Replaced,
+                &checkout,
+                false,
+                true,
+            ),
+            // A real run's plugin is the folder after it: a render there still runs its
+            // binary (not a state the install leaves, but the line stays truthful).
+            (
+                "real, a render left",
+                false,
+                Installed::Unchanged,
+                &render,
+                true,
+                false,
+            ),
+        ];
+        for (name, dry_run, installed, plugin, has_runs, has_updates) in cases {
+            let outcome = InstallOutcome {
+                data: InstallData {
+                    dry_run,
+                    installed,
+                    enabled: Enabled::Already,
+                    section: Section::Right,
+                    plugin: plugin.clone(),
+                },
+                repository: REPO.to_owned(),
+                warnings: Vec::new(),
+            };
+            let mut out = Vec::new();
+            outcome.render_human(&mut out, &Style::default()).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.contains(&runs), has_runs, "{name}: {text}");
+            assert_eq!(lines.contains(&updates), has_updates, "{name}: {text}");
         }
     }
 }

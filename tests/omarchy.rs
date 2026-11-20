@@ -965,24 +965,30 @@ fn a_dry_runs_headline_names_where_the_widget_comes_from() {
     let log = tlog!();
     let desk = Desk::new();
     let repo = desk.repo().display().to_string();
-    let headline = |args: &[&str]| -> String {
+    let output = |args: &[&str]| -> String {
         let text = human(&desk, args, &[]);
         log.json(&format!("omaddons {}", args.join(" ")), &text);
         log.json("tool calls", &desk.calls());
-        text.lines().next().unwrap_or_default().to_owned()
+        text
     };
+    let headline =
+        |args: &[&str]| -> String { output(args).lines().next().unwrap_or_default().to_owned() };
+    // What a preview of an add says of the checkout it would add (omad-pn8oi).
+    let updates = format!("  updates: omarchy plugin update {ID}");
 
     log.step("nothing installed: the dry run, then the install");
-    let line = headline(&["omarchy", "install", "--dry-run"]);
+    let text = output(&["omarchy", "install", "--dry-run"]);
+    let line = text.lines().next().unwrap_or_default();
     log.assert_eq(
         "the dry run names the export",
-        &line,
+        &line.to_owned(),
         &format!("would add the omaddons widget ({ID}) from {repo}"),
     );
     assert!(
         !line.contains(env!("CARGO_PKG_VERSION")),
         "the binary's version: {line}"
     );
+    assert!(text.lines().any(|l| l == updates), "{text}");
     let line = headline(&["omarchy", "install"]);
     log.assert_eq(
         "the install names the added manifest's version",
@@ -993,15 +999,19 @@ fn a_dry_runs_headline_names_where_the_widget_comes_from() {
     log.step("an older widget rendered in its place: the dry run");
     fs::remove_dir_all(desk.plugin()).unwrap();
     desk.rendered();
-    let line = headline(&["omarchy", "install", "--dry-run"]);
+    let text = output(&["omarchy", "install", "--dry-run"]);
     log.assert_eq(
         "the dry run calls the render the older widget",
-        &line,
+        &text.lines().next().unwrap_or_default().to_owned(),
         &format!(
             "would replace the older omaddons widget ({ID} {}) with the one from {repo}",
             env!("CARGO_PKG_VERSION")
         ),
     );
+    // The checkout it would add runs no fixed binary: the render's is not named.
+    assert!(!text.contains("runs:"), "{text}");
+    assert!(!text.contains("/opt/omaddons-0.2.1"), "{text}");
+    assert!(text.lines().any(|l| l == updates), "{text}");
 }
 
 // ---------------------------------------------------------------------------------------
