@@ -15,6 +15,15 @@ gate() {
     scripts/gate.sh ${argc_all:+--all}
 }
 
+# @cmd Land paths on main from a tree other agents are editing: gate HEAD plus only those paths in a clean checkout (one gate at a time, later callers queue), then commit exactly those paths with the tracker, and push
+# @option -m --message!  The commit message
+# @flag --all  Run the gate with --all
+# @flag --no-push  Commit without pushing
+# @arg paths+  Files or directories to land
+land() {
+    scripts/land.sh -m "$argc_message" ${argc_all:+--all} ${argc_no_push:+--no-push} -- "${argc_paths[@]}"
+}
+
 # @cmd Run the widget pipeline as the gate does, QML step included: envelopes from the binary, bun test, the argv check, qmltestrunner
 # @meta require-tools bun
 widget-test() {
