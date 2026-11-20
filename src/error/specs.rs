@@ -284,7 +284,12 @@ pub(crate) const NOT_FOUND: DetailSpec = DetailSpec::Object(&[
     Field::opt("prefix", &STR),
     Field::opt(
         "reason",
-        &DetailSpec::Enum(&["snapshot_pruned", "omarchy_missing", "widget_not_installed"]),
+        &DetailSpec::Enum(&[
+            "snapshot_pruned",
+            "omarchy_missing",
+            "omarchy_shell_unreachable",
+            "widget_not_installed",
+        ]),
     ),
     Field::opt("ref", &STR),
     Field::opt("repository", &STR),

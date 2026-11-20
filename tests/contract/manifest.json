@@ -1161,7 +1161,7 @@
     "error not_found details.owner": {"kind":"output_position","nullable":false,"required":false,"types":["string"]},
     "error not_found details.path": {"kind":"output_position","nullable":false,"required":false,"types":["string"]},
     "error not_found details.prefix": {"kind":"output_position","nullable":false,"required":false,"types":["string"]},
-    "error not_found details.reason": {"enum":["omarchy_missing","snapshot_pruned","widget_not_installed"],"kind":"output_position","nullable":false,"required":false,"types":["string"]},
+    "error not_found details.reason": {"enum":["omarchy_missing","omarchy_shell_unreachable","snapshot_pruned","widget_not_installed"],"kind":"output_position","nullable":false,"required":false,"types":["string"]},
     "error not_found details.recovery_error": {"kind":"output_position","nullable":false,"required":false,"types":["object"]},
     "error not_found details.recovery_error.code": {"kind":"output_position","nullable":false,"required":true,"types":["string"]},
     "error not_found details.recovery_error.message": {"kind":"output_position","nullable":false,"required":true,"types":["string"]},

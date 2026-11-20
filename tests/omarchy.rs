@@ -1,3 +1,5 @@
+//! e2e suite: the bar widget's commands over stub Omarchy tools: install, status and remove.
+//!
 //! `omaddons omarchy install` end to end (E2, omad-widget-plugin-3bcbh.9): a fake
 //! `<config-omarchy>` and stub `omarchy-*` tools that log their argv and `OMARCHY_PATH`.
 //! omaddons runs with `PATH` holding the stubs alone, so the real tools (whose
@@ -17,6 +19,7 @@ use common::env::TestEnv;
 use common::home::{Run, wait};
 use common::pause::Pause;
 use common::privacy::assert_private_all;
+use common::tlog::{TestLog, tlog};
 use serde_json::Value;
 
 const ID: &str = "a44.omaddons";
@@ -281,9 +284,11 @@ fn a_fresh_install_adds_the_repository_through_omarchy_and_places_it() {
     assert_eq!(
         desk.calls(),
         [
+            "omarchy-shell shell ping".to_owned(),
             format!("omarchy-plugin-add {} --yes", desk.repo().display()),
             format!("omarchy-bar put {ID} --section right"),
-        ]
+        ],
+        "the shell asked first, then the add and the put"
     );
     assert_eq!(tree(&desk.plugin()), desk.checkout(), "exactly the clone");
     let lines = desk.widget_lines();
@@ -321,7 +326,10 @@ fn the_repository_is_the_widgets_and_a_bad_override_is_refused() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         desk.calls(),
-        ["omarchy-plugin-add https://github.com/a44-io/omaddons-omarchy.git --yes"]
+        [
+            "omarchy-shell shell ping",
+            "omarchy-plugin-add https://github.com/a44-io/omaddons-omarchy.git --yes"
+        ]
     );
     assert!(!desk.plugin().exists());
 }
@@ -426,6 +434,125 @@ fn a_shell_that_never_answers_is_unreachable_and_the_files_stay() {
     }
 }
 
+/// `install`'s refusal when Omarchy's shell does not answer: `not_found` with
+/// `omarchy_shell_unreachable`, prose to run it from the desktop session, no warnings.
+/// The envelope and the stub log so far go to `log`.
+fn refused_outside_the_session(log: &TestLog, desk: &Desk, args: &[&str]) {
+    let d = desk.run(args).expect(3);
+    log.json(&format!("omaddons {}", args.join(" ")), &d);
+    log.json("tool calls", &desk.calls());
+    assert_eq!(d["error"]["code"], "not_found", "{args:?}: {d}");
+    assert_eq!(
+        d["error"]["details"]["reason"], "omarchy_shell_unreachable",
+        "{args:?}: {d}"
+    );
+    assert_eq!(d["error"]["fix_argv"], Value::Null);
+    assert!(
+        d["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("in the desktop session"),
+        "{d}"
+    );
+    assert_eq!(d["warnings"], serde_json::json!([]));
+}
+
+/// Outside the desktop session (an SSH shell, omad-widget-plugin-3bcbh.14) Omarchy's shell
+/// does not answer, and its add and the bar's put would stop halfway. The install asks
+/// first and refuses before anything is moved, cloned, recorded or rung, its dry run
+/// too: for a fresh install, an older widget to replace, and a checkout on no section.
+#[test]
+fn a_shell_that_does_not_answer_refuses_before_anything_changes() {
+    let log = tlog!();
+    let desk = Desk::new();
+    desk.set("shell-mode", "silent");
+    // A changing command's first run on a fresh home builds the history projection and
+    // rings for it, refused or not (M3-D37); the install's own ring is what must not come.
+    log.step("fresh, shell silent: omarchy install");
+    refused_outside_the_session(&log, &desk, &["omarchy", "install"]);
+    let bell = fs::read(desk.doorbell()).ok();
+    for args in [
+        &["omarchy", "install", "--dry-run"][..],
+        &["omarchy", "install", "--no-enable"],
+        &["omarchy", "install"],
+    ] {
+        log.step(&format!("fresh, shell silent: {}", args.join(" ")));
+        refused_outside_the_session(&log, &desk, args);
+        assert!(!desk.plugins().exists(), "{args:?}");
+    }
+    log.assert_eq(
+        "only the pings ran",
+        &desk.calls(),
+        &vec!["omarchy-shell shell ping".to_owned(); 4],
+    );
+    assert!(!desk.plugins().exists());
+    assert!(!desk.history().exists());
+    log.assert_eq("no ring", &fs::read(desk.doorbell()).ok(), &bell);
+    assert_eq!(desk.inflight_locks(), 0);
+
+    log.step("an older widget to replace, shell silent");
+    desk.rendered();
+    let before = tree(&desk.config_omarchy());
+    refused_outside_the_session(&log, &desk, &["omarchy", "install"]);
+    refused_outside_the_session(&log, &desk, &["omarchy", "install", "--dry-run"]);
+    log.assert_eq(
+        "the render stays, nothing parked",
+        &tree(&desk.config_omarchy()),
+        &before,
+    );
+    assert_eq!(desk.leftovers(), Vec::<String>::new());
+    assert_eq!(desk.calls().len(), 6, "pings only: {:?}", desk.calls());
+    assert!(!desk.history().exists());
+    assert_eq!(fs::read(desk.doorbell()).ok(), bell);
+
+    log.step("the checkout on no section, shell silent");
+    let desk = Desk::new();
+    desk.run(&["omarchy", "install", "--no-enable"]).expect(0);
+    desk.set("shell-mode", "silent");
+    let before = tree(&desk.config_omarchy());
+    let history = fs::read(desk.history()).unwrap();
+    let bell = fs::read(desk.doorbell()).unwrap();
+    let calls = desk.calls().len();
+    refused_outside_the_session(&log, &desk, &["omarchy", "install"]);
+    refused_outside_the_session(&log, &desk, &["omarchy", "install", "--dry-run"]);
+    log.assert_eq(
+        "only the pings ran",
+        &desk.calls()[calls..].to_vec(),
+        &vec!["omarchy-shell shell ping".to_owned(); 2],
+    );
+    assert_eq!(tree(&desk.config_omarchy()), before);
+    assert_eq!(fs::read(desk.history()).unwrap(), history);
+    assert_eq!(fs::read(desk.doorbell()).unwrap(), bell);
+
+    log.step("nothing to do: no ping, as before");
+    let calls = desk.calls().len();
+    let d = desk.run(&["omarchy", "install", "--no-enable"]).expect(0);
+    assert_eq!(d["data"]["installed"], "unchanged", "{d}");
+    assert_eq!(d["data"]["enabled"], "skipped");
+    desk.set("shell-mode", "ok");
+    let d = desk.install();
+    assert_eq!(d["data"]["enabled"], "yes", "{d}");
+    desk.set("shell-mode", "silent");
+    let placed = desk.calls().len();
+    for args in [
+        &["omarchy", "install"][..],
+        &["omarchy", "install", "--dry-run"],
+    ] {
+        let d = desk.run(args).expect(0);
+        assert_eq!(d["data"]["installed"], "unchanged", "{d}");
+        assert_eq!(d["data"]["enabled"], "already", "{d}");
+    }
+    log.assert_eq(
+        "the shell is asked only to place the widget",
+        &desk.calls()[calls..].to_vec(),
+        &vec![
+            "omarchy-shell shell ping".to_owned(),
+            format!("omarchy-bar put {ID} --section right"),
+        ],
+    );
+    assert_eq!(desk.calls().len(), placed);
+}
+
 #[test]
 fn without_omarchy_there_is_no_bar() {
     // No `<config-omarchy>`; then the config dir but no shell anywhere.
@@ -448,14 +575,27 @@ fn without_omarchy_there_is_no_bar() {
         assert!(!desk.history().exists());
         assert_eq!(desk.calls(), Vec::<String>::new());
     }
-    // `$OMARCHY_PATH/shell` counts as the shell, without `omarchy-shell` on PATH.
+    // `$OMARCHY_PATH/shell` counts as the shell, without `omarchy-shell` on PATH: Omarchy
+    // is here. A checkout already on the bar needs no tool, so the install goes through;
+    // one that would add the widget asks the shell, which nothing on PATH can answer.
     let desk = Desk::bare();
     fs::create_dir_all(desk.config_omarchy()).unwrap();
     fs::create_dir_all(desk.root().join("omarchy/shell")).unwrap();
     desk.tool("omarchy-bar");
     desk.tool("omarchy-plugin-add");
+    fs::create_dir_all(desk.plugins()).unwrap();
+    std::os::unix::fs::symlink(desk.repo(), desk.plugin()).unwrap();
+    desk.placed("right");
     let d = desk.install();
-    assert_eq!(d["data"]["installed"], "fresh");
+    assert_eq!(d["data"]["installed"], "unchanged", "{d}");
+    assert_eq!(d["data"]["enabled"], "already");
+    fs::remove_file(desk.plugin()).unwrap();
+    let d = desk.run(&["omarchy", "install"]).expect(3);
+    assert_eq!(
+        d["error"]["details"]["reason"], "omarchy_shell_unreachable",
+        "{d}"
+    );
+    assert_eq!(desk.calls(), Vec::<String>::new());
 }
 
 /// Omarchy refusing or failing the add: `download_failed` with what it said, nothing
@@ -503,7 +643,8 @@ fn a_failed_add_leaves_everything_as_it_was() {
     assert_eq!(desk.leftovers(), Vec::<String>::new());
 }
 
-/// A dry run says what it would do, and runs and writes nothing.
+/// A dry run says what it would do, and writes nothing. It asks the shell, as the run
+/// would, and starts no other tool.
 #[test]
 fn a_dry_run_writes_nothing_under_plugins() {
     let desk = Desk::new();
@@ -515,14 +656,14 @@ fn a_dry_run_writes_nothing_under_plugins() {
     assert!(!desk.plugins().exists());
     assert!(!desk.history().exists());
     assert!(!desk.doorbell().exists());
-    assert_eq!(desk.calls(), Vec::<String>::new());
+    assert_eq!(desk.calls(), ["omarchy-shell shell ping"]);
 
     desk.rendered();
     let before = tree(&desk.config_omarchy());
     let d = desk.run(&["omarchy", "install", "--dry-run"]).expect(0);
     assert_eq!(d["data"]["installed"], "replaced");
     assert_eq!(tree(&desk.config_omarchy()), before);
-    assert_eq!(desk.calls(), Vec::<String>::new());
+    assert_eq!(desk.calls(), ["omarchy-shell shell ping"; 2]);
 
     fs::remove_dir_all(desk.plugin()).unwrap();
     desk.install();
@@ -606,10 +747,10 @@ fn a_rendered_widget_is_replaced_by_the_checkout() {
     assert_eq!(lines[0]["reason"], reason);
     assert_eq!(
         desk.calls(),
-        [format!(
-            "omarchy-plugin-add {} --yes",
-            desk.repo().display()
-        )]
+        [
+            "omarchy-shell shell ping".to_owned(),
+            format!("omarchy-plugin-add {} --yes", desk.repo().display())
+        ]
     );
     assert_eq!(desk.leftovers(), Vec::<String>::new());
     assert_eq!(desk.inflight_locks(), 0);

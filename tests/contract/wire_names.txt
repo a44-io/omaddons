@@ -849,7 +849,7 @@ enum error:game_running details.running unknown
 enum error:hash_mismatch details.reason lock_mismatch
 enum error:internal details.reason plugin_invalid,step_unrecognized,unexpected_state
 enum error:io details.reason unattributed,unindexable
-enum error:not_found details.reason omarchy_missing,snapshot_pruned,widget_not_installed
+enum error:not_found details.reason omarchy_missing,omarchy_shell_unreachable,snapshot_pruned,widget_not_installed
 enum error:not_managed details.class invalid,linked,managed,protected,shared,unmanaged
 enum error:offline details.reason not_cached,plugin_add_offline
 enum error:ownership_conflict details.folders[].reason owned_by_another,owned_on_shared_target,same_name_other_ref,unmanaged

@@ -364,8 +364,9 @@ fn every_status_recommendation_runs_on_a_fresh_home() {
 /// recommends `omarchy install`. Run on a home freshly built the same way, the
 /// recommendation and the issue's remediation each replace it with the widget's checkout
 /// (omad-widget-plugin-3bcbh.9), and all three go. Every run has a fake Omarchy
-/// (`OMARCHY_PATH`) and only the stub `omarchy-plugin-add` on `PATH`, adding the widget
-/// from a local export: never this machine's shell or bar.
+/// (`OMARCHY_PATH`) and only the stubs `omarchy-shell` (answering the install's ping, as
+/// the desktop session's shell does) and `omarchy-plugin-add` on `PATH`, adding the
+/// widget from a local export: never this machine's shell or bar.
 #[test]
 fn reinstall_widget_runs_and_clears_the_widget_issue() {
     use super::{Scene, fs};
@@ -391,6 +392,7 @@ fn reinstall_widget_runs_and_clears_the_widget_issue() {
         for dir in [root.join("omarchy/shell"), root.join("bin")] {
             fs::create_dir_all(dir).unwrap();
         }
+        crate::common::omarchy::write_tool(&root, "omarchy-shell");
         crate::common::omarchy::write_tool(&root, "omarchy-plugin-add");
         crate::common::omarchy::write_widget_repo(&root.join("widget-repo"));
         // A widget an older omaddons rendered, for this state.

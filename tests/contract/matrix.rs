@@ -2468,6 +2468,16 @@ fn omarchy() {
     insta::assert_json_snapshot!("omarchy_install_missing", s.stable(&c.envelope));
 
     fs::create_dir_all(s.home.env.config().join("omarchy")).unwrap();
+    // Omarchy here, its shell answering no ping (a shell outside the desktop session): the
+    // add is refused before anything runs (omad-widget-plugin-3bcbh.14).
+    let c = s.json_env(&["omarchy", "install"], &env, 3);
+    insta::assert_json_snapshot!("omarchy_install_shell_unreachable", s.stable(&c.envelope));
+
+    // The shell answering the ping: the widget is added, and left off the bar.
+    crate::common::exec::write_executable(
+        &shell,
+        "#!/bin/sh\n[ \"$1 $2\" = \"shell ping\" ] && echo ok\n",
+    );
     let c = s.json_env(&["omarchy", "install", "--no-enable"], &env, 0);
     let mut stable = s.stable(&c.envelope);
     // The build's own path and version.
@@ -2476,6 +2486,7 @@ fn omarchy() {
     insta::assert_json_snapshot!("omarchy_install_ok", stable);
 
     // Installed, on no section of the bar, the stub shell answering no ping.
+    crate::common::exec::write_executable(&shell, "#!/bin/sh\n");
     let c = s.json_env(&["omarchy"], &env, 0);
     assert_eq!(c.envelope["command"], "omarchy status");
     let mut stable = s.stable(&c.envelope);

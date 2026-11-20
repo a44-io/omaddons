@@ -1,0 +1,24 @@
+---
+source: tests/contract/matrix.rs
+expression: s.stable(&c.envelope)
+---
+{
+  "command": "omarchy install",
+  "commands": [],
+  "error": {
+    "alternatives": [],
+    "code": "not_found",
+    "details": {
+      "reason": "omarchy_shell_unreachable"
+    },
+    "fix": "run it from a terminal in the desktop session",
+    "fix_argv": null,
+    "message": "Omarchy's shell does not answer from here, so the widget cannot be added or placed",
+    "retryable": false
+  },
+  "exit_code": 3,
+  "ok": false,
+  "schema_version": "1.2",
+  "tool_version": "<version>",
+  "warnings": []
+}

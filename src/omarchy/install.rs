@@ -15,6 +15,12 @@
 //!   recorded. If the add fails the older widget is moved back, and nothing is recorded;
 //! - anything else: refused, and never moved.
 //!
+//! Omarchy's add and `omarchy-bar put` need the desktop session's environment. A run that
+//! would start either asks the shell first (`omarchy-shell shell ping`), dry runs too, and
+//! when it does not answer refuses before anything is moved, cloned, recorded or rung
+//! (`not_found`, `omarchy_shell_unreachable`, omad-widget-plugin-3bcbh.14). A tool that
+//! fails after a ping that answered still warns, because the shell can exit meanwhile.
+//!
 //! Moving out works as `remove` does: owning an operation under an in-flight lock, one
 //! rename under the global lock to the hidden `<plugins>/.a44.omaddons.old-<op>`, which
 //! Omarchy's registry ignores, pruned after the add. A widget a build before omad-o8g4
@@ -304,6 +310,14 @@ pub fn install(ctx: &Context, opts: Options) -> Result<Report> {
         )
         .details(json!({ "reason": "plugin_add_offline" })));
     }
+    // Omarchy's add (no checkout yet, or an older widget to replace) and the bar's put (a
+    // widget on no section) need the session: asked first, so a run from outside it
+    // changes nothing instead of stopping halfway.
+    let adds = !current;
+    let puts = opts.enable && placed.is_none();
+    if (adds || puts) && !shell::ping() {
+        return Err(shell_unreachable());
+    }
     if ctx.dry_run || (current && legacy.is_none() && (!opts.enable || placed.is_some())) {
         return Ok(Report {
             installed,
@@ -536,6 +550,17 @@ fn add_failed(url: &str, said: &str) -> Error {
         Suggestion::command(["omaddons", "omarchy", "install"]),
     )
     .details(json!({ "reason": "plugin_add_failed", "url": url, "said": said }))
+}
+
+/// Omarchy's shell does not answer the ping, so its add and the bar's put would fail:
+/// a shell outside the desktop session (SSH, a cron job) or not running.
+fn shell_unreachable() -> Error {
+    Error::new(
+        ErrorCode::NotFound,
+        "Omarchy's shell does not answer from here, so the widget cannot be added or placed",
+        Suggestion::text("run it from a terminal in the desktop session"),
+    )
+    .details(json!({ "reason": "omarchy_shell_unreachable" }))
 }
 
 /// The widget's folder holds something omaddons did not install.
