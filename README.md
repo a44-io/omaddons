@@ -99,7 +99,7 @@ cargo install --locked --path .        # or from source
 | **Settings backups** | Each client's `WTF/` is backed up before the day's first change and after play, cloned on btrfs and xfs so it takes no space at first. `backup restore` puts back all of it or one addon's settings, undoably. |
 | **Lua errors, attributed** | `omaddons errors` reads BugGrabber on every client, names the likely source and how sure it is, marks new errors, and says whether an update may fix them. |
 | **Regression guard** | A Lua error omaddons watched appear is tied to the change before it, with the way back (`skip --back`). A release you went back from stays skipped until you offer it again, and automatic updates (`update --auto`) wait for a release to settle. |
-| **A bar widget** | On [Omarchy](https://omarchy.org), `omaddons omarchy install` puts a button on the bar that says what needs you, with a panel for everything above, by keys or mouse. Every action runs an omaddons command, so History and undo cover it. |
+| **A bar widget** | On [Omarchy](https://omarchy.org), an ordinary Omarchy plugin puts a button on the bar that says what needs you, with a panel for everything above, by keys or mouse. `omaddons omarchy install` adds it, and Omarchy updates it. Every action runs an omaddons command, so History and undo cover it. |
 
 ### Quick example
 
@@ -596,11 +596,11 @@ The JSON adds five keys to `data`:
 
 - **`summary`**: `targets`, `running`, `updates` (with `auto_ready`, how many updates `update --auto` is expected to take now), `issues` (counts `p0` to `p3`), `check_due`, `errors`, `widget_outdated`, and `state`, the most pressing of `attention`, `errors`, `updates` and `idle`.
 - **`issues`**, on each client and for the machine, are the doctor's findings as `omaddons doctor` gives them (`id`, `severity`, `title`, `remediation`, `auto_fixable`) plus `explain`. A check whose input could not be read is never reported clean.
-- **`widget`** is the bar widget, read from its files with no subprocess (`installed`, `enabled`, `version`, `outdated`, `binary`, `doorbell_dir`).
+- **`widget`** is the bar widget, read from its files with no subprocess (`omarchy`, `installed`, `enabled`, `version`, `outdated`, `context_matches`, `binary`, `doorbell_dir`). `binary` is the path the widget runs this omaddons by, and `doorbell_dir` the directory it watches.
 - **`github`** says whether a token is configured and from where, but never gives the token.
 - **`last_change`** and **`last_change_state`** say what bare `omaddons undo` would revert now, with its `undo` command.
 
-Pending updates are never attention (`outdated --check` is the update check). A P0 or P1 issue fails `status --check` as attention does, but P2 and P3 never do. `commands` recommends the next steps: `install <addon> --reinstall` for modified or missing addons, `update`, `adopt -t <id>`, `outdated` when a check is stale, `errors`, `backup list` or `backup create`, `omarchy install` for an outdated widget, and `remove <orphans…>`.
+Pending updates are never attention (`outdated --check` is the update check). A P0 or P1 issue fails `status --check` as attention does, but P2 and P3 never do. `commands` recommends the next steps: `install <addon> --reinstall` for modified or missing addons, `update`, `adopt -t <id>`, `outdated` when a check is stale, `errors`, `backup list` or `backup create`, `omarchy install` for a widget an older omaddons rendered, and `remove <orphans…>`.
 
 ### `install <REF>...`
 
@@ -1297,6 +1297,7 @@ mise upgrade github:a44-io/omaddons            # upgrade omaddons; the widget ke
 - **`omarchy install`** adds the widget's repository through Omarchy (`omarchy-plugin-add https://github.com/a44-io/omaddons-omarchy.git --yes`, and `OMADDONS_WIDGET_REPO` names another URL or a local path), which clones and validates it into `~/.config/omarchy/plugins/a44.omaddons/`, then puts it on the bar (`omarchy-bar put`) unless `--no-enable`. omaddons never writes the widget's code. An existing checkout is left alone (`unchanged`), a widget an older omaddons rendered is moved out first (`replaced`), and files copied there by hand are refused (`file_exists`). `--offline` refuses an install that would clone. Run it from the desktop session.
 - **`omarchy status`** says whether Omarchy is here and its shell runs, and describes the widget: `installed`, `enabled`, `section`, `version`, `checkout`, `commit`, `outdated`, `context_matches` and the plugin validator's verdict (`validation`). It writes nothing and makes no request.
 - **`omarchy remove`** takes the widget off the bar (Omarchy then drops its bar settings), moves its folder out under the global lock and deletes it. `omarchy plugin remove a44.omaddons` removes it too, without a history line.
+- **Updates.** `omarchy plugin update a44.omaddons` updates the widget. The published repository holds its code in one folder per release, named by its content (`w-<16 hex>/`), and the manifest's entry points name that folder, so a new release runs without restarting Omarchy's shell. Do not edit files in the installed checkout: the shell does not load a changed file at an unchanged path until `omarchy restart shell`.
 - **Versions.** The widget never reinstalls or replaces itself. It reads any omaddons whose contract is 1.x from the minimum its manifest names (`omaddons.contract_min`, 1.2), so upgrading omaddons needs nothing else. An omaddons older than that, or a later major, shows a read-only card with the command that fixes it, copied, never run.
 - **A key.** Add `o.bind("SUPER + ALT + W", "WoW addons", { panel = "a44.omaddons" })` to `~/.config/hypr/bindings.lua`.
 
@@ -1308,8 +1309,8 @@ mise upgrade github:a44-io/omaddons            # upgrade omaddons; the widget ke
 - **After play**, a stopped client gets its post-session checkpoint (`backup create --auto`) and its Lua errors read.
 - **Automatic updates** (`autoUpdate`, off by default). After a background check finds updates, while no client runs and no plan sheet is open, the widget previews [`update --auto`](#update-addon) and runs the plan only when it is exactly the Updates rows that have settled and needs nothing of you. A failure says so once and turns `autoUpdate` off.
 - **Notifications** of new Lua errors and updates wait while a client runs and carry names and counts only.
-- **Settings** (`,`). The panel's own (`panelWidth`, `refreshIntervalSec`, `autoCheck`, `autoUpdate`, `notifyErrors`, `notifyUpdates`, `notifyWhilePlaying`, `binary`, `keyHint`) live in Omarchy's `shell.json`, and omaddons' (`default_channel`, `running_policy`, `auto_backup`, `check_interval_hours`, `update_min_age_hours`, client names and families, the GitHub token's source) are read and set through `omaddons config`, `targets` and `auth github`.
-- **IPC.** `omarchy-shell a44.omaddons state` prints the widget's state as one JSON object, and `refresh`, `check` and `show <view>` ask for a refresh, an update check, or the panel at a view.
+- **Settings** (`,`). The panel's own (`panelWidth`, `refreshIntervalSec`, `autoCheck`, `autoUpdate`, `notifyErrors`, `notifyUpdates`, `notifyWhilePlaying`, `binary`, `keyHint`) live in Omarchy's `shell.json`, and omaddons' (`default_channel`, `running_policy`, `auto_backup`, `check_interval_hours`, `update_min_age_hours`, client names and families, the GitHub token's source) are read and set through `omaddons config`, `targets` and `auth github`. An empty `binary` runs `omaddons` from the desktop session's `PATH` until `status` names the path to run it by (`widget.binary`).
+- **IPC.** `omarchy-shell a44.omaddons state` prints the widget's state as one JSON object, and `refresh`, `check` and `show <view>` ask for a refresh, an update check, or the panel at a view (`updates`, `installed` for Addons, `search`, `errors`, `issues`, `backups` or `history`).
 - **Accessibility.** Every control has an accessible name and role, color never carries a state alone, text reaches 4.5:1 contrast on the supported themes, Esc leaves every layer, and with animations off, spinners stand still.
 
 #### Keys and the mouse
@@ -1401,7 +1402,7 @@ Every gate checks these (`omarchy/tests/security.test.js` scans the widget's sou
 
 - omaddons runs only with an argv from the widget's command table, or one the CLI printed that its classifier accepted, never through a shell or as a string.
 - It runs `omaddons apply` only for the plan it just previewed, never from a fix or a recommendation.
-- Besides omaddons it runs seven desktop tools, each with a fixed argv: `inotifywait`, `omarchy-notification-send`, `xdg-open`, `omarchy-launch-browser` (only an `https:` link to GitHub, WoWInterface, Tukui or WowAce), `wl-copy` (text on its standard input, never an argument), `wl-paste` (only to read a pasted addon list) and `omarchy-launch-config-editor`.
+- Besides omaddons it runs seven desktop tools, each with a fixed argv: `inotifywait`, `omarchy-notification-send`, `xdg-open`, `omarchy-launch-browser` (only an `https:` link to GitHub, WoWInterface, Tukui or WowAce), `wl-copy` (text on its standard input, never an argument), `wl-paste` (only to read a pasted addon list) and `omarchy-launch-config-editor`. To open its own panel it also runs `omarchy-shell shell summon a44.omaddons {}`, only when Omarchy's shell offers no summon call.
 - Only a checked pasted addon list (plain text, at most 64 KB) goes to an omaddons child's standard input, to the preview of `sync -`. Nothing pasted runs before the plan sheet's Yes.
 - It never gives consent: never `doctor gc`, `doctor undo`, or a command line holding `--force`, `--yes` or `--purge`. Its own repairs run bound to their preview (`doctor fix --only <id> --if-match <token>`).
 - It sets no variable of a child's environment and writes no file, and `keyHint`, the one setting it changes itself, is saved through Omarchy's shell.
