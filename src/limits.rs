@@ -1875,3 +1875,4 @@ mod tests {
         insta::assert_json_snapshot!("limit_registries", (politeness, REGISTRY));
     }
 }
+// lab: landing trial X
