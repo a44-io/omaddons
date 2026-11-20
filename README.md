@@ -2522,3 +2522,5 @@ State   ~/.config/omaddons/config.toml · ~/.local/state/omaddons/ · ~/.cache/o
 ## License
 
 MIT License. See [LICENSE](LICENSE).
+
+<!-- lab: landing trial -->
