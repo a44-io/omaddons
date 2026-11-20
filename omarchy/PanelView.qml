@@ -116,7 +116,7 @@ Item {
   readonly property bool typing: !!current && current.typing === true
 
   readonly property string phase: svc ? String(svc.phase) : "starting"
-  // Another omaddons build (M3-D42): read-only, only Retry and Reinstall act.
+  // Another contract (omad-widget-plugin-3bcbh.4): read-only, only Retry and Copy command act.
   readonly property bool readOnly: phase === "incompatible"
   readonly property bool canAct: !!svc && svc.canAct === true
   readonly property bool busy: !!svc && !!svc.action

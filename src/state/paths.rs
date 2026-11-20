@@ -222,8 +222,9 @@ impl Paths {
     }
 
     /// The widget's folder name under `<plugins>`: its id, the folder Omarchy's own
-    /// `omarchy plugin add` and `omarchy plugin remove` use for it (omad-o8g4), so the
-    /// marketplace's setup plugin, which has the same id, is replaced in place.
+    /// `omarchy plugin add`, `update` and `remove` use for it (omad-o8g4). A widget an
+    /// older omaddons rendered there under the same id is moved out by `omarchy install`
+    /// before Omarchy adds the plugin's repository in its place.
     pub fn omarchy_plugin_name(&self) -> String {
         self.omarchy_plugin_id()
     }

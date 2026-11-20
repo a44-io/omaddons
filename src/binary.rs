@@ -1,8 +1,8 @@
 //! The running binary's own path, and the path the bar widget runs it by
-//! (omad-widget-plugin-3bcbh.2). A fix run's `undo.sh` names the binary that wrote it,
-//! `omarchy install` stamps the widget with it, and `status` tells the widget which path
-//! to run, so a widget that finds omaddons on `PATH` (through a mise shim, say) can run
-//! this binary directly. Reads only: `current_exe`, then `canonicalize`, never a
+//! (omad-widget-plugin-3bcbh.2). A fix run's `undo.sh` names the binary that wrote it, and
+//! `status` reports `widget.binary`, the path for the widget to run, so a widget that
+//! found omaddons on the session's `PATH` (through a mise shim, say) runs this binary
+//! directly from then on. Reads only: `current_exe`, then `canonicalize`, never a
 //! subprocess or the environment.
 
 use std::path::{Path, PathBuf};
@@ -28,13 +28,14 @@ pub(crate) fn current_binary() -> Result<PathBuf> {
     })
 }
 
-/// The binary the widget runs, `Build.js`'s `BINARY` (omad-vd1z) and `status`'s
-/// `widget.binary`: [`current_binary`], unless mise installed it. mise keeps each version
-/// in `<installs>/<tool>/<version>/` and links `<installs>/<tool>/latest` to the newest,
-/// so the path is then this same file by its `latest` path. A version mise installs later
-/// is the one the widget runs, and its version change reinstalls the widget (M3-D42).
-/// Never the `omarchy-mise-install` wrapper on `PATH`, which asks mise for newer releases
-/// on every run and, offline, waits on the network for over a minute.
+/// The binary the widget runs, `status`'s `widget.binary`: [`current_binary`], unless mise
+/// installed it. mise keeps each version in `<installs>/<tool>/<version>/` and links
+/// `<installs>/<tool>/latest` to the newest, so the path is then this same file by its
+/// `latest` path, and a version mise installs later is the one the widget runs, with
+/// nothing to reinstall. The widget runs its `binary` setting when one is set, else
+/// `omaddons` from the session's `PATH` until a `status` names this path. It is never the
+/// `omarchy-mise-install` wrapper on `PATH`, which asks mise for newer releases on every
+/// run and, offline, waits on the network for over a minute.
 pub(crate) fn widget_binary() -> Result<PathBuf> {
     let binary = current_binary()?;
     Ok(mise_latest(&binary).unwrap_or(binary))

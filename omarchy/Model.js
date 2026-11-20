@@ -243,8 +243,8 @@ var restoreChooser = View.restoreChooser
 
 // The widget's id, as its manifest.json names it: the one literal of it in the widget's
 // code (security scan check 8), for its service, IPC target, panel and notifications.
-// `omaddons omarchy install` stamps a debug checkpoint widget's own id here and in its
-// manifest alone.
+// Nothing rewrites it: Omarchy's plugin commands add and update the widget as its
+// repository holds it.
 var PLUGIN_ID = "a44.omaddons"
 
 // The name the widget runs omaddons by until an answer names its path: the session's
