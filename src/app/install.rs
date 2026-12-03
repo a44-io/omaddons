@@ -546,25 +546,6 @@ pub fn run(ctx: &Context, args: &InstallArgs) -> Result<InstallOutcome> {
     let change_for = |p: &ParsedRef, target: &DiscoveredTarget| {
         let version = args.version.clone().or_else(|| p.version_hint.clone());
         let installed = recorded(&records, target, &p.r#ref);
-        // A version (or a release link's tag) pins; otherwise a pin stays (M2-D29).
-        let pin = if version.is_some() {
-            PinIntent::Pin
-        } else {
-            PinIntent::Keep
-        };
-        // `--any-flavor` asked for on a pinned addon whose release left out a folder the
-        // setting admits: that release is asked for by its recorded version, so it is
-        // judged again and the folder comes in with the setting, the pin kept. A request
-        // without a version never looks at a pinned addon's release (omad-plsm0).
-        let judged_again = installed.filter(|a| {
-            a.pinned
-                && version.is_none()
-                && file.is_none()
-                && args.any_flavor
-                && !args.reinstall
-                && !matches!(a.r#ref, Ref::Url { .. } | Ref::File { .. })
-                && crate::engine::plan::left_out_admissible(a)
-        });
         RequestedChange::Install {
             r#ref: p.r#ref.clone(),
             channel: channel
@@ -572,8 +553,13 @@ pub fn run(ctx: &Context, args: &InstallArgs) -> Result<InstallOutcome> {
                 .or(world.config.default_channel)
                 .unwrap_or_default(),
             channel_explicit: channel.is_some(),
-            pin,
-            version: version.or_else(|| judged_again.map(|a| a.version.clone())),
+            // A version (or a release link's tag) pins; otherwise a pin stays (M2-D29).
+            pin: if version.is_some() {
+                PinIntent::Pin
+            } else {
+                PinIntent::Keep
+            },
+            version,
             file: file.clone(),
             name: catalog_name(&catalog, &p.r#ref),
             // Asking for an addon by name makes it explicit, promoting a dependency; a
@@ -586,8 +572,7 @@ pub fn run(ctx: &Context, args: &InstallArgs) -> Result<InstallOutcome> {
             blob_sha256: None,
             // A pasted release-asset link names its one asset.
             asset: p.asset_hint.clone(),
-            // The recorded revision goes with the recorded version.
-            revision: judged_again.and_then(|a| a.revision),
+            revision: None,
             any_flavor: if args.any_flavor {
                 AnyFlavorIntent::Set
             } else if args.no_any_flavor {

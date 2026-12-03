@@ -237,17 +237,6 @@ pub fn diff<'s, 'r>(
             };
             // The version an install takes: pinned ones always, every one when locked.
             let pinned_version = || e.version.clone().filter(|_| e.pinned || locked);
-            // The version that has the release `a` is installed at judged again: its
-            // recorded one, when the entry sets `any_flavor` and that release left out a
-            // folder the setting admits. A request that keeps a release without naming
-            // it never looks at it (omad-plsm0). A URL or a local path has no version to
-            // ask for: its one release is the archive itself.
-            let judged_again = |a: &AddonRecord| {
-                (any_flavor == AnyFlavorIntent::Set
-                    && !matches!(a.r#ref, Ref::Url { .. } | Ref::File { .. })
-                    && crate::engine::plan::left_out_admissible(a))
-                .then(|| a.version.clone())
-            };
             let change = match installed {
                 None => {
                     let pin = if e.pinned {
@@ -294,11 +283,11 @@ pub fn diff<'s, 'r>(
                         install(r, name, version, pin)
                     } else if e.pinned != a.pinned && any_flavor != AnyFlavorIntent::Keep {
                         // Both settings at once: an install that keeps its release. When
-                        // the setting admits a folder that release left out, it is asked
-                        // for by its recorded version, so it is judged again and the
-                        // folder comes in with both settings (omad-plsm0).
+                        // the setting admits a folder that release left out, the planner
+                        // judges that release again, so the folder comes in with both
+                        // settings (omad-plsm0, omad-ln5j6).
                         let (r, name) = again();
-                        install(r, name, judged_again(a), pin)
+                        install(r, name, None, pin)
                     } else if e.pinned != a.pinned {
                         Some(RequestedChange::Edit {
                             addon: a.name.clone(),
@@ -309,12 +298,13 @@ pub fn diff<'s, 'r>(
                     {
                         // The setting admits a folder the installed release left out: an
                         // install, as `install --any-flavor` is, so the folder comes in
-                        // with the setting (omad-u3fw9). A pinned addon whose entry names
-                        // no version stays at its release (omad-plsm0).
+                        // with the setting (omad-u3fw9). A pinned addon is at the entry's
+                        // version already (it is not `elsewhere`), so none is named: the
+                        // planner judges the release it is held at, from its cached
+                        // archive first, and it stays there (omad-ln5j6). A locked sync
+                        // names the version its lock verifies.
                         let (r, name) = again();
-                        let version =
-                            pinned_version().or_else(|| judged_again(a).filter(|_| a.pinned));
-                        install(r, name, version, pin)
+                        install(r, name, e.version.clone().filter(|_| locked), pin)
                     } else if any_flavor != AnyFlavorIntent::Keep {
                         Some(RequestedChange::Edit {
                             addon: a.name.clone(),

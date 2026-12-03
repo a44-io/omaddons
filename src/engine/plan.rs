@@ -403,14 +403,20 @@ impl InstallIntent {
             && self.any_flavor == AnyFlavorIntent::Keep
     }
 
-    /// Sets or clears `--any-flavor` on the pinned `existing` without moving it: its
-    /// release stays, and only the record changes.
-    pub fn pinned_setting_only(&self, existing: &AddonRecord) -> bool {
+    /// Sets or clears `--any-flavor` on the pinned `existing` and names no release.
+    fn setting_on_pinned(&self, existing: &AddonRecord) -> bool {
         existing.pinned
             && self.pin == PinIntent::Keep
             && self.version.is_none()
             && !self.reinstall
             && self.any_flavor != AnyFlavorIntent::Keep
+    }
+
+    /// Sets or clears `--any-flavor` on the pinned `existing` without touching a file:
+    /// its release stays, and only the record changes. Not when the setting admits a
+    /// folder that release left out ([`Self::judges_installed`]).
+    pub fn pinned_setting_only(&self, existing: &AddonRecord) -> bool {
+        self.setting_on_pinned(existing) && !self.judges_installed(existing)
     }
 
     /// Never selects another release for an installed addon: a pin intent without a
@@ -419,12 +425,50 @@ impl InstallIntent {
         (self.pin != PinIntent::Keep && self.version.is_none()) || self.from_resolver()
     }
 
+    /// `--any-flavor` asked for on `existing`, by a request that names no release, where
+    /// the installed release left out a folder the setting admits
+    /// ([`left_out_admissible`]): that release is judged again under the setting, so the
+    /// folder comes in with the transaction that records it (omad-u3fw9, omad-ln5j6).
+    /// Never a reinstall, which judges again anyway, nor the resolver's install, which
+    /// is judged without the setting.
+    pub fn judges_installed(&self, existing: &AddonRecord) -> bool {
+        self.version.is_none()
+            && !self.reinstall
+            && !self.from_resolver()
+            && self.any_flavor == AnyFlavorIntent::Set
+            && left_out_admissible(existing)
+    }
+
+    /// Settled from the record of `existing` alone, with no candidate looked at and no
+    /// source asked: a request that keeps its release ([`Self::keeps_release`]) or only
+    /// sets `--any-flavor` on a pinned addon, unless that setting has the installed
+    /// release judged again.
+    pub fn settles_unseen(&self, existing: &AddonRecord) -> bool {
+        (self.keeps_release() || self.setting_on_pinned(existing))
+            && !self.judges_installed(existing)
+    }
+
+    /// Asks for the release `existing` is recorded at, exactly, its cached archive
+    /// first: a reinstall without a version, and a request that has the installed
+    /// release judged again while its pin holds it there (a pinned addon, or a pin
+    /// intent of its own). An unpinned addon judged again takes the release the command
+    /// chooses. The intent names no version either way, so the pin stays as recorded and
+    /// no skip mark is lifted.
+    pub fn wants_recorded(&self, existing: &AddonRecord) -> bool {
+        self.version.is_none()
+            && (self.reinstall
+                || (self.judges_installed(existing)
+                    && (existing.pinned || self.pin != PinIntent::Keep)))
+    }
+
     /// The skip mark of the installed `existing` that keeps this request from landing on
     /// the release `key` (labelled `version`), if any (design 7.5.2): a request that names
     /// no version never installs a skipped release, whichever release the planner finally
     /// chose, the look-back's included. A named version lifts its marks instead
-    /// ([`skips_lifted`]); a reinstall asks for the recorded release; the resolver keeps
-    /// the record's release; and a local or URL install has no releases to pass over.
+    /// ([`skips_lifted`]); a reinstall asks for the recorded release, as does a request
+    /// that has it judged again where a pin holds it ([`Self::wants_recorded`]); the
+    /// resolver keeps the record's release; and a local or URL install has no releases
+    /// to pass over.
     pub fn skip_holding<'r>(
         &self,
         existing: &'r AddonRecord,
@@ -432,7 +476,7 @@ impl InstallIntent {
         version: &str,
     ) -> Option<&'r SkippedRelease> {
         if self.version.is_some()
-            || self.reinstall
+            || self.wants_recorded(existing)
             || self.from_resolver()
             || matches!(existing.r#ref, Ref::File { .. } | Ref::Url { .. })
         {
@@ -1851,8 +1895,8 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
                 None => want(c, &record),
             })
             .collect();
-        // A reinstall of the recorded release whose archive is still cached needs no
-        // source.
+        // A request for the recorded release (a reinstall, `--any-flavor` judging a held
+        // release again) whose archive is still cached needs no source.
         for w in &mut wants {
             if let Want::Install {
                 wanted,
@@ -1861,9 +1905,8 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
                 local,
                 ..
             } = w
-                && intent.reinstall
-                && intent.version.is_none()
                 && let Some(installed) = record.addons.values().find(|a| a.r#ref == wanted.r#ref)
+                && intent.wants_recorded(installed)
                 && let (Some(release_id), Some(sha)) =
                     (&installed.release_id, &installed.blob_sha256)
             {
@@ -4173,10 +4216,15 @@ pub fn rejudge(
                 // bookkeeping still record, as a records-only change. A reinstall installs
                 // again, and so does a work planned to bring in folders of that release
                 // the record lacks (`--any-flavor` asked for on it, omad-u3fw9).
-                if intent.keeps_release()
+                let same_release = existing.release_id == template.release_id
+                    && existing.revision == template.revision;
+                // Where a pin or a pin intent holds the addon, the planned release
+                // installs only as the record's own, judged again (omad-ln5j6): never
+                // over a release the record moved to, or was pinned at, since planning.
+                let held = intent.keeps_release() || intent.setting_on_pinned(existing);
+                if (held && !(same_release && intent.judges_installed(existing)))
                     || (!intent.reinstall
-                        && existing.release_id == template.release_id
-                        && existing.revision == template.revision
+                        && same_release
                         && planner.all_present(existing)
                         && same_folders(&existing.folders, &template.folders))
                 {
@@ -4282,10 +4330,25 @@ fn want(change: &RequestedChange, record: &TargetRecord) -> Want {
             any_flavor,
             rollback,
         } => {
-            // A reinstall without a version asks for the recorded release exactly; the
-            // intent keeps no version, so the pin stays as recorded.
+            let intent = InstallIntent {
+                asset: asset.clone(),
+                any_flavor: *any_flavor,
+                rollback: rollback.as_deref().cloned(),
+                ..InstallIntent::requested(
+                    *channel,
+                    *channel_explicit,
+                    version.clone(),
+                    *pin,
+                    *reason,
+                    *reinstall,
+                )
+            };
+            // A reinstall without a version asks for the recorded release exactly, and so
+            // does `--any-flavor` on an addon a pin holds at a release that left out a
+            // folder the setting admits; the intent keeps no version, so the pin stays as
+            // recorded.
             let installed = record.addons.values().find(|a| a.r#ref == *r#ref);
-            let exact_of = installed.filter(|_| *reinstall && version.is_none());
+            let exact_of = installed.filter(|a| intent.wants_recorded(a));
             let exact = exact_of.and_then(exact_version);
             let revision = match &exact {
                 Some(_) => exact_of.and_then(|a| a.revision),
@@ -4299,19 +4362,7 @@ fn want(change: &RequestedChange, record: &TargetRecord) -> Want {
                     version: version.clone().or(exact),
                 },
                 file: file.clone(),
-                intent: Box::new(InstallIntent {
-                    asset: asset.clone(),
-                    any_flavor: *any_flavor,
-                    rollback: rollback.as_deref().cloned(),
-                    ..InstallIntent::requested(
-                        *channel,
-                        *channel_explicit,
-                        version.clone(),
-                        *pin,
-                        *reason,
-                        *reinstall,
-                    )
-                }),
+                intent: Box::new(intent),
                 local: None,
                 cached: blob_sha256.clone(),
                 revision,
@@ -4375,9 +4426,7 @@ fn keeps_installed(record: &TargetRecord, r#ref: &Ref, intent: &InstallIntent) -
         .addons
         .values()
         .find(|a| a.r#ref == *r#ref)
-        .is_some_and(|e| {
-            intent.pinned_noop(e) || intent.keeps_release() || intent.pinned_setting_only(e)
-        })
+        .is_some_and(|e| intent.pinned_noop(e) || intent.settles_unseen(e))
 }
 
 /// A local archive or directory (`file:`): a newer one of the same addon replaces it.
@@ -5099,7 +5148,13 @@ impl TargetPlanner<'_> {
                 if intent.pinned_noop(existing) {
                     return Ok(Prepared::Done(Planned::pinned(existing, &self.target.id)));
                 }
-                if intent.keeps_release() || intent.pinned_setting_only(existing) {
+                // A supplied archive is no word on the installed release: with one, a
+                // request its record settles stays a change of records, whatever the
+                // setting admits.
+                if intent.settles_unseen(existing)
+                    || (file.is_some()
+                        && (intent.keeps_release() || intent.setting_on_pinned(existing)))
+                {
                     return self
                         .current(existing, intent, Vec::new())
                         .map(Prepared::Done);
@@ -5129,10 +5184,19 @@ impl TargetPlanner<'_> {
         // that build, and an older release would only fail the same way).
         let mut newest_tag: Option<String> = None;
         let mut newest_declares = false;
+        // A release a pin holds, judged again under `--any-flavor` (omad-ln5j6): it comes
+        // in as that release or not at all. When neither the cache nor its source still
+        // has it, the setting alone is recorded and the addon stays where it is.
+        let held = existing.filter(|e| !intent.reinstall && intent.wants_recorded(e));
         let candidates = match (file, local, set) {
             (Some(file), _, _) => vec![file_candidate(file, wanted)],
             (None, Some(local), _) => vec![local.clone()],
             (None, None, Some(set)) => {
+                if let (Some(held), Err(gone)) = (held, &set)
+                    && gone.code == ErrorCode::NotFound
+                {
+                    return self.current(held, intent, Vec::new()).map(Prepared::Done);
+                }
                 let damaged = self.recorded_damage(existing, intent, cached);
                 let set = set.map_err(|e| {
                     // A damaged cached archive that cannot be fetched again is that damage;
@@ -5153,6 +5217,11 @@ impl TargetPlanner<'_> {
                 let selection = select(&set, self.target, wanted.channel, pin);
                 match selection.empty_reason {
                     Some(EmptyReason::PinnedVersionNotFound) => {
+                        // A source that serves only its current file has the held
+                        // release no more.
+                        if let Some(held) = held {
+                            return self.current(held, intent, Vec::new()).map(Prepared::Done);
+                        }
                         let not_found = Error::new(
                             ErrorCode::NotFound,
                             format!(
@@ -5216,6 +5285,17 @@ impl TargetPlanner<'_> {
                     && self.all_present(e)
             })
         };
+        // A held release whose place another one took at its source (a local archive
+        // that changed since) is not that release: the setting alone is recorded.
+        if let (Some(held), Some(first)) = (held, candidates.first())
+            && !(held
+                .release_id
+                .as_deref()
+                .is_some_and(|id| crate::resolve::updates::same_release(id, &first.release_id))
+                && held.revision == first.revision)
+        {
+            return self.current(held, intent, Vec::new()).map(Prepared::Done);
+        }
         // Unless the setting admits a folder that release left out (omad-u3fw9): the
         // release is then judged again under it, and installs what it admits.
         let admits_more = any_flavor && existing.is_some_and(left_out_admissible);
@@ -8779,6 +8859,244 @@ mod tests {
             resolver("Bar").keeps_release(),
             "an installed dependency satisfies"
         );
+    }
+
+    /// A record of `Foo` at 1.0, pinned or not, whose release left out a folder
+    /// `--any-flavor` admits (`admits`) or nothing.
+    fn left_out(pinned: bool, admits: bool) -> AddonRecord {
+        let extra = SkippedFolder {
+            name: FolderName::new("Foo_Extra").unwrap(),
+            reason: WrongFlavorReason::InterfaceNotInFamily {
+                interfaces: vec![120_105],
+                family: crate::rules::Family::Mists,
+            },
+        };
+        AddonRecord {
+            left_out: admits.then(|| extra.left_out()).into_iter().collect(),
+            ..installed("1.0", pinned, Channel::Stable, AddonReason::Explicit)
+        }
+    }
+
+    /// `--any-flavor` asked for on an addon whose installed release left out a folder
+    /// the setting admits has that release judged again (omad-u3fw9, omad-ln5j6): a
+    /// request its record would settle is then settled by no record alone, and the
+    /// recorded release is asked for exactly wherever a pin holds the addon at it.
+    #[test]
+    fn any_flavor_has_a_release_that_left_out_an_admitted_folder_judged_again() {
+        let set = |pin| InstallIntent {
+            any_flavor: AnyFlavorIntent::Set,
+            ..user(pin, Channel::Stable, AddonReason::Explicit)
+        };
+        // (case, pinned, admits, the intent, judged again, settled unseen, asked exactly)
+        let cases = [
+            (
+                "pinned",
+                true,
+                true,
+                set(PinIntent::Keep),
+                true,
+                false,
+                true,
+            ),
+            (
+                "unpinned: the release the command chooses",
+                false,
+                true,
+                set(PinIntent::Keep),
+                true,
+                false,
+                false,
+            ),
+            (
+                "with a pin",
+                false,
+                true,
+                set(PinIntent::Pin),
+                true,
+                false,
+                true,
+            ),
+            (
+                "with an unpin",
+                true,
+                true,
+                set(PinIntent::Unpin),
+                true,
+                false,
+                true,
+            ),
+            (
+                "pinned, nothing admissible left out",
+                true,
+                false,
+                set(PinIntent::Keep),
+                false,
+                true,
+                false,
+            ),
+            (
+                "with a pin, nothing admissible left out",
+                false,
+                false,
+                set(PinIntent::Pin),
+                false,
+                true,
+                false,
+            ),
+            (
+                "the setting cleared",
+                true,
+                true,
+                InstallIntent {
+                    any_flavor: AnyFlavorIntent::Clear,
+                    ..set(PinIntent::Keep)
+                },
+                false,
+                true,
+                false,
+            ),
+            (
+                "a named version",
+                true,
+                true,
+                InstallIntent {
+                    version: Some("1.0".into()),
+                    ..set(PinIntent::Pin)
+                },
+                false,
+                false,
+                false,
+            ),
+            (
+                "a reinstall judges again anyway",
+                true,
+                true,
+                InstallIntent {
+                    reinstall: true,
+                    ..set(PinIntent::Keep)
+                },
+                false,
+                false,
+                true,
+            ),
+            (
+                "the resolver's install is judged without the setting",
+                false,
+                true,
+                InstallIntent {
+                    any_flavor: AnyFlavorIntent::Set,
+                    ..resolver("Bar")
+                },
+                false,
+                true,
+                false,
+            ),
+        ];
+        for (case, pinned, admits, intent, judged, unseen, exactly) in cases {
+            let record = left_out(pinned, admits);
+            assert_eq!(intent.judges_installed(&record), judged, "{case}: judged");
+            assert_eq!(intent.settles_unseen(&record), unseen, "{case}: unseen");
+            assert_eq!(intent.wants_recorded(&record), exactly, "{case}: exactly");
+            assert!(!intent.pinned_noop(&record), "{case}");
+            assert_eq!(
+                intent.pinned_setting_only(&record),
+                pinned && unseen && intent.pin == PinIntent::Keep && intent.version.is_none(),
+                "{case}: the setting alone"
+            );
+        }
+        // Without the setting asked for, a pinned addon stays the no-op it was.
+        let keep = user(PinIntent::Keep, Channel::Stable, AddonReason::Explicit);
+        assert!(keep.pinned_noop(&left_out(true, true)));
+        assert!(!keep.judges_installed(&left_out(true, true)));
+        // A mark on the release a pin holds it at never keeps it from being judged
+        // again there, as it keeps no reinstall.
+        let mut marked = left_out(true, true);
+        marked.skipped_releases = vec![skip(Some("1.0"), "1.0")];
+        let key = ReleaseKey::parse("gh:o/foo@1.0", None);
+        assert!(
+            set(PinIntent::Keep)
+                .skip_holding(&marked, key.as_ref(), "1.0")
+                .is_none()
+        );
+        marked.pinned = false;
+        assert!(
+            set(PinIntent::Keep)
+                .skip_holding(&marked, key.as_ref(), "1.0")
+                .is_some(),
+            "an unpinned addon's request still passes over a skipped release"
+        );
+    }
+
+    /// The request-to-want step asks for the recorded release by its exact version, at
+    /// its recorded revision, for a reinstall and for a held release judged again, and
+    /// the intent names no version either way, so the pin stays as recorded.
+    #[test]
+    fn a_held_release_judged_again_is_wanted_at_its_recorded_version() {
+        let request = |pin, reinstall| RequestedChange::Install {
+            r#ref: "gh:o/foo".parse().unwrap(),
+            channel: Channel::Stable,
+            channel_explicit: false,
+            version: None,
+            file: None,
+            name: None,
+            pin,
+            reason: AddonReason::Explicit,
+            reinstall,
+            blob_sha256: None,
+            asset: None,
+            revision: None,
+            any_flavor: AnyFlavorIntent::Set,
+            rollback: None,
+        };
+        // (case, pinned, admits, the pin intent, a reinstall, the version wanted)
+        let cases = [
+            ("pinned", true, true, PinIntent::Keep, false, Some("1.0")),
+            ("unpinned", false, true, PinIntent::Keep, false, None),
+            (
+                "with a pin",
+                false,
+                true,
+                PinIntent::Pin,
+                false,
+                Some("1.0"),
+            ),
+            (
+                "nothing admissible left out",
+                true,
+                false,
+                PinIntent::Keep,
+                false,
+                None,
+            ),
+            (
+                "a reinstall",
+                false,
+                false,
+                PinIntent::Keep,
+                true,
+                Some("1.0"),
+            ),
+        ];
+        for (case, pinned, admits, pin, reinstall, expected) in cases {
+            let mut addon = left_out(pinned, admits);
+            addon.revision = Some(7);
+            let mut record = TargetRecord::empty(TargetKey::new());
+            record
+                .addons
+                .insert(TargetRecord::addon_key(&addon.name), addon);
+            let Want::Install {
+                wanted,
+                intent,
+                revision,
+                ..
+            } = want(&request(pin, reinstall), &record)
+            else {
+                panic!("{case}: an install is wanted");
+            };
+            assert_eq!(wanted.version.as_deref(), expected, "{case}");
+            assert_eq!(revision, expected.map(|_| 7), "{case}: its revision");
+            assert_eq!(intent.version, None, "{case}: the intent names none");
+        }
     }
 
     #[test]
