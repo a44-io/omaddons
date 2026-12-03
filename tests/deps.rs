@@ -2628,3 +2628,241 @@ fn an_entry_not_declaring_the_client_is_tried_last_and_its_tocs_decide() {
         }
     }
 }
+
+// --- The owner's side of `required_by` (omad-mia5g) -------------------------------------
+// A dependency round runs for the addon a transaction installs or updates. An addon
+// whose folders stay as they are has none, so what it requires is read from them when a
+// folder comes under another record.
+
+/// An unmanaged retail folder `name` whose TOC requires `deps`.
+fn unmanaged(home: &Home, name: &str, deps: &[&str]) {
+    let line = format!("## Dependencies: {}", deps.join(", "));
+    let lines: Vec<&str> = if deps.is_empty() {
+        Vec::new()
+    } else {
+        vec![&line]
+    };
+    addon_folder(
+        &home.addons("_retail_"),
+        name,
+        &[(&format!("{name}.toc"), &toc(RETAIL, &lines))],
+        &[],
+    );
+}
+
+/// Who BigWigs's record says requires it; `None` without a record.
+fn bigwigs_required_by(home: &Home) -> Option<Vec<String>> {
+    record_of(home, "BigWigs").map(|b| b.required_by)
+}
+
+fn littlewigs() -> Option<Vec<String>> {
+    Some(vec!["LittleWigs".to_owned()])
+}
+
+/// README's "requires" is the TOC's, so an owner installed after the addon that needs
+/// its folder (which came with `--no-deps`) is required from the moment both are
+/// installed: its item says so, removing it warns, undoing its install leaves nothing
+/// behind, and a prune that keeps the requester keeps it.
+#[test]
+fn an_owner_installed_after_its_requester_is_required_by_it() {
+    let home = wigs();
+    home.run(&["install", "littlewigs", "--no-deps"]).expect(0);
+    let installed = home.run(&["install", "bigwigs"]);
+    let item = items(&installed.expect(0))[0]["required_by"].clone();
+    let bw = record_of(&home, "BigWigs").unwrap();
+
+    let removed = home.run(&["remove", "bigwigs", "-t", "retail", "--dry-run"]);
+    let w = warning(&removed.expect(0), "still_required");
+    let warned = w["message"]
+        .as_str()
+        .is_some_and(|m| m.contains("LittleWigs"));
+    assert_eq!(
+        (bw.reason, names(&bw.required_by), item, warned),
+        (
+            AddonReason::Explicit,
+            vec!["LittleWigs"],
+            json!(["LittleWigs"]),
+            true
+        ),
+        "(reason, required_by, the item's required_by, remove warns still_required)\n{}\n{}",
+        installed.context(),
+        removed.context()
+    );
+
+    // The edge is the owner's own record: undoing its install takes both away.
+    home.run(&["undo"]).expect(0);
+    assert_eq!(
+        (
+            bigwigs_required_by(&home),
+            record_of(&home, "LittleWigs").is_some()
+        ),
+        (None, true)
+    );
+
+    home.run(&["install", "bigwigs"]).expect(0);
+    home.write_desired("[family.mainline]\naddons = [\"littlewigs\"]\n");
+    let pruned = home.run(&["sync", "--prune"]);
+    pruned.expect(0);
+    assert_eq!(
+        bigwigs_required_by(&home),
+        littlewigs(),
+        "a prune keeps what a kept addon requires\n{}",
+        pruned.context()
+    );
+}
+
+/// The way a `missing_dependency` is mended by hand: the requester was installed while
+/// no source had its dependency, and the owner is installed by ref afterwards.
+#[test]
+fn a_dependency_installed_by_hand_once_it_could_not_be_resolved_is_required() {
+    // Folder names no catalog has, the built-in one included.
+    let home = Home::new(&["wow"]);
+    release_graph(
+        &home.http,
+        &[
+            node("https://github.com/o/asker", &[folder("Asker", &["Giver"])]),
+            node("https://github.com/o/giver", &[folder("Giver", &[])]),
+        ],
+    );
+    let first = home.run(&["install", "gh:o/asker", "-t", "retail"]);
+    let missing = warnings_with(&first.expect(0), "missing_dependency").len();
+    let r = home.run(&["install", "gh:o/giver", "-t", "retail"]);
+    r.expect(0);
+    let giver = record_of(&home, "Giver").map(|g| g.required_by);
+    assert_eq!(
+        (missing, giver),
+        (1, Some(vec!["Asker".to_owned()])),
+        "{}\n{}",
+        first.context(),
+        r.context()
+    );
+}
+
+/// `adopt` runs no dependency round, so the edges of what it takes over come from the
+/// folders as they are: an adopted owner is required by the addons that need it, and an
+/// adopted requester requires the owners there, adopted with it or managed before.
+#[test]
+fn adoption_records_who_requires_whom_in_every_order() {
+    // The requester installed, the present dependency adopted as its hint says.
+    let hinted = wigs();
+    unmanaged(&hinted, "BigWigs", &[]);
+    hinted.run(&["install", "littlewigs"]).expect(0);
+    let a = hinted.run(&["adopt", "BigWigs", "-t", "retail"]);
+
+    // Both unmanaged, adopted in one run.
+    let together = wigs();
+    unmanaged(&together, "BigWigs", &[]);
+    unmanaged(&together, "LittleWigs", &["BigWigs"]);
+    let b = together.run(&["adopt", "BigWigs", "LittleWigs", "-t", "retail"]);
+
+    // The owner installed, the requester adopted.
+    let owner_first = wigs();
+    owner_first.run(&["install", "bigwigs"]).expect(0);
+    unmanaged(&owner_first, "LittleWigs", &["BigWigs"]);
+    let c = owner_first.run(&["adopt", "LittleWigs", "-t", "retail"]);
+
+    // The requester adopted, the owner installed.
+    let requester_first = wigs();
+    unmanaged(&requester_first, "LittleWigs", &["BigWigs"]);
+    requester_first
+        .run(&["adopt", "LittleWigs", "-t", "retail"])
+        .expect(0);
+    let d = requester_first.run(&["install", "bigwigs"]);
+
+    assert_eq!(
+        [
+            (a.code, bigwigs_required_by(&hinted)),
+            (b.code, bigwigs_required_by(&together)),
+            (c.code, bigwigs_required_by(&owner_first)),
+            (d.code, bigwigs_required_by(&requester_first)),
+        ],
+        [
+            (0, littlewigs()),
+            (0, littlewigs()),
+            (0, littlewigs()),
+            (0, littlewigs())
+        ],
+        "(exit, BigWigs's required_by) for: the hinted adopt, both adopted together, the \
+         requester adopted second, the owner installed second\n{}\n{}\n{}\n{}",
+        a.context(),
+        b.context(),
+        c.context(),
+        d.context()
+    );
+
+    // The adoption of the requester edited the owner's record in the same transaction:
+    // undoing it takes the requester back out, in place.
+    let (kind, edit) = last_line(&owner_first, "BigWigs");
+    assert_eq!(
+        (kind, edit),
+        (
+            json!("adopt"),
+            Some(HistoryEdit::RequiredByAdd("LittleWigs".into()))
+        )
+    );
+    owner_first.run(&["undo"]).expect(0);
+    assert_eq!(
+        (
+            bigwigs_required_by(&owner_first),
+            record_of(&owner_first, "LittleWigs").is_none()
+        ),
+        (Some(Vec::new()), true)
+    );
+}
+
+/// An owner that held other folders gains the edge with the update that brings the
+/// folder a waiting addon requires, and not before.
+#[test]
+fn an_owner_that_gains_the_folder_on_update_is_required_from_then_on() {
+    let home = graph(&[
+        node(
+            "https://github.com/o/littlewigs",
+            &[folder("LittleWigs", &["BigWigs_Core"])],
+        ),
+        node("https://github.com/o/bigwigs", &[folder("BigWigs", &[])]),
+    ]);
+    let first = home.run(&["install", "littlewigs", "bigwigs"]);
+    first.expect(0);
+    let before = bigwigs_required_by(&home);
+    release_graph(
+        &home.http,
+        &[Node {
+            base: "https://github.com/o/bigwigs",
+            tag: "v2",
+            folders: &[folder("BigWigs", &[]), folder("BigWigs_Core", &[])],
+        }],
+    );
+    let r = home.run(&["update", "--refresh"]);
+    r.expect(0);
+    assert_eq!(
+        (before, bigwigs_required_by(&home)),
+        (Some(Vec::new()), littlewigs()),
+        "{}\n{}",
+        first.context(),
+        r.context()
+    );
+}
+
+/// Nothing else moves: an addon another only lists under `## OptionalDeps` gains no
+/// edge, and its install is the transaction's one op.
+#[test]
+fn an_owner_only_optionally_wanted_gains_no_edge_and_touches_no_other_record() {
+    let mut lw = folder("LittleWigs", &[]);
+    lw.optional = &["BigWigs"];
+    let lw = [lw];
+    let home = graph(&[
+        node("https://github.com/o/littlewigs", &lw),
+        node("https://github.com/o/bigwigs", &[folder("BigWigs", &[])]),
+    ]);
+    home.run(&["install", "littlewigs"]).expect(0);
+    let r = home.run(&["install", "bigwigs"]);
+    r.expect(0);
+    let line = common::state::history(&home).pop().unwrap();
+    let ops: Vec<&str> = line.ops.iter().map(|op| op.addon.as_str()).collect();
+    assert_eq!(
+        (bigwigs_required_by(&home), ops),
+        (Some(Vec::new()), vec!["BigWigs"]),
+        "{}",
+        r.context()
+    );
+}

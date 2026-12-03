@@ -324,7 +324,8 @@ pub fn not_managed(addon: &str, target: &str) -> Error {
 /// so several folded edits need all of them: the strictest guard.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordGuard {
-    /// The addon is still recorded (every edit but an adoption).
+    /// The addon is still recorded (every edit but an adoption, and but one folded into
+    /// an adoption, which makes the record it edits).
     pub recorded: bool,
     /// ...still with this `release_id` (a pin, channel, reason or ref): an edit planned
     /// against one release never lands on another.
@@ -353,7 +354,6 @@ impl RecordGuard {
     /// Both guards' checks.
     #[must_use]
     pub fn and(mut self, other: Self) -> Self {
-        self.recorded |= other.recorded;
         self.release = self.release.or(other.release);
         for folder in other.absent {
             if !self.absent.contains(&folder) {
@@ -361,6 +361,10 @@ impl RecordGuard {
             }
         }
         self.adopt |= other.adopt;
+        // An adoption needs the name free, and makes the record the other edits change
+        // (a `required_by` it gains in the same transaction, omad-mia5g): asking for a
+        // record as well could never hold.
+        self.recorded = (self.recorded || other.recorded) && !self.adopt;
         self
     }
 
@@ -954,9 +958,16 @@ mod tests {
         );
         assert_eq!(
             pin.clone().and(required.clone()),
-            required.and(pin),
+            required.clone().and(pin),
             "order does not matter"
         );
+
+        // Folded into an adoption, an edit needs no record before it: the adoption's
+        // own check (the name is free) is the guard, in either order.
+        let adoption = adopt("Baz").guard(None);
+        let folded = adoption.clone().and(required.clone());
+        assert_eq!((folded.adopt, folded.recorded), (true, false));
+        assert_eq!(required.and(adoption), folded);
     }
 
     #[test]

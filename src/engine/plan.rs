@@ -55,8 +55,8 @@ use crate::resolve::cache::ReleaseCache;
 use crate::resolve::catalog::Catalog;
 use crate::resolve::deps::{
     AmbiguityReason, BridgeDependency, DepLookups, DepResolution, DepView, MissingReason,
-    Satisfier, TukuiDirs, ViewFolder, WowiDirs, bridge_dependencies, is_satisfied, needed_folders,
-    resolve,
+    Satisfier, Standing, TukuiDirs, ViewFolder, WowiDirs, bridge_dependencies, edges_gained,
+    is_satisfied, needed_folders, resolve,
 };
 use crate::resolve::select::{EmptyReason, NameEvidence, name_evidence, select};
 use crate::resolve::updates::is_static;
@@ -2214,6 +2214,7 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
             failures.truncate(judged_from);
         }
         settle_handovers(&mut tp.work, &mut tp.changes, Some(&mut tp.ops));
+        planner.require_on_disk(&mut tp, &mut failures);
         planner.unrequire(&mut tp, &mut failures);
         planner.bridges(&mut tp);
         // A dry run shows them; a commit raises them again with its transaction.
@@ -3280,6 +3281,53 @@ impl TargetPlanner<'_> {
     ) {
         let edit = RecordEdit::AddRequiredBy(requester.to_owned());
         self.bookkeep(tp, failures, owner, &edit);
+    }
+
+    /// The owner's side of `required_by` (omad-mia5g). A dependency round runs for the
+    /// addon a transaction installs or updates, so an addon whose folders stay on disk as
+    /// they are has none: one installed before its owner arrived, or taken over by
+    /// `adopt`. What those require is read from their folders, and each owner that now
+    /// holds a required folder gains its requester ([`edges_gained`] says which). No
+    /// folder is read unless the transaction brings one under a record.
+    fn require_on_disk(&self, tp: &mut TargetPlan, failures: &mut Vec<PlanFailure>) {
+        let key = |name: &str| TargetRecord::addon_key(name);
+        let edges = {
+            // Every addon as the transaction leaves it: its work's record, else its own.
+            let worked: BTreeSet<String> = tp.work.iter().map(|w| key(&w.addon)).collect();
+            let unchanged = self
+                .record
+                .addons
+                .values()
+                .filter(|a| !worked.contains(&key(&a.name)))
+                .map(|a| (a, true));
+            let standing: Vec<Standing<'_>> = tp
+                .work
+                .iter()
+                .filter_map(|w| Some((w.record()?, w.inspected().is_none())))
+                .chain(unchanged)
+                .map(|(after, on_disk)| {
+                    let before = self.record.addons.get(&key(&after.name));
+                    Standing {
+                        name: &after.name,
+                        folders: &after.folders,
+                        arrived: after
+                            .folders
+                            .iter()
+                            .filter(|f| before.is_none_or(|b| !b.folders.contains(f)))
+                            .cloned()
+                            .collect(),
+                        new: before.is_none(),
+                        on_disk,
+                    }
+                })
+                .collect();
+            edges_gained(&standing, &|folder| {
+                crate::inventory::folder_requires(self.target, folder)
+            })
+        };
+        for (owner, requester) in edges {
+            self.require(tp, failures, &owner, &requester);
+        }
     }
 
     /// Keeps `required_by` true once the requests and dependency rounds are planned
