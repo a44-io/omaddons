@@ -8655,6 +8655,7 @@ output errors data.targets[].files.read integer! minimum=0
 output errors data.targets[].files.skipped object!
 output errors data.targets[].files.skipped.symlinked integer! minimum=0
 output errors data.targets[].files.skipped.two_spellings integer! minimum=0
+output errors data.targets[].files.skipped.unlistable integer! minimum=0
 output errors data.targets[].summary object!
 output errors data.targets[].summary.addons integer! minimum=0
 output errors data.targets[].summary.entries integer! minimum=0

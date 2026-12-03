@@ -207,7 +207,7 @@ fn assert_errors_unread(era: &Value) {
     assert_eq!(
         era["files"],
         json!({"read": 0, "accounts": 0, "partial": 0,
-               "skipped": {"symlinked": 0, "two_spellings": 0}}),
+               "skipped": {"symlinked": 0, "two_spellings": 0, "unlistable": 0}}),
         "{era}"
     );
     for (count, value) in era["summary"].as_object().unwrap() {
@@ -595,5 +595,255 @@ fn the_adopt_report_lists_the_other_clients_folders_and_names_each_client_to_ado
         let adopted = home.run(&args).expect(0);
         assert_eq!(adopted["data"]["summary"]["failed"], 0, "{adopted}");
         assert_eq!(adopted["data"]["summary"]["changed"], 1, "{adopted}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// A folder of the client's `WTF` that cannot be listed (omad-lt1c6): BugGrabber's files
+// behind it were not looked for, so the read did not cover the client.
+
+/// The folders the walk for BugGrabber's files lists on Era, outermost first: its `WTF`,
+/// `Account`, the account folder and its `SavedVariables`.
+fn wtf_folders(home: &Home) -> [(&'static str, PathBuf); 4] {
+    let wtf = home.client(ERA_DIR).join("WTF");
+    let accounts = wtf.join("Account");
+    let account = fs::read_dir(&accounts)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let saved = account.join("SavedVariables");
+    [
+        ("WTF", wtf),
+        ("Account", accounts),
+        ("the account folder", account),
+        ("SavedVariables", saved),
+    ]
+}
+
+/// A folder with mode 000 until dropped (so the home can be removed).
+struct Closed(PathBuf);
+
+impl Closed {
+    /// `None` when this user lists it anyway (root): the case cannot be made.
+    fn new(dir: &std::path::Path) -> Option<Self> {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let guard = Self(dir.to_path_buf());
+        fs::read_dir(&guard.0).is_err().then_some(guard)
+    }
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// The one warning about a client whose `WTF` could not be listed whole: about Era alone,
+/// counting the folders, and naming no account.
+fn unlisted_warning<'a>(envelope: &'a Value, account: &str) -> &'a Value {
+    let found: Vec<&Value> = envelope["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["code"] == "errors_partial")
+        .collect();
+    assert_eq!(found.len(), 1, "one warning about the client: {envelope}");
+    assert_eq!(found[0]["targets"], json!([ERA]), "{envelope}");
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("1 folder") && message.contains(ERA) && !message.contains(account),
+        "{message}"
+    );
+    found[0]
+}
+
+/// Era's `errors` block in `status`.
+fn status_errors(home: &Home, args: &[&str]) -> Value {
+    let status = home.run(args).expect(0);
+    status["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == ERA)
+        .unwrap_or_else(|| panic!("no row for {ERA}: {status}"))["errors"]
+        .clone()
+}
+
+/// Each folder on the way to BugGrabber's files, closed alone: `errors` answers for the
+/// other clients as before; Era's entry counts the folder it could not list, reports no
+/// error and offers no BugGrabber install on the strength of a folder it did not look
+/// into; one `errors_partial` warning says so without an account's name; `status` calls
+/// the client's errors unreadable, live and cached; and once the folder lists again the
+/// answer is the one from before, the same error still new.
+#[test]
+fn a_wtf_folder_that_cannot_be_listed_is_not_read_as_no_errors() {
+    for at in 0..4 {
+        let home = home();
+        let whole = home.run(&["errors"]).expect(0);
+        assert_eq!(entry(&whole, ERA)["summary"]["new"], 1, "{whole}");
+        assert_eq!(
+            entry(&whole, ERA)["files"]["skipped"]["unlistable"],
+            0,
+            "{whole}"
+        );
+        let (what, dir) = wtf_folders(&home)[at].clone();
+        let account = wtf_folders(&home)[2]
+            .1
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let Some(guard) = Closed::new(&dir) else {
+            return;
+        };
+
+        let partial = home.run(&["errors"]).expect(0);
+        for other in OTHERS {
+            assert_eq!(entry(&partial, other), entry(&whole, other), "{what}");
+        }
+        let era = entry(&partial, ERA);
+        assert_eq!(era["addons_unreadable"], false, "{what}: {era}");
+        assert_eq!(
+            era["files"]["skipped"],
+            json!({"symlinked": 0, "two_spellings": 0, "unlistable": 1}),
+            "{what}: {era}"
+        );
+        assert_eq!(
+            (&era["files"]["read"], &era["summary"]["entries"]),
+            (&json!(0), &json!(0)),
+            "{what}: {era}"
+        );
+        unlisted_warning(&partial, &account);
+        for (action, argv) in commands_of(&partial) {
+            assert!(
+                !(action == "install_buggrabber" && argv.iter().any(|a| a == ERA)),
+                "{what}: BugGrabber is offered on {ERA}: {argv:?}"
+            );
+        }
+        // Unreadable, never a clean zero that reads as "no errors": live and cached.
+        for args in [&["status"][..], &["status", "--cached"]] {
+            let errors = status_errors(&home, args);
+            assert_eq!(errors["state"], "unreadable", "{what} {args:?}: {errors}");
+            assert_eq!(errors["new"], 0, "{what} {args:?}: {errors}");
+        }
+
+        drop(guard);
+        let again = home.run(&["errors"]).expect(0);
+        assert_eq!(again["warnings"], json!([]), "{what}: {again}");
+        for id in ["classic", ERA, "retail"] {
+            assert_eq!(entry(&again, id), entry(&whole, id), "{what}: {id}");
+        }
+    }
+}
+
+/// `--check` cannot certify a client whose `WTF` it could not look into: with nothing new
+/// anywhere it fails on that client as an incomplete read, and passes again once the
+/// folder lists.
+#[test]
+fn check_fails_on_a_client_whose_wtf_could_not_be_listed() {
+    let home = home();
+    home.run(&["errors", "dismiss"]).expect(0);
+    home.run(&["errors", "--check"]).expect(0);
+    let (_, wtf) = wtf_folders(&home)[0].clone();
+    let Some(guard) = Closed::new(&wtf) else {
+        return;
+    };
+    let failed = home.run(&["errors", "--check"]).expect(6);
+    let error = &failed["error"];
+    assert_eq!(error["code"], "check_failed", "{failed}");
+    assert_eq!(
+        error["details"],
+        json!({"reason": "incomplete", "target": ERA}),
+        "{failed}"
+    );
+    assert_eq!(failed["data"]["targets"].as_array().unwrap().len(), 3);
+    drop(guard);
+    home.run(&["errors", "--check"]).expect(0);
+}
+
+/// A walk that could not list a folder covered less than the client: with every time the
+/// ledger holds 100 days old, such a run forgets nothing of it, and the error is still
+/// the one first seen back then when the folder lists again.
+#[test]
+fn a_run_that_could_not_list_a_wtf_folder_forgets_nothing_the_ledger_knew() {
+    for at in [0, 3] {
+        let home = home();
+        let first = home.run(&["errors"]).expect(0);
+        let key = entry(&first, ERA)["target"]["key"].as_str().unwrap();
+        let first_seen = |envelope: &Value| -> Timestamp {
+            let seen = &entry(envelope, ERA)["addons"][0]["errors"][0]["first_seen"];
+            assert_eq!(seen["basis"], "baseline", "{seen}");
+            seen["at"].as_str().unwrap().parse().unwrap()
+        };
+        let long = SignedDuration::from_hours(100 * 24);
+        Epoch::ago(SignedDuration::ZERO).age_ledger(&home, long);
+        let known = |home: &Home| {
+            let held = remembered_after_a_read(home, key);
+            (
+                held.0["families"].as_array().unwrap().len(),
+                held.0["databases"].as_object().unwrap().len(),
+                held.1["databases"].as_array().unwrap().len(),
+            )
+        };
+        assert_eq!(known(&home), (1, 1, 1));
+
+        let (what, dir) = wtf_folders(&home)[at].clone();
+        let Some(guard) = Closed::new(&dir) else {
+            return;
+        };
+        home.run(&["errors"]).expect(0);
+        assert_eq!(known(&home), (1, 1, 1), "{what}");
+
+        drop(guard);
+        let again = home.run(&["errors"]).expect(0);
+        assert_eq!(
+            first_seen(&again),
+            first_seen(&first) - long,
+            "{what}: {again}"
+        );
+        assert_eq!(entry(&again, ERA)["summary"]["new"], 1, "{what}: {again}");
+    }
+}
+
+/// A folder that is not there is not one that could not be listed: a client with no
+/// `WTF` at all, or an account that never saved a variable, is read whole, with nothing
+/// to report and no warning. A `WTF` that is a link leading nowhere is there and cannot
+/// be looked into, and counts.
+#[test]
+fn a_wtf_folder_that_is_not_there_reads_whole_and_a_dead_link_does_not() {
+    for (case, unlistable) in [("no WTF", 0), ("no SavedVariables", 0), ("a dead link", 1)] {
+        let home = home();
+        let [(_, wtf), _, _, (_, saved)] = wtf_folders(&home);
+        match case {
+            "no WTF" => fs::remove_dir_all(&wtf).unwrap(),
+            "no SavedVariables" => fs::remove_dir_all(&saved).unwrap(),
+            _ => {
+                fs::rename(&wtf, wtf.with_file_name("WTF.kept")).unwrap();
+                symlink(home.env.root().join("unmounted/WTF"), &wtf).unwrap();
+            }
+        }
+        let envelope = home.run(&["errors"]).expect(0);
+        let era = entry(&envelope, ERA);
+        assert_eq!(
+            (&era["capture"], &era["files"]["skipped"]["unlistable"]),
+            (&json!("none"), &json!(unlistable)),
+            "{case}: {era}"
+        );
+        let warned = envelope["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["code"] == "errors_partial")
+            .count();
+        assert_eq!(warned, unlistable, "{case}: {envelope}");
+        let offered = commands_of(&envelope)
+            .iter()
+            .any(|(action, argv)| action == "install_buggrabber" && argv.iter().any(|a| a == ERA));
+        assert_eq!(offered, unlistable == 0, "{case}: {envelope}");
+        let state = &status_errors(&home, &["status"])["state"];
+        let expected = if unlistable == 0 { "ok" } else { "unreadable" };
+        assert_eq!(state, expected, "{case}");
     }
 }

@@ -246,6 +246,36 @@ impl TargetErrors {
     pub fn worth_checking(&self) -> bool {
         matches!(self.state, ErrorsState::Stale | ErrorsState::Unchecked)
     }
+
+    /// A client no BugGrabber file was found on, when `unlistable` folders on the way
+    /// to them could not be listed (omad-lt1c6): not a client without errors, since a
+    /// database may be behind such a folder. Its errors are `unreadable`.
+    fn unlisted(self, unlistable: usize) -> Self {
+        let (state, incomplete) = unlisted((self.state, self.incomplete), 0, unlistable);
+        Self {
+            state,
+            incomplete,
+            ..self
+        }
+    }
+}
+
+/// What a walk that could not list `unlistable` folders on its way makes of a read
+/// that is otherwise whole (omad-lt1c6): `unreadable` when it found no file at all,
+/// since those folders may hold every one, and `partial` when it read some. A read
+/// already called incomplete stays as it was.
+fn unlisted(
+    read: (ErrorsState, Option<ReadState>),
+    files: usize,
+    unlistable: usize,
+) -> (ErrorsState, Option<ReadState>) {
+    match read.0 {
+        ErrorsState::Ok if unlistable > 0 && files == 0 => {
+            (ErrorsState::Unreadable, Some(ReadState::Unreadable))
+        }
+        ErrorsState::Ok if unlistable > 0 => (ErrorsState::Partial, Some(ReadState::Unreadable)),
+        _ => read,
+    }
 }
 
 /// The block of a whole observation (plain `status`): `errors`' own counts, and each
@@ -256,8 +286,9 @@ pub fn live(
     check: &LinkCheck<'_>,
 ) -> TargetErrors {
     let coverage = coverage_state(observation.coverage);
+    let unlistable = observation.skipped.unlistable;
     if observation.capture == Capture::None {
-        return TargetErrors::uncaptured(coverage);
+        return TargetErrors::uncaptured(coverage).unlisted(unlistable);
     }
     let local: Vec<&Observed> = observation.local().collect();
     let tallies: Vec<Tally> = group(&local)
@@ -272,7 +303,7 @@ pub fn live(
         })
         .collect();
     let states: Vec<ReadState> = observation.databases.iter().map(|d| d.state).collect();
-    let (state, incomplete) = read_state(&states);
+    let (state, incomplete) = unlisted(read_state(&states), states.len(), unlistable);
     TargetErrors {
         capture: CaptureState::Buggrabber,
         state,
@@ -325,8 +356,9 @@ pub fn cached(
         .collect();
     let located = locate::locate_in(client, installed(locate::FOLDER), &declared);
     let coverage = coverage_state(located.coverage);
+    let unlistable = located.skipped.unlistable;
     if located.capture == Capture::None {
-        return TargetErrors::uncaptured(coverage);
+        return TargetErrors::uncaptured(coverage).unlisted(unlistable);
     }
     let rel = |f: &DbFile| {
         f.path
@@ -388,7 +420,11 @@ pub fn cached(
     for t in &mut counts.tallies {
         t.after_change = cached_link(memo, &t.addon, t.kind, &check, &unchanged);
     }
-    let (state, incomplete) = if changed {
+    // A folder that cannot be listed comes before `stale`: reading again would find the
+    // same folder closed, so the counts stay the last read's and say they are not whole.
+    let (state, incomplete) = if unlistable > 0 {
+        unlisted((ErrorsState::Ok, None), located.files.len(), unlistable)
+    } else if changed {
         (ErrorsState::Stale, None)
     } else {
         read_state(&counts.states)
@@ -563,7 +599,8 @@ fn coverage_state(coverage: Coverage) -> CoverageState {
 /// and counts only, never an error's text (M3-D21). The first addon whose link counts
 /// says after which change (`DBM 1, likely since its update today 16:02`).
 pub fn human_line(id: &str, e: &TargetErrors, now: Timestamp) -> Option<String> {
-    if matches!(e.capture, CaptureState::None) {
+    // Nothing to say of a client that captures none, unless nothing could be looked for.
+    if matches!(e.capture, CaptureState::None) && e.state != ErrorsState::Unreadable {
         return None;
     }
     let look = format!("omaddons errors -t {id}");
@@ -577,7 +614,7 @@ pub fn human_line(id: &str, e: &TargetErrors, now: Timestamp) -> Option<String> 
         ErrorsState::Partial => {
             let why = match e.incomplete {
                 Some(ReadState::OverBudget) => "file over its size limit",
-                Some(ReadState::Unreadable) => "a file could not be read",
+                Some(ReadState::Unreadable) => "a file or folder could not be read",
                 _ => "file was being written",
             };
             vec![

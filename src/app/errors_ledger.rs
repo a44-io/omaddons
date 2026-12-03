@@ -65,7 +65,7 @@ use crate::errors::ledger::{
     DbRead, DbSighting, EntrySighting, ErrorsLedger, FamilyFirst, LedgerUnavailable, Restored,
     SightMode, TargetLedger,
 };
-use crate::errors::locate::{self, Coverage as WalkCoverage};
+use crate::errors::locate;
 use crate::errors::memo::{self, DbProjection, MemoLink, Projection, TargetMemo};
 use crate::errors::observe::{Coverage, Gap, Observation, Observed, SourceKind, read_stable};
 use crate::errors::sanitize::{family_key, identities};
@@ -493,6 +493,17 @@ fn database_files(target: &Target, memo: Option<&TargetMemo>) -> DatabaseFiles {
         .collect();
     let client = ClientPaths::new(&target.client_dir);
     let located = locate::locate_in(&client, true, &[]);
+    // A walk a bound cut, or one that could not list a folder on its way (omad-lt1c6),
+    // did not see the client whole: a database it did not find is not known to be gone.
+    let covered = located.covered();
+    if located.skipped.unlistable > 0 {
+        trace::emit(|| {
+            format!(
+                "errors ledger: {}: {} folder(s) under WTF could not be listed, so the client is not counted as seen whole",
+                target.id, located.skipped.unlistable
+            )
+        });
+    }
     let mut unlisted = 0;
     for file in located.files {
         let rel = file
@@ -510,7 +521,7 @@ fn database_files(target: &Target, memo: Option<&TargetMemo>) -> DatabaseFiles {
     let memo_whole = memo.is_none_or(|m| m.databases.is_empty() || !m.coverage.truncated);
     DatabaseFiles {
         files,
-        discovered: memo_whole && located.coverage == WalkCoverage::Complete,
+        discovered: memo_whole && covered,
         unlisted,
     }
 }
@@ -1466,10 +1477,19 @@ pub fn full_read(
         }
         // A history that cannot be read whole may hide a restore: nothing appears.
         let (restores, discovered) = match restores {
-            Some(restores) => (
-                restores.as_slice(),
-                client.observation.coverage == WalkCoverage::Complete,
-            ),
+            Some(restores) => {
+                // Nor does a walk that could not list a folder on its way cover the
+                // client (omad-lt1c6): nothing is forgotten, nothing newly appears.
+                if client.observation.skipped.unlistable > 0 {
+                    trace::emit(|| {
+                        format!(
+                            "errors ledger: {}: {} folder(s) under WTF could not be listed, so the client is not counted as seen whole",
+                            client.target.id, client.observation.skipped.unlistable
+                        )
+                    });
+                }
+                (restores.as_slice(), client.observation.walked())
+            }
             None => {
                 trace::emit(|| {
                     format!(

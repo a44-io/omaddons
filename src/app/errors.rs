@@ -504,11 +504,18 @@ pub struct Files {
     pub skipped: SkippedDirs,
 }
 
-/// `SavedVariables/` folders left alone, as undo leaves them.
+/// `SavedVariables/` folders left alone, as undo leaves them, and folders on the way to
+/// them that could not be looked into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SkippedDirs {
     pub symlinked: usize,
     pub two_spellings: usize,
+    /// Folders under the client's `WTF` that are there and could not be listed (no
+    /// permission, a link that leads nowhere, an I/O error): BugGrabber's files in them
+    /// were not looked for, so the read did not cover the client. An `errors_partial`
+    /// warning about the client says so, no BugGrabber install is offered on it, and
+    /// `--check` fails on it.
+    pub unlistable: usize,
 }
 
 /// One BugGrabber database (one file of one account, or of an embedding addon).
@@ -1216,6 +1223,13 @@ fn render_target(w: &mut dyn Write, t: &ErrorsTarget, label: &str) -> std::io::R
             "{label} · Lua errors not read: its AddOns folder cannot be read"
         );
     }
+    if t.capture == CaptureState::None && t.files.skipped.unlistable > 0 {
+        // The warning about the client says how many folders, with what to check.
+        return writeln!(
+            w,
+            "{label} · Lua errors not read: a folder under its WTF cannot be listed"
+        );
+    }
     if t.capture == CaptureState::None {
         let why = t
             .capture_note
@@ -1242,7 +1256,10 @@ fn render_target(w: &mut dyn Write, t: &ErrorsTarget, label: &str) -> std::io::R
     if s.received > 0 {
         head.push(format!("{} received (not counted)", s.received));
     }
-    if t.coverage == CoverageState::Truncated || t.files.partial > 0 {
+    if t.coverage == CoverageState::Truncated
+        || t.files.partial > 0
+        || t.files.skipped.unlistable > 0
+    {
         head.push("read in part".to_owned());
     }
     writeln!(w, "{}", head.join(" · "))?;
@@ -1893,9 +1910,10 @@ impl View<'_> {
             ));
         }
         // Without BugGrabber: the catalog's build for this client, or none known (never
-        // another family's).
+        // another family's). Not on the strength of a folder that was not looked into
+        // (omad-lt1c6): a database may be behind it.
         let mut capture_note = None;
-        if observation.capture == Capture::None {
+        if observation.capture == Capture::None && observation.skipped.unlistable == 0 {
             if self.catalog.resolve("buggrabber", Some(t.family)).is_some() {
                 self.commands.push(CommandHint::new(
                     Action::InstallBuggrabber,
@@ -1969,6 +1987,7 @@ impl View<'_> {
                 skipped: SkippedDirs {
                     symlinked: observation.skipped.symlinked,
                     two_spellings: observation.skipped.two_spellings,
+                    unlistable: observation.skipped.unlistable,
                 },
             },
             databases,
@@ -2030,6 +2049,7 @@ impl View<'_> {
                 skipped: SkippedDirs {
                     symlinked: 0,
                     two_spellings: 0,
+                    unlistable: 0,
                 },
             },
             databases: Vec::new(),

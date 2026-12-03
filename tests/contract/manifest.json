@@ -9143,6 +9143,7 @@
     "output errors data.targets[].files.skipped": {"kind":"output_position","nullable":false,"required":true,"types":["object"]},
     "output errors data.targets[].files.skipped.symlinked": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
     "output errors data.targets[].files.skipped.two_spellings": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
+    "output errors data.targets[].files.skipped.unlistable": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
     "output errors data.targets[].summary": {"kind":"output_position","nullable":false,"required":true,"types":["object"]},
     "output errors data.targets[].summary.addons": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
     "output errors data.targets[].summary.entries": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},

@@ -290,6 +290,45 @@ pub fn target_memo(
             memo
         })
         .collect();
+    let mut databases: Vec<DbMemo> = databases;
+    let mut listings: Vec<MemoListing> = observation
+        .listings
+        .iter()
+        .map(|l| MemoListing {
+            account: l.account,
+            fingerprint: l.fingerprint.clone(),
+        })
+        .collect();
+    let mut capture = observation.capture;
+    let mut received = observation
+        .entries
+        .iter()
+        .filter(|e| e.entry.origin == Origin::Received)
+        .count() as u64;
+    // A walk that could not list a folder on its way saw part of the client
+    // (omad-lt1c6): what the memo held of the rest stays as it was, so a database
+    // behind that folder is not forgotten, and is not read as one never seen before
+    // (every error in it old) once the folder lists again.
+    if observation.skipped.unlistable > 0
+        && let Some(previous) = previous
+    {
+        for db in &previous.databases {
+            if !databases.iter().any(|d| d.path == db.path) {
+                databases.push(db.clone());
+            }
+        }
+        for listing in &previous.listings {
+            if !listings.iter().any(|l| l.account == listing.account) {
+                listings.push(listing.clone());
+            }
+        }
+        // In the order a whole walk lists them, so the next one compares equal.
+        listings.sort_by_key(|l| l.account);
+        if previous.capture == "buggrabber" {
+            capture = Capture::BugGrabber;
+        }
+        received = received.max(previous.received);
+    }
     let coverage = match observation.coverage {
         Coverage::Complete => MemoCoverage {
             truncated: false,
@@ -303,25 +342,14 @@ pub fn target_memo(
         },
     };
     TargetMemo {
-        capture: match observation.capture {
+        capture: match capture {
             Capture::BugGrabber => "buggrabber",
             Capture::None => "none",
         }
         .to_owned(),
         coverage,
-        listings: observation
-            .listings
-            .iter()
-            .map(|l| MemoListing {
-                account: l.account,
-                fingerprint: l.fingerprint.clone(),
-            })
-            .collect(),
-        received: observation
-            .entries
-            .iter()
-            .filter(|e| e.entry.origin == Origin::Received)
-            .count() as u64,
+        listings,
+        received,
         databases,
         // Set by the caller that projected the links, under the evidence lock; carried
         // over with the links it keeps otherwise.

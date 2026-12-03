@@ -2682,6 +2682,37 @@ describe("the Issues and Search views", () => {
     expect(M.reduceErrors(older).targets.map((t) => t.unreadable)).toEqual([false, false, false])
   })
 
+  // omad-lt1c6: a folder under one client's WTF cannot be listed (a link whose
+  // destination is gone), so its BugGrabber file was not looked for. The section says so
+  // in a line: never the card that offers BugGrabber or says no build is known, since
+  // nothing says it is missing, and never "No Lua errors".
+  test("the Errors view: a client whose WTF cannot be listed is not one without BugGrabber", () => {
+    const errors = M.reduceErrors(fixture("errors-unlisted"))
+    expect(errors.targets.map((t) => [t.id, t.unlisted, t.capture, t.install])).toEqual([
+      ["classic", true, "none", null], ["era", false, "none", null], ["retail", false, "buggrabber", null]])
+    const status = M.reduceStatus(fixture("status-unreadable"), NOW)
+    const line = "Some Lua errors may be missing: a folder under WTF can't be opened."
+    const sections = M.errorSections(errors, status.targets, "", NOW)
+    expect(sections.map((s) => [s.target, s.rows.map((r) => r.addon), s.capture, s.empty, s.lines])).toEqual([
+      ["classic", [], null, false, [line]],
+      ["era", [], null, false, ["Lua errors weren't read: the AddOns folder can't be read."]],
+      ["retail", ["Foo"], null, false, []]])
+    // Some of its files read and a folder not: the errors read stay, under the same line,
+    // and a client with BugGrabber and no error read is still not called free of them.
+    const partly = JSON.parse(JSON.stringify(fixture("errors-unreadable")))
+    for (const t of partly.data.targets) {
+      if (t.target.id !== "era") t.files.skipped.unlistable = 1
+      if (t.target.id === "classic") t.addons = []
+    }
+    expect(M.errorSections(M.reduceErrors(partly), status.targets, "", NOW)
+      .filter((s) => s.target !== "era").map((s) => [s.target, s.rows.map((r) => r.addon), s.capture, s.empty, s.lines])).toEqual([
+      ["classic", [], null, false, [line]], ["retail", ["Foo"], null, false, [line]]])
+    // An envelope from before the field reads as a client whose folders were all listed.
+    const older = JSON.parse(JSON.stringify(fixture("errors-unlisted")))
+    for (const t of older.data.targets) delete t.files.skipped.unlistable
+    expect(M.reduceErrors(older).targets.map((t) => t.unlisted)).toEqual([false, false, false])
+  })
+
   test("who most likely threw them, in words, from typed fields only", () => {
     const words = (a) => M.errorSourceText(Object.assign({ addon: "DBM", kind: "addon", confidence: "high", errors: [] }, a))
     expect(words({})).toBe("probably caused by it")

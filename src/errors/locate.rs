@@ -7,7 +7,9 @@
 //! The walk is bounded ([`ERRORS_MAX_ACCOUNTS`] account folders, [`ERRORS_MAX_FILES`]
 //! files), and a bound hit is [`Coverage::Truncated`], never a clean result. A
 //! `SavedVariables/` folder undo leaves alone (outside the client, or spelled two ways)
-//! is skipped here too and counted. Account folder names are personal data: accounts are
+//! is skipped here too and counted. A folder on the way that is there and cannot be
+//! listed is counted as well ([`Skipped::unlistable`]): the walk then did not cover the
+//! client ([`Located::covered`]). Account folder names are personal data: accounts are
 //! numbered as the privacy redactor numbers them (their names folded to lower case, in
 //! order), and no type here prints or serializes a name.
 
@@ -16,7 +18,6 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
-use crate::discover::find_children;
 use crate::engine::swap::{SvSkip, sv_skip};
 use crate::fsx::FileStamp;
 use crate::inventory::{FolderClass, Inventory};
@@ -61,13 +62,20 @@ pub enum Capture {
     None,
 }
 
-/// `SavedVariables/` folders left alone, by why (as undo does).
+/// `SavedVariables/` folders left alone, by why (as undo does), and the folders on the
+/// way to them that could not be looked into.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Skipped {
     /// It resolves outside the client folder.
     pub symlinked: usize,
     /// A folder on its way is spelled two ways.
     pub two_spellings: usize,
+    /// Folders of the walk that are there and could not be listed (the client's `WTF`,
+    /// its `Account`, an account folder, a `SavedVariables/`): no permission, a link that
+    /// leads nowhere, an I/O error. What such a folder holds is not known, so the walk
+    /// did not cover the client ([`Located::covered`]), and it is never read as a client
+    /// with no database (omad-lt1c6).
+    pub unlistable: usize,
 }
 
 /// How much of the client the walk saw.
@@ -100,6 +108,15 @@ pub struct Located {
     pub listings: Vec<Listing>,
     /// Account folders examined, with a `SavedVariables/` folder or not.
     pub accounts: usize,
+}
+
+impl Located {
+    /// Whether the walk looked into every folder that may hold a database: no bound was
+    /// hit and no folder on the way could not be listed. Only such a walk says that a
+    /// database it did not find is gone.
+    pub fn covered(&self) -> bool {
+        self.coverage == Coverage::Complete && self.skipped.unlistable == 0
+    }
 }
 
 /// An installed folder whose loaded TOC lists `BugGrabberDB` (or BugGrabber's own).
@@ -147,9 +164,11 @@ pub fn locate_in(client: &ClientPaths, installed: bool, declared: &[Declared]) -
     // path always agree; in that order, so the accounts examined are the first ones.
     let names = WtfPathRedactor::for_client(client);
     let mut accounts: Vec<(usize, String, PathBuf)> = Vec::new();
-    for wtf in find_children(client.client_dir(), "WTF") {
-        for root in find_children(&wtf, "Account") {
-            for (name, dir) in dirs(&root) {
+    // Folders that are there and could not be listed, counted as the walk meets them.
+    let mut unlistable = 0;
+    for wtf in named(listed(client.client_dir(), &mut unlistable), "WTF") {
+        for root in named(listed(&wtf, &mut unlistable), "Account") {
+            for (name, dir) in dirs(listed(&root, &mut unlistable), &mut unlistable) {
                 // Every name is learned below `REDACTOR_MAX_NAMES` account folders.
                 let n = names.account(&name).unwrap_or(usize::MAX);
                 accounts.push((n, name, dir));
@@ -171,7 +190,7 @@ pub fn locate_in(client: &ClientPaths, installed: bool, declared: &[Declared]) -
         // An unlearned name sorts last, behind more than `ERRORS_MAX_ACCOUNTS` learned
         // ones, so it is never examined; its position stands in all the same.
         let account = if *n == usize::MAX { at + 1 } else { *n };
-        for sv in find_children(account_dir, "SavedVariables") {
+        for sv in named(listed(account_dir, &mut unlistable), "SavedVariables") {
             match sv_skip(client, &sv) {
                 Some(SvSkip::Symlinked) => {
                     located.skipped.symlinked += 1;
@@ -183,7 +202,10 @@ pub fn locate_in(client: &ClientPaths, installed: bool, declared: &[Declared]) -
                 }
                 None => {}
             }
-            let names = file_names(&sv);
+            let Some(names) = file_names(&sv) else {
+                unlistable += 1;
+                continue;
+            };
             located.listings.push(Listing {
                 account,
                 fingerprint: fingerprint(&names),
@@ -228,34 +250,83 @@ pub fn locate_in(client: &ClientPaths, installed: bool, declared: &[Declared]) -
     if installed || !located.files.is_empty() {
         located.capture = Capture::BugGrabber;
     }
+    located.skipped.unlistable = unlistable;
     located
 }
 
-/// The folders in `dir` (symlinks to folders included), by name; nothing when it cannot
-/// be read.
-fn dirs(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
-    let Ok(listing) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    listing
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
-        .collect()
+/// The entries of `dir`: none for a folder that is not there (or a name that is no
+/// folder), and `None` for one that is there and cannot be listed, which is not known
+/// to be empty.
+fn entries(dir: &std::path::Path) -> Option<Vec<std::fs::DirEntry>> {
+    use std::io::ErrorKind;
+    match std::fs::read_dir(dir) {
+        Ok(listing) => Some(listing.filter_map(Result::ok).collect()),
+        Err(err) => {
+            let absent = match err.kind() {
+                ErrorKind::NotADirectory => true,
+                // A link that leads nowhere is there: what it led to is not known.
+                ErrorKind::NotFound => dir.symlink_metadata().is_err(),
+                _ => false,
+            };
+            absent.then(Vec::new)
+        }
+    }
 }
 
-/// The names in `dir` that are not folders, sorted.
-fn file_names(dir: &std::path::Path) -> Vec<String> {
-    let Ok(listing) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = listing
-        .filter_map(Result::ok)
+/// [`entries`], counting a folder that could not be listed in `unlistable`.
+fn listed(dir: &std::path::Path, unlistable: &mut usize) -> Vec<std::fs::DirEntry> {
+    entries(dir).unwrap_or_else(|| {
+        *unlistable += 1;
+        Vec::new()
+    })
+}
+
+/// The entries named `name` ignoring ASCII case, sorted (Wine would read only one of
+/// several), as `discover::find_children` finds them.
+fn named(entries: Vec<std::fs::DirEntry>, name: &str) -> Vec<PathBuf> {
+    let mut matches: Vec<PathBuf> = entries
+        .iter()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })
+        .map(std::fs::DirEntry::path)
+        .collect();
+    matches.sort();
+    matches
+}
+
+/// The folders among `entries` (symlinks to folders included), by name. A link that
+/// leads nowhere may be an account folder on a drive that is not mounted: it is counted
+/// in `unlistable`, never passed over as a file.
+fn dirs(entries: Vec<std::fs::DirEntry>, unlistable: &mut usize) -> Vec<(String, PathBuf)> {
+    let mut folders = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() => {
+                if let Ok(name) = entry.file_name().into_string() {
+                    folders.push((name, path));
+                }
+            }
+            Ok(_) => {}
+            Err(_) => *unlistable += usize::from(path.is_symlink()),
+        }
+    }
+    folders
+}
+
+/// The names in `dir` that are not folders, sorted; `None` when it is there and cannot
+/// be listed.
+fn file_names(dir: &std::path::Path) -> Option<Vec<String>> {
+    let mut names: Vec<String> = entries(dir)?
+        .iter()
         .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    names
+    Some(names)
 }
 
 fn fingerprint(names: &[String]) -> String {
@@ -366,7 +437,8 @@ mod tests {
             found.skipped,
             Skipped {
                 symlinked: 1,
-                two_spellings: 2
+                two_spellings: 2,
+                unlistable: 0,
             }
         );
         let accounts: Vec<usize> = found.files.iter().map(|f| f.account).collect();
@@ -375,6 +447,96 @@ mod tests {
             [1],
             "FAKEACCT sorts first; the others are skipped"
         );
+    }
+
+    /// `dir` with mode 000 while `seen` runs, when this user cannot list it then (root
+    /// lists it anyway, and the case cannot be made).
+    fn closed<T>(dir: &std::path::Path, seen: impl FnOnce() -> T) -> Option<T> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let out = fs::read_dir(dir).is_err().then(seen);
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        out
+    }
+
+    /// omad-lt1c6: a folder on the way to the files that is there and cannot be listed
+    /// is counted, and the walk then did not cover the client. One that is not there, or
+    /// a name that is no folder, is nothing to look into.
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_counted_and_the_walk_is_not_whole() {
+        let (dir, client) = make_client(&["FAKEACCT", "OTHERACCT"], &["!BugGrabber.lua"]);
+        let whole = locate_in(&client, false, &[]);
+        assert_eq!((whole.files.len(), whole.skipped.unlistable), (2, 0));
+        assert!(whole.covered());
+        // (the folder closed, the files still found)
+        for (folder, files) in [
+            ("WTF", 0),
+            ("WTF/Account", 0),
+            ("WTF/Account/FAKEACCT", 1),
+            ("WTF/Account/FAKEACCT/SavedVariables", 1),
+        ] {
+            let Some(found) = closed(&dir.path().join(folder), || locate_in(&client, false, &[]))
+            else {
+                return;
+            };
+            assert_eq!(
+                (found.files.len(), found.skipped.unlistable),
+                (files, 1),
+                "{folder}"
+            );
+            assert!(!found.covered(), "{folder}");
+            // The bound is not what cut it, and nothing found is still no capture.
+            assert_eq!(found.coverage, Coverage::Complete, "{folder}");
+            assert_eq!(
+                found.capture == Capture::None,
+                files == 0,
+                "{folder}: {found:?}"
+            );
+            assert_eq!(found.listings.len(), files, "{folder}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_not_one_that_could_not_be_listed() {
+        // No client folder, no `WTF`, an account without `SavedVariables`, and names
+        // that are files where a folder would be.
+        let (dir, client) = make_client(&["FAKEACCT"], &[]);
+        fs::remove_dir(dir.path().join("WTF/Account/FAKEACCT/SavedVariables")).unwrap();
+        fs::write(dir.path().join("WTF/Account/notes.txt"), b"x").unwrap();
+        fs::create_dir_all(dir.path().join("WTF/Account/FILEACCT")).unwrap();
+        fs::write(dir.path().join("WTF/Account/FILEACCT/SavedVariables"), b"x").unwrap();
+        let found = locate_in(&client, false, &[]);
+        assert_eq!((found.skipped.unlistable, found.accounts), (0, 2));
+        assert!(found.covered());
+        let (bare, no_wtf) = make_client(&[], &[]);
+        assert!(locate_in(&no_wtf, false, &[]).covered());
+        let gone = ClientPaths::new(bare.path().join("no-such-client"));
+        assert!(locate_in(&gone, false, &[]).covered());
+        let file_for_wtf = tempfile::tempdir().unwrap();
+        fs::write(file_for_wtf.path().join("WTF"), b"x").unwrap();
+        let odd = ClientPaths::new(file_for_wtf.path());
+        assert_eq!(locate_in(&odd, false, &[]).skipped.unlistable, 0);
+    }
+
+    /// A link that leads nowhere is there and cannot be looked into: `WTF` itself, or an
+    /// account folder linked to a drive that is not mounted. A link to a file is no
+    /// folder.
+    #[test]
+    fn a_link_that_leads_nowhere_counts_as_a_folder_that_could_not_be_listed() {
+        use std::os::unix::fs::symlink;
+        let (dir, client) = make_client(&["FAKEACCT"], &["!BugGrabber.lua"]);
+        let accounts = dir.path().join("WTF/Account");
+        symlink(dir.path().join("unmounted/ACCT"), accounts.join("LINKED")).unwrap();
+        fs::write(dir.path().join("a-file"), b"x").unwrap();
+        symlink(dir.path().join("a-file"), accounts.join("TOAFILE")).unwrap();
+        let found = locate_in(&client, false, &[]);
+        assert_eq!((found.files.len(), found.skipped.unlistable), (1, 1));
+        assert!(!found.covered());
+
+        let dead = tempfile::tempdir().unwrap();
+        symlink(dead.path().join("unmounted/WTF"), dead.path().join("WTF")).unwrap();
+        let found = locate_in(&ClientPaths::new(dead.path()), true, &[]);
+        assert_eq!((found.files.len(), found.skipped.unlistable), (0, 1));
     }
 
     #[test]

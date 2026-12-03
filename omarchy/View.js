@@ -1859,16 +1859,19 @@ function errorSections(errors, statusTargets, filter, nowMs) {
     // Not read at all: a line, and never the card that offers BugGrabber, since nothing
     // says it is missing.
     if (e.unreadable) lines.push(copy("errors.unreadable"))
+    // A folder under WTF that couldn't be listed (omad-lt1c6): the same, whether some
+    // files were read or none. Never "No Lua errors" over a folder nobody looked into.
+    if (e.unlisted) lines.push(copy("errors.unlisted"))
     if (e.partial) lines.push(copy("errors.partial"))
     if (e.received > 0) lines.push(copy("errors.received", { "n": e.received }))
     sections.push({
       "target": e.id, "title": client, "count": count.join(" · "), "lines": lines, "rows": rows,
       // No BugGrabber here: a card, never a row among errors (§2.3).
-      "capture": e.capture === "none" && !e.unreadable ? {
+      "capture": e.capture === "none" && !e.unreadable && !e.unlisted ? {
         "text": copy(e.install ? "errors.capture.none" : "errors.capture.unknown", { "client": client }),
         "action": e.install && e.install.runnable ? e.install : null
       } : null,
-      "empty": e.capture !== "none" && rows.length === 0 && !e.partial
+      "empty": e.capture !== "none" && rows.length === 0 && !e.partial && !e.unlisted
     })
   }
   return sections

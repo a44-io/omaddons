@@ -2915,6 +2915,9 @@ function reduceErrors(env) {
         // Its AddOns folder couldn't be read, so nothing of the client was read: `capture`
         // is "none" whether or not BugGrabber is there (omad-a6hhf).
         "unreadable": t.addons_unreadable === true,
+        // A folder under its WTF couldn't be listed (omad-lt1c6): BugGrabber's files in it
+        // were not looked for, so `capture` "none" doesn't say BugGrabber is missing.
+        "unlisted": !!files.skipped && typeof files.skipped === "object" && num(files.skipped.unlistable) > 0,
         "capture": str(t.capture),
         "coverage": str(t.coverage),
         "dismissToken": dismiss && typeof dismiss.precondition === "string" ? dismiss.precondition : null,

@@ -159,7 +159,8 @@ expression: s.stable(&c.envelope)
           "read": 1,
           "skipped": {
             "symlinked": 0,
-            "two_spellings": 0
+            "two_spellings": 0,
+            "unlistable": 0
           }
         },
         "summary": {

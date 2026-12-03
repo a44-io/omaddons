@@ -3338,6 +3338,27 @@ fn unreadable_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         ],
         "{errors}"
     );
+    // The same read with Classic's `WTF` a link that leads nowhere (omad-lt1c6): its
+    // BugGrabber file was not looked for, which is not a client without BugGrabber.
+    let wtf = home.client("_classic_").join("WTF");
+    fs::rename(&wtf, wtf.with_file_name("WTF.kept")).unwrap();
+    std::os::unix::fs::symlink(home.env.root().join("unmounted/WTF"), &wtf).unwrap();
+    let errors = home.exec_with(&fill(t, "errors", &[]), &now);
+    let errors = write_fixture(dir, "errors-unlisted", &errors, 0);
+    let classic = errors["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["target"]["id"] == "classic")
+        .unwrap();
+    assert_eq!(
+        (
+            classic["capture"].as_str(),
+            classic["files"]["skipped"]["unlistable"].as_u64()
+        ),
+        (Some("none"), Some(1)),
+        "{errors}"
+    );
 }
 
 /// WeakAuras updated to 5.20.0 and a session played. `backup list` (plain and `-v`), an

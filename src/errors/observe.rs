@@ -168,9 +168,15 @@ pub struct Observation {
 
 impl Observation {
     /// Whether everything that may hold errors was read whole: no database partial,
-    /// over budget or unreadable, and no bound hit.
+    /// over budget or unreadable, no bound hit, and no folder left unlisted.
     pub fn complete(&self) -> bool {
-        self.coverage == WalkCoverage::Complete && self.databases.iter().all(|d| d.state.complete())
+        self.walked() && self.databases.iter().all(|d| d.state.complete())
+    }
+
+    /// Whether the walk looked into every folder that may hold a database
+    /// (`Located::covered`): only then is a database it did not find gone.
+    pub fn walked(&self) -> bool {
+        self.coverage == WalkCoverage::Complete && self.skipped.unlistable == 0
     }
 
     pub fn local(&self) -> impl Iterator<Item = &Observed> {
@@ -219,6 +225,10 @@ pub fn read_target(cx: &Observe<'_>, budget: &mut u64) -> Observation {
         entries: Vec::new(),
         warnings: Vec::new(),
     };
+    if observation.skipped.unlistable > 0 {
+        let warning = unlisted_warning(cx.target, observation.skipped.unlistable);
+        observation.warnings.push(warning);
+    }
     for (at, file) in located.files.iter().enumerate() {
         let path = file
             .path
@@ -516,6 +526,25 @@ pub fn read_stable(
         Coverage::Proved
     };
     (state, coverage, db, Some(first))
+}
+
+/// Folders on the way to BugGrabber's files that are there and could not be listed
+/// (omad-lt1c6): how many, never which, since an account folder's name is personal data.
+/// The read did not cover the client, and says so about that client.
+fn unlisted_warning(target: &str, folders: usize) -> Warning {
+    let (count, them) = if folders == 1 {
+        ("1 folder".to_owned(), "it")
+    } else {
+        (format!("{folders} folders"), "them")
+    };
+    Warning::new(
+        WarningCode::ErrorsPartial,
+        format!(
+            "{count} under WTF on {target} could not be listed, so BugGrabber's files in {them} were not read. Counts are from what was read; check the permissions under WTF and that a linked folder's drive is mounted"
+        ),
+    )
+    .with_fix(Suggestion::command(["omaddons", "errors", "-t", target]))
+    .about([target])
 }
 
 fn partial_warning(target: &str, account: usize, state: ReadState) -> Warning {
