@@ -8,9 +8,10 @@
 //! 2. a symlinked folder (a developer's working copy) is never touched:
 //!    `unmanaged_folder` (class `linked`), never overridable;
 //! 3. a folder only another client sharing this AddOns directory records (class
-//!    `shared`): `ownership_conflict` naming that client, never overridable, since a
-//!    second record of one folder is what ownership prevents. A folder recorded on both
-//!    (before this was refused) changes with a `target_addons_shared` warning;
+//!    `shared`, or gone from disk while that record lists it): `ownership_conflict`
+//!    naming that client, never overridable, since a second record of one folder is
+//!    what ownership prevents. A folder recorded on both (before this was refused)
+//!    changes with a `target_addons_shared` warning;
 //! 4. a key whose live spelling differs from the incoming one: `case_collision` (Wine
 //!    would see one folder under two names), never overridable: `--force` does not
 //!    pick a spelling. The installing addon's own folder may change case freely;
@@ -35,7 +36,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::error::{Error, ErrorCode, Result, Suggestion, Warning, WarningCode};
-use crate::inventory::{FolderClass, FolderEntry, Inventory, OwnedOn};
+use crate::inventory::{FolderClass, FolderEntry, Inventory, MissingFolder, OwnedOn};
 use crate::model::{FolderName, MutableFolderName, Ref};
 use crate::state::records::TargetRecord;
 
@@ -296,15 +297,33 @@ pub fn check_in(
                     );
                     continue;
                 }
-                // A folder the record lists is its addon's while the record says so,
-                // gone from disk or not: another addon's is handed over, refused or
+                // A folder a record lists is its addon's while the record says so, gone
+                // from disk or not: another addon's is handed over, refused or
                 // (`--force`) taken, as a live one is. Added with no question, both
                 // records listed it, and removing either addon removed the folder from
                 // both (omad-xyip6.10).
-                let others: Vec<&str> = inventory
+                let (shared, here): (Vec<&MissingFolder>, Vec<&MissingFolder>) = inventory
                     .missing
                     .iter()
                     .filter(|m| m.folder.eq_ignore_ascii_case(name.as_str()))
+                    .partition(|m| m.target.is_some());
+                // The same of a record of another client sharing this AddOns directory
+                // (rule 3): only theirs lists it, so it is never ours to add; listed
+                // here too, the change shows there (omad-xyip6.20).
+                if let Some(owned) = shared.first().and_then(|m| m.owned_on()) {
+                    if here.is_empty() {
+                        refuse(
+                            name.as_str(),
+                            ErrorCode::OwnershipConflict,
+                            "owned_on_shared_target",
+                            json!({ "owner": owned.addon, "owner_target": owned.target }),
+                        );
+                        continue;
+                    }
+                    outcome.warnings.push(doubled(&name, &owned));
+                }
+                let others: Vec<&str> = here
+                    .iter()
                     .map(|m| m.addon.as_str())
                     .filter(|owner| TargetRecord::addon_key(owner) != me)
                     .collect();
@@ -885,6 +904,95 @@ mod tests {
                 ["omaddons", "status", "-t", "era"]
             );
         }
+    }
+
+    /// A folder gone from disk that a record of another client sharing this AddOns
+    /// directory lists (omad-xyip6.20). Theirs alone, it is refused as a live `shared`
+    /// folder is, in any spelling and forced or not; listed here too (doubled before
+    /// that was refused), this client's rules decide, with the warning.
+    #[test]
+    fn a_missing_folder_another_clients_record_lists_is_refused_even_forced() {
+        let gone = |addon: &str, target: Option<&str>| MissingFolder {
+            addon: addon.into(),
+            folder: "Both".into(),
+            target: target.map(str::to_owned),
+        };
+        let argv: Vec<String> = ["omaddons", "install", "gh:o/both", "-t", "anniversary"]
+            .map(str::to_owned)
+            .to_vec();
+        let install = |name: &str| FolderChange::Install(FolderName::new(name).unwrap());
+
+        let mut theirs = inventory(Vec::new());
+        theirs.missing = vec![gone("Both", Some("era"))];
+        for (name, force) in [("Both", false), ("Both", true), ("both", true)] {
+            let err = check(&[install(name)], &theirs, "Me", force, &argv, None).unwrap_err();
+            assert_eq!(
+                err.code,
+                ErrorCode::OwnershipConflict,
+                "{name} force={force}"
+            );
+            let folder = &err.details["folders"][0];
+            assert_eq!(
+                (
+                    folder["reason"].as_str(),
+                    folder["owner"].as_str(),
+                    folder["owner_target"].as_str(),
+                    folder.get("existing"),
+                ),
+                (
+                    Some("owned_on_shared_target"),
+                    Some("Both"),
+                    Some("era"),
+                    None
+                ),
+                "{name} force={force}: nothing is on disk to name"
+            );
+            assert_eq!(
+                err.fix.argv().unwrap(),
+                ["omaddons", "install", "gh:o/both", "-t", "era"]
+            );
+            assert_eq!(
+                err.alternatives[0].argv().unwrap(),
+                ["omaddons", "remove", "Both", "-t", "era"],
+                "never --force"
+            );
+        }
+        // Nothing of ours to remove: no folder, and no record here.
+        let removal = FolderChange::Remove(FolderName::new("Both").unwrap());
+        let outcome = check(&[removal], &theirs, "Me", false, &argv, None).unwrap();
+        assert!(outcome.allowed.is_empty() && outcome.warnings.is_empty());
+
+        // Recorded on both: its addon here puts it back, and says the other sees it.
+        let mut doubled = inventory(Vec::new());
+        doubled.missing = vec![gone("Me", None), gone("Both", Some("era"))];
+        let done = check(&[install("Both")], &doubled, "Me", false, &argv, None).unwrap();
+        assert_eq!(
+            done.allowed,
+            [AllowedOp::Add {
+                name: FolderName::new("Both").unwrap().into_mutable().unwrap()
+            }]
+        );
+        let codes: Vec<WarningCode> = done.warnings.iter().map(|w| w.code).collect();
+        assert_eq!(codes, [WarningCode::TargetAddonsShared]);
+        // Another addon here meets this client's own rule: refused, or taken by force.
+        let err = check(&[install("Both")], &doubled, "Third", false, &argv, None).unwrap_err();
+        assert_eq!(
+            (
+                err.details["folders"][0]["reason"].as_str(),
+                err.details["folders"][0]["owner"].as_str()
+            ),
+            (Some("owned_by_another"), Some("Me"))
+        );
+        let taken = check(&[install("Both")], &doubled, "Third", true, &argv, None).unwrap();
+        assert_eq!(taken.degraded, ["me"]);
+        let codes: Vec<WarningCode> = taken.warnings.iter().map(|w| w.code).collect();
+        assert_eq!(
+            codes,
+            [
+                WarningCode::TargetAddonsShared,
+                WarningCode::OwnershipTransferred
+            ]
+        );
     }
 
     #[test]

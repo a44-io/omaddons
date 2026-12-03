@@ -10,7 +10,7 @@ use std::fs;
 
 use common::home::{Run, wait};
 use serde_json::Value;
-use support::{Shared, argv_of, assert_owned_on_era, codes};
+use support::{Shared, argv_of, assert_owned_on, assert_owned_on_era, codes};
 
 #[cfg(test)]
 mod support {
@@ -94,6 +94,11 @@ mod support {
 
     /// The refusal names the owner and its client, and its fix is the same command there.
     pub fn assert_owned_on_era(r: &Run) {
+        assert_owned_on(r, "era");
+    }
+
+    /// [`assert_owned_on_era`], for `Both` recorded on the client `target`.
+    pub fn assert_owned_on(r: &Run, target: &str) {
         let envelope = r.expect(4);
         let error = &envelope["error"];
         assert_eq!(error["code"], "ownership_conflict", "{}", r.context());
@@ -110,7 +115,7 @@ mod support {
             ),
             (
                 &Value::from("Both"),
-                &Value::from("era"),
+                &Value::from(target),
                 &Value::from("owned_on_shared_target")
             ),
             "{}",
@@ -118,7 +123,7 @@ mod support {
         );
         let fix = argv_of(&error["fix_argv"]);
         let t = fix.iter().position(|a| a == "-t").unwrap();
-        assert_eq!(fix[t + 1], "era", "{fix:?}");
+        assert_eq!(fix[t + 1], target, "{fix:?}");
     }
 }
 
@@ -222,6 +227,106 @@ fn doubled_records_change_with_a_warning() {
         serde_json::json!(["anniversary", "era"]),
         "{warning}"
     );
+}
+
+/// A folder the other client's record lists is that client's while the record says so,
+/// gone from disk or not (omad-xyip6.20, the shared-directory side of omad-xyip6.10).
+/// `Both` is deleted by hand: installing it from Anniversary, or another addon there
+/// that ships it, is refused as for a folder that is there, `--force` included. Without
+/// that it was a plain add, both records listed it, and removing the addon on either
+/// client deleted the folder the other one loads. The refusal's fix, the same command on
+/// the owning client, puts the folder back.
+#[test]
+fn a_recorded_folder_gone_from_disk_is_still_the_other_clients() {
+    let s = Shared::new();
+    let both = s.both.display().to_string();
+    s.run(&["install", &both, "-t", "era"]).expect(0);
+    let folder = s.home.addons("_classic_era_").join("Both");
+    fs::remove_dir_all(&folder).unwrap();
+
+    // A second addon that ships the folder beside its own.
+    let text = common::addons::toc("11509, 20506", &[]);
+    let pack = s.home.env.root().join("Pack.zip");
+    fs::write(
+        &pack,
+        common::archives::zip_text(&[("Pack/Pack.toc", &text), ("Both/Both.toc", &text)]),
+    )
+    .unwrap();
+    let pack = pack.display().to_string();
+
+    let same = ["install", both.as_str(), "-t", "anniversary"];
+    let other = [
+        "install",
+        "gh:o/pack",
+        "--file",
+        pack.as_str(),
+        "-t",
+        "anniversary",
+    ];
+    for args in [&same[..], &other[..]] {
+        for force in [false, true] {
+            let mut args = args.to_vec();
+            if force {
+                args.push("--force");
+            }
+            assert_owned_on_era(&s.run(&args));
+            assert!(!folder.exists(), "{args:?}: nothing was installed");
+        }
+    }
+    let records = |s: &Shared| (s.listed("era"), s.listed("anniversary"));
+    assert_eq!(records(&s), (vec!["Both".to_owned()], Vec::new()));
+
+    // A preview is refused as the run is, and the run's fix puts the folder back.
+    let mut preview = same.to_vec();
+    preview.push("--dry-run");
+    assert_owned_on_era(&s.run(&preview));
+    let refused = s.run(&same);
+    assert_owned_on_era(&refused);
+    let fix = argv_of(&refused.envelope()["error"]["fix_argv"]);
+    let fix: Vec<&str> = fix[1..].iter().map(String::as_str).collect();
+    s.run(&fix).expect(0);
+    assert!(folder.join("Both.toc").is_file(), "{fix:?} put it back");
+    assert_eq!(records(&s), (vec!["Both".to_owned()], Vec::new()));
+    // There again, it is refused as before.
+    assert_owned_on_era(&s.run(&same));
+}
+
+/// The other way round, the defect as it was found: the record is the linking client's
+/// (Anniversary adopted the folder), the folder is deleted by hand, and Era, whose
+/// directory it is, installs it. That was a plain add, and both records listed `Both`.
+#[test]
+fn a_folder_the_linking_client_records_is_not_added_by_the_other_once_gone() {
+    let s = Shared::new();
+    let both = s.both.display().to_string();
+    let folder = s.home.addons("_classic_era_").join("Both");
+    fs::create_dir_all(&folder).unwrap();
+    for file in ["Both.toc", "b.lua"] {
+        fs::copy(s.both.join(file), folder.join(file)).unwrap();
+    }
+    let file_ref = s.file_ref();
+    s.run(&[
+        "adopt",
+        "Both",
+        "-t",
+        "anniversary",
+        "--ref",
+        &file_ref,
+        "--no-verify",
+    ])
+    .expect(0);
+    let records = |s: &Shared| (s.listed("era"), s.listed("anniversary"));
+    assert_eq!(records(&s), (Vec::new(), vec!["Both".to_owned()]));
+    fs::remove_dir_all(&folder).unwrap();
+
+    for force in [false, true] {
+        let mut args = vec!["install", both.as_str(), "-t", "era"];
+        if force {
+            args.push("--force");
+        }
+        assert_owned_on(&s.run(&args), "anniversary");
+        assert!(!folder.exists(), "{args:?}: nothing was installed");
+        assert_eq!(records(&s), (Vec::new(), vec!["Both".to_owned()]));
+    }
 }
 
 /// A client that records the folder while the other is planning, registering itself

@@ -41,7 +41,9 @@ pub struct Inventory {
     pub addons_dir_missing: bool,
     /// Sorted by key, then name.
     pub folders: Vec<FolderEntry>,
-    /// Record folders with no entry on disk.
+    /// Record folders with no entry on disk: this client's record's, and those of the
+    /// records of the clients sharing its AddOns directory, each naming its client
+    /// ([`MissingFolder::target`]).
     pub missing: Vec<MissingFolder>,
     pub counts: Counts,
     /// Regular files (and other non-folders) directly in `AddOns/`, by name as on disk
@@ -127,11 +129,27 @@ pub struct TocSummary {
     pub saved_variables: Vec<String>,
 }
 
-/// A folder a record lists that is not on disk.
+/// A folder a record lists that is not on disk. It stays its addon's while the record
+/// says so: gone from disk, it is no more free to take than a live one.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct MissingFolder {
     pub addon: String,
     pub folder: String,
+    /// The target id of the client whose record lists it, when that is another client
+    /// sharing this AddOns directory (what [`FolderEntry::owned_on`] says of a live
+    /// folder); `None` for this client's own record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+impl MissingFolder {
+    /// The sharing client's claim, as a live entry's `owned_on` would hold it.
+    pub fn owned_on(&self) -> Option<OwnedOn> {
+        self.target.as_ref().map(|target| OwnedOn {
+            target: target.clone(),
+            addon: self.addon.clone(),
+        })
+    }
 }
 
 /// Entries per class.
@@ -159,7 +177,8 @@ pub fn inventory(
 
 /// [`inventory`] of an AddOns directory other clients share: `shared` holds each such
 /// client's target id and record (`discover::shared::siblings`). A folder only they
-/// claim is `shared`; every claim of theirs is listed in the entry's `owned_on`.
+/// claim is `shared`; every claim of theirs is listed in the entry's `owned_on`, and one
+/// of a folder gone from disk in `missing`, under their target id.
 pub fn inventory_shared(
     target: &Target,
     record: Option<&TargetRecord>,
@@ -239,14 +258,20 @@ pub fn inventory_shared(
         entry.case_duplicate = duplicate_keys.contains(&entry.key);
     }
 
-    let mut missing: Vec<MissingFolder> = record
+    // This client's record, then each sharing client's: a folder theirs lists is theirs
+    // gone from disk too (omad-xyip6.20).
+    let records = record
         .into_iter()
-        .flat_map(|r| r.addons.values())
-        .flat_map(|addon| addon.folders.iter().map(move |f| (addon, f)))
-        .filter(|(_, f)| !folders.iter().any(|e| e.key == f.key()))
-        .map(|(addon, f)| MissingFolder {
+        .map(|r| (None, r))
+        .chain(shared.iter().map(|(target, r)| (Some(target), r)));
+    let mut missing: Vec<MissingFolder> = records
+        .flat_map(|(target, r)| r.addons.values().map(move |addon| (target, addon)))
+        .flat_map(|(target, addon)| addon.folders.iter().map(move |f| (target, addon, f)))
+        .filter(|(_, _, f)| !folders.iter().any(|e| e.key == f.key()))
+        .map(|(target, addon, f)| MissingFolder {
             addon: addon.name.clone(),
             folder: f.as_str().to_owned(),
+            target: target.cloned(),
         })
         .collect();
     missing.sort();

@@ -1832,7 +1832,7 @@ An automatic backup that fails is only `auto_backup_failed`, and the change goes
 | A name that differs only in case from an existing folder | `case_collision`, even with `--force`. Wine folds case, so the game would see only one |
 | A folder two addons of the same transaction both claim | `ownership_conflict`, even with `--force` |
 | Another managed addon's folder, on disk or deleted by hand | `ownership_conflict`, but `--force` transfers it and marks the old owner degraded |
-| A folder another client's records own, in an AddOns directory the two share (class `shared`) | `ownership_conflict` naming that client, even with `--force` |
+| A folder another client's records own, in an AddOns directory the two share (class `shared`), on disk or deleted by hand | `ownership_conflict` naming that client, even with `--force` |
 | An unmanaged folder | `unmanaged_folder`, whose fix adopts it under the ref being installed. `--force`, the alternative, replaces it, and the snapshot keeps the original for undo (`snapshot_only_copy`) |
 
 Ownership comes only from omaddons' own records. Other managers' metadata is not read, but [`adopt`](#adopt) identifies their folders and records them as they are.

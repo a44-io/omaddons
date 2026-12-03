@@ -244,7 +244,8 @@ fn classes_ownership_and_duplicates() {
         inv.missing,
         [MissingFolder {
             addon: "Plater".into(),
-            folder: "Gone".into()
+            folder: "Gone".into(),
+            target: None,
         }]
     );
     assert_eq!(inv.stray_files, ["foo.zip"]);
@@ -457,7 +458,9 @@ fn classes_depth_counts_500_folders() {
 }
 
 /// A folder only a client sharing this AddOns directory records is `shared`, naming
-/// that client; one recorded on both stays `managed` and lists the other too.
+/// that client; one recorded on both stays `managed` and lists the other too. A folder
+/// of either record that is gone from disk is `missing`, a sharing client's under its
+/// target id (omad-xyip6.20).
 #[test]
 fn folders_another_sharing_client_records_are_shared() {
     let env = TestEnv::new();
@@ -474,8 +477,14 @@ fn folders_another_sharing_client_records_are_shared() {
             &[],
         );
     }
-    let mine = record(&[addon("Mine", &["Mine"]), addon("Both", &["Both"])]);
-    let era = record(&[addon("Theirs", &["Theirs"]), addon("BothThere", &["Both"])]);
+    let mine = record(&[
+        addon("Mine", &["Mine", "MineGone", "BothGone"]),
+        addon("Both", &["Both"]),
+    ]);
+    let era = record(&[
+        addon("Theirs", &["Theirs", "TheirsGone"]),
+        addon("BothThere", &["Both", "bothgone"]),
+    ]);
     let inv = omaddons::inventory::inventory_shared(
         &target,
         Some(&mine),
@@ -501,5 +510,34 @@ fn folders_another_sharing_client_records_are_shared() {
     assert_eq!(
         (inv.counts.managed, inv.counts.shared, inv.counts.unmanaged),
         (2, 1, 1)
+    );
+    let gone = |addon: &str, folder: &str, target: Option<&str>| MissingFolder {
+        addon: addon.into(),
+        folder: folder.into(),
+        target: target.map(str::to_owned),
+    };
+    assert_eq!(
+        inv.missing,
+        [
+            gone("BothThere", "bothgone", Some("era")),
+            gone("Mine", "BothGone", None),
+            gone("Mine", "MineGone", None),
+            gone("Theirs", "TheirsGone", Some("era")),
+        ],
+        "each record's own spelling, a sharing client's under its id"
+    );
+    assert_eq!(
+        inv.missing[3].owned_on().map(|o| (o.target, o.addon)),
+        Some(("era".to_owned(), "Theirs".to_owned()))
+    );
+    assert_eq!(inv.missing[1].owned_on(), None);
+    // Without the sharing clients, only this client's own.
+    let alone = inventory(&target, Some(&mine), &RulesTable::builtin(), Depth::Classes).unwrap();
+    assert_eq!(
+        alone.missing,
+        [
+            gone("Mine", "BothGone", None),
+            gone("Mine", "MineGone", None)
+        ]
     );
 }
