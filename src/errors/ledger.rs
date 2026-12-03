@@ -2874,6 +2874,111 @@ mod tests {
         assert_eq!(after.families.len(), newer.families.len() + 1);
     }
 
+    /// An `errors` run and a change's light read that overlap each look at A once and
+    /// record what they saw in either order (omad-2axcw). Each sighting is dated by its
+    /// look, the run's batch by its earlier start. Whichever is recorded first, the
+    /// database keeps its lifetime, its newest read is the newest state either saw, and
+    /// what that state added has appeared.
+    #[test]
+    fn overlapping_reads_recorded_in_either_order_keep_the_lifetime() {
+        let ledger = first_read(); // s1, written 100, looked at 110, session 3.
+        // Played since, and saved again at 207.
+        let s2 = |observed: i64| {
+            seen(
+                A,
+                "s2",
+                150,
+                observed,
+                Some(4),
+                proved(vec![e("a:1", "e:1"), e("a:2", "e:2")]),
+            )
+        };
+        let s3 = |observed: i64| {
+            seen(
+                A,
+                "s3",
+                207,
+                observed,
+                Some(5),
+                proved(vec![e("a:1", "e:1"), e("a:2", "e:2"), e("a:3", "e:3")]),
+            )
+        };
+        // The run started at 200. (case, what the run saw, what the light read saw and
+        // when it looked, the newest state, the families that state added)
+        let cases = [
+            (
+                "one state, the run looked first",
+                s2(205),
+                (s2(210), 210),
+                "s2",
+                vec!["a:2"],
+            ),
+            (
+                "one state, the light read looked first",
+                s2(210),
+                (s2(205), 205),
+                "s2",
+                vec!["a:2"],
+            ),
+            (
+                "the game saved after the run looked",
+                s2(205),
+                (s3(210), 210),
+                "s3",
+                vec!["a:2", "a:3"],
+            ),
+            (
+                "the game saved after the light read looked",
+                s3(210),
+                (s2(205), 205),
+                "s3",
+                vec!["a:2", "a:3"],
+            ),
+        ];
+        for (case, full, (light, looked), newest, added) in cases {
+            for full_first in [true, false] {
+                let case = format!("{case}, the run recorded first: {full_first}");
+                let mut after = ledger.clone();
+                let mut regenerated = Vec::new();
+                for is_full in [full_first, !full_first] {
+                    let sighted = if is_full {
+                        let dbs = std::slice::from_ref(&full);
+                        sight(&mut after, dbs, &[], &client(200), true, SightMode::Full)
+                    } else {
+                        let dbs = std::slice::from_ref(&light);
+                        sight(
+                            &mut after,
+                            dbs,
+                            &[],
+                            &client(looked),
+                            true,
+                            SightMode::Light,
+                        )
+                    };
+                    regenerated.extend(sighted.regenerated);
+                }
+                assert_eq!(regenerated, Vec::<String>::new(), "{case}");
+                let db = &after.databases[A];
+                assert_eq!(db.generation, ledger.databases[A].generation, "{case}");
+                assert_eq!(db.invalidated_at, None, "{case}");
+                let read = db.reads.last().unwrap();
+                assert_eq!(
+                    (read.stamp.as_str(), read.last_observed_at),
+                    (newest, at(210)),
+                    "{case}"
+                );
+                for family in &added {
+                    let appearance = &observed_cluster(&after, family).appearance;
+                    assert_eq!(appearance.generation, db.generation, "{case}: {family}");
+                    assert!(
+                        appearance.before.observed_at < appearance.found.observed_at,
+                        "{case}: {family}: {appearance:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_new_family_in_a_continuing_database_and_a_new_accounts_first_read_is_a_baseline() {
         let ledger = first_read();

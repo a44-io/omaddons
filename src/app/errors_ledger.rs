@@ -1109,11 +1109,16 @@ pub fn unknown(reason: FirstSeenReason) -> FirstSeenInfo {
     }
 }
 
-/// What `observation` read, as the ledger sights it at `now` (the run's one time,
-/// common rule 13): one sighting per database, with its local entries (their family
-/// keys and fingerprints), whatever the view will filter. Received entries are other
-/// players' errors and are not sighted. A pure function.
-pub fn sightings(observation: &Observation, now: Timestamp) -> Vec<DbSighting> {
+/// What `observation` read, as the ledger sights it: one sighting per database, with its
+/// local entries (their family keys and fingerprints), whatever the view will filter.
+/// Received entries are other players' errors and are not sighted. Each sighting is
+/// dated by when its file was read ([`Database::observed_at`]), not by the run's one
+/// time: a change's light read that looked after the run started and before it reached
+/// the file saw the older state, and dated by the run's start this read would be taken
+/// for the older one (omad-2axcw). A pure function.
+///
+/// [`Database::observed_at`]: crate::errors::observe::Database::observed_at
+pub fn sightings(observation: &Observation) -> Vec<DbSighting> {
     observation
         .databases
         .iter()
@@ -1135,7 +1140,7 @@ pub fn sightings(observation: &Observation, now: Timestamp) -> Vec<DbSighting> {
                 provider: db.provider.clone(),
                 stamp: db.stamp.fingerprint(),
                 written_at: db.written_at,
-                observed_at: now,
+                observed_at: db.observed_at,
                 session: db.session,
                 read: Some(DbRead {
                     coverage: db.coverage,
@@ -1201,7 +1206,7 @@ pub fn full_read(
             let since = restores_horizon(known, now);
             (
                 client,
-                sightings(client.observation, now),
+                sightings(client.observation),
                 restores_since(paths, client.target, since),
             )
         })
@@ -2186,6 +2191,45 @@ mod tests {
             commit(&self.paths, captured, run, &|_| after, "test", Actor::Human);
         }
 
+        /// What an `errors` run that started at `started` reads of the client now, as
+        /// `read_target` reads it for the full read. No addon is installed.
+        fn observe(&self, started: Timestamp) -> Observation {
+            let inventory = Inventory {
+                addons_dir_missing: true,
+                folders: Vec::new(),
+                missing: Vec::new(),
+                counts: crate::inventory::Counts::default(),
+                stray_files: Vec::new(),
+            };
+            let mut budget = crate::limits::ERRORS_MAX_TOTAL_BYTES;
+            crate::errors::observe::read_target(
+                &crate::errors::observe::Observe {
+                    target: &self.target.id,
+                    client: &ClientPaths::new(&self.target.client_dir),
+                    inventory: &inventory,
+                    owner: &|_| None,
+                    memo: None,
+                    ack: None,
+                    now: started,
+                    tz: &TimeZone::UTC,
+                },
+                &mut budget,
+            )
+        }
+
+        /// The full read's sessions for what that run observed.
+        fn record(&self, observation: &Observation, started: Timestamp) {
+            let installed = Installed::default();
+            let clients = [FullClient {
+                target: &self.target,
+                filed_as: KEY,
+                observation,
+                installed: &installed,
+            }];
+            let view = full_read(&self.paths, &clients, started, "test", &mut |_| {});
+            assert_eq!(view.missing, None, "the full read was recorded");
+        }
+
         fn ledger(&self) -> TargetLedger {
             ledger::load(&self.paths)
                 .unwrap()
@@ -2333,6 +2377,73 @@ mod tests {
         let mark = db.marks.iter().find(|m| m.run == run).unwrap();
         assert!(!mark.settled, "{mark:?}");
         assert_eq!(mark.session, Some(5), "the session before the change");
+    }
+
+    /// An `errors` run and a change's light read that overlap, the game saving between
+    /// their looks (omad-2axcw): the run started before the light read looked and read
+    /// the file after it. Dated by its start, the run's read would be taken for the
+    /// older one: recorded first, the light read's older state then reads as a file put
+    /// back and ends the database's lifetime; recorded second, it is stale and the new
+    /// error a baseline for good.
+    #[test]
+    fn a_full_read_is_dated_by_when_it_read_the_file_not_by_when_its_run_started() {
+        if std::env::var_os("OMADDONS_NOW").is_some() {
+            // A frozen clock dates every look alike.
+            return;
+        }
+        for full_first in [true, false] {
+            let client = Client::new();
+            client.save(5, &[OLD]);
+            client.light_read(RunId::new());
+            let before = client.db().generation;
+            // Played since: a state no read has recorded yet, so the light read parses it.
+            client.save(6, &[OLD]);
+            let started = crate::clock::now();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let captured = capture(&client.paths, &[&client.target], &|_| Some(false));
+            client.save(7, &[OLD, NEW]);
+            let observation = client.observe(started);
+            let land_light = |captured: Captured| {
+                commit(
+                    &client.paths,
+                    captured,
+                    RunId::new(),
+                    &|_| Some(false),
+                    "test",
+                    Actor::Human,
+                );
+            };
+            if full_first {
+                client.record(&observation, started);
+                land_light(captured);
+            } else {
+                land_light(captured);
+                client.record(&observation, started);
+            }
+            let db = client.db();
+            assert_eq!(
+                db.generation, before,
+                "the full read first: {full_first}: one lifetime: {db:?}"
+            );
+            assert_eq!(
+                db.reads.last().and_then(|read| read.session),
+                Some(7),
+                "the full read first: {full_first}: the newest state is the newest read: {db:?}"
+            );
+            let ledger = client.ledger();
+            let Some(FamilyFirst::Observed { cluster }) = basis(&ledger, NEW) else {
+                unreachable!(
+                    "the full read first: {full_first}: {:?}",
+                    basis(&ledger, NEW)
+                );
+            };
+            let appearance = &ledger.clusters[&cluster].appearance;
+            assert_eq!(appearance.generation, before, "{appearance:?}");
+            assert!(
+                appearance.before.observed_at < appearance.found.observed_at,
+                "the full read first: {full_first}: {appearance:?}"
+            );
+        }
     }
 
     #[test]

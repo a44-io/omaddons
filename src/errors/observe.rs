@@ -117,6 +117,10 @@ pub struct Database {
     pub stamp: FileStamp,
     /// When the client last wrote the file.
     pub written_at: Option<Timestamp>,
+    /// When this read looked at the file: the clock just before its first stamp, never
+    /// the run's start. The ledger orders two reads of one database by it (design
+    /// 7.1.5), and a run can start long before it reaches a file.
+    pub observed_at: Timestamp,
 }
 
 /// One entry of a database, attributed.
@@ -220,6 +224,9 @@ pub fn read_target(cx: &Observe<'_>, budget: &mut u64) -> Observation {
             .memo
             .and_then(|m| m.databases.iter().find(|d| d.path == path))
             .filter(|p| p.session.is_some());
+        // Not `cx.now` either: a change's light read may look at this file after the run
+        // started and before this line, and the state it saw is then the older one.
+        let observed_at = crate::clock::now();
         // The wall clock, not `cx.now`: it is compared with the file's `ctime`.
         let (state, coverage, db, _) =
             read_stable(&file.path, budget, Timestamp::now().as_nanosecond());
@@ -311,6 +318,7 @@ pub fn read_target(cx: &Observe<'_>, budget: &mut u64) -> Observation {
             path,
             stamp: file.stamp,
             written_at,
+            observed_at,
         });
     }
     observation

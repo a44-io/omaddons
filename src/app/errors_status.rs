@@ -836,6 +836,7 @@ mod tests {
                 path,
                 stamp: stamp(),
                 written_at,
+                observed_at: now(),
             });
         }
         (obs, acks)
