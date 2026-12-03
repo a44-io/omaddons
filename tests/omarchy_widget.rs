@@ -3429,6 +3429,27 @@ fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         3,
     );
     assert_eq!(ambiguous["error"]["code"], "ref_ambiguous", "{ambiguous}");
+    // Retail's backups folder a link to a drive that is not mounted (omad-ohnbz): the
+    // list keeps its entry with the `io` error, and `status` says they cannot be read.
+    let backups = home.client("_retail_").join("Interface/.omaddons/backups");
+    let drive = home.env.root().join("drive");
+    fs::create_dir_all(&drive).unwrap();
+    fs::rename(&backups, drive.join("backups")).unwrap();
+    std::os::unix::fs::symlink(drive.join("backups"), &backups).unwrap();
+    fs::rename(&drive, home.env.root().join("unmounted")).unwrap();
+    let listed = home.exec(&fill(t, "backups", &[]));
+    let listed = write_fixture(dir, "backups-unreadable", &listed, 0);
+    assert_eq!(listed["partial"], true, "{listed}");
+    assert_eq!(
+        listed["data"]["targets"][0]["error"]["code"], "io",
+        "{listed}"
+    );
+    let status = home.exec(&fill(t, "status", &[]));
+    let status = write_fixture(dir, "status-backups-unreadable", &status, 0);
+    assert_eq!(
+        status["data"]["targets"][0]["backups"]["unreadable"], true,
+        "{status}"
+    );
 }
 
 /// History's envelopes (1n2p.30): `history -v` of a home that changed nothing, then of

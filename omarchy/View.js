@@ -2416,7 +2416,10 @@ function backupCardLines(t, status, client, nowMs) {
   var free = typeof t.freeBytes === "number" ? copy("backups.free", { "size": bytesText(t.freeBytes) }) : ""
   var first = dotted([autoSentence(t.auto), free])
   if (first) lines.push(first)
-  if (t.total === 0) {
+  if (t.unreadable) {
+    // Its folder couldn't be listed: what it holds is unknown, never "none yet".
+    lines.push(copy("backups.unreadable"))
+  } else if (t.total === 0) {
     lines.push(copy("state.empty.backups.client", { "client": client }))
   } else {
     // A card from `status` alone (the list unread) shows none, so it says no "0 shown".
@@ -2452,7 +2455,8 @@ function backupSections(backups, filter, nowMs, statusTargets) {
     var st = known[s]
     if (!st.backups || targetById(listed, st.id)) continue
     targets.push({ "id": st.id, "total": backups ? 0 : num(st.backups.count), "shown": 0, "unlisted": !backups,
-      "bytes": st.backups.bytes, "freeBytes": st.backups.freeBytes, "auto": st.backups.auto, "backups": [] })
+      "bytes": st.backups.bytes, "freeBytes": st.backups.freeBytes, "auto": st.backups.auto, "backups": [],
+      "unreadable": st.backups.unreadable === true })
   }
   targets = stableSort(targets, function(a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0 })
   var sections = []

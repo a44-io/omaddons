@@ -3385,6 +3385,33 @@ describe("the Backups view and the restore chooser", () => {
     expect(again.notices[0].sentence).toBe("Couldn't read your backups again; showing what was read 10 min ago.")
   })
 
+  // omad-ohnbz: Retail's backups folder can't be listed (a link to a drive that isn't
+  // mounted). `backup list` and `status` still answer; the card says the folder can't be
+  // read, never "No backups of Retail yet.", whichever of the two it was built from.
+  test("a client whose backups folder can't be listed is never one without backups", () => {
+    const env = fixture("backups-unreadable")
+    expect([env.ok, env.partial, env.exit_code]).toEqual([true, true, 0])
+    const listed = M.reduceBackups(env)
+    expect(listed.targets.map((t) => [t.id, t.unreadable, t.total, t.backups.length])).toEqual([["retail", true, 0, 0]])
+    const status = M.reduceStatus(fixture("status-backups-unreadable"), NOW)
+    expect(status.targets.map((t) => [t.id, t.backups.unreadable])).toEqual([["retail", true]])
+    const line = "Backups weren't read: the backups folder can't be read."
+    for (const sections of [M.backupSections(listed, "", NOW, status.targets), M.backupSections(null, "", NOW, status.targets)]) {
+      expect(sections.map((s) => [s.target, s.rows.length])).toEqual([["retail", 0]])
+      expect(sections[0].lines).toContain(line)
+      expect(sections[0].lines.some((l) => l.startsWith("No backups"))).toBe(false)
+    }
+    // A listed client is not unreadable, and an envelope from before the fields reads as
+    // one that was listed.
+    expect(LISTED().targets.every((t) => t.unreadable === false)).toBe(true)
+    const older = JSON.parse(JSON.stringify(fixture("status-backups-unreadable")))
+    for (const t of older.data.targets) delete t.backups.unreadable
+    expect(M.reduceStatus(older, NOW).targets.map((t) => t.backups.unreadable)).toEqual([false])
+    const olderList = JSON.parse(JSON.stringify(env))
+    for (const t of olderList.data.targets) delete t.error
+    expect(M.reduceBackups(olderList).targets.map((t) => t.unreadable)).toEqual([false])
+  })
+
   // bmcx.4: the full read's undo data, from the binary after a change; `--cached` has none.
   test("a client's undo data comes from the full status read only", () => {
     const full = M.reduceStatus(fixture("status-full"), NOW).targets

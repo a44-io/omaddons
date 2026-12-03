@@ -91,7 +91,8 @@ expression: s.stable(&status.envelope)
           "latest": null,
           "latest_qualifying": null,
           "snapshot_bytes": null,
-          "stale": false
+          "stale": false,
+          "unreadable": false
         },
         "default": false,
         "display_name": "Mists of Pandaria Classic",
@@ -176,7 +177,8 @@ expression: s.stable(&status.envelope)
           "latest": null,
           "latest_qualifying": null,
           "snapshot_bytes": null,
-          "stale": false
+          "stale": false,
+          "unreadable": false
         },
         "default": false,
         "display_name": "Retail",

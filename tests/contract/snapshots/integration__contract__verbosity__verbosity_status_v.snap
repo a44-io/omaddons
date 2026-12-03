@@ -114,7 +114,8 @@ expression: s.stable(&checked.envelope)
           "latest": null,
           "latest_qualifying": null,
           "snapshot_bytes": null,
-          "stale": false
+          "stale": false,
+          "unreadable": false
         },
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_classic_",
         "default": false,
@@ -202,7 +203,8 @@ expression: s.stable(&checked.envelope)
           "latest": null,
           "latest_qualifying": null,
           "snapshot_bytes": null,
-          "stale": true
+          "stale": true,
+          "unreadable": false
         },
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_retail_",
         "default": false,

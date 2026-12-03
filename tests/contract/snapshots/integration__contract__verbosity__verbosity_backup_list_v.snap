@@ -60,6 +60,7 @@ expression: s.stable(&checked.envelope)
           }
         ],
         "bytes": 200,
+        "error": null,
         "free_bytes": 1073741824,
         "shown": 1,
         "snapshot_bytes": 0,

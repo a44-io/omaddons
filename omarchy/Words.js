@@ -150,6 +150,7 @@ var COPY = {
   "backups.count": { "one": "1 backup", "other": "{n} backups" },
   "backups.newest": "newest {when}",
   "backups.shown": "{shown} of {total} shown",
+  "backups.unreadable": "Backups weren't read: the backups folder can't be read.",
   "backups.undo": { "one": "Undo data: 1 change", "other": "Undo data: {n} changes" },
   "backups.undo.size": "{size}",
   "backups.undo.at_least": "at least {size}",

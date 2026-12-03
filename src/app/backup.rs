@@ -316,6 +316,10 @@ pub struct BackupTarget {
     pub free_bytes: u64,
     pub shown: u64,
     pub total: u64,
+    /// Why its backups could not be listed (`io`): the backups folder, or a folder on the
+    /// way to it, is there and cannot be listed. `backups` is then empty and the counts
+    /// are 0, though backups may be there; `null` when they were listed.
+    pub error: Option<ItemError>,
 }
 
 /// Automatic backups on one client: the configured mode and what attempts observed.
@@ -381,6 +385,8 @@ pub struct BackupListOutcome {
     /// One backup was asked for (`backup list <id>`): the others are not "older", and
     /// `--limit` shows no more of them.
     one: bool,
+    /// A client's backups could not be listed.
+    partial: bool,
 }
 
 impl Outcome for BackupListOutcome {
@@ -402,12 +408,21 @@ impl Outcome for BackupListOutcome {
         &self.commands
     }
 
+    fn partial(&self) -> bool {
+        self.partial
+    }
+
     fn render_human(&self, w: &mut dyn Write, style: &Style) -> std::io::Result<()> {
         if self.data.targets.is_empty() {
             return writeln!(w, "No backups.");
         }
         let now = crate::clock::now();
         for (target, label) in self.data.targets.iter().zip(&self.labels) {
+            if target.error.is_some() {
+                // The warning says why and how to fix it.
+                writeln!(w, "{} · backups cannot be read", style.bold(label))?;
+                continue;
+            }
             let mut header = vec![style.bold(label)];
             header.push(match target.total {
                 0 => "no backups".to_owned(),
@@ -643,7 +658,7 @@ pub fn list(ctx: &Context, args: &BackupListArgs) -> Result<BackupListOutcome> {
     let mut listed = readable(ctx, &world, &mut warnings)?;
     let mut show = None;
     if let Some(prefix) = &args.id {
-        let (client, id) = only(&listed, prefix, ctx.target.as_deref())?;
+        let (client, id) = only_listed(&listed, prefix, ctx.target.as_deref())?;
         // ubs:ignore — comparing target ids, not secrets
         listed.retain(|(o, _)| o.id() == client);
         show = Some(id);
@@ -651,12 +666,26 @@ pub fn list(ctx: &Context, args: &BackupListArgs) -> Result<BackupListOutcome> {
     let mut targets = Vec::new();
     let mut labels = Vec::new();
     let mut commands = Vec::new();
+    let mut partial = false;
     let ring = Ring {
         command: ctx.command,
         actor: ctx.actor,
     };
     for (owner, backups) in listed {
         labels.push(owner.label());
+        let backups = match backups {
+            Ok(backups) => backups,
+            // Its entry says why, the warning how to fix it; no backup is recommended
+            // for it on the strength of a listing that failed.
+            Err(error) => {
+                let mut warning = Warning::item(&error).about([owner.id().to_owned()]);
+                warning.message = format!("{}: {}", owner.id(), error.message);
+                warnings.push(warning);
+                targets.push(unread_target(&world.paths, owner, &error, mode));
+                partial = true;
+                continue;
+            }
+        };
         let view = View {
             mode,
             limit: args.limit,
@@ -680,7 +709,41 @@ pub fn list(ctx: &Context, args: &BackupListArgs) -> Result<BackupListOutcome> {
         commands,
         labels,
         one: show.is_some(),
+        partial,
     })
+}
+
+/// The entry of a client whose backups folder cannot be listed: its error, no backup,
+/// nothing counted, and what its projection last knew of automatic backups. The
+/// projection is never rebuilt from a listing that failed, which would make it empty.
+fn unread_target(paths: &Paths, owner: Owner<'_>, error: &Error, mode: AutoBackup) -> BackupTarget {
+    let client = ClientPaths::new(owner.client_dir());
+    let projection =
+        owner.key().and_then(
+            |key| match inventory::load_validated(paths, &client, &key) {
+                Inventory::Fresh(p) | Inventory::Stale(p, _) => Some(p),
+                Inventory::Missing(_) => None,
+            },
+        );
+    let auto = projection
+        .as_ref()
+        .map(|p| p.auto.clone())
+        .unwrap_or_default();
+    BackupTarget {
+        target: owner.target_ref(),
+        auto: AutoView {
+            mode,
+            capability: auto.capability,
+            last: auto.last,
+        },
+        backups: Vec::new(),
+        bytes: 0,
+        snapshot_bytes: projection.map_or(0, |p| p.snapshot_bytes),
+        free_bytes: backup::fs::free_bytes(&client.backups()),
+        shown: 0,
+        total: 0,
+        error: Some(ItemError::from(error)),
+    }
 }
 
 /// [`listed`] for the read-only `backup list`: when `-t` names, by key or id, a
@@ -690,11 +753,13 @@ fn readable<'w>(
     ctx: &Context,
     world: &'w World,
     warnings: &mut Vec<Warning>,
-) -> Result<Vec<(Owner<'w>, Vec<BackupRef>)>> {
+) -> Result<Vec<(Owner<'w>, Listed)>> {
     if let Some(entry) = world.missing_selected(ctx) {
-        let (backups, found) = backup::list(&ClientPaths::new(&entry.client_dir));
-        warnings.extend(found);
-        return Ok(vec![(Owner::Missing(entry), backups)]);
+        let backups = read_backups(&entry.id, &entry.client_dir, warnings);
+        return Ok(vec![(
+            Owner::Missing(entry),
+            backups.map(Option::unwrap_or_default),
+        )]);
     }
     Ok(listed(ctx, world, warnings)?
         .into_iter()
@@ -702,30 +767,87 @@ fn readable<'w>(
         .collect())
 }
 
-/// Each client `-t` selects, else each that has a `backups/` dir, with its backups, by
-/// id. The warnings are `backup.json` files of another version.
+/// One client's backups as a command that reports them or looks one up reads them: its
+/// listing, or the `io` error of a backups folder that is there and cannot be listed,
+/// which is that client's failure and never a client without backups (omad-ohnbz).
+pub(super) type Listed = Result<Vec<BackupRef>>;
+
+/// [`backup::listing`] of the client `id` at `client_dir`, its warnings kept; `None`
+/// when it has no backups folder.
+fn read_backups(
+    id: &str,
+    client_dir: &std::path::Path,
+    warnings: &mut Vec<Warning>,
+) -> Result<Option<Vec<BackupRef>>> {
+    match backup::listing(&ClientPaths::new(client_dir)) {
+        Ok(listing) => Ok(listing.map(|(backups, found)| {
+            warnings.extend(found);
+            backups
+        })),
+        Err(unlistable) => {
+            let error = unlistable.error();
+            trace::emit(|| {
+                format!(
+                    "backup: {id}: its backups cannot be listed: {}",
+                    error.message
+                )
+            });
+            Err(error)
+        }
+    }
+}
+
+/// Each client `-t` selects, else each that has a `backups/` dir or one that cannot be
+/// listed, with its backups, by id. The warnings are `backup.json` files of another
+/// version.
 pub(super) fn listed<'w>(
     ctx: &Context,
     world: &'w World,
     warnings: &mut Vec<Warning>,
-) -> Result<Vec<(&'w DiscoveredTarget, Vec<BackupRef>)>> {
+) -> Result<Vec<(&'w DiscoveredTarget, Listed)>> {
+    let selected = ctx.target.is_some();
     let candidates: Vec<&DiscoveredTarget> = match ctx.target {
         Some(_) => world.select_many(ctx)?,
-        None => world
-            .resolved
-            .targets
-            .iter()
-            .filter(|d| ClientPaths::new(&d.target.client_dir).backups().is_dir())
-            .collect(),
+        None => world.resolved.targets.iter().collect(),
     };
-    let mut listed: Vec<(&DiscoveredTarget, Vec<BackupRef>)> = Vec::new();
+    let mut listed: Vec<(&DiscoveredTarget, Listed)> = Vec::new();
     for d in candidates {
-        let (backups, found) = backup::list(&ClientPaths::new(&d.target.client_dir));
-        warnings.extend(found);
-        listed.push((d, backups));
+        match read_backups(&d.target.id, &d.target.client_dir, warnings) {
+            Ok(Some(backups)) => listed.push((d, Ok(backups))),
+            Ok(None) if selected => listed.push((d, Ok(Vec::new()))),
+            Ok(None) => {}
+            Err(error) => listed.push((d, Err(error))),
+        }
     }
     listed.sort_by(|a, b| a.0.target.id.cmp(&b.0.target.id));
     Ok(listed)
+}
+
+/// The clients of `listed` whose backups were listed, with them.
+pub(super) fn readable_only<H: Copy>(listed: &[(H, Listed)]) -> Vec<(H, Vec<BackupRef>)> {
+    listed
+        .iter()
+        .filter_map(|(h, backups)| backups.as_ref().ok().map(|b| (*h, b.clone())))
+        .collect()
+}
+
+/// [`only`] over listings some of which failed: an id none of the listed clients holds
+/// may be in one whose backups folder could not be listed, so that client's `io` error
+/// stands instead of `not_found` (omad-ohnbz).
+pub(super) fn only_listed<H: Holder + Copy>(
+    listed: &[(H, Listed)],
+    prefix: &str,
+    selector: Option<&str>,
+) -> Result<(String, BackupId)> {
+    match only(&readable_only(listed), prefix, selector) {
+        Err(error) if error.code == ErrorCode::NotFound => {
+            match listed.iter().find_map(|(_, b)| b.as_ref().err()) {
+                Some(unread) => Err(unread.clone()),
+                None => Err(error),
+            }
+        }
+        found => found,
+    }
 }
 
 /// Whether `d`'s `WTF/` holds SavedVariables and none of `backups` is a qualifying one
@@ -831,6 +953,7 @@ fn target(
         snapshot_bytes: projection.map_or(0, |p| p.snapshot_bytes),
         free_bytes: backup::fs::free_bytes(&client.backups()),
         total,
+        error: None,
     }
 }
 
@@ -2242,21 +2365,22 @@ fn named<'w>(
     };
     let owners =
         (world.resolved.targets.iter().map(Owner::Found)).chain(missing.iter().map(Owner::Missing));
-    let mut all: Vec<(Owner<'w>, Vec<BackupRef>)> = Vec::new();
+    let mut all: Vec<(Owner<'w>, Listed)> = Vec::new();
     for owner in owners {
-        let (backups, found) = backup::list(&ClientPaths::new(owner.client_dir()));
-        warnings.extend(found);
-        all.push((owner, backups));
+        let backups = read_backups(owner.id(), owner.client_dir(), warnings);
+        all.push((owner, backups.map(Option::unwrap_or_default)));
     }
     all.sort_by(|a, b| a.0.id().cmp(b.0.id()));
-    let found = |listed: &[(Owner<'w>, Vec<BackupRef>)], selector| {
-        only(listed, prefix, selector).and_then(|(client, id)| {
+    // An id no listed client holds may be in one whose backups could not be listed: its
+    // `io` error stands, and on the client `-t` chose it stands whatever the others hold.
+    let found = |listed: &[(Owner<'w>, Listed)], selector| {
+        only_listed(listed, prefix, selector).and_then(|(client, id)| {
             listed
                 .iter()
                 // ubs:ignore — comparing target ids, not secrets
                 .filter(|(o, _)| o.id() == client)
                 .find_map(|(o, backups)| {
-                    let b = backups.iter().find(|b| b.id == id)?;
+                    let b = backups.as_ref().ok()?.iter().find(|b| b.id == id)?;
                     Some((*o, b.clone()))
                 })
                 .ok_or_else(|| Error::internal("a matched backup is listed"))
@@ -2272,7 +2396,7 @@ fn named<'w>(
             many => return Err(several(ctx, many, what)),
         },
     };
-    let on_it: Vec<(Owner<'w>, Vec<BackupRef>)> = all
+    let on_it: Vec<(Owner<'w>, Listed)> = all
         .iter()
         .filter(|(o, _)| o.same(chosen))
         .cloned()
@@ -2627,12 +2751,36 @@ pub fn prune_backups(ctx: &Context, args: &BackupPruneArgs) -> Result<BackupPrun
     let mut listed = listed(ctx, &world, &mut warnings)?;
     let mut named: BTreeMap<String, BTreeSet<BackupId>> = BTreeMap::new();
     for prefix in &args.ids {
-        let (client, id) = only(&listed, prefix, ctx.target.as_deref())?;
+        let (client, id) = only_listed(&listed, prefix, ctx.target.as_deref())?;
         named.entry(client).or_default().insert(id);
     }
     if !args.ids.is_empty() {
         listed.retain(|(d, _)| named.contains_key(&d.target.id));
     }
+    // A client whose backups cannot be listed has nothing pruned: its entry says why.
+    let mut unread: Vec<BackupPruneTarget> = Vec::new();
+    let mut first_error = None;
+    let listed: Vec<(&DiscoveredTarget, Vec<BackupRef>)> = listed
+        .into_iter()
+        .filter_map(|(d, backups)| match backups {
+            Ok(backups) => Some((d, backups)),
+            Err(error) => {
+                let mut warning = Warning::item(&error).about([d.target.id.clone()]);
+                warning.message = format!("{}: {}", d.target.id, error.message);
+                warnings.push(warning);
+                unread.push(BackupPruneTarget {
+                    target: target_ref(d),
+                    pruned: Vec::new(),
+                    busy_backups: Vec::new(),
+                    kept: 0,
+                    reclaimed_for_space: false,
+                    error: Some(ItemError::from(&error)),
+                });
+                first_error.get_or_insert(error);
+                None
+            }
+        })
+        .collect();
     let tz = jiff::tz::TimeZone::system();
     let plans: Vec<PrunePlan<'_>> = listed
         .into_iter()
@@ -2657,6 +2805,13 @@ pub fn prune_backups(ctx: &Context, args: &BackupPruneArgs) -> Result<BackupPrun
             return Err(always_kept(&p.d.target.id, id));
         }
     }
+    // No client selected could be listed: the run fails with the first one's error, as a
+    // run whose every deletion failed does, before a preview is stored.
+    if plans.is_empty()
+        && let Some(error) = first_error.take()
+    {
+        return Err(error);
+    }
     // A preview given a token previews afresh: it returns the current one.
     if ctx.dry_run {
         let bound = prune_precondition(&plans);
@@ -2677,10 +2832,14 @@ pub fn prune_backups(ctx: &Context, args: &BackupPruneArgs) -> Result<BackupPrun
             approval.clone(),
             !victims.is_empty(),
         );
+        let mut targets: Vec<BackupPruneTarget> = plans.iter().map(would_prune).collect();
+        let partial = !unread.is_empty();
+        targets.extend(unread);
+        targets.sort_by(|a, b| a.target.id.cmp(&b.target.id));
         return Ok(BackupPruneOutcome {
             data: BackupPruneData {
                 dry_run: true,
-                targets: plans.iter().map(would_prune).collect(),
+                targets,
                 precondition: Some(token),
                 plan_id: None,
                 plan_expires_at: None,
@@ -2688,7 +2847,7 @@ pub fn prune_backups(ctx: &Context, args: &BackupPruneArgs) -> Result<BackupPrun
             },
             preview,
             warnings,
-            partial: false,
+            partial,
             commands: Vec::new(),
         });
     }
@@ -2701,8 +2860,7 @@ pub fn prune_backups(ctx: &Context, args: &BackupPruneArgs) -> Result<BackupPrun
         command: PRUNE_COMMAND,
         actor: ctx.actor,
     };
-    let mut targets = Vec::new();
-    let mut first_error = None;
+    let mut targets = unread;
     for p in &plans {
         let client = ClientPaths::new(&p.d.target.client_dir);
         let pass = fence::table(
@@ -2746,6 +2904,7 @@ pub fn prune_backups(ctx: &Context, args: &BackupPruneArgs) -> Result<BackupPrun
     {
         return Err(error);
     }
+    targets.sort_by(|a, b| a.target.id.cmp(&b.target.id));
     Ok(BackupPruneOutcome {
         partial: failed > 0,
         commands: Vec::new(),

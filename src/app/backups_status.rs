@@ -31,7 +31,8 @@ use crate::state::paths::{ClientPaths, Paths};
 /// One client's backups at a glance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct BackupSummary {
-    /// Backups of this client, from the listing of `<meta>/backups/`.
+    /// Backups of this client, from the listing of `<meta>/backups/`; while that folder
+    /// cannot be listed (`unreadable`), as many as the projection last knew, or 0.
     pub count: u64,
     /// The listing differs from what the projection was built from, or there is no
     /// projection for backups that exist: the other numbers may be out of date, and
@@ -49,6 +50,12 @@ pub struct BackupSummary {
     pub snapshot_bytes: Option<u64>,
     /// Free to unprivileged users on the filesystem holding the backups (M3-D48).
     pub free_bytes: u64,
+    /// `<meta>/backups/`, or a folder on the way to it, is there and cannot be listed
+    /// (omad-ohnbz): the backups in it are not known to be gone. The other fields are
+    /// what the projection last knew, never refreshed and never called out of date; no
+    /// backup is recommended; and a warning about the client carries the `io` error and
+    /// its fix.
+    pub unreadable: bool,
     /// `backup create` is due: `WTF/` holds SavedVariables and no qualifying capture
     /// from the last [`BACKUP_STALE_AFTER`] is known.
     #[serde(skip)]
@@ -56,15 +63,22 @@ pub struct BackupSummary {
 }
 
 /// `client`'s summary from `file`, the projection read once for every target. `mode`
-/// is the configured `auto_backup`.
+/// is the configured `auto_backup`. `unreadable`: its backups folder is there and cannot
+/// be listed ([`backup::folder`]), so the projection's last word stands.
 pub fn summary(
     file: &InventoryFile,
     client: &ClientPaths,
     key: Option<&TargetKey>,
     mode: AutoBackup,
     now: Timestamp,
+    unreadable: bool,
 ) -> BackupSummary {
     let (count, stale, projection) = match inventory::validate(file, client, key) {
+        // A listing that failed counts nothing: what the projection knew stands.
+        Inventory::Fresh(p) | Inventory::Stale(p, _) if unreadable => {
+            (p.covers.backups.len() as u64, false, Some(p))
+        }
+        Inventory::Missing(_) if unreadable => (0, false, None),
         Inventory::Fresh(p) => (p.covers.backups.len() as u64, false, Some(p)),
         Inventory::Stale(p, count) => (count, true, Some(p)),
         // Nothing to refresh where nothing was ever backed up.
@@ -85,8 +99,9 @@ pub fn summary(
         .as_ref()
         .and_then(|p| p.latest_qualifying.clone());
     // A projection knows the newest checkpoint, and an empty listing knows there is
-    // none; backups without a projection are refreshed first.
-    let known = projection.is_some() || count == 0;
+    // none; backups without a projection are refreshed first. A listing that failed
+    // knows neither: no backup is recommended on its strength.
+    let known = !unreadable && (projection.is_some() || count == 0);
     let due = known
         && checkpoint_old(latest_qualifying.as_ref(), now)
         && backup::has_saved_variables(&client.wtf());
@@ -103,6 +118,7 @@ pub fn summary(
         bytes: projection.as_ref().map(|p| p.bytes),
         snapshot_bytes: projection.as_ref().map(|p| p.snapshot_bytes),
         free_bytes: free_bytes(&client.backups()),
+        unreadable,
         due,
     }
 }
@@ -226,6 +242,8 @@ pub fn hints(id: &str, s: &BackupSummary) -> Vec<CommandHint> {
 /// · auto: daily, working · 212 GB free`. It names no account, realm or character.
 pub fn human_line(s: &BackupSummary, now: Timestamp) -> String {
     let mut parts = vec![match (&s.latest, s.count) {
+        // The warning says why and how to fix it.
+        _ if s.unreadable => "backups: cannot be read".to_owned(),
         (_, 0) => "backups: none".to_owned(),
         (Some(latest), n) => format!(
             "backups: {n} (newest {}, {})",
@@ -309,6 +327,7 @@ mod tests {
             bytes: Some(63_963_136),
             snapshot_bytes: Some(0),
             free_bytes: 212_000_000_000,
+            unreadable: false,
             due: false,
         }
     }
@@ -389,6 +408,15 @@ mod tests {
         assert_eq!(
             human_line(&summary_of(3, None, true), now),
             "  backups: 3 · details out of date · auto: daily, working · 212 GB free"
+        );
+        // A folder that cannot be listed is never "none": the warning says why.
+        let unreadable = BackupSummary {
+            unreadable: true,
+            ..summary_of(0, None, false)
+        };
+        assert_eq!(
+            human_line(&unreadable, now),
+            "  backups: cannot be read · auto: daily, working · 212 GB free"
         );
     }
 

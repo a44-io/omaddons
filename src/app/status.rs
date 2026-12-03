@@ -62,7 +62,7 @@ use crate::inventory::{Counts, Depth, FolderClass, Inventory, folder_toc, invent
 use crate::limits::{DOCTOR_SCAN_MAX_ENTRIES, ERRORS_MAX_TOTAL_BYTES};
 use crate::model::{Actor, AddonState, FolderName, Ref, RunId, Target, TargetKey, TxKind};
 use crate::omarchy::status::{self as omarchy_status, WidgetInfo};
-use crate::output::{Outcome, Style, table};
+use crate::output::{Outcome, Style, table, trace};
 use crate::politeness::DEFAULT_CHECK_INTERVAL;
 use crate::resolve::adopt::{
     AdoptLookups, CandidateFolder, NoCatalog, Tier as AdoptTier, identify,
@@ -431,9 +431,13 @@ impl Outcome for StatusOutcome {
         &self.commands
     }
 
-    /// A client whose addons could not be read is a failed item of a run that answered.
+    /// A client whose addons or backups could not be read is a failed item of a run that
+    /// answered.
     fn partial(&self) -> bool {
-        self.data.targets.iter().any(|t| t.addons_unreadable)
+        self.data
+            .targets
+            .iter()
+            .any(|t| t.addons_unreadable || t.backups.as_ref().is_some_and(|b| b.unreadable))
     }
 
     fn assertion_failure(&self) -> Option<Error> {
@@ -1094,12 +1098,33 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
                 )
             }
         };
+        // A backups folder that is there and cannot be listed is this client's failure,
+        // never a client without backups (omad-ohnbz): a warning about it carries the
+        // `io` error and its fix, unless the warning about its AddOns already names the
+        // same folder (an `Interface` that leads nowhere hides both).
+        let backups_unread = match crate::backup::folder(&client) {
+            Ok(_) => false,
+            Err(unlistable) => {
+                let err = unlistable.error();
+                trace::emit(|| {
+                    format!(
+                        "status: {}: its backups cannot be listed: {}",
+                        t.id, err.message
+                    )
+                });
+                if !warnings.iter().any(|w| w.message == err.message) {
+                    warnings.push(Warning::item(&err).about([t.id.clone()]));
+                }
+                true
+            }
+        };
         let backups = backups_status::summary(
             &backup_inventory,
             &client,
             t.key.as_ref(),
             auto_mode,
             errors_now,
+            backups_unread,
         );
         // Retention's clock: the system's, as its snapshot ages are.
         let undo_snapshots = history.as_ref().map(|h| match t.key {

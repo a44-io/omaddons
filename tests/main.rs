@@ -26,6 +26,7 @@ mod auth;
 mod backup_auto;
 mod backup_create;
 mod backup_export;
+mod backup_folder_unreadable;
 mod backup_import;
 mod backup_list;
 mod backup_prune;

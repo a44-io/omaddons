@@ -10,7 +10,7 @@ use std::io::Write;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::backup::{listed, only, target_ref};
+use super::backup::{listed, only_listed, readable_only, target_ref};
 use super::outcome::TargetRef;
 use super::world::World;
 use crate::backup::verify::{VerifyOutcome, VerifyRequest, verify};
@@ -182,7 +182,9 @@ pub fn run(ctx: &Context, args: &BackupVerifyArgs) -> Result<BackupVerifyOutcome
     let listed = listed(ctx, &world, &mut warnings)?;
     let mut named: BTreeMap<String, Vec<BackupId>> = BTreeMap::new();
     for prefix in &args.ids {
-        let (client, id) = only(&listed, prefix, ctx.target.as_deref())?;
+        // An id none of the listed clients holds is the `io` error of one whose backups
+        // could not be listed, when there is one, never `not_found`.
+        let (client, id) = only_listed(&listed, prefix, ctx.target.as_deref())?;
         let ids = named.entry(client).or_default();
         if !ids.contains(&id) {
             ids.push(id);
@@ -190,7 +192,7 @@ pub fn run(ctx: &Context, args: &BackupVerifyArgs) -> Result<BackupVerifyOutcome
     }
     let mut targets = Vec::new();
     let mut partial = false;
-    for (d, backups) in &listed {
+    for (d, backups) in &readable_only(&listed) {
         let Some(ids) = named.get(&d.target.id) else {
             continue;
         };

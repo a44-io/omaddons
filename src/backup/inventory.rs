@@ -184,9 +184,14 @@ pub fn rebuild(paths: &Paths, client: &ClientPaths, key: &TargetKey, ring: Ring<
 }
 
 /// `client`'s projection from its backups' metadata; `auto` from `old`. A backup whose
-/// metadata cannot be read is covered but counted under no kind.
+/// metadata cannot be read is covered but counted under no kind. While the backups
+/// folder cannot be listed, `old` stands as it is: a listing that failed would build an
+/// empty projection over a good one (omad-ohnbz).
 fn build(client: &ClientPaths, old: Option<&TargetInventory>) -> TargetInventory {
-    let (backups, _) = super::list(client);
+    let backups = match super::listing(client) {
+        Ok(listing) => listing.map(|(backups, _)| backups).unwrap_or_default(),
+        Err(_) => return old.cloned().unwrap_or_default(),
+    };
     let on_disk = covers(client);
     let mut inventory = TargetInventory {
         snapshot_bytes: on_disk
@@ -574,6 +579,41 @@ mod tests {
         )
         .inventory;
         assert_eq!(recorded.latest_qualifying.as_ref().unwrap().id, older.id);
+    }
+
+    /// A backups folder that cannot be listed never builds an empty projection over a
+    /// good one: a rebuild, and a recorded automatic attempt, keep what it knew.
+    #[test]
+    fn a_folder_that_cannot_be_listed_leaves_the_projection_as_it_was() {
+        let f = fixture();
+        seed(
+            &f.client,
+            &meta(
+                id("01M6Q2VA000000000000000000"),
+                "2026-10-18T21:15:00Z",
+                BackupKind::Manual,
+            ),
+        );
+        let good = rebuild(&f.paths, &f.client, &f.key).inventory;
+        assert_eq!(good.count(), 1);
+        let Some(locked) = super::super::testing::Locked::new(&f.client.backups()) else {
+            return;
+        };
+        let rebuilt = rebuild(&f.paths, &f.client, &f.key);
+        assert!(!rebuilt.changed);
+        assert_eq!(rebuilt.inventory, good);
+        let auto = AutoState {
+            capability: Capability::Supported,
+            last: Some(AutoLast {
+                at: "2026-10-21T12:00:00Z".parse().unwrap(),
+                result: "failed".into(),
+            }),
+        };
+        let recorded = record(&f.paths, &f.client, &f.key, Change::Auto(auto.clone()));
+        assert_eq!(recorded.inventory.count(), 1, "{recorded:?}");
+        assert_eq!(recorded.inventory.auto, auto);
+        drop(locked);
+        assert_eq!(rebuild(&f.paths, &f.client, &f.key).inventory.count(), 1);
     }
 
     #[test]

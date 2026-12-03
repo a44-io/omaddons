@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, ErrorCode, Result, Suggestion, Warning};
 use crate::fsx::DirLock;
+use crate::inventory::Unlistable;
 use crate::limits::{BACKUP_TREE_MAX_DEPTH, BACKUP_TREE_MAX_ENTRIES};
 use crate::model::{Actor, BackupId, FolderName, TargetKey};
 use crate::rules::Family;
@@ -320,16 +321,34 @@ pub fn qualifying(meta: &BackupMeta) -> bool {
         && meta.source.is_none()
 }
 
+/// The backups under `client`'s `<meta>/backups/` for a reader that deletes (prune,
+/// retention, making room): [`listing`], with a folder that is not there or cannot be
+/// listed read as holding none, so nothing of it is deleted. A reader that reports or
+/// looks a backup up asks [`listing`], so it never calls such a client one without
+/// backups.
+pub fn list(client: &ClientPaths) -> Listing {
+    listing(client).ok().flatten().unwrap_or_default()
+}
+
+/// A client's backups as [`listing`] reads them, and the warnings about their
+/// `backup.json` files.
+pub type Listing = (Vec<BackupRef>, Vec<Warning>);
+
 /// The backups under `client`'s `<meta>/backups/`, newest capture first (those without
-/// readable metadata last, newest id first). Reads each `backup.json` (at most
-/// `DISCOVERY_FILE_MAX_BYTES`) and checks each manifest exists; never walks a tree. A
-/// directory whose name is not a backup id is not a backup. The warnings are a
-/// `backup.json` of another version.
-pub fn list(client: &ClientPaths) -> (Vec<BackupRef>, Vec<Warning>) {
-    let mut warnings = Vec::new();
-    let Ok(listing) = std::fs::read_dir(client.backups()) else {
-        return (Vec::new(), warnings);
+/// readable metadata last, newest id first); `None` when there is no such folder. Reads
+/// each `backup.json` (at most `DISCOVERY_FILE_MAX_BYTES`) and checks each manifest
+/// exists; never walks a tree. A directory whose name is not a backup id is not a
+/// backup. The warnings are a `backup.json` of another version.
+///
+/// A folder that is there and cannot be listed is [`Unlistable`], never an empty one: the
+/// backups in it are still the player's (omad-ohnbz). So is a link on the way to it whose
+/// destination is gone or not mounted (`Interface` on another drive): what is behind it
+/// is not known.
+pub fn listing(client: &ClientPaths) -> std::result::Result<Option<Listing>, Unlistable> {
+    let Some(listing) = folder(client)? else {
+        return Ok(None);
     };
+    let mut warnings = Vec::new();
     let mut found: Vec<BackupRef> = listing
         .filter_map(std::result::Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
@@ -343,7 +362,62 @@ pub fn list(client: &ClientPaths) -> (Vec<BackupRef>, Vec<Warning>) {
             .cmp(&a.captured_at())
             .then_with(|| b.id.cmp(&a.id))
     });
-    (found, warnings)
+    Ok(Some((found, warnings)))
+}
+
+/// `client`'s `<meta>/backups/` opened for listing, as [`listing`] reads it: `None` when
+/// it is not there, and [`Unlistable`] when it, or a folder on the way to it, is there
+/// and cannot be listed, or is a link that leads nowhere. What `status` asks, which reads
+/// no backup.
+pub fn folder(client: &ClientPaths) -> std::result::Result<Option<std::fs::ReadDir>, Unlistable> {
+    let folder = client.backups();
+    match std::fs::read_dir(&folder) {
+        Ok(listing) => Ok(Some(listing)),
+        Err(err) if nothing_there(&err) => match dead_link_on_the_way(client, &folder) {
+            Some((link, err)) => Err(Unlistable::of(&link, &err)),
+            None => Ok(None),
+        },
+        // Named by the first folder on the way that does not list: the one to fix.
+        Err(err) => {
+            let mut way: Vec<&Path> = folder
+                .ancestors()
+                .take_while(|at| *at != client.client_dir())
+                .collect();
+            way.push(client.client_dir());
+            let first = way.into_iter().rev().find_map(|at| {
+                std::fs::read_dir(at)
+                    .err()
+                    .map(|err| (at.to_path_buf(), err))
+            });
+            let (at, err) = first.unwrap_or((folder, err));
+            Err(Unlistable::of(&at, &err))
+        }
+    }
+}
+
+/// A listing that found nothing to list: nothing by that name, a plain file where a
+/// folder would be, or a link in a circle.
+fn nothing_there(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    ) || err.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+}
+
+/// The link on the way from `client`'s folder to `folder` (itself included) whose
+/// destination is gone, with the error of following it; `None` when every folder on the
+/// way that is there is a real one or leads somewhere.
+fn dead_link_on_the_way(client: &ClientPaths, folder: &Path) -> Option<(PathBuf, std::io::Error)> {
+    folder
+        .ancestors()
+        .take_while(|at| *at != client.client_dir())
+        .filter(|at| std::fs::symlink_metadata(at).is_ok_and(|m| m.file_type().is_symlink()))
+        .find_map(|link| match std::fs::metadata(link) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Some((link.to_path_buf(), err))
+            }
+            _ => None,
+        })
 }
 
 fn read_one(id: BackupId, dir: PathBuf, warnings: &mut Vec<Warning>) -> BackupRef {
@@ -394,11 +468,13 @@ pub fn check_prefix(prefix: &str, fix: Suggestion) -> Result<()> {
 
 /// The one backup of `client` (the target `target_id`) whose id starts with `prefix`
 /// (8 or more characters). `not_found` names the newest three; `ref_ambiguous` has one
-/// alternative per candidate.
+/// alternative per candidate. A backups folder that cannot be listed is its `io` error.
 pub fn resolve(client: &ClientPaths, target_id: &str, prefix: &str) -> Result<BackupRef> {
     let list_fix = || Suggestion::command(["omaddons", "backup", "list", "-t", target_id]);
     check_prefix(prefix, list_fix())?;
-    let (backups, _) = list(client);
+    let (backups, _) = listing(client)
+        .map_err(|unlistable| unlistable.error())?
+        .unwrap_or_default();
     let found = matching(&backups, prefix);
     match found.as_slice() {
         [one] => Ok((*one).clone()),
@@ -667,6 +743,26 @@ pub(crate) mod testing {
         std::fs::write(dir.join("manifest.json"), store::encode(&manifest).unwrap()).unwrap();
         dir
     }
+
+    /// A folder at mode 000 until dropped, so the temporary directory can be removed.
+    pub struct Locked(PathBuf);
+
+    impl Locked {
+        /// `None` when this user lists the folder anyway (root): the case cannot be made.
+        pub fn new(dir: &Path) -> Option<Self> {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let locked = Self(dir.to_path_buf());
+            std::fs::read_dir(dir).is_err().then_some(locked)
+        }
+    }
+
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -719,6 +815,70 @@ mod tests {
         );
         assert!(found[3].meta.is_none());
         assert!(found.iter().all(|b| !b.busy));
+    }
+
+    /// The folder's answer: listed, not there (no backups, as a client never backed up),
+    /// or there and unlistable, which is never read as empty (omad-ohnbz).
+    #[test]
+    fn a_backups_folder_is_listed_absent_or_unlistable_never_read_as_empty() {
+        use super::testing::Locked;
+        let (_dir, c) = client();
+        assert!(
+            matches!(listing(&c), Ok(None)),
+            "no backups folder: no backups"
+        );
+        assert!(list(&c).0.is_empty());
+        seed(&c, &meta(id(A), "2026-10-18T21:15:00Z", BackupKind::Manual));
+        let (found, _) = listing(&c).unwrap().unwrap();
+        assert_eq!(found.len(), 1);
+
+        // Every folder on the way: the error names the first that does not list.
+        for dir in [c.backups(), c.meta_dir(), c.interface()] {
+            let Some(locked) = Locked::new(&dir) else {
+                return;
+            };
+            let error = listing(&c).unwrap_err().error();
+            assert_eq!(error.code, ErrorCode::Io);
+            assert_eq!(
+                error.details["path"],
+                dir.display().to_string(),
+                "{error:?}"
+            );
+            assert!(folder(&c).is_err());
+            let error = resolve(&c, "retail", &A[..8]).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Io, "a lookup by id is the io error");
+            // Those that delete read it as holding none, so nothing is deleted.
+            assert!(list(&c).0.is_empty());
+            drop(locked);
+            assert_eq!(listing(&c).unwrap().unwrap().0.len(), 1);
+        }
+    }
+
+    /// `Interface` on a drive that is not mounted: a link that leads nowhere is unlistable,
+    /// named with where it points; a link that leads somewhere is followed.
+    #[test]
+    fn a_link_on_the_way_that_leads_nowhere_is_unlistable() {
+        let (dir, c) = client();
+        let drive = dir.path().join("drive");
+        std::fs::create_dir_all(&drive).unwrap();
+        std::os::unix::fs::symlink(&drive, c.interface()).unwrap();
+        assert!(matches!(listing(&c), Ok(None)), "a link to an empty drive");
+        seed(&c, &meta(id(A), "2026-10-18T21:15:00Z", BackupKind::Manual));
+        assert_eq!(listing(&c).unwrap().unwrap().0.len(), 1);
+        std::fs::rename(&drive, dir.path().join("unmounted")).unwrap();
+        let unlistable = listing(&c).unwrap_err();
+        let error = unlistable.error();
+        assert_eq!(error.code, ErrorCode::Io);
+        assert_eq!(
+            error.message,
+            format!(
+                "{} is a link that leads nowhere: {} is not there",
+                c.interface().display(),
+                drive.display()
+            )
+        );
+        assert!(unlistable.fix().contains(&drive.display().to_string()));
+        assert!(list(&c).0.is_empty());
     }
 
     #[test]

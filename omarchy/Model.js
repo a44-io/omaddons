@@ -1988,7 +1988,10 @@ function targetOf(target) {
       // For the Backups view's card of a client `backup list` names no backup of.
       "auto": autoOf(backups.auto),
       "freeBytes": typeof backups.free_bytes === "number" ? backups.free_bytes : null,
-      "bytes": typeof backups.bytes === "number" ? backups.bytes : null
+      "bytes": typeof backups.bytes === "number" ? backups.bytes : null,
+      // Its backups folder is there and can't be listed (omad-ohnbz): never "none yet".
+      // An envelope from before the field reads as one that was listed.
+      "unreadable": backups.unreadable === true
     } : null,
     // The undo data kept for it (bmcx.4, the Backups card's line): null under
     // `--cached`, which reads no history; `bytes` only with `-v`.
@@ -3003,6 +3006,9 @@ function reduceBackups(env) {
         "bytes": typeof t.bytes === "number" ? t.bytes : null,
         "freeBytes": typeof t.free_bytes === "number" ? t.free_bytes : null,
         "auto": autoOf(t.auto),
+        // Its backups folder couldn't be listed (omad-ohnbz): `total` 0 says nothing of
+        // what is on disk, so the card says so instead of "none yet".
+        "unreadable": !!t.error && typeof t.error === "object",
         "backups": backups.map(function(b) {
           var addons = Array.isArray(b.addons) ? b.addons : null
           return {
