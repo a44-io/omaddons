@@ -128,6 +128,82 @@ pub fn edges_gained(
     edges.into_iter().collect()
 }
 
+/// An addon that stays recorded while a transaction takes folders from its record (an
+/// update whose release ships fewer, a takeover by another project), for
+/// [`requirements_left`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaving<'a> {
+    pub owner: &'a str,
+    /// Its folders once the transaction is done.
+    pub keeps: &'a [FolderName],
+    /// Those its record held before and no longer does.
+    pub left: Vec<FolderName>,
+    /// The addons its record lists as requiring it once the transaction is done.
+    pub required_by: &'a [String],
+}
+
+/// What [`requirements_left`] finds, each list sorted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    /// `(owner, requester)`: the requester required a folder the owner lost, and the
+    /// owner provides none of the folders it requires any more, so its record stops
+    /// listing it.
+    pub edges: Vec<(String, String)>,
+    /// `(requester, folder)`: a folder the requester requires that no record holds once
+    /// the transaction is done.
+    pub unmet: Vec<(String, FolderName)>,
+}
+
+/// The owner's side of a folder that leaves its record (omad-3zikh): what that costs the
+/// addons whose folders stay on disk as they are (`on_disk`: name and folders). A
+/// dependency round asks only the addons a transaction installs or updates, and these
+/// are not among them, so without this the owner goes on listing a requester it provides
+/// nothing for, and the requester loses a required folder without a word.
+///
+/// `held` says whether some record holds a folder once the transaction is done (another
+/// addon took it over). `required` reads what a folder's loaded TOC requires on this
+/// client, and is not called at all in a transaction that takes no folder from a record
+/// that stays.
+pub fn requirements_left(
+    leaving: &[Leaving<'_>],
+    on_disk: &[(&str, &[FolderName])],
+    held: &dyn Fn(&FolderName) -> bool,
+    required: &dyn Fn(&FolderName) -> Vec<FolderName>,
+) -> Left {
+    let leaving: Vec<&Leaving<'_>> = leaving.iter().filter(|l| !l.left.is_empty()).collect();
+    let mut edges: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut unmet: BTreeSet<(String, FolderName)> = BTreeSet::new();
+    if leaving.is_empty() {
+        return Left::default();
+    }
+    for (requester, folders) in on_disk {
+        let requires = disk_requirements(requester, folders, required);
+        for owner in leaving
+            .iter()
+            .filter(|l| !l.owner.eq_ignore_ascii_case(requester))
+        {
+            let lost: Vec<&FolderName> =
+                owner.left.iter().filter(|f| requires.contains(f)).collect();
+            for folder in lost.iter().filter(|f| !held(f)) {
+                unmet.insert(((*requester).to_owned(), (*folder).clone()));
+            }
+            // Only an edge this transaction ends: one that was stale before it is not
+            // looked for.
+            let listed = owner
+                .required_by
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(requester));
+            if listed && !lost.is_empty() && !owner.keeps.iter().any(|f| requires.contains(f)) {
+                edges.insert((owner.owner.to_owned(), (*requester).to_owned()));
+            }
+        }
+    }
+    Left {
+        edges: edges.into_iter().collect(),
+        unmet: unmet.into_iter().collect(),
+    }
+}
+
 /// What an installed addon requires from outside itself, read from its folders: the
 /// requirements of its needed folders, as a dependency round takes them from an archive.
 /// Its primary folder is the one named like the addon; without one, every folder is the
@@ -930,6 +1006,106 @@ mod tests {
             owners("gh:o/a"),
             [edge("Ace3", "gh:o/a"), edge("Masque", "gh:o/a")],
             "no folder named like the addon: every folder is the addon"
+        );
+    }
+
+    /// BigWigs keeps `keeps` and loses `left`, listing `required_by`.
+    fn leaving<'a>(
+        keeps: &'a [FolderName],
+        left: &[&str],
+        required_by: &'a [String],
+    ) -> Leaving<'a> {
+        Leaving {
+            owner: "BigWigs",
+            keeps,
+            left: left.iter().map(|n| f(n)).collect(),
+            required_by,
+        }
+    }
+
+    fn unmet(requester: &str, folder: &str) -> (String, FolderName) {
+        (requester.to_owned(), f(folder))
+    }
+
+    #[test]
+    fn a_folder_that_leaves_its_record_is_missed_by_the_addons_on_disk_that_require_it() {
+        let (lw, other, bw) = ([f("LittleWigs")], [f("Other")], [f("BigWigs")]);
+        let listed = ["LittleWigs".to_owned(), "Other".to_owned()];
+        let on_disk: [(&str, &[FolderName]); 2] = [("LittleWigs", &lw), ("Other", &other)];
+        let gone = |_: &FolderName| false;
+        // LittleWigs requires only the folder that went: the edge goes, and it is told.
+        // Other requires the folder that stays: nothing changes for it.
+        let tocs: &[(&str, &[&str])] =
+            &[("LittleWigs", &["bigwigs_core"]), ("Other", &["BigWigs"])];
+        let left = requirements_left(
+            &[leaving(&bw, &["BigWigs_Core"], &listed)],
+            &on_disk,
+            &gone,
+            &disk(tocs),
+        );
+        assert_eq!(
+            (left.edges, left.unmet),
+            (
+                vec![edge("BigWigs", "LittleWigs")],
+                vec![unmet("LittleWigs", "BigWigs_Core")]
+            )
+        );
+        // It requires both: the edge stays for the one still provided.
+        let both: &[(&str, &[&str])] =
+            &[("LittleWigs", &["BigWigs", "BigWigs_Core"]), ("Other", &[])];
+        let left = requirements_left(
+            &[leaving(&bw, &["BigWigs_Core"], &listed)],
+            &on_disk,
+            &gone,
+            &disk(both),
+        );
+        assert_eq!(
+            (left.edges, left.unmet),
+            (Vec::new(), vec![unmet("LittleWigs", "BigWigs_Core")]),
+            "Other, listed and requiring nothing of BigWigs, was stale before: not this \
+             transaction's to drop"
+        );
+        // Another addon took the folder over: nothing is unmet, and the edge still goes.
+        let taken = |folder: &FolderName| *folder == f("BigWigs_Core");
+        let left = requirements_left(
+            &[leaving(&bw, &["BigWigs_Core"], &listed[..1])],
+            &on_disk[..1],
+            &taken,
+            &disk(tocs),
+        );
+        assert_eq!(
+            (left.edges, left.unmet),
+            (vec![edge("BigWigs", "LittleWigs")], Vec::new())
+        );
+        // An addon the record does not list still loses the folder it requires.
+        let left = requirements_left(
+            &[leaving(&bw, &["BigWigs_Core"], &[])],
+            &on_disk[..1],
+            &gone,
+            &disk(tocs),
+        );
+        assert_eq!(
+            (left.edges, left.unmet),
+            (Vec::new(), vec![unmet("LittleWigs", "BigWigs_Core")])
+        );
+    }
+
+    #[test]
+    fn nothing_is_read_when_no_folder_leaves_a_record_that_stays() {
+        let (lw, bw) = ([f("LittleWigs")], [f("BigWigs")]);
+        let listed = ["LittleWigs".to_owned()];
+        let on_disk: [(&str, &[FolderName]); 1] = [("LittleWigs", &lw)];
+        // `disk(&[])` panics on any read.
+        let left = requirements_left(
+            &[leaving(&bw, &[], &listed)],
+            &on_disk,
+            &|_| false,
+            &disk(&[]),
+        );
+        assert_eq!(left, Left::default());
+        assert_eq!(
+            requirements_left(&[], &on_disk, &|_| false, &disk(&[])),
+            Left::default()
         );
     }
 

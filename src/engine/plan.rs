@@ -54,9 +54,9 @@ use crate::output::{Phase, ProgressSink, Subject};
 use crate::resolve::cache::ReleaseCache;
 use crate::resolve::catalog::Catalog;
 use crate::resolve::deps::{
-    AmbiguityReason, BridgeDependency, DepLookups, DepResolution, DepView, MissingReason,
-    Satisfier, Standing, TukuiDirs, ViewFolder, WowiDirs, bridge_dependencies, edges_gained,
-    is_satisfied, needed_folders, resolve,
+    AmbiguityReason, BridgeDependency, DepLookups, DepResolution, DepView, Leaving, Left,
+    MissingReason, Satisfier, Standing, TukuiDirs, ViewFolder, WowiDirs, bridge_dependencies,
+    edges_gained, is_satisfied, needed_folders, requirements_left, resolve,
 };
 use crate::resolve::select::{EmptyReason, NameEvidence, name_evidence, select};
 use crate::resolve::updates::is_static;
@@ -2770,6 +2770,27 @@ impl TargetPlanner<'_> {
             wanted: BTreeMap::new(),
             installed: 0,
         };
+        // A folder that leaves its record under an addon on disk that requires it
+        // (omad-3zikh): the owner stops listing an addon it provides nothing for any
+        // more, and what that addon is left without is taken up as an installed addon's
+        // requirement is in its round (resolved and installed, else warned).
+        let left = self.left_on_disk(tp);
+        for (owner, requester) in &left.edges {
+            let edit = RecordEdit::RemoveRequiredBy(requester.clone());
+            self.bookkeep(tp, failures, owner, &edit);
+        }
+        for (requester, folder) in left.unmet {
+            let key = TargetRecord::addon_key(&requester);
+            let own: Vec<FolderName> = tp
+                .work
+                .iter()
+                .filter_map(AddonWork::record)
+                .chain(self.record.addons.values())
+                .find(|r| TargetRecord::addon_key(&r.name) == key)
+                .map(|r| r.folders.clone())
+                .unwrap_or_default();
+            self.collect_one(tp, failures, &mut rounds, &requester, &own, folder);
+        }
         for round in 1.. {
             self.collect_round(tp, failures, &mut rounds);
             let mut now: Vec<RoundDep> = std::mem::take(&mut rounds.wanted).into_values().collect();
@@ -2924,6 +2945,28 @@ impl TargetPlanner<'_> {
                 ..
             } => {
                 let id = r#ref.identity();
+                // Its source is an addon this transaction replaces with another project
+                // (a takeover, omad-3zikh): the addon stays, from the project the user
+                // chose, and that one is what does not ship the folder.
+                let taken_over = self
+                    .record
+                    .addons
+                    .values()
+                    .find(|a| a.r#ref.identity() == id)
+                    .and_then(|old| {
+                        let key = TargetRecord::addon_key(&old.name);
+                        tp.work
+                            .iter()
+                            .filter_map(AddonWork::record)
+                            .find(|new| TargetRecord::addon_key(&new.name) == key)
+                            .filter(|new| new.r#ref.identity() != id)
+                            .map(|new| new.r#ref.clone())
+                    });
+                if let Some(now) = taken_over {
+                    let u = unresolved(UnresolvedReason::NotShipped, vec![now]);
+                    self.unresolved(tp, requester, u, None);
+                    return;
+                }
                 if let Some(wanted) = rounds.wanted.get_mut(&id) {
                     // The same ref for another folder: that folder is checked and reported
                     // on its own once the ref is planned.
@@ -3343,6 +3386,60 @@ impl TargetPlanner<'_> {
         }
     }
 
+    /// What the folders this transaction takes from records that stay cost the addons
+    /// whose folders stay on disk as they are (omad-3zikh): [`requirements_left`] says
+    /// which `required_by` edges end and which requirements are left unmet. No folder is
+    /// read unless a record that stays loses one.
+    fn left_on_disk(&self, tp: &TargetPlan) -> Left {
+        let key = |name: &str| TargetRecord::addon_key(name);
+        let leaving: Vec<Leaving<'_>> = tp
+            .work
+            .iter()
+            .filter_map(|w| {
+                let after = w.record()?;
+                let before = self.record.addons.get(&key(&after.name))?;
+                Some(Leaving {
+                    owner: &after.name,
+                    keeps: &after.folders,
+                    left: before
+                        .folders
+                        .iter()
+                        .filter(|f| !after.folders.contains(f))
+                        .cloned()
+                        .collect(),
+                    required_by: &after.required_by,
+                })
+            })
+            .collect();
+        if leaving.iter().all(|l| l.left.is_empty()) {
+            return Left::default();
+        }
+        // Every record as the transaction leaves it, and whether its folders stay on
+        // disk as they are (no work, or one that installs nothing).
+        let worked: BTreeSet<String> = tp.work.iter().map(|w| key(&w.addon)).collect();
+        let unchanged = self
+            .record
+            .addons
+            .values()
+            .filter(|a| !worked.contains(&key(&a.name)))
+            .map(|a| (a, true));
+        let after: Vec<(&AddonRecord, bool)> = tp
+            .work
+            .iter()
+            .filter_map(|w| Some((w.record()?, w.inspected().is_none())))
+            .chain(unchanged)
+            .collect();
+        let on_disk: Vec<(&str, &[FolderName])> = after
+            .iter()
+            .filter(|(_, stays)| *stays)
+            .map(|(r, _)| (r.name.as_str(), r.folders.as_slice()))
+            .collect();
+        let held = |folder: &FolderName| after.iter().any(|(r, _)| r.folders.contains(folder));
+        requirements_left(&leaving, &on_disk, &held, &|folder| {
+            crate::inventory::folder_requires(self.target, folder)
+        })
+    }
+
     /// Keeps `required_by` true once the requests and dependency rounds are planned
     /// (C6): a record listing an addon this transaction removes drops it, and one listing
     /// an updated requester whose new release's needed folders no longer require any of
@@ -3440,9 +3537,12 @@ impl TargetPlanner<'_> {
         let committing = (!self.req.dry_run)
             .then(|| {
                 let key = TargetRecord::addon_key(requester);
+                // A requester with no work is one on disk whose folder left its owner's
+                // record (omad-3zikh): its recorded ref.
                 tp.work
                     .iter()
                     .filter_map(AddonWork::record)
+                    .chain(self.record.addons.values())
                     .find(|r| TargetRecord::addon_key(&r.name) == key)
                     .map(|r| r.r#ref.clone())
             })
@@ -3540,11 +3640,27 @@ enum Step {
 /// update's drops, every folder of a remove.
 fn step_releases(step: &Step, record: &TargetRecord) -> Vec<(FolderName, String)> {
     match step {
-        Step::Build(_, _, build) => build
-            .existing
-            .iter()
-            .flat_map(|e| build.released().into_iter().map(|f| (f, e.name.clone())))
-            .collect(),
+        Step::Build(_, _, build) => {
+            // The record the build replaces: its own (an update), or that of the addon of
+            // the same name from another ref, which it takes over with the folders that
+            // addon had and this release does not ship (omad-3zikh). A takeover that is
+            // refused fails its step, which withdraws them.
+            let replaced = build.existing.as_ref().or_else(|| {
+                record
+                    .addons
+                    .get(&TargetRecord::addon_key(&build.template.name))
+                    .filter(|a| a.r#ref != build.template.r#ref)
+            });
+            replaced
+                .iter()
+                .flat_map(|e| {
+                    build
+                        .released_from(e)
+                        .into_iter()
+                        .map(|f| (f, e.name.clone()))
+                })
+                .collect()
+        }
         Step::Remove(addon) => record
             .addons
             .get(&TargetRecord::addon_key(addon))
@@ -4862,6 +4978,15 @@ struct PendingBuild {
 impl PendingBuild {
     /// The installed folders this release no longer ships (an update's drops).
     fn released(&self) -> Vec<FolderName> {
+        self.existing
+            .iter()
+            .flat_map(|e| self.released_from(e))
+            .collect()
+    }
+
+    /// The folders of `replaced`, the record this build takes the place of, that this
+    /// release does not ship.
+    fn released_from(&self, replaced: &AddonRecord) -> Vec<FolderName> {
         let new: Vec<&FolderName> = self
             .loadable
             .inspected
@@ -4869,9 +4994,9 @@ impl PendingBuild {
             .iter()
             .map(|f| &f.name)
             .collect();
-        self.existing
+        replaced
+            .folders
             .iter()
-            .flat_map(|e| &e.folders)
             .filter(|f| !new.contains(f))
             .cloned()
             .collect()

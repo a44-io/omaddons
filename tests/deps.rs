@@ -2973,3 +2973,212 @@ fn a_dependency_the_transaction_cannot_take_in_is_one_that_failed() {
         (AddonReason::Dependency, vec!["Top"])
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// A folder that leaves its record under an addon that requires it (omad-3zikh)
+
+/// LittleWigs, whose TOC requires `requires`, installed with its dependency BigWigs:
+/// `o/bigwigs` v1 ships the folders `BigWigs` and `BigWigs_Core`.
+fn littlewigs_on_a_two_folder_bigwigs(requires: &[&str]) -> Home {
+    let home = graph(&[
+        node(
+            "https://github.com/o/littlewigs",
+            &[folder("LittleWigs", requires)],
+        ),
+        node(
+            "https://github.com/o/bigwigs",
+            &[folder("BigWigs", &[]), folder("BigWigs_Core", &[])],
+        ),
+    ]);
+    home.run(&["install", "littlewigs"]).expect(0);
+    assert_eq!(bigwigs_required_by(&home), littlewigs());
+    home
+}
+
+/// `o/bigwigs` v2, which ships the folder `BigWigs` alone.
+fn bigwigs_drops_its_core(home: &Home) {
+    release_graph(
+        &home.http,
+        &[Node {
+            base: "https://github.com/o/bigwigs",
+            tag: "v2",
+            folders: &[folder("BigWigs", &[])],
+        }],
+    );
+}
+
+/// The `missing_dependency` warnings that say LittleWigs requires `BigWigs_Core`.
+fn core_missed(envelope: &Value) -> usize {
+    warnings_with(envelope, "missing_dependency")
+        .iter()
+        .filter(|m| m.contains("LittleWigs") && m.contains("BigWigs_Core"))
+        .count()
+}
+
+/// An update whose new release no longer ships a folder an installed addon's TOC
+/// requires: the owner stops listing that addon, which it provides nothing for any more,
+/// and the run says what the addon is left without. The edit is part of the owner's own
+/// update, so undo puts the folder and the edge back together.
+#[test]
+fn an_update_that_drops_a_folder_an_installed_addon_requires_says_so_and_drops_the_edge() {
+    let home = littlewigs_on_a_two_folder_bigwigs(&["BigWigs_Core"]);
+    let core = home.addons("_retail_").join("BigWigs_Core");
+    bigwigs_drops_its_core(&home);
+
+    let r = home.run(&["update", "--refresh"]);
+    let envelope = r.expect(0);
+    assert_eq!(
+        (
+            core.exists(),
+            bigwigs_required_by(&home),
+            core_missed(&envelope),
+        ),
+        (false, Some(Vec::new()), 1),
+        "{}",
+        r.context()
+    );
+    // Nothing requires the dependency any more: it is the orphan it now is.
+    let (_, hint) = orphan_status(&home, &[]);
+    assert!(hint.to_string().contains("BigWigs"), "{hint}");
+
+    home.run(&["undo"]).expect(0);
+    assert_eq!(
+        (core.is_dir(), bigwigs_required_by(&home)),
+        (true, littlewigs())
+    );
+}
+
+/// The same through a forced takeover: another project installed over BigWigs ships no
+/// `BigWigs_Core`. With `--no-deps` nothing is looked for, and the warning says so.
+#[test]
+fn a_forced_takeover_that_drops_a_folder_an_installed_addon_requires_says_so_and_drops_the_edge() {
+    for no_deps in [false, true] {
+        let home = littlewigs_on_a_two_folder_bigwigs(&["BigWigs_Core"]);
+        release_graph(
+            &home.http,
+            &[node(
+                "https://github.com/o/bigwigsng",
+                &[folder("BigWigs", &[])],
+            )],
+        );
+        let mut argv = vec!["install", "gh:o/bigwigsng", "-t", "retail", "--force"];
+        if no_deps {
+            argv.push("--no-deps");
+        }
+        let r = home.run(&argv);
+        let envelope = r.expect(0);
+        let bigwigs = record_of(&home, "BigWigs").unwrap();
+        // Why: nothing was looked for, or the project now standing as BigWigs has no such
+        // folder (never the one it replaced, which shipped it).
+        let why = if no_deps {
+            "--no-deps"
+        } else {
+            "gh:o/bigwigsng does not ship it"
+        };
+        let said = warnings_with(&envelope, "missing_dependency")
+            .iter()
+            .any(|m| m.contains(why));
+        assert_eq!(
+            (
+                bigwigs.r#ref.to_string().as_str(),
+                names(&bigwigs.required_by),
+                home.addons("_retail_").join("BigWigs_Core").exists(),
+                core_missed(&envelope),
+                said,
+            ),
+            ("gh:o/bigwigsng", Vec::<&str>::new(), false, 1, true),
+            "--no-deps: {no_deps}\n{}",
+            r.context()
+        );
+    }
+}
+
+/// An owner that still provides a folder the addon requires keeps it in `required_by`.
+/// Nothing is said when the folder that went was required by nobody; when the addon
+/// required both, it is told of the one that went and the edge stays.
+#[test]
+fn an_owner_that_still_provides_a_required_folder_keeps_its_requester() {
+    let cases: [(&[&str], usize); 2] = [(&["BigWigs"], 0), (&["BigWigs", "BigWigs_Core"], 1)];
+    for (requires, missed) in cases {
+        let home = littlewigs_on_a_two_folder_bigwigs(requires);
+        bigwigs_drops_its_core(&home);
+        let r = home.run(&["update", "--refresh"]);
+        let envelope = r.expect(0);
+        assert_eq!(
+            (bigwigs_required_by(&home), core_missed(&envelope)),
+            (littlewigs(), missed),
+            "requires {requires:?}\n{}",
+            r.context()
+        );
+    }
+}
+
+/// When a keyless source ships the folder that went, it is installed in the same
+/// transaction as the dependency it is, as a round of the addon that requires it would:
+/// the new provider lists that addon, the old owner stops, and nothing is missing.
+#[test]
+fn a_folder_its_owner_drops_is_installed_from_the_source_that_ships_it() {
+    let home = Home::new(&["wow"]);
+    release_graph(
+        &home.http,
+        &[
+            node(
+                "https://github.com/o/littlewigs",
+                &[folder("LittleWigs", &["BigWigs_Core"])],
+            ),
+            node(
+                "https://github.com/o/bigwigs",
+                &[folder("BigWigs", &[]), folder("BigWigs_Core", &[])],
+            ),
+            node("https://github.com/o/core", &[folder("BigWigs_Core", &[])]),
+        ],
+    );
+    // The catalog knows the folder under its own project only.
+    catalog(
+        &home,
+        &[
+            ("LittleWigs", "littlewigs", &["LittleWigs"]),
+            ("BigWigs", "bigwigs", &["BigWigs"]),
+            ("BigWigs_Core", "core", &["BigWigs_Core"]),
+        ],
+    );
+    home.run(&["install", "bigwigs"]).expect(0);
+    home.run(&["install", "littlewigs"]).expect(0);
+    assert_eq!(bigwigs_required_by(&home), littlewigs());
+    bigwigs_drops_its_core(&home);
+
+    let r = home.run(&["update", "--refresh"]);
+    let envelope = r.expect(0);
+    let core = record_of(&home, "BigWigs_Core");
+    assert_eq!(
+        (
+            core.as_ref().map(|c| c.r#ref.to_string()),
+            core.as_ref().map(|c| c.reason),
+            core.as_ref().map(|c| c.required_by.clone()),
+            bigwigs_required_by(&home),
+            home.addons("_retail_").join("BigWigs_Core").is_dir(),
+            core_missed(&envelope),
+        ),
+        (
+            Some("gh:o/core".to_owned()),
+            Some(AddonReason::Dependency),
+            littlewigs(),
+            Some(Vec::new()),
+            true,
+            0
+        ),
+        "{}",
+        r.context()
+    );
+
+    // One undo: the folder is BigWigs's again, and LittleWigs its requester.
+    home.run(&["undo"]).expect(0);
+    assert_eq!(
+        (
+            record_of(&home, "BigWigs_Core").is_none(),
+            bigwigs_required_by(&home),
+            record_of(&home, "BigWigs").map(|b| b.folders.len()),
+        ),
+        (true, littlewigs(), Some(2))
+    );
+}
