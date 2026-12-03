@@ -3496,7 +3496,7 @@ impl TargetPlanner<'_> {
 }
 
 /// Names `requester` on the failure of the dependency `r#ref` on `target`, the one
-/// [`Planner::dependency_failed`] made: an addon that comes to a failed dependency in a
+/// [`TargetPlanner::dependency_failed`] made: an addon that comes to a failed dependency in a
 /// later round requires it like the first ones, and the failed item and its warning list
 /// who does. A requested ref's own failure names no requester and stays as it is.
 fn name_requester(failures: &mut [PlanFailure], r#ref: &Ref, target: &str, requester: &str) {
@@ -3994,12 +3994,14 @@ pub fn rejudge(
                 }
                 // Installed meanwhile: its pin, channel or reason difference and its
                 // bookkeeping still record, as a records-only change. A reinstall installs
-                // again.
+                // again, and so does a work planned to bring in folders of that release
+                // the record lacks (`--any-flavor` asked for on it, omad-u3fw9).
                 if intent.keeps_release()
                     || (!intent.reinstall
                         && existing.release_id == template.release_id
                         && existing.revision == template.revision
-                        && planner.all_present(existing))
+                        && planner.all_present(existing)
+                        && same_folders(&existing.folders, &template.folders))
                 {
                     return planner.current(existing, intent, bookkept);
                 }
@@ -4793,6 +4795,26 @@ impl WrongFlavorReason {
     }
 }
 
+/// The reasons [`WrongFlavorReason::admitted_by_any_flavor`] admits, as a record's
+/// `left_out[].reason` names them.
+const ADMITTED_BY_ANY_FLAVOR: [&str; 2] = ["interface_not_in_family", "no_interface"];
+
+/// Whether `a` and `b` name the same folders, in any order.
+fn same_folders(a: &[FolderName], b: &[FolderName]) -> bool {
+    a.len() == b.len() && a.iter().all(|folder| b.contains(folder))
+}
+
+/// Whether the release `existing` is installed at left out a folder `--any-flavor`
+/// installs. A folder left out for requiring another one follows that one, which is
+/// listed with its own reason. Setting it on such an addon is then an install that judges
+/// the release again, and a change of records alone otherwise (omad-u3fw9).
+pub fn left_out_admissible(existing: &AddonRecord) -> bool {
+    existing
+        .left_out
+        .iter()
+        .any(|left| ADMITTED_BY_ANY_FLAVOR.contains(&left.reason.as_str()))
+}
+
 /// An inspected archive cut down to the folders the target's client loads, and the
 /// folders left out.
 #[derive(Clone)]
@@ -4993,15 +5015,27 @@ impl TargetPlanner<'_> {
                 return Err(Error::internal(format!("{} was not fetched", wanted.r#ref)));
             }
         };
+        // `--any-flavor` on this addon here (a dependency is judged without it).
+        let any_flavor = intent.any_flavor.applies(existing) && !intent.from_resolver();
+        // The installed release, with every folder in place: a request for it without
+        // `--reinstall` changes records at most.
+        let installed = |release_id: &str, revision: Option<u32>| {
+            existing.is_some_and(|e| {
+                !intent.reinstall
+                    && e.release_id
+                        .as_deref()
+                        .is_some_and(|id| crate::resolve::updates::same_release(id, release_id))
+                    // A re-tagged WowAce tag keeps its release id at another revision.
+                    && e.revision == revision
+                    && self.all_present(e)
+            })
+        };
+        // Unless the setting admits a folder that release left out (omad-u3fw9): the
+        // release is then judged again under it, and installs what it admits.
+        let admits_more = any_flavor && existing.is_some_and(left_out_admissible);
         if let (Some(existing), Some(first)) = (existing, candidates.first())
-            && !intent.reinstall
-            && existing
-                .release_id
-                .as_deref()
-                .is_some_and(|id| crate::resolve::updates::same_release(id, &first.release_id))
-            // A re-tagged WowAce tag keeps its release id at another revision.
-            && existing.revision == first.revision
-            && self.all_present(existing)
+            && !admits_more
+            && installed(&first.release_id, first.revision)
         {
             return self
                 .current(existing, intent, Vec::new())
@@ -5049,8 +5083,6 @@ impl TargetPlanner<'_> {
         // Why the best-ranked candidate judged did not install: (its file, why).
         let mut first_why: Option<(String, String)> = None;
         let hint = name.or(source_name.as_deref());
-        // `--any-flavor` on this addon here (a dependency is judged without it).
-        let any_flavor = intent.any_flavor.applies(existing) && !intent.from_resolver();
         // A refusal the setting would lift, so the error can offer it.
         let mut overridable = false;
         for (at, candidate) in candidates.into_iter().enumerate() {
@@ -5211,6 +5243,24 @@ impl TargetPlanner<'_> {
             let error = self.no_release(wanted, &tried, &why);
             return Err(self.offer_any_flavor(error, wanted, overridable));
         };
+
+        // Judged again for the setting, and it installs the folders already there after
+        // all: recording the setting is the whole change.
+        if admits_more
+            && let Some(existing) = existing
+            && installed(&winner.candidate.release_id, winner.candidate.revision)
+            && winner.loadable.inspected.folders.len() == existing.folders.len()
+            && winner
+                .loadable
+                .inspected
+                .folders
+                .iter()
+                .all(|f| existing.folders.contains(&f.name))
+        {
+            return self
+                .current(existing, intent, Vec::new())
+                .map(Prepared::Done);
+        }
 
         // A request that names no version never installs a skipped release: the release
         // finally chosen, a look-back's included, is passed over (design 7.5.2).
@@ -7317,6 +7367,53 @@ pub fn primary_by_shape(folders: &[FolderName]) -> Option<&FolderName> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record's `left_out` names each reason by its wire tag. The tags that make
+    /// `--any-flavor` on an installed release an install (omad-u3fw9) are those of the
+    /// reasons the judge admits under the setting, and no other.
+    #[test]
+    fn the_left_out_reasons_the_setting_admits_are_the_ones_the_judge_admits() {
+        let folder = FolderName::new("Foo").unwrap();
+        let reasons = [
+            WrongFlavorReason::GameTypeExcluded,
+            WrongFlavorReason::NoInterface,
+            WrongFlavorReason::InterfaceNotInFamily {
+                interfaces: vec![120_105],
+                family: crate::rules::Family::Mists,
+            },
+            WrongFlavorReason::BelowClientFloor {
+                interfaces: vec![110_207],
+                floor: 120_000,
+            },
+            WrongFlavorReason::TargetInterfaceUnknown,
+            WrongFlavorReason::NoLoadableToc,
+            WrongFlavorReason::DependencySkipped {
+                folder: folder.clone(),
+            },
+        ];
+        let foo = || installed("v1", false, Channel::Stable, AddonReason::Explicit);
+        let mut admitted = 0;
+        for reason in reasons {
+            let left = SkippedFolder {
+                name: folder.clone(),
+                reason: reason.clone(),
+            }
+            .left_out();
+            let record = AddonRecord {
+                left_out: vec![left.clone()],
+                ..foo()
+            };
+            assert_eq!(
+                left_out_admissible(&record),
+                reason.admitted_by_any_flavor(),
+                "{}",
+                left.reason
+            );
+            admitted += usize::from(reason.admitted_by_any_flavor());
+        }
+        assert_eq!(admitted, ADMITTED_BY_ANY_FLAVOR.len());
+        assert!(!left_out_admissible(&foo()), "nothing left out");
+    }
 
     /// A release id keeps the spelling of the request that fetched it, and one fetch
     /// answers every client: a client whose record spells the repository in another case

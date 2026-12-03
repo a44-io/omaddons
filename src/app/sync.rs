@@ -290,6 +290,14 @@ pub fn diff<'s, 'r>(
                             addon: a.name.clone(),
                             edit: RecordEdit::SetPinned(e.pinned),
                         })
+                    } else if any_flavor == AnyFlavorIntent::Set
+                        && crate::engine::plan::left_out_admissible(a)
+                    {
+                        // The setting admits a folder the installed release left out: an
+                        // install, as `install --any-flavor` is, so the folder comes in
+                        // with the setting (omad-u3fw9).
+                        let (r, name) = again();
+                        install(r, name, pinned_version(), pin)
                     } else if any_flavor != AnyFlavorIntent::Keep {
                         Some(RequestedChange::Edit {
                             addon: a.name.clone(),

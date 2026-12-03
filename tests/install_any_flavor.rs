@@ -337,6 +337,148 @@ fn undo_takes_the_setting_back_and_copy_never_carries_it() {
     );
 }
 
+/// omad-u3fw9: the setting asked for on an addon already at the release the command
+/// would choose still installs what it admits. A folder of that release the client's
+/// rules had left out for its interfaces comes in, as out of date, in the transaction
+/// that records the setting, and one undo takes both back; a folder the client itself
+/// refuses stays out.
+#[test]
+fn the_setting_on_a_current_release_installs_the_folders_it_admits() {
+    let home = Home::new(&["wow_classic"]);
+    let mut files = addon("Foo", "50504", &[]);
+    files.extend(addon("Foo_Extra", "120105", &[]));
+    files.extend(addon(
+        "Foo_Retail",
+        "120105",
+        &["## AllowLoadGameType: standard"],
+    ));
+    release(&home.http, FOO, "v1", &[], &files);
+    home.run(&["install", "gh:o/foo", "-t", "classic"])
+        .expect(0);
+    let addons = home.addons("_classic_");
+    let on_disk = || {
+        (
+            addons.join("Foo_Extra").is_dir(),
+            addons.join("Foo_Retail").exists(),
+        )
+    };
+    assert_eq!(on_disk(), (false, false));
+
+    let r = home.run(&["install", "gh:o/foo", "-t", "classic", "--any-flavor"]);
+    let envelope = r.expect(0);
+    let item = &envelope["data"]["items"][0];
+    assert_eq!(
+        (
+            &item["status"],
+            &item["folders"]["added"],
+            &item["folders"]["skipped"][0]["name"],
+            codes(&envelope).contains(&"any_flavor".to_owned()),
+            on_disk(),
+            &listed(&home, "classic")["any_flavor"],
+        ),
+        (
+            &json!("updated"),
+            &json!(["Foo_Extra"]),
+            &json!("Foo_Retail"),
+            true,
+            (true, false),
+            &json!(true)
+        ),
+        "{}",
+        r.context()
+    );
+
+    // Asked again, it is installed as the setting has it: nothing changes.
+    let again = home.run(&["install", "gh:o/foo", "-t", "classic", "--any-flavor"]);
+    assert_eq!(
+        again.expect(0)["data"]["items"][0]["status"],
+        "unchanged",
+        "{}",
+        again.context()
+    );
+
+    home.run(&["undo"]).expect(0);
+    assert_eq!(
+        (on_disk(), &listed(&home, "classic")["any_flavor"]),
+        ((false, false), &json!(false))
+    );
+}
+
+/// The other side of omad-u3fw9: when every folder the client's rules left out is one
+/// the client itself refuses, the setting admits nothing more, and recording it stays
+/// the records-only change it was: the release is not judged again (its archive, gone
+/// from the cache here, is not downloaded) and no folder is touched.
+#[test]
+fn the_setting_on_a_current_release_that_admits_nothing_more_only_records_it() {
+    let home = Home::new(&["wow_classic"]);
+    let mut files = addon("Foo", "50504", &[]);
+    files.extend(addon(
+        "Foo_Retail",
+        "120105",
+        &["## AllowLoadGameType: standard"],
+    ));
+    release(&home.http, FOO, "v1", &[], &files);
+    home.run(&["install", "gh:o/foo", "-t", "classic"])
+        .expect(0);
+    for entry in fs::read_dir(home.env.cache().join("omaddons/blobs")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().len() == 64 {
+            fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    let downloads = || common::netlog::net_log(&home).count_purpose("asset");
+    let before = downloads();
+    assert_eq!(before, 1);
+
+    let r = home.run(&["install", "gh:o/foo", "-t", "classic", "--any-flavor"]);
+    let envelope = r.expect(0);
+    let item = &envelope["data"]["items"][0];
+    assert_eq!(
+        (
+            &item["status"],
+            &item["fields"],
+            home.addons("_classic_").join("Foo_Retail").exists(),
+            downloads() - before,
+        ),
+        (&json!("edited"), &json!(["any_flavor"]), false, 0),
+        "{}",
+        r.context()
+    );
+}
+
+/// `sync` comes out as `install` does (omad-u3fw9): a file that sets the setting on an
+/// addon whose installed release left out a folder it admits installs that folder.
+#[test]
+fn sync_with_the_setting_installs_the_folders_it_admits_too() {
+    let home = Home::new(&["wow_classic"]);
+    let mut files = addon("Foo", "50504", &[]);
+    files.extend(addon("Foo_Extra", "120105", &[]));
+    release(&home.http, FOO, "v1", &[], &files);
+    home.run(&["install", "gh:o/foo", "-t", "classic"])
+        .expect(0);
+    let exported = home.run(&["export"]).expect(0);
+    let content = exported["data"]["content"].as_str().unwrap();
+    let with_setting = content.replace(
+        "ref = \"gh:o/foo\"",
+        "ref = \"gh:o/foo\"\nany_flavor = true",
+    );
+    assert_ne!(with_setting, content, "{content}");
+    let file = home.env.root().join("desired.toml");
+    fs::write(&file, &with_setting).unwrap();
+
+    let r = home.run(&["sync", file.to_str().unwrap()]);
+    r.expect(0);
+    assert_eq!(
+        (
+            home.addons("_classic_").join("Foo_Extra").is_dir(),
+            &listed(&home, "classic")["any_flavor"],
+        ),
+        (true, &json!(true)),
+        "{}",
+        r.context()
+    );
+}
+
 /// A dependency of an addon with the setting is judged without it: a retail-only
 /// library is not installed for it on Mists Classic, and is reported as today.
 #[test]
