@@ -460,6 +460,23 @@ fn summary(l: &LoadedToc, rules: &ClientRules) -> TocSummary {
 /// unmanaged folder's at [`Depth::Classes`], to count what adoption identifies
 /// (omad-3oru).
 pub fn folder_toc(target: &Target, folder: &FolderName) -> Option<TocSummary> {
+    let loaded = folder_loaded(target, folder)?;
+    Some(summary(&loaded, &target.rules))
+}
+
+/// What the TOC [`folder_toc`] finds requires on `target`'s client (`## Dependencies`,
+/// `## RequiredDeps`, conditional variants evaluated); nothing where it finds none. The
+/// planner reads an installed addon's requirements this way when a folder comes under
+/// another record (omad-mia5g).
+pub fn folder_requires(target: &Target, folder: &FolderName) -> Vec<FolderName> {
+    folder_loaded(target, folder)
+        .map(|loaded| loaded.toc.dependencies_for(&target.rules).required)
+        .unwrap_or_default()
+}
+
+/// The TOC `target`'s client loads from its AddOns folder `folder`, under the rules of
+/// [`folder_toc`].
+fn folder_loaded(target: &Target, folder: &FolderName) -> Option<LoadedToc> {
     let path = find_path(
         &target.client_dir,
         &["Interface", "AddOns", folder.as_str()],
@@ -468,13 +485,36 @@ pub fn folder_toc(target: &Target, folder: &FolderName) -> Option<TocSummary> {
         return None;
     }
     let view = DiskFolder::new(&path).ok()?;
-    let loaded = loaded_toc(&view, &target.rules).ok()??;
-    Some(summary(&loaded, &target.rules))
+    loaded_toc(&view, &target.rules).ok()?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the planner reads for an addon already installed: the required lines of the
+    /// TOC the client loads, found ignoring case; a folder that is not there, or that
+    /// loads no TOC, requires nothing.
+    #[test]
+    fn a_folder_on_disk_requires_what_its_loaded_toc_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = dir.path().join("_retail_");
+        let addons = client.join("Interface/AddOns");
+        let toc = "## Interface: 120105\n## Dependencies: BigWigs, Ace3\n## OptionalDeps: Masque\n";
+        std::fs::create_dir_all(addons.join("LittleWigs")).unwrap();
+        std::fs::write(addons.join("LittleWigs/LittleWigs.toc"), toc).unwrap();
+        std::fs::create_dir_all(addons.join("NoToc")).unwrap();
+        let target = crate::engine::testing::target(&client);
+        let requires = |folder: &str| -> Vec<String> {
+            folder_requires(&target, &FolderName::new(folder).unwrap())
+                .iter()
+                .map(|f| f.as_str().to_owned())
+                .collect()
+        };
+        assert_eq!(requires("littlewigs"), ["BigWigs", "Ace3"]);
+        assert_eq!(requires("NoToc"), [] as [&str; 0]);
+        assert_eq!(requires("Absent"), [] as [&str; 0]);
+    }
 
     #[test]
     fn counts_per_class() {

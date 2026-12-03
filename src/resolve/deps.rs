@@ -40,20 +40,124 @@ pub fn normalized(name: &str) -> String {
 
 /// The primary folder and every folder of the same archive it requires, transitively.
 pub fn needed_folders(primary: &FolderName, folders: &[FolderVerdict]) -> BTreeSet<FolderName> {
-    let in_archive = |f: &FolderName| folders.iter().any(|v| v.folder == *f);
+    needed_among(primary, &|f| {
+        folders
+            .iter()
+            .find(|v| v.folder == *f)
+            .map(|v| v.dependencies.required.as_slice())
+    })
+}
+
+/// [`needed_folders`] over any set of folders: `required` gives what a folder of the set
+/// requires, and `None` for a folder outside it.
+fn needed_among<'a>(
+    primary: &FolderName,
+    required: &dyn Fn(&FolderName) -> Option<&'a [FolderName]>,
+) -> BTreeSet<FolderName> {
     let mut needed = BTreeSet::from([primary.clone()]);
     let mut todo = vec![primary.clone()];
     while let Some(folder) = todo.pop() {
-        let Some(v) = folders.iter().find(|v| v.folder == folder) else {
+        let Some(deps) = required(&folder) else {
             continue;
         };
-        for dep in &v.dependencies.required {
-            if in_archive(dep) && needed.insert(dep.clone()) {
+        for dep in deps {
+            if required(dep).is_some() && needed.insert(dep.clone()) {
                 todo.push(dep.clone());
             }
         }
     }
     needed
+}
+
+/// One addon as a transaction leaves it, for [`edges_gained`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing<'a> {
+    pub name: &'a str,
+    /// Its folders once the transaction is done.
+    pub folders: &'a [FolderName],
+    /// Those of them its record did not hold before: every one, for an addon new to the
+    /// record.
+    pub arrived: Vec<FolderName>,
+    /// New to the record.
+    pub new: bool,
+    /// Its folders stay on disk as they are (it is unchanged, adopted, or changed in its
+    /// record alone), so what it requires is read from them. An addon the transaction
+    /// installs or updates had its dependency round, and is an owner here only.
+    pub on_disk: bool,
+}
+
+/// The `required_by` edges a transaction adds from the owner's side, as `(owner,
+/// requester)`, sorted: an addon whose folders stay as they are on disk requires an
+/// owner for each folder its needed folders require that the owner now holds and did
+/// not before, and an addon that is itself new to the record (an adoption) for every
+/// such folder an owner holds. A dependency round sees neither: it runs for the addon a
+/// transaction installs or updates, and these requesters are not installed by it
+/// (omad-mia5g).
+///
+/// `required` reads what a folder's loaded TOC requires on this client. It is called for
+/// the folders of an addon only when an edge could come of it: never in a transaction
+/// that brings no folder under a record.
+pub fn edges_gained(
+    addons: &[Standing<'_>],
+    required: &dyn Fn(&FolderName) -> Vec<FolderName>,
+) -> Vec<(String, String)> {
+    let mut edges: BTreeSet<(String, String)> = BTreeSet::new();
+    for requester in addons.iter().filter(|a| a.on_disk) {
+        let others = || {
+            addons
+                .iter()
+                .filter(|o| !o.name.eq_ignore_ascii_case(requester.name))
+        };
+        if !requester.new && others().all(|o| o.arrived.is_empty()) {
+            continue;
+        }
+        for dep in disk_requirements(requester.name, requester.folders, required) {
+            let owner = others().find(|o| {
+                let held = if requester.new {
+                    o.folders
+                } else {
+                    o.arrived.as_slice()
+                };
+                held.contains(&dep)
+            });
+            if let Some(owner) = owner {
+                edges.insert((owner.name.to_owned(), requester.name.to_owned()));
+            }
+        }
+    }
+    edges.into_iter().collect()
+}
+
+/// What an installed addon requires from outside itself, read from its folders: the
+/// requirements of its needed folders, as a dependency round takes them from an archive.
+/// Its primary folder is the one named like the addon; without one, every folder is the
+/// addon.
+fn disk_requirements(
+    name: &str,
+    folders: &[FolderName],
+    required: &dyn Fn(&FolderName) -> Vec<FolderName>,
+) -> Vec<FolderName> {
+    let read: Vec<(&FolderName, Vec<FolderName>)> =
+        folders.iter().map(|f| (f, required(f))).collect();
+    let of = |f: &FolderName| {
+        read.iter()
+            .find(|(folder, _)| *folder == f)
+            .map(|(_, deps)| deps.as_slice())
+    };
+    let primary = folders
+        .iter()
+        .find(|f| f.key() == name.to_ascii_lowercase());
+    let needed = match primary {
+        Some(primary) => needed_among(primary, &of),
+        None => folders.iter().cloned().collect(),
+    };
+    let mut requires: Vec<FolderName> = Vec::new();
+    for dep in needed.iter().filter_map(of).flatten() {
+        if !dep.is_protected() && !folders.contains(dep) && !requires.contains(dep) {
+            requires.push(dep.clone());
+        }
+    }
+    requires
 }
 
 /// A requirement of a folder the user did not ask for: reported, not installed.
@@ -676,6 +780,156 @@ mod tests {
                 requires: f("Masque"),
             }],
             "only the outside requirements of folders nobody needs"
+        );
+    }
+
+    /// An addon for [`edges_gained`]: `arrived` of its `folders` are new under it.
+    fn standing<'a>(
+        name: &'a str,
+        folders: &'a [FolderName],
+        arrived: &[&str],
+        new: bool,
+        on_disk: bool,
+    ) -> Standing<'a> {
+        Standing {
+            name,
+            folders,
+            arrived: arrived.iter().map(|n| f(n)).collect(),
+            new,
+            on_disk,
+        }
+    }
+
+    /// What each folder on disk requires; a folder not listed must not be read.
+    fn disk<'a>(
+        tocs: &'a [(&'a str, &'a [&'a str])],
+    ) -> impl Fn(&FolderName) -> Vec<FolderName> + 'a {
+        |folder| {
+            let (_, deps) = tocs
+                .iter()
+                .find(|(name, _)| f(name) == *folder)
+                .unwrap_or_else(|| panic!("{} was read", folder.as_str()));
+            deps.iter().map(|d| f(d)).collect()
+        }
+    }
+
+    fn edges(addons: &[Standing<'_>], tocs: &[(&str, &[&str])]) -> Vec<(String, String)> {
+        edges_gained(addons, &disk(tocs))
+    }
+
+    fn edge(owner: &str, requester: &str) -> (String, String) {
+        (owner.to_owned(), requester.to_owned())
+    }
+
+    #[test]
+    fn an_owner_that_arrives_is_required_by_the_addons_on_disk_that_need_its_folder() {
+        let (lw, bw, other) = ([f("LittleWigs")], [f("BigWigs")], [f("Other")]);
+        let tocs: &[(&str, &[&str])] =
+            &[("LittleWigs", &["bigwigs", "Blizzard_UI"]), ("Other", &[])];
+        // Installed after its requester: the edge, whatever the spelling of the TOC's line.
+        let installed = [
+            standing("LittleWigs", &lw, &[], false, true),
+            standing("Other", &other, &[], false, true),
+            standing("BigWigs", &bw, &["BigWigs"], true, false),
+        ];
+        assert_eq!(edges(&installed, tocs), [edge("BigWigs", "LittleWigs")]);
+        // Adopted after it: the owner is on disk too, and requires nothing itself.
+        let adopted = [
+            standing("LittleWigs", &lw, &[], false, true),
+            standing("BigWigs", &bw, &["BigWigs"], true, true),
+        ];
+        let with_owner: &[(&str, &[&str])] = &[("LittleWigs", &["BigWigs"]), ("BigWigs", &[])];
+        assert_eq!(edges(&adopted, with_owner), [edge("BigWigs", "LittleWigs")]);
+    }
+
+    #[test]
+    fn nothing_is_read_when_no_folder_comes_under_a_record() {
+        let (lw, bw) = ([f("LittleWigs")], [f("BigWigs")]);
+        // An update of the owner that keeps its folders, beside an unchanged requester:
+        // an edge missing from before stays missing, and no TOC is opened.
+        let addons = [
+            standing("LittleWigs", &lw, &[], false, true),
+            standing("BigWigs", &bw, &[], false, false),
+        ];
+        assert_eq!(edges(&addons, &[]), []);
+        // What the transaction installs is never read from disk: its round did that.
+        let installs = [
+            standing("LittleWigs", &lw, &["LittleWigs"], true, false),
+            standing("BigWigs", &bw, &["BigWigs"], true, false),
+        ];
+        assert_eq!(edges(&installs, &[]), []);
+    }
+
+    #[test]
+    fn an_adopted_addon_requires_the_owners_already_there() {
+        let (lw, bw, core) = ([f("LittleWigs")], [f("BigWigs")], [f("Core")]);
+        let tocs: &[(&str, &[&str])] = &[
+            ("LittleWigs", &["BigWigs", "Core", "Elsewhere"]),
+            ("BigWigs", &["Core"]),
+            ("Core", &[]),
+        ];
+        // BigWigs is adopted in the same run; Core has been managed all along, and held
+        // its folder before.
+        let addons = [
+            standing("LittleWigs", &lw, &["LittleWigs"], true, true),
+            standing("BigWigs", &bw, &["BigWigs"], true, true),
+            standing("Core", &core, &[], false, true),
+        ];
+        assert_eq!(
+            edges(&addons, tocs),
+            [
+                edge("BigWigs", "LittleWigs"),
+                edge("Core", "BigWigs"),
+                edge("Core", "LittleWigs")
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_folder_that_arrived_adds_an_edge_for_an_addon_already_recorded() {
+        let (lw, bw) = ([f("LittleWigs")], [f("BigWigs"), f("BigWigs_Core")]);
+        let needs = |dep: &'static str| -> Vec<(String, String)> {
+            let tocs: [(&str, &[&str]); 1] = [("LittleWigs", &[dep])];
+            let addons = [
+                standing("LittleWigs", &lw, &[], false, true),
+                standing("BigWigs", &bw, &["BigWigs_Core"], false, false),
+            ];
+            edges(&addons, &tocs)
+        };
+        assert_eq!(needs("BigWigs_Core"), [edge("BigWigs", "LittleWigs")]);
+        assert_eq!(
+            needs("BigWigs"),
+            [],
+            "held before: this run changes nothing"
+        );
+    }
+
+    #[test]
+    fn the_requirements_read_from_disk_are_the_needed_folders() {
+        let folders = [f("A"), f("A_Lib"), f("Masque_A")];
+        let (masque, ace) = ([f("Masque")], [f("Ace3")]);
+        let tocs: &[(&str, &[&str])] = &[
+            ("A", &["A_Lib"]),
+            ("A_Lib", &["Ace3", "A"]),
+            ("Masque_A", &["Masque", "A"]),
+        ];
+        let owners = |name: &'static str| {
+            let addons = [
+                standing(name, &folders, &[], false, true),
+                standing("Masque", &masque, &["Masque"], true, false),
+                standing("Ace3", &ace, &["Ace3"], true, false),
+            ];
+            edges(&addons, tocs)
+        };
+        assert_eq!(
+            owners("A"),
+            [edge("Ace3", "A")],
+            "a bridge folder's requirement is reported at install, never an edge"
+        );
+        assert_eq!(
+            owners("gh:o/a"),
+            [edge("Ace3", "gh:o/a"), edge("Masque", "gh:o/a")],
+            "no folder named like the addon: every folder is the addon"
         );
     }
 
