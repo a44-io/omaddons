@@ -621,19 +621,26 @@ pub fn admit_linked_addons(
     Ok(true)
 }
 
-/// Why no folder of `target` can change: its AddOns directory is reached by a link that
-/// [`table_for`] admits nothing for (it leads out of every client, or the link is the
-/// client's `Interface`). `None` for every other target. A plan that moves a folder
-/// fails with this before it stages anything, so the preview and the run agree; the
-/// writer would refuse the same paths at commit as outside every scope (omad-6p8q2).
-/// Changes of records alone (`adopt`, `pin`) write nothing there and are not refused.
-pub fn linked_out(target: &Target, known: &[Target]) -> Option<Error> {
+/// Why a transaction on `target` cannot commit: its AddOns directory is reached by a
+/// link that [`table_for`] admits nothing for (it leads out of every client, or the link
+/// is the client's `Interface`). `None` for every other target. The plan fails with this
+/// before it stages anything, so the preview and the run agree; the writer would refuse
+/// the same paths at commit as outside every scope (omad-6p8q2).
+///
+/// Through a linked `Interface/AddOns` only folders are written, so a change of records
+/// alone (`adopt`, `pin`; `moves_folders` false) is not refused. Through a linked
+/// `Interface` every transaction writes: its marker, snapshots and stage are in
+/// `Interface/.omaddons/`.
+pub fn linked_out(target: &Target, known: &[Target], moves_folders: bool) -> Option<Error> {
     let linked = crate::discover::shared::linked_addons(&target.client_dir)?;
     if crate::discover::shared::linked_holder(target, &linked, known).is_some() {
         return None;
     }
     let client = ClientPaths::new(&target.client_dir);
     let (link, name) = if crate::discover::shared::own_interface(&target.client_dir) {
+        if !moves_folders {
+            return None;
+        }
         (client.addons(), "Interface/AddOns")
     } else {
         (client.interface(), "Interface")

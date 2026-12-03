@@ -2228,11 +2228,14 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
         tp.creates_addons_dir =
             live.addons_dir_missing && tp.work.iter().any(|w| w.inspected().is_some());
         tp.notes.extend(planner.notes.take());
-        // Folders that would move through a link out of the client: nothing of this
-        // target commits, which a preview says as the run does. Changes of records
-        // alone plan no folder op and go through.
-        if !tp.ops.is_empty()
-            && let Some(refusal) = super::fence::linked_out(target, ctx.known_targets)
+        // A transaction that would write through a link out of the client: nothing of
+        // this target commits, which a preview says as the run does. A change of
+        // records alone plans no folder op, and goes through unless the link is the
+        // client's `Interface`.
+        let moves_folders = !tp.ops.is_empty();
+        if !tp.work.is_empty()
+            && let Some(refusal) =
+                super::fence::linked_out(target, ctx.known_targets, moves_folders)
         {
             unwitnessed(&mut tp, &mut failures, target, &refusal);
         }

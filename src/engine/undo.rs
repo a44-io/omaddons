@@ -837,11 +837,10 @@ fn plan(
             FolderPlan::inverse(reverted, &client, target, index.as_ref())?
         }
     };
-    // Folders that would move through a link out of the client: refused here, where a
-    // preview sees it too, and not by the writer at the swap.
-    if !folders.swap.is_empty()
-        && let Some(refusal) = super::fence::linked_out(target, ctx.known_targets)
-    {
+    // An undo that would write through a link out of the client: refused here, where a
+    // preview sees it too, and not by the writer at its first write.
+    let moves_folders = !folders.swap.is_empty();
+    if let Some(refusal) = super::fence::linked_out(target, ctx.known_targets, moves_folders) {
         return Err(refusal);
     }
     let (record, index, changes) = match sv_only {

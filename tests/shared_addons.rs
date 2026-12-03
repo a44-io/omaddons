@@ -471,11 +471,14 @@ fn the_linking_client_updates_an_addon_in_the_shared_directory() {
         line.unwrap().to_owned()
     };
     assert_eq!(version(), "## Version: v1");
-    // Each addon's status and versions.
+    // Each of Anniversary's addons with its status and versions.
     let updates = |r: &Run| -> Vec<Value> {
         let data = r.expect(0)["data"].clone();
-        let items = data["targets"][0]["items"].as_array().unwrap().iter();
-        items
+        let targets = data["targets"].as_array().unwrap().iter();
+        let anniversary = targets
+            .filter(|t| t["target"]["id"] == "anniversary")
+            .flat_map(|t| t["items"].as_array().unwrap().clone());
+        anniversary
             .map(|i| serde_json::json!([i["status"], i["from_version"], i["to_version"]]))
             .collect()
     };
@@ -483,7 +486,8 @@ fn the_linking_client_updates_an_addon_in_the_shared_directory() {
     let preview = s.run(&["update", "-t", "anniversary", "--dry-run"]);
     assert_eq!(updates(&preview), updated, "{}", preview.context());
     assert_eq!(version(), "## Version: v1", "a preview");
-    let r = s.run(&["update", "-t", "anniversary"]);
+    // Over every client, as `update` runs by default: one table for both of them.
+    let r = s.run(&["update"]);
     assert_eq!(updates(&r), updated, "{}", r.context());
     assert_eq!(version(), "## Version: v2");
     assert_eq!(
@@ -574,6 +578,74 @@ fn a_link_out_of_every_client_is_refused_when_the_change_is_planned() {
     fs::rename(&elsewhere, &addons).unwrap();
     s.run(&["remove", "Both", "-t", "anniversary"]).expect(0);
     assert!(!addons.join("Both").exists());
+}
+
+/// With `Interface` itself a link, the client's bookkeeping (`Interface/.omaddons/`) would
+/// be written through it, by a change of records alone as by any other. Every change is
+/// refused when it is planned, the preview included, even when the link leads to the
+/// other client's `Interface`. Before, an `adopt` there previewed fine and then failed at
+/// its first write with "outside every write scope".
+#[test]
+fn a_linked_interface_refuses_every_change_when_it_is_planned() {
+    let s = Shared::new();
+    let interface = s.home.client("_anniversary_").join("Interface");
+    let eras = s.home.client("_classic_era_").join("Interface");
+    fs::remove_dir_all(&interface).unwrap();
+    std::os::unix::fs::symlink(&eras, &interface).unwrap();
+    let eras = fs::canonicalize(&eras).unwrap();
+    // `Both` put there by hand, to adopt; `Solo` to install.
+    let folder = eras.join("AddOns/Both");
+    fs::create_dir_all(&folder).unwrap();
+    for file in ["Both.toc", "b.lua"] {
+        fs::copy(s.both.join(file), folder.join(file)).unwrap();
+    }
+    let solo = s.home.env.root().join("src/Solo");
+    fs::create_dir_all(&solo).unwrap();
+    fs::write(
+        solo.join("Solo.toc"),
+        common::addons::toc("11509, 20506", &[]),
+    )
+    .unwrap();
+    let solo = solo.display().to_string();
+    let file_ref = s.file_ref();
+    let adopt = [
+        "adopt",
+        "Both",
+        "-t",
+        "anniversary",
+        "--ref",
+        file_ref.as_str(),
+        "--no-verify",
+    ];
+    let changes: [&[&str]; 2] = [&adopt, &["install", &solo, "-t", "anniversary"]];
+    for change in changes {
+        for dry_run in [true, false] {
+            let mut args = change.to_vec();
+            if dry_run {
+                args.push("--dry-run");
+            }
+            let r = s.run(&args);
+            let error = &r.expect(4)["error"];
+            assert_eq!(error["code"], "scope_denied", "{}", r.context());
+            let details = &error["details"];
+            assert_eq!(details["reason"], "addons_symlinked", "{}", r.context());
+            assert_eq!(
+                (details["path"].as_str(), details["link_target"].as_str()),
+                (interface.to_str(), eras.to_str()),
+                "{}",
+                r.context()
+            );
+            let fix = "make Interface a real directory in the client, then retry";
+            assert_eq!(error["fix"], fix, "{}", r.context());
+            // Nothing of Anniversary's reached Era's client: no marker, stage or snapshot.
+            assert!(!eras.join(".omaddons").exists(), "{args:?}");
+            assert!(!eras.join("AddOns/Solo").exists(), "{args:?}");
+            assert_eq!(history_len(&s), 0, "{args:?}");
+        }
+    }
+    // Era itself is untouched by all this and changes its own directory.
+    s.run(&["install", &solo, "-t", "era"]).expect(0);
+    assert!(eras.join("AddOns/Solo/Solo.toc").is_file());
 }
 
 /// An addon the linking client records with its folder on disk (adopted there) is removed
