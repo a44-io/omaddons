@@ -463,6 +463,19 @@ fn a_restore_held_before_its_swap(log: &TestLog, scene: &Scene, id: &str) -> (Pa
     (pause, restore)
 }
 
+/// What a look that proves nothing leaves alone in retail's one database: its
+/// generation, its proved reads, whether it ended, and its marks. Its counter and file
+/// time rise with any look.
+fn lifetime(ledger: &TargetLedger) -> Value {
+    let db = ledger.databases.values().next().unwrap();
+    serde_json::json!({
+        "generation": db.generation,
+        "reads": db.reads,
+        "invalidated_at": db.invalidated_at,
+        "marks": db.marks,
+    })
+}
+
 /// The next `errors` run after the restore: every database's lifetime starts at the
 /// restored file (session 7), what that file holds are baselines (Bar's error of the
 /// new lifetime), and nothing appeared.
@@ -535,15 +548,10 @@ fn a_full_read_inside_a_restores_commit_window_is_no_read_of_either_lifetime() {
     );
     let ledger = retail(&scene);
     log.json("the ledger after the look in the window", &ledger);
-    // The lifetime's counter and file time rise with any look; its reads do not.
-    let proved = |ledger: &TargetLedger| {
-        let db = ledger.databases.values().next().unwrap().clone();
-        (db.generation, db.reads, db.invalidated_at, db.marks)
-    };
     log.assert_eq(
         "the lifetime's reads are as the first read left them: nothing overtakes the restore",
-        &proved(&ledger),
-        &proved(&read),
+        &lifetime(&ledger),
+        &lifetime(&read),
     );
 
     pause.resume("engine.journal.prepared");
@@ -661,4 +669,189 @@ fn a_changes_look_inside_a_restores_commit_window_leaves_no_read_and_no_mark() {
     assert!(db.invalidated_at.is_some(), "the restore ended it: {db:?}");
 
     the_next_read_starts_from_the_restored_files(&log, &scene, &read);
+}
+
+/// `backup restore <id>` killed at `failpoint`, inside its commit window: its lock let
+/// go, its journal left for the next changing command to recover. Then `errors`, which
+/// recovers nothing: it answers with the `entries` the live file holds, warns of the
+/// journal, and records no proved read (omad-y3fd8), saying why in one `-vv` line.
+fn a_restore_dies_and_errors_reads_before_recovery(
+    log: &TestLog,
+    scene: &Scene,
+    read: &TargetLedger,
+    id: &str,
+    failpoint: &str,
+    entries: u64,
+) {
+    log.step(&format!("the restore dies at {failpoint}"));
+    log.cmd(scene, &scene.args(&["backup", "restore", id]))
+        .failpoints(&format!("{failpoint}=abort"))
+        .run()
+        .aborted();
+
+    log.step("errors reads while the journal waits");
+    let waiting = log.cmd(scene, &scene.args(&["errors", "-vv"])).run();
+    waiting.ok();
+    log.assert_eq(
+        "it answers with what the live file holds",
+        &waiting.data()["targets"][0]["summary"]["entries"],
+        &serde_json::json!(entries),
+    );
+    log.assert_eq(
+        "it warns of the journal",
+        &waiting.warnings(),
+        &vec!["journal_pending".to_owned()],
+    );
+    assert!(
+        waiting
+            .stderr()
+            .contains("which puts settings back, died and is not recovered yet"),
+        "one -vv line says so: {}",
+        waiting.stderr()
+    );
+    let ledger = retail(scene);
+    log.json("the ledger after the look before recovery", &ledger);
+    log.assert_eq(
+        "the lifetime's reads are as the first read left them",
+        &lifetime(&ledger),
+        &lifetime(read),
+    );
+}
+
+/// Bar's install: its capture looks before its engine call recovers the dead restore,
+/// so that look proves nothing either and the install has no mark. Returns the kinds of
+/// the history's lines.
+fn an_install_recovers_the_restore(log: &TestLog, scene: &Scene) -> Vec<String> {
+    log.step("bar's install recovers the restore, then commits");
+    log.cmd(scene, &scene.install_args("gh:o/bar", "bar"))
+        .run()
+        .ok();
+    let run = last_run(scene);
+    let ledger = retail(scene);
+    log.json("the ledger after the install", &ledger);
+    let db = ledger.databases.values().next().unwrap();
+    log.assert_eq(
+        "no read of the file the capture looked at: the first read's is still the newest",
+        &db.reads.iter().map(|r| r.session).collect::<Vec<_>>(),
+        &vec![Some(5)],
+    );
+    assert!(
+        db.marks.iter().all(|mark| mark.run.to_string() != run),
+        "the install left no mark: {:?}",
+        db.marks
+    );
+    let text = fs::read_to_string(scene.home.state().join("history.jsonl")).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|line| line["kind"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// omad-y3fd8: a restore that dies after its swap leaves the restored file live, and no
+/// history line until a changing command recovers it; the line is then dated when the
+/// dead restore took its time. A read in between, recorded as proved, would continue
+/// the old lifetime (the backup's errors newly appeared), and the line, older than that
+/// read, would never end it. The journal tells: until it is recovered, looks at that
+/// client prove nothing, and the recovered restore ends the lifetime.
+#[test]
+fn a_restore_that_died_after_its_swap_ends_the_lifetime_once_it_is_recovered() {
+    let log = common::tlog::tlog!();
+    let scene = scene();
+    log.env(&scene);
+    let (read, id) = a_backup_holding_an_error_the_ledger_never_saw(&log, &scene, &["FAKEACCT"]);
+    a_restore_dies_and_errors_reads_before_recovery(&log, &scene, &read, &id, "engine.swapped", 2);
+
+    let kinds = an_install_recovers_the_restore(&log, &scene);
+    log.assert_eq(
+        "recovery rolled the restore forward: its line is in the history",
+        &kinds.iter().filter(|kind| *kind == "restore").count(),
+        &1,
+    );
+    let db = retail(&scene).databases.into_values().next().unwrap();
+    assert!(db.invalidated_at.is_some(), "its line ended it: {db:?}");
+
+    the_next_read_starts_from_the_restored_files(&log, &scene, &read);
+}
+
+/// omad-y3fd8, rolled back: a restore that dies inside its swap leaves the restored
+/// file live until recovery puts the replaced one back. A read in between, recorded as
+/// proved, would have watched the backup's errors appear in a file that was never this
+/// client's. It proves nothing; after the rollback the file is the replaced one again,
+/// read as a lifetime of its own (its counter is lower than the look's), and nothing
+/// appeared.
+#[test]
+fn a_restore_that_died_inside_its_swap_and_is_rolled_back_leaves_no_appearance() {
+    let log = common::tlog::tlog!();
+    let scene = scene();
+    log.env(&scene);
+    let (read, id) = a_backup_holding_an_error_the_ledger_never_saw(&log, &scene, &["FAKEACCT"]);
+    let died_at = "engine.restore.exchanged";
+    a_restore_dies_and_errors_reads_before_recovery(&log, &scene, &read, &id, died_at, 2);
+
+    let kinds = an_install_recovers_the_restore(&log, &scene);
+    log.assert_eq(
+        "recovery rolled the restore back: the history has no line of it",
+        &kinds.iter().filter(|kind| *kind == "restore").count(),
+        &0,
+    );
+
+    log.step("errors reads the file the rollback put back");
+    let after = log.cmd(&scene, &scene.args(&["errors"])).run();
+    after.ok();
+    log.assert_eq(
+        "the replaced file is live again: its one error",
+        &after.data()["targets"][0]["summary"]["entries"],
+        &serde_json::json!(1),
+    );
+    let ledger = retail(&scene);
+    log.json("the ledger after the rollback", &ledger);
+    let db = ledger.databases.values().next().unwrap();
+    log.assert_eq(
+        "its one read is session 6's",
+        &db.reads.iter().map(|r| r.session).collect::<Vec<_>>(),
+        &vec![Some(6)],
+    );
+    assert!(
+        ledger
+            .families
+            .values()
+            .all(|family| matches!(family.first, FamilyFirst::Baseline { .. })),
+        "every error is a baseline: {:?}",
+        ledger.families
+    );
+    log.assert_eq("nothing appeared", &ledger.clusters.len(), &0);
+}
+
+/// omad-y3fd8, nothing swapped: a restore that dies before its swap is rolled back with
+/// nothing to undo. Looks in between prove nothing, and after recovery the lifetime
+/// goes on as if the restore had never begun.
+#[test]
+fn a_restore_that_died_before_its_swap_leaves_the_lifetime_to_go_on() {
+    let log = common::tlog::tlog!();
+    let scene = scene();
+    log.env(&scene);
+    let (read, id) = a_backup_holding_an_error_the_ledger_never_saw(&log, &scene, &["FAKEACCT"]);
+    let died_at = "engine.journal.prepared";
+    a_restore_dies_and_errors_reads_before_recovery(&log, &scene, &read, &id, died_at, 1);
+
+    let kinds = an_install_recovers_the_restore(&log, &scene);
+    log.assert_eq(
+        "the history has no line of the restore",
+        &kinds.iter().filter(|kind| *kind == "restore").count(),
+        &0,
+    );
+
+    log.step("errors reads the file, which nothing replaced");
+    log.cmd(&scene, &scene.args(&["errors"])).run().ok();
+    let ledger = retail(&scene);
+    log.json("the ledger after recovery", &ledger);
+    let db = ledger.databases.values().next().unwrap();
+    let first = read.databases.values().next().unwrap();
+    assert_eq!(db.generation, first.generation, "one lifetime: {db:?}");
+    log.assert_eq(
+        "the read after recovery is a proved read of it",
+        &db.reads.iter().map(|r| r.session).collect::<Vec<_>>(),
+        &vec![Some(5), Some(6)],
+    );
+    log.assert_eq("nothing appeared", &ledger.clusters.len(), &0);
 }

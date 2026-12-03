@@ -878,6 +878,38 @@ pub fn pending(paths: &Paths) -> Result<Vec<Pending>> {
     Ok(found)
 }
 
+/// Every transaction that puts settings back and did not finish, with the client its
+/// `prepared` line names (`None`: that cannot be read): a restore, or the undo of one,
+/// that died inside its commit window and that no command has recovered yet
+/// (omad-y3fd8). Until recovery ends it, that client's settings files are between two
+/// lifetimes: they may already be the restored ones while the history line that will
+/// date the restore is not written, or be ones a rollback takes away again. Such a
+/// journal is known by its name ([`Paths::journal_wtf`]), so one this build cannot read
+/// counts as well. A transaction still running shows here too: only its lock tells it
+/// apart. A journal where nothing ran, a committed one, and any other transaction's
+/// never count. Writes nothing and takes no lock.
+pub fn unfinished_settings(paths: &Paths) -> Result<Vec<(TxId, Option<TargetKey>)>> {
+    let mut found = Vec::new();
+    for (tx, path) in list(paths)? {
+        if path != paths.journal_wtf(&tx) {
+            continue;
+        }
+        match read(&path) {
+            Ok(parsed) => {
+                let unfinished = matches!(parsed.phase, Phase::Prepared | Phase::Swapped)
+                    || parsed.unrecoverable().is_some();
+                if unfinished {
+                    found.push((tx, parsed.target));
+                }
+            }
+            // Pruned by its writer's cleanup since the listing: nothing is unfinished.
+            Err(_) if existing(paths, &tx).is_none() => {}
+            Err(_) => found.push((tx, None)),
+        }
+    }
+    Ok(found)
+}
+
 /// Unfinished transactions, for read commands: `journal_pending` when the global lock
 /// is free (the next mutating command recovers them), `tx_in_progress` when it is held.
 /// The folder journals come first, then the doctor's repairs (E5), as recovery takes
@@ -4704,6 +4736,53 @@ mod tests {
         assert_eq!(existing(paths, tx), Some(paths.journal_wtf(tx)));
         let listed: Vec<TxId> = list(paths).unwrap().into_iter().map(|(tx, _)| tx).collect();
         assert_eq!(listed, [*tx]);
+    }
+
+    /// omad-y3fd8: what the errors ledger's readers ask before a look may vouch for a
+    /// settings file's lifetime. A restore, or the undo of one, that died in its commit
+    /// window is listed with its client until recovery ends it, whichever way; one this
+    /// build cannot read stays listed, its client read all the same; an install that
+    /// died never is.
+    #[test]
+    fn only_an_unfinished_journal_that_puts_settings_back_is_listed_as_one() {
+        for (kind, exchanged) in [
+            (TxKind::Restore, false),
+            (TxKind::Restore, true),
+            (TxKind::Undo, true),
+        ] {
+            let case = format!("{kind:?}, exchanged: {exchanged}");
+            let w = WtfScene::new(kind, true, exchanged);
+            let (paths, tx, key) = (&w.scene.paths, w.scene.tx, w.scene.key);
+            assert_eq!(
+                unfinished_settings(paths).unwrap(),
+                [(tx, Some(key))],
+                "{case}"
+            );
+            w.recover(true, false).unwrap();
+            assert_eq!(unfinished_settings(paths).unwrap(), [], "{case}: recovered");
+        }
+
+        let w = WtfScene::new(TxKind::Restore, true, true);
+        let (paths, tx, key) = (&w.scene.paths, w.scene.tx, w.scene.key);
+        let journal = paths.journal_wtf(&tx);
+        let text = std::fs::read_to_string(&journal).unwrap();
+        let unread = text.replacen("\"kind\":\"restore\"", "\"kind\":\"teleport\"", 1);
+        assert_ne!(unread, text);
+        std::fs::write(&journal, unread).unwrap();
+        assert_eq!(
+            unfinished_settings(paths).unwrap(),
+            [(tx, Some(key))],
+            "a prepared line that does not decode: named for settings, its client read"
+        );
+
+        let plain = crate::engine::testing::Scene::new();
+        {
+            let lock = plain.lock();
+            let mut s = plain.session();
+            plain.journal(&mut s, &lock);
+        }
+        assert_eq!(pending(&plain.paths).unwrap().len(), 1, "an install died");
+        assert_eq!(unfinished_settings(&plain.paths).unwrap(), []);
     }
 
     #[test]

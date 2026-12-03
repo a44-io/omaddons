@@ -29,6 +29,15 @@
 //! nothing ([`Gap::Contended`]: what it holds was there all the same), an unparsed one
 //! is not passed at all, and neither gets a mark.
 //!
+//! A restore that died inside its window holds no lock, and its window stays open until
+//! a command recovers it (omad-y3fd8): the files may already be the restored ones, and
+//! the line recovery appends is dated when the dead restore took its time, before any
+//! look made meanwhile. So beside the lock the readers ask the journals ([`Windows`]):
+//! while a transaction that puts settings back on a client is unfinished, that client's
+//! looks vouch for nothing either. After recovery rolled it forward, the line is in
+//! history with no proved read dated after it, and the next read starts the lifetime
+//! from the restored file.
+//!
 //! The full read is `errors`' (7.1.7): every database it read, whole, sighted with
 //! [`SightMode::Full`] in one session; then, outside any lock, each appearance still owed
 //! a judgment judged from history and the client's folders (7.2.1), and the verdicts
@@ -302,12 +311,67 @@ impl CapturedDb {
     }
 }
 
+/// A commit window found open after a reader's looks: why a client's looks vouch for
+/// no lifetime of its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Window {
+    /// Another omaddons process holds the transaction lock ([`in_commit_window`]).
+    Held,
+    /// A transaction that puts settings back on the client died in its commit window,
+    /// and no command has recovered it yet (omad-y3fd8).
+    Died(TxId),
+    /// The journals could not be listed, so that cannot be told.
+    Unlisted,
+}
+
+/// The commit windows open after a reader's looks, asked once for all its clients: the
+/// transaction lock first, then the journals (omad-hceya, omad-y3fd8).
+///
+/// The journals are for the window the lock cannot show. A restore that died inside its
+/// commit window holds no lock (the kernel let it go), and its client's settings files
+/// stay between two lifetimes until a command recovers it: already the restored ones
+/// while the history line that will date the restore is not written (and will be older
+/// than any look made meanwhile), or ones a rollback takes away again. Only a journal
+/// that puts settings back counts, and only on its own client: an install that died
+/// keeps no look from vouching.
+#[derive(Debug)]
+struct Windows {
+    held: bool,
+    /// The unfinished transactions that put settings back, each with its client (`None`:
+    /// it cannot be read, so it counts on every client); `None` when the journals could
+    /// not be listed.
+    died: Option<Vec<(TxId, Option<TargetKey>)>>,
+}
+
+impl Windows {
+    fn after_looks(paths: &Paths) -> Self {
+        Self {
+            held: in_commit_window(paths),
+            died: crate::engine::journal::unfinished_settings(paths).ok(),
+        }
+    }
+
+    /// The window open on the client registered as `key` (`None`: not registered, so no
+    /// journal names it).
+    fn on(&self, key: Option<TargetKey>) -> Option<Window> {
+        if self.held {
+            return Some(Window::Held);
+        }
+        let Some(died) = &self.died else {
+            return Some(Window::Unlisted);
+        };
+        died.iter()
+            .find(|(_, client)| client.is_none_or(|client| Some(client) == key))
+            .map(|(tx, _)| Window::Died(*tx))
+    }
+}
+
 /// Whether another omaddons process holds the transaction lock now, and so may be
 /// inside a commit window: past the time its history line will carry and before its
 /// swap of the files, or past the swap and before the line (omad-hceya). Asked without
 /// waiting, and nothing is written. A lock this process holds excludes every other; one
 /// that cannot be probed counts as held. A transaction that died holds none (the kernel
-/// let its lock go), so its journal never keeps a look from vouching.
+/// let its lock go): [`Windows`] finds that one by its journal.
 fn in_commit_window(paths: &Paths) -> bool {
     if global_lock_held() {
         return false;
@@ -334,13 +398,19 @@ fn withhold(read: &mut DbRead) {
     }
 }
 
-/// The `-vv` line for looks that vouch for nothing (omad-hceya): `count` of the `of`
-/// made on the client `id`, and which of the two checks they failed.
-fn unvouched_line(id: &str, count: usize, of: usize, contended: bool) -> String {
-    let why = if contended {
-        "another omaddons process held the transaction lock after them"
-    } else {
-        "the files were no longer as they were looked at"
+/// The `-vv` line for looks that vouch for nothing (omad-hceya, omad-y3fd8): `count` of
+/// the `of` made on the client `id`, and why: the `window` found open after them, or
+/// with none, files that were no longer in the state looked at.
+fn unvouched_line(id: &str, count: usize, of: usize, window: Option<Window>) -> String {
+    let why = match window {
+        Some(Window::Held) => {
+            "another omaddons process held the transaction lock after them".to_owned()
+        }
+        Some(Window::Died(tx)) => {
+            format!("transaction {tx}, which puts settings back, died and is not recovered yet")
+        }
+        Some(Window::Unlisted) => "the journals could not be listed".to_owned(),
+        None => "the files were no longer as they were looked at".to_owned(),
     };
     format!("errors ledger: {id}: {count} of {of} looks are not recorded as reads: {why}")
 }
@@ -533,7 +603,7 @@ pub fn capture(
     let (memos, _) = memo::load(paths);
     let tz = TimeZone::system();
     let mut budget = LEDGER_PRECHANGE_MAX_BYTES;
-    let clients = targets
+    let mut clients: Vec<CapturedClient> = targets
         .iter()
         .map(|target| {
             let filed_as = filed_as(target);
@@ -558,27 +628,10 @@ pub fn capture(
             // known yet: each is parsed, so that this light read is the first read there
             // and its mark has a proved read to name.
             let compared = ledger.filter(|_| target.key.is_some());
-            let mut dbs: Vec<CapturedDb> = files
+            let dbs = files
                 .into_iter()
                 .filter_map(|file| look(file, compared, looked_at, &mut budget, &tz))
                 .collect();
-            // After the looks, the lock; after the lock, each file once more (omad-hceya).
-            let contended = !dbs.is_empty() && in_commit_window(paths);
-            for db in &mut dbs {
-                db.vouches = !contended && unchanged(&db.path, &db.sighting.stamp);
-            }
-            // A read that proved nothing by itself loses nothing here, and is not counted.
-            let unvouched = dbs
-                .iter()
-                .filter(|db| !db.vouches)
-                .filter(|db| {
-                    let read = db.sighting.read.as_ref();
-                    read.is_none_or(|read| read.coverage == Coverage::Proved)
-                })
-                .count();
-            if unvouched > 0 {
-                trace::emit(|| unvouched_line(&target.id, unvouched, dbs.len(), contended));
-            }
             let since = restores_horizon(ledger, loaded_at);
             CapturedClient {
                 target: (*target).clone(),
@@ -592,6 +645,31 @@ pub fn capture(
             }
         })
         .collect();
+    // After every look, the commit windows; after those, each file once more
+    // (omad-hceya, omad-y3fd8). Nothing to ask for when there was nothing to look at.
+    if clients.iter().any(|client| !client.dbs.is_empty()) {
+        let windows = Windows::after_looks(paths);
+        for client in &mut clients {
+            let window = windows.on(client.target.key);
+            for db in &mut client.dbs {
+                db.vouches = window.is_none() && unchanged(&db.path, &db.sighting.stamp);
+            }
+            // A read that proved nothing by itself loses nothing here, and is not counted.
+            let unvouched = client
+                .dbs
+                .iter()
+                .filter(|db| !db.vouches)
+                .filter(|db| {
+                    let read = db.sighting.read.as_ref();
+                    read.is_none_or(|read| read.coverage == Coverage::Proved)
+                })
+                .count();
+            if unvouched > 0 {
+                let (id, of) = (&client.target.id, client.dbs.len());
+                trace::emit(|| unvouched_line(id, unvouched, of, window));
+            }
+        }
+    }
     Captured { clients }
 }
 
@@ -1286,10 +1364,10 @@ pub fn proved(observation: &Observation, index: usize) -> bool {
 type Prepared<'c, 'a> = (&'c FullClient<'a>, Vec<DbSighting>, Option<Vec<Restored>>);
 
 /// Makes each proved sighting of a full read whose look cannot vouch for its file's
-/// lifetime one that proves nothing ([`withhold`], omad-hceya): every one when another
-/// process held the transaction lock after the looks (`contended`), else each whose
-/// file is no longer in the state that was read. `dbs` are `client`'s sightings, in its
-/// observation's order. Returns how many.
+/// lifetime one that proves nothing ([`withhold`], omad-hceya): every one when a commit
+/// window was open on the client after the looks (`contended`, [`Windows::on`]), else
+/// each whose file is no longer in the state that was read. `dbs` are `client`'s
+/// sightings, in its observation's order. Returns how many.
 fn withhold_unvouched(dbs: &mut [DbSighting], client: &FullClient<'_>, contended: bool) -> usize {
     let mut unvouched = 0;
     for (sighting, db) in dbs.iter_mut().zip(&client.observation.databases) {
@@ -1342,19 +1420,20 @@ pub fn full_read(
             carried: Vec::new(),
         }
     };
-    // Looked at first; then the lock, and each file once more (omad-hceya); the restores
-    // after: a restore that commits after this read is after every look, and the next
-    // session finds it.
-    let contended = in_commit_window(paths);
+    // Looked at first; then the commit windows, and each file once more (omad-hceya,
+    // omad-y3fd8); the restores after: a restore that commits after this read is after
+    // every look, and the next session finds it.
+    let windows = Windows::after_looks(paths);
     let prepared: Vec<Prepared<'_, '_>> = clients
         .iter()
         .map(|client| {
             let known = loaded.as_ref().and_then(|l| l.targets.get(client.filed_as));
             let since = restores_horizon(known, now);
             let mut dbs = sightings(client.observation);
-            let unvouched = withhold_unvouched(&mut dbs, client, contended);
+            let window = windows.on(client.target.key);
+            let unvouched = withhold_unvouched(&mut dbs, client, window.is_some());
             if unvouched > 0 {
-                trace::emit(|| unvouched_line(&client.target.id, unvouched, dbs.len(), contended));
+                trace::emit(|| unvouched_line(&client.target.id, unvouched, dbs.len(), window));
             }
             (client, dbs, restores_since(paths, client.target, since))
         })
@@ -2999,6 +3078,95 @@ mod tests {
                 }
             };
             assert_eq!(pending_and_appeared(&client.ledger()), expected, "{case}");
+        }
+    }
+
+    /// omad-y3fd8: the window open on a client after a reader's looks. The lock comes
+    /// first. A transaction that puts settings back and died counts on its own client
+    /// only; one whose client cannot be read counts on every client, an unregistered
+    /// one included; journals that could not be listed leave no client vouched for.
+    #[test]
+    fn a_dead_settings_transaction_keeps_only_its_own_clients_looks_from_vouching() {
+        let key: TargetKey = KEY.parse().unwrap();
+        let other: TargetKey = OTHER.parse().unwrap();
+        let tx = TxId::new();
+        let on = |held: bool, died: Option<Vec<(TxId, Option<TargetKey>)>>, client| {
+            Windows { held, died }.on(client)
+        };
+        // The journals found: none, this client's, another's, one of no readable client.
+        let none = || Some(Vec::new());
+        let own = || Some(vec![(tx, Some(key))]);
+        let others = || Some(vec![(tx, Some(other))]);
+        let unread = || Some(vec![(tx, None)]);
+        let rows = [
+            (false, none(), Some(key), None),
+            (true, none(), Some(key), Some(Window::Held)),
+            (true, own(), Some(key), Some(Window::Held)),
+            (false, own(), Some(key), Some(Window::Died(tx))),
+            (false, others(), Some(key), None),
+            (false, others(), None, None),
+            (false, unread(), Some(key), Some(Window::Died(tx))),
+            (false, unread(), None, Some(Window::Died(tx))),
+            (false, None, Some(key), Some(Window::Unlisted)),
+            (false, None, None, Some(Window::Unlisted)),
+        ];
+        for (held, died, client, expected) in rows {
+            let case = format!("held: {held}, died: {died:?}, client: {client:?}");
+            assert_eq!(on(held, died, client), expected, "{case}");
+        }
+    }
+
+    /// A transaction that puts settings back on the client `key`, journaled and never
+    /// finished: a `prepared` line of which this build reads the client and no more.
+    fn plant_dead_restore(paths: &Paths, key: &str) -> TxId {
+        let tx = TxId::new();
+        let journal = paths.journal_wtf(&tx);
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        let line = format!("{{\"type\":\"prepared\",\"target_key\":\"{key}\"}}\n");
+        std::fs::write(&journal, line).unwrap();
+        tx
+    }
+
+    /// omad-y3fd8: while a restore that died in its commit window waits for recovery on
+    /// a client, a change's look there and a full read's are no proved reads and get no
+    /// mark, as when the lock is held; the same journal on another client changes
+    /// nothing here.
+    #[test]
+    fn looks_at_a_client_whose_restore_died_prove_nothing_until_it_is_recovered() {
+        for (on, full) in [(KEY, false), (KEY, true), (OTHER, false), (OTHER, true)] {
+            let own = on == KEY;
+            let case = format!("the dead restore is on this client: {own}, a full read: {full}");
+            let client = Client::new();
+            client.save(5, &[OLD]);
+            client.light_read(RunId::new());
+            let before = client.db();
+            client.save(6, &[OLD, NEW]);
+            let tx = plant_dead_restore(&client.paths, on);
+            let key = on.parse().ok();
+            assert_eq!(
+                crate::engine::journal::unfinished_settings(&client.paths).unwrap(),
+                [(tx, key)],
+                "{case}: the planted journal reads as one"
+            );
+            let run = RunId::new();
+            if full {
+                let started = crate::clock::now();
+                let observation = client.observe(started);
+                client.record(&observation, started);
+            } else {
+                client.light_read(run);
+            }
+            let db = client.db();
+            if on == KEY {
+                assert_eq!(db.reads, before.reads, "{case}");
+                assert_eq!(db.marks, before.marks, "{case}");
+                assert_eq!(pending_and_appeared(&client.ledger()), (1, 0), "{case}");
+            } else {
+                let sessions: Vec<Option<u32>> = db.reads.iter().map(|read| read.session).collect();
+                assert_eq!(sessions, [Some(5), Some(6)], "{case}");
+                assert_eq!(db.marks.iter().any(|mark| mark.run == run), !full, "{case}");
+                assert_eq!(pending_and_appeared(&client.ledger()), (0, 1), "{case}");
+            }
         }
     }
 
