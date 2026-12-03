@@ -162,6 +162,18 @@ mod support {
         .unwrap();
         path.display().to_string()
     }
+
+    /// The one archive in the blob cache, removed: what a cache emptied by hand, or by
+    /// another process, leaves a run that has downloaded and not yet read it.
+    pub fn remove_the_cached_archive(home: &Home) {
+        let archives: Vec<_> = fs::read_dir(home.env.cache().join("omaddons/blobs"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().len() == 64)
+            .collect();
+        assert_eq!(archives.len(), 1, "{archives:?}");
+        fs::remove_file(archives[0].path()).unwrap();
+    }
 }
 
 #[test]
@@ -2803,4 +2815,82 @@ fn an_unchanged_file_directory_installs_once() {
     log.assert_eq("status", &mine["status"], &Value::from("skipped"));
     log.assert_eq("skip_reason", &mine["skip_reason"], &Value::from("static"));
     log.assert_eq("requests", &(net_log(&home).len() - before), &0);
+}
+
+/// `install gh:o/foo -t retail`, held after its first download, the archive removed
+/// from the cache, then let go.
+fn install_with_its_first_download_lost(home: &Home) -> Run {
+    let argv = ["install", "gh:o/foo", "-t", "retail"];
+    let pause = common::pause::Pause::new(home.env.root());
+    let child = home.spawn(
+        &argv,
+        &[
+            ("OMADDONS_FAILPOINTS", "engine.plan.downloaded=pause"),
+            pause.env(),
+        ],
+    );
+    pause.reached("engine.plan.downloaded");
+    support::remove_the_cached_archive(home);
+    pause.resume("engine.plan.downloaded");
+    common::home::wait(child, &argv)
+}
+
+/// omad-ju349: an archive that cannot be read back from the cache is a problem with a
+/// local file and is reported as one, naming the file. "No candidate loads on this
+/// client" would send the user to check which clients the addon supports.
+#[test]
+fn an_archive_lost_from_the_cache_before_it_is_read_is_an_io_error() {
+    let home = Home::new(&["wow"]);
+    foo_release(&home.http, "v1", mainline(), "120105");
+    let r = install_with_its_first_download_lost(&home);
+    let envelope = r.expect(1);
+    let error = &envelope["error"];
+    let names_the_file = |v: &Value| v.as_str().is_some_and(|s| s.contains("/omaddons/blobs/"));
+    assert_eq!(
+        (
+            &error["code"],
+            names_the_file(&error["message"]),
+            names_the_file(&error["details"]["path"]),
+        ),
+        (&Value::from("io"), true, true),
+        "{}",
+        r.context()
+    );
+    assert!(!home.addons("_retail_").join("Foo").exists());
+}
+
+/// The other side of omad-ju349: when a candidate was judged and refused, the release
+/// is still `no_compatible_release`, and the unreadable archive is one of the tried.
+#[test]
+fn an_archive_lost_beside_a_refused_candidate_is_still_no_compatible_release() {
+    let home = Home::new(&["wow"]);
+    let loads = toc("120105", &["## Title: Foo", "## Version: 1"]);
+    let other = toc("11509", &["## Title: Foo", "## Version: 1"]);
+    let assets: [Asset<'_>; 2] = [
+        ("Foo.zip", mainline(), vec![("Foo/Foo.toc", loads.as_str())]),
+        (
+            "Foo-era.zip",
+            mainline(),
+            vec![("Foo/Foo.toc", other.as_str())],
+        ),
+    ];
+    gh_release(&home.http, support::FOO, "v1", &assets);
+    let r = install_with_its_first_download_lost(&home);
+    let envelope = r.expect(3);
+    let tried: Vec<&str> = envelope["error"]["details"]["tried"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["code"].as_str())
+        .collect();
+    assert_eq!(
+        (
+            &envelope["error"]["code"],
+            tried.len(),
+            tried.contains(&"io")
+        ),
+        (&Value::from("no_compatible_release"), 2, true),
+        "{}",
+        r.context()
+    );
 }

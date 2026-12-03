@@ -5140,8 +5140,13 @@ impl TargetPlanner<'_> {
             // connection that failed after its retries, a web page served instead of the
             // file): the download is the problem, and saying "no candidate loads" would
             // send the user looking at the client. `network` carries no details of its own.
+            // The same holds for an archive that cannot be read back from the cache (it
+            // was removed since its download, the disk failed): a local file is the
+            // problem, and `io` names it in its message and `details.path` (omad-ju349).
             if !refused
-                && let Some(error) = unreadable.as_ref().filter(|e| e.code == ErrorCode::Network)
+                && let Some(error) = unreadable
+                    .as_ref()
+                    .filter(|e| matches!(e.code, ErrorCode::Network | ErrorCode::Io))
             {
                 return Err(error.clone());
             }
