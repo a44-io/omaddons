@@ -267,6 +267,27 @@ pub struct InflightLock {
     tx: TxId,
 }
 
+/// The transactions whose in-flight locks this process holds. A probe of the file
+/// cannot tell them from another process's (the holder's own second open of it is
+/// refused like anyone's), and [`InflightLock::live_elsewhere`] must.
+static OWN_INFLIGHT: std::sync::Mutex<std::collections::BTreeSet<TxId>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn own_inflight() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<TxId>> {
+    match OWN_INFLIGHT.lock() {
+        Ok(guard) => guard,
+        // A set of ids, changed by one insert or remove: a panicked holder left nothing
+        // half-done.
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+impl Drop for InflightLock {
+    fn drop(&mut self) {
+        own_inflight().remove(&self.tx);
+    }
+}
+
 impl InflightLock {
     /// Creates `<state>/inflight/<tx>.lock` (it must not exist) and holds it
     /// exclusively.
@@ -298,6 +319,7 @@ impl InflightLock {
         // Waits, never fails, on a holder: the file is new, so only a sweep's liveness
         // probe can hold it, and only for a moment.
         file.lock().map_err(|err| io(&err))?;
+        own_inflight().insert(*tx);
         Ok(Self {
             _file: file,
             tx: *tx,
@@ -312,6 +334,43 @@ impl InflightLock {
     /// A missing file is not live.
     pub fn is_live(paths: &Paths, tx: &TxId) -> Result<bool> {
         Ok(Self::held(paths.inflight_lock(tx))? || Self::held(paths.cache_inflight_lock(tx))?)
+    }
+
+    /// The transactions another process holds live, in the state directory or the
+    /// cache: every held lock but this process's own, sorted, so the first is the oldest
+    /// (an id carries its time). The blob cache asks before it evicts: what such a
+    /// transaction downloaded is named by no record until it commits (omad-3g4tn).
+    pub fn live_elsewhere(paths: &Paths) -> Result<Vec<TxId>> {
+        let own = own_inflight().clone();
+        let mut live = std::collections::BTreeSet::new();
+        for dir in [paths.inflight_dir(), paths.cache_inflight_dir()] {
+            let listing = match fs::read_dir(&dir) {
+                Ok(listing) => listing,
+                // ubs:ignore — an io::ErrorKind, not a secret
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(Error::io(
+                        &dir,
+                        &err,
+                        Suggestion::command(["omaddons", "status"]),
+                    ));
+                }
+            };
+            for entry in listing.filter_map(std::result::Result::ok) {
+                let name = entry.file_name();
+                let tx = name
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".lock"))
+                    .and_then(|id| id.parse::<TxId>().ok());
+                if let Some(tx) = tx
+                    && !own.contains(&tx)
+                    && Self::held(entry.path())?
+                {
+                    live.insert(tx);
+                }
+            }
+        }
+        Ok(live.into_iter().collect())
     }
 
     /// A writer holds its lock exclusively, so a shared probe fails only on a writer.
@@ -731,6 +790,35 @@ mod tests {
         );
         drop(lock);
         assert!(freed(|| !InflightLock::is_live(&p, &tx).unwrap()));
+    }
+
+    /// What the blob cache asks before it evicts (omad-3g4tn): the transactions held
+    /// live by anyone but this process, oldest first. Another process's lock is a
+    /// `flock` on the file that no [`InflightLock`] of this process holds.
+    #[test]
+    fn the_transactions_live_elsewhere_are_the_held_locks_this_process_does_not_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = paths(dir.path());
+        assert_eq!(InflightLock::live_elsewhere(&p).unwrap(), []);
+        let id = |ms: u64| TxId::from_ulid(ulid::Ulid::from_parts(ms, 1));
+        let (ours, scratch, newer, older, gone) = (id(1), id(2), id(40), id(30), id(5));
+        let own = InflightLock::create(&p, &ours).unwrap();
+        let _scratch = InflightLock::create_scratch(&p, &scratch).unwrap();
+        let foreign = |path: PathBuf| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file = File::create(path).unwrap();
+            file.lock().unwrap();
+            file
+        };
+        let _newer = foreign(p.inflight_lock(&newer));
+        let _older = foreign(p.cache_inflight_lock(&older));
+        // A lock file nobody holds (its process is gone), and a file that is no lock.
+        drop(foreign(p.inflight_lock(&gone)));
+        fs::write(p.cache_inflight_dir().join("notes.txt"), "").unwrap();
+        assert_eq!(InflightLock::live_elsewhere(&p).unwrap(), [older, newer]);
+        // This process's own, let go, is free: still not one of them.
+        drop(own);
+        assert_eq!(InflightLock::live_elsewhere(&p).unwrap(), [older, newer]);
     }
 
     /// Another process's liveness probe holds the file for a moment; a second probe

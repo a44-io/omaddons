@@ -438,6 +438,12 @@ impl BlobCache {
     /// victims and `pins` (the blobs records name) are chosen under the global lock, so
     /// a blob a commit records or uses meanwhile is never one of them; the lock is taken
     /// only when something may go.
+    ///
+    /// A blob another running omaddons downloaded, or took from the cache, for a
+    /// transaction it has not committed is named by no record yet. It was used after
+    /// that transaction began, so while another process holds a transaction live, every
+    /// blob used since the oldest of them began stays (omad-3g4tn). A run on its own
+    /// spares nothing this way: its own transactions do not count.
     pub fn evict(
         &self,
         scopes: &ScopeTable,
@@ -445,12 +451,16 @@ impl BlobCache {
         cap: u64,
     ) -> Result<EvictReport> {
         // Pins only keep blobs: without them, an upper bound of what goes.
-        let quick = self.selection(&BTreeSet::new(), cap);
+        let quick = self.selection(&BTreeSet::new(), cap, None);
         if quick.evicted.is_empty() && self.orphans().is_empty() {
             return Ok(quick);
         }
         let lock = GlobalLock::acquire(&self.paths, "evict")?;
-        let mut report = self.selection(&pins()?, cap);
+        // An id's time is in whole milliseconds, never later than its transaction began.
+        let in_use_since = InflightLock::live_elsewhere(&self.paths)?
+            .first()
+            .map(|oldest| i128::from(oldest.ulid().timestamp_ms()) * 1_000_000);
+        let mut report = self.selection(&pins()?, cap, in_use_since);
         let orphans = self.orphans();
         if !report.evicted.is_empty() {
             let victims: Vec<PathBuf> = report
@@ -483,8 +493,14 @@ impl BlobCache {
     }
 
     /// The least-recently-used blobs but `pins` that bring the cache to at most `cap`
-    /// bytes, as the directory and the last-use index say now.
-    fn selection(&self, pins: &BTreeSet<String>, cap: u64) -> EvictReport {
+    /// bytes, as the directory and the last-use index say now. A blob last used at or
+    /// after `in_use_since` stays like a pinned one.
+    fn selection(
+        &self,
+        pins: &BTreeSet<String>,
+        cap: u64,
+        in_use_since: Option<i128>,
+    ) -> EvictReport {
         let index = self.index();
         let mut blobs: Vec<(String, u64, i128)> = list(&self.paths.blobs_dir())
             .into_iter()
@@ -501,11 +517,11 @@ impl BlobCache {
             remaining_bytes: blobs.iter().map(|b| b.1).sum(),
             ..EvictReport::default()
         };
-        for (name, size, _) in &blobs {
+        for (name, size, last) in &blobs {
             if report.remaining_bytes <= cap {
                 break;
             }
-            if pins.contains(name) {
+            if pins.contains(name) || in_use_since.is_some_and(|since| *last >= since) {
                 continue;
             }
             report.evicted.push(name.clone());
@@ -1641,6 +1657,57 @@ mod tests {
             .unwrap();
         assert!(report.evicted.is_empty());
         assert!(report.over_cap, "pinned blobs stay even over the cap");
+    }
+
+    fn at_2s() -> i128 {
+        2_000_000_000
+    }
+
+    /// omad-3g4tn. Another process's live transaction is a lock held on its file by
+    /// anything but this process's own [`InflightLock`]: a plain `flock` here.
+    #[test]
+    fn a_blob_used_since_another_process_began_its_transaction_stays_until_it_is_done() {
+        let f = fixture();
+        let store = |clock: fn() -> i128, bytes: &[u8]| {
+            BlobCache::new(&f.paths)
+                .with_clock(clock)
+                .store_stream(
+                    &f.scopes,
+                    &TxId::new(),
+                    Cursor::new(bytes.to_vec()),
+                    None,
+                    &Storage::Cache,
+                )
+                .unwrap()
+                .sha256
+        };
+        let evict = || {
+            BlobCache::new(&f.paths)
+                .evict(&f.scopes, &|| Ok(BTreeSet::new()), 0)
+                .unwrap()
+        };
+        // The other transaction began one second in: after `before`'s use, before
+        // `since`'s.
+        let (before, since) = (store(at_1, b"aaaa"), store(at_2s, b"bbbb"));
+        let theirs = TxId::from_ulid(ulid::Ulid::from_parts(1_000, 7));
+        std::fs::create_dir_all(f.paths.cache_inflight_dir()).unwrap();
+        let held = std::fs::File::create(f.paths.cache_inflight_lock(&theirs)).unwrap();
+        held.lock().unwrap();
+        // This process's own transaction, older than both uses, spares nothing.
+        let ours = TxId::from_ulid(ulid::Ulid::from_parts(0, 7));
+        let _own = InflightLock::create_scratch(&f.paths, &ours).unwrap();
+
+        let report = evict();
+        assert_eq!(
+            (report.evicted, report.over_cap),
+            (vec![before], true),
+            "the blob used since their transaction began stays, over the cap"
+        );
+        assert!(f.paths.blob(&since).exists());
+
+        // They are done: the lock is free, and the blob goes like any other.
+        drop(held);
+        assert_eq!(evict().evicted, [since]);
     }
 
     #[test]

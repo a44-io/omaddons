@@ -240,6 +240,67 @@ fn an_update_of_several_clients_keeps_the_archives_its_later_clients_stage_from(
     }
 }
 
+/// The same across two processes (omad-3g4tn): an install that has downloaded its
+/// archive and not yet committed is named by no record and no plan. Another omaddons
+/// committing meanwhile, with the cache over its cap, leaves that archive alone, so the
+/// first install still stages from it; once nothing is running, it is evicted like any
+/// other archive no record names.
+#[test]
+fn a_commit_keeps_the_archive_another_running_install_has_yet_to_stage_from() {
+    let home = Home::new(&["wow"]);
+    for (base, name) in [(FOO, "Foo"), (BAR, "Bar")] {
+        gh_release(
+            &home.http,
+            base,
+            "v1",
+            &Rel::new(name, "v1", EVERY, ALL).assets(),
+        );
+    }
+    let config = home.env.config().join("omaddons");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("config.toml"),
+        "[limits]\nblob_cache_max_bytes = 1\n",
+    )
+    .unwrap();
+    let blobs = || -> usize {
+        fs::read_dir(home.env.cache().join("omaddons/blobs"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().len() == 64)
+            .count()
+    };
+
+    // Foo is planned and downloaded, then held before its commit.
+    let argv = ["install", "gh:o/foo", "-t", "retail"];
+    let pause = common::pause::Pause::new(home.env.root());
+    let child = home.spawn(
+        &argv,
+        &[
+            ("OMADDONS_FAILPOINTS", "engine.plan.done=pause"),
+            pause.env(),
+        ],
+    );
+    pause.reached("engine.plan.done");
+    let other = home.run(&["install", "gh:o/bar", "-t", "retail"]);
+    other.expect(0);
+    let while_running = blobs();
+    pause.resume("engine.plan.done");
+    let first = common::home::wait(child, &argv);
+    assert_eq!(
+        (first.code, while_running),
+        (0, 2),
+        "(the held install's exit, the archives in the cache while it was held)\n{}\n{}",
+        other.context(),
+        first.context()
+    );
+    assert!(home.addons("_retail_").join("Foo/core.lua").is_file());
+
+    // With nothing else running, an archive no record names goes as before.
+    home.run(&["remove", "Bar", "-t", "retail"]).expect(0);
+    assert_eq!(blobs(), 1, "Foo's alone, once Bar's record is gone");
+}
+
 #[test]
 fn updates_every_client_in_one_run_and_one_undo_reverts_it() {
     let home = three_clients();
