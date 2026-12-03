@@ -543,9 +543,20 @@ enum Sessions {
 
 /// The session the error last occurred in, as the appearance knows it: the lowest among
 /// the members when found, or an earlier read's when that is lower.
+///
+/// The earlier read counts only when it read this database in this lifetime. A note may
+/// come from any database of the client (it bounds the onset in time, [`onset`]), but a
+/// session number means something only inside one generation of one file: another
+/// account's 41 says nothing of where between this one's 41 and 55 the error began, and
+/// taking it would pin the first occurrence, a grade no fact supports (principle 1;
+/// omad-xyip6.5).
 fn entry_session(appearance: &Appearance) -> Option<u32> {
     let found = appearance.entry_session?;
-    let earliest = appearance.earliest.as_ref().and_then(|e| e.entry_session);
+    let earliest = appearance
+        .earliest
+        .as_ref()
+        .filter(|e| e.database == appearance.database && e.generation == appearance.generation)
+        .and_then(|e| e.entry_session);
     Some(earliest.map_or(found, |earliest| earliest.min(found)))
 }
 

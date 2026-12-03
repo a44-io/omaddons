@@ -637,11 +637,14 @@ fn record(
         .collect();
     let mut sighted = Sighted::default();
 
-    // Step 1a: what is known and present again.
+    // Step 1a: what is known and present again. A read of a state the ledger already
+    // holds counts while it was parsed: it found the family today, and a family last
+    // dated by the state's first read would be forgotten the day a long-unchanged file
+    // is wiped, to come back as newly appeared (omad-xyip6.7).
     for (s, class) in dbs.iter().zip(&classes) {
         if matches!(
             class,
-            Class::Degraded | Class::NewGeneration { .. } | Class::Continuing { fresh: true }
+            Class::Degraded | Class::NewGeneration { .. } | Class::Continuing { .. }
         ) {
             for e in entries(s) {
                 if let Some(family) = ledger.families.get_mut(&e.family) {
@@ -2377,16 +2380,59 @@ mod tests {
     #[test]
     fn an_unchanged_file_extends_its_read_and_touches_nothing_else() {
         let ledger = first_read();
-        for (case, read) in [
-            ("parsed", proved(vec![e("a:1", "e:1")])),
-            ("not parsed", None),
+        for (case, read, parsed) in [
+            ("parsed", proved(vec![e("a:1", "e:1")]), true),
+            ("not parsed", None, false),
         ] {
             let (after, sighted) = run(&ledger, &[seen(A, "s1", 100, 200, Some(3), read)], 200);
             let mut expected = ledger.clone();
             expected.databases.get_mut(A).unwrap().reads[0].last_observed_at = at(200);
+            // A read that found the family says it is still there (omad-xyip6.7).
+            if parsed {
+                expected.families.get_mut("a:1").unwrap().last_present_at = at(200);
+            }
             assert_eq!(after, expected, "{case}");
             assert_eq!(sighted, Sighted::default(), "{case}");
         }
+    }
+
+    /// omad-xyip6.7. An account not played for three months: every `errors` run reads
+    /// the same file and finds the family in it. The day the player comes back and wipes
+    /// BugSack, the family has been gone for a day, not for 94: it is remembered, and its
+    /// return is no appearance.
+    #[test]
+    fn a_family_read_yesterday_in_an_unchanged_file_is_not_forgotten_when_wiped() {
+        let mut ledger = first_read();
+        for day in [30, 60, 94] {
+            let unchanged = seen(
+                A,
+                "s1",
+                100,
+                day * DAY,
+                Some(3),
+                proved(vec![e("a:1", "e:1")]),
+            );
+            ledger = run(&ledger, &[unchanged], day * DAY).0;
+        }
+        assert_eq!(ledger.families["a:1"].last_present_at, at(94 * DAY));
+        let wiped = seen(A, "s2", 95 * DAY - 10, 95 * DAY, Some(4), proved(vec![]));
+        let (after, _) = run(&ledger, &[wiped], 95 * DAY);
+        assert_eq!(
+            baseline(&after, "a:1"),
+            Some(BaselineReason::FirstRead),
+            "gone for a day, remembered"
+        );
+        let back = seen(
+            A,
+            "s3",
+            96 * DAY - 10,
+            96 * DAY,
+            Some(5),
+            proved(vec![e("a:1", "e:1")]),
+        );
+        let (after, sighted) = run(&after, &[back], 96 * DAY);
+        assert!(sighted.appeared.is_empty(), "an old error, back");
+        assert!(after.clusters.is_empty());
     }
 
     #[test]

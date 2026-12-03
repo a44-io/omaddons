@@ -39,9 +39,9 @@ use crate::errors::attribute::{self, FolderSet};
 use crate::errors::buggrabber::{BugEntry, DbShape, Origin, evidence};
 use crate::errors::frames;
 use crate::errors::ledger::{
-    self, BaselineReason, ChangeMark, ClientNow, Cluster, DbGeneration, DbLedger, DbRead,
-    DbSighting, EntrySighting, ErrorsLedger, FamilyFirst, LedgerUnavailable, Restored, SightMode,
-    TargetLedger,
+    self, Appearance, BaselineReason, ChangeMark, ClientNow, Cluster, DbGeneration, DbLedger,
+    DbRead, DbSighting, EntrySighting, ErrorsLedger, FamilyFirst, LedgerUnavailable, Restored,
+    SightMode, TargetLedger,
 };
 use crate::errors::locate::{self, Coverage as WalkCoverage};
 use crate::errors::memo::{self, DbProjection, MemoLink, Projection, TargetMemo};
@@ -1607,14 +1607,8 @@ fn judge_owed(
     for (client, ledger, clusters) in owed {
         let facts = match (&read, reader.as_mut(), client.target.key) {
             (Some(read), Some(reader), Some(key)) => {
-                let bounds = clusters.iter().map(|(_, c, _)| onset(&c.appearance).0.by);
-                let until = bounds.clone().max().unwrap_or(now);
-                let window =
-                    SignedDuration::try_from(SUSPECT_MAX_AGE).unwrap_or(SignedDuration::MAX);
-                let since = bounds
-                    .min()
-                    .and_then(|by| by.checked_sub(window).ok())
-                    .unwrap_or(Timestamp::MIN);
+                let (since, until) =
+                    facts_window(clusters.iter().map(|(_, c, _)| &c.appearance), now);
                 Some(change_facts(&read.entries, reader, key, since, until))
             }
             // An unregistered client: no history line names it.
@@ -1637,6 +1631,31 @@ fn judge_owed(
         }
     }
     judged
+}
+
+/// The span of history the judge is given for clusters that appeared as `appearances`:
+/// from the earliest edge any of them reads to the latest onset bound (`now` for none).
+/// A candidate is at most `SUSPECT_MAX_AGE` older than its cluster's `onset.by`, but a
+/// change of BugGrabber itself ends the judgment from as far back as the read the error
+/// was last absent at (`suspect::provider_changed`'s lower edge, design 7.2.2), which may be
+/// older than that: a span cut at the candidates' age would hide such a change, and the
+/// judge would link across it (omad-xyip6.6).
+fn facts_window<'a>(
+    appearances: impl Iterator<Item = &'a Appearance>,
+    now: Timestamp,
+) -> (Timestamp, Timestamp) {
+    let window = SignedDuration::try_from(SUSPECT_MAX_AGE).unwrap_or(SignedDuration::MAX);
+    let mut span: Option<(Timestamp, Timestamp)> = None;
+    for appearance in appearances {
+        let (onset, _) = onset(appearance);
+        let candidates = onset.by.checked_sub(window).unwrap_or(Timestamp::MIN);
+        let provider = onset.after.unwrap_or(appearance.before.observed_at);
+        let since = candidates.min(provider);
+        span = Some(span.map_or((since, onset.by), |(first, last)| {
+            (first.min(since), last.max(onset.by))
+        }));
+    }
+    span.unwrap_or((Timestamp::MIN, now))
 }
 
 /// Judges one cluster from its member's attribution and stack, the client's folders and
@@ -2893,6 +2912,99 @@ mod tests {
         );
         let related = known(None).first_seen("d1", true, "e:b2", "a:b");
         assert_eq!(related.related_fingerprint.as_deref(), Some("e:b1"));
+    }
+
+    /// omad-xyip6.6. The error was absent from the file written at 100 and had occurred
+    /// by 1,999,000, 23 days later; BugGrabber was replaced at 500, long before the 14
+    /// days a candidate may be old. The judge still has to be given that change.
+    #[test]
+    fn the_judge_is_given_a_buggrabber_change_older_than_any_candidate() {
+        use crate::errors::suspect::{candidates, provider_changed};
+
+        let (_dir, paths) = home();
+        let key: TargetKey = KEY.parse().unwrap();
+        let mut ledger = TargetLedger::default();
+        let full = |ledger: &mut TargetLedger, db: DbSighting, now: i64| {
+            let client = ClientNow {
+                version: Some("12.1.5.70391".to_owned()),
+                now: at(now),
+            };
+            ledger::sight(ledger, &[db], &[], &client, true, SightMode::Full);
+        };
+        full(
+            &mut ledger,
+            read("s1", 100, 110, 4, true, vec![entry("a:a", "e:a1", 4, 90)]),
+            110,
+        );
+        full(
+            &mut ledger,
+            read(
+                "s2",
+                2_000_000,
+                2_000_010,
+                9,
+                true,
+                vec![
+                    entry("a:a", "e:a1", 4, 90),
+                    entry("a:b", "e:b1", 9, 1_999_000),
+                ],
+            ),
+            2_000_010,
+        );
+        let clusters: Vec<_> = ledger.clusters.values().collect();
+        assert_eq!(clusters.len(), 1, "B appeared");
+        let appearance = &clusters[0].appearance;
+        let (bounds, _) = onset(appearance);
+        assert_eq!((bounds.after, bounds.by), (Some(at(100)), at(1_999_000)));
+        write_history(
+            &paths,
+            &[
+                line(
+                    KEY,
+                    500,
+                    TxKind::Update,
+                    vec![op(FolderOp::Replace, "!BugGrabber")],
+                ),
+                line(
+                    KEY,
+                    1_990_000,
+                    TxKind::Update,
+                    vec![op(FolderOp::Replace, "Foo")],
+                ),
+            ],
+        );
+        let read = history::read(&paths, &HistoryFilter::default()).unwrap();
+        let mut reader = Reader::new(&paths, &read.entries);
+        let (since, until) = facts_window([appearance].into_iter(), at(2_000_010));
+        assert_eq!(
+            (since, until),
+            (at(100), at(1_999_000)),
+            "back to the write without the error, not only the candidates' 14 days"
+        );
+        let facts = change_facts(&read.entries, &mut reader, key, since, until);
+        assert!(
+            provider_changed(appearance, &facts, &bounds),
+            "no judgment across a change of BugGrabber itself: {facts:?}"
+        );
+        let weighed: Vec<_> = candidates(&facts, &bounds).iter().map(|c| c.at).collect();
+        assert_eq!(
+            weighed,
+            [at(1_990_000)],
+            "a candidate is still 14 days old at most"
+        );
+        // An appearance whose earlier read is inside the candidates' age reads their span,
+        // and no appearance reads nothing older than now.
+        let mut near = appearance.clone();
+        near.before.written_at = Some(at(1_998_000));
+        let window = SignedDuration::try_from(SUSPECT_MAX_AGE).unwrap();
+        assert_eq!(
+            facts_window([&near].into_iter(), at(2_000_010)),
+            (at(1_999_000).checked_sub(window).unwrap(), at(1_999_000))
+        );
+        assert_eq!(
+            facts_window(std::iter::empty(), at(7)),
+            (Timestamp::MIN, at(7))
+        );
     }
 
     #[test]

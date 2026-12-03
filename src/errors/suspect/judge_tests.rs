@@ -420,8 +420,44 @@ fn the_worked_rows_of_the_session_arithmetic() {
         entry_session: Some(43),
         time: untimed(),
     });
+    // omad-xyip6.5: the same note made in another account's database, or in an earlier
+    // lifetime of this one, counts its sessions on its own. Its 41 says nothing of
+    // where between this database's 41 and 55 the error began.
+    let elsewhere = |database: &str, generation: &str| {
+        let mut a = at(Some(40), Some(55), 20);
+        a.earliest = Some(PositiveSighting {
+            database: database.to_owned(),
+            generation: DbGeneration(generation.to_owned()),
+            observed_at: t(3000),
+            written_at: Some(t(2990)),
+            entry_session: Some(41),
+            time: untimed(),
+        });
+        a
+    };
     // (case, appearance, s, loaded, result)
     let rows: Vec<(&str, Appearance, u32, u32, Sessions)> = vec![
+        (
+            "a note of this database in this lifetime pins it to its session",
+            elsewhere("d:1", G1),
+            40,
+            41,
+            clean(Some(0), 0, 0),
+        ),
+        (
+            "another account's note leaves this database's own range",
+            elsewhere("d:2", G1),
+            40,
+            41,
+            clean(None, 0, 14),
+        ),
+        (
+            "so does a note from an earlier lifetime of this database",
+            elsewhere("d:1", "g:0"),
+            40,
+            41,
+            clean(None, 0, 14),
+        ),
         (
             "game closed; the first login throws 20 times",
             at(Some(40), Some(41), 20),
