@@ -111,7 +111,8 @@ pub enum Decision {
 pub struct DueFacts<'a> {
     pub mode: AutoBackup,
     pub trigger: Trigger,
-    /// The client has a `WTF/`.
+    /// The client has a `WTF/`, or one that is there and cannot be looked into: such an
+    /// attempt fails on it (omad-snvqk), never skips as a client never launched.
     pub wtf: bool,
     /// The client runs, or whether it does cannot be told.
     pub running: bool,
@@ -296,6 +297,9 @@ fn attempt(
         Decision::Go(policy) => policy,
         Decision::Skip(skip) => return Ok(skipped(req, discovered, skip)),
     };
+    // A `WTF` that is there and cannot be looked into fails here, before anything is
+    // registered or created for a backup that cannot be made.
+    create::locate(&client, &discovered.id)?;
     if lock.is_none() {
         let mut s = WriteSession::untracked(Writer::Backup, req.scopes, "auto-backup");
         ensure_dir_all(&mut s, &backups_dir)?;
@@ -390,7 +394,7 @@ pub fn due(req: &AutoRun<'_>, client: &ClientPaths) -> Decision {
     let facts = DueFacts {
         mode: req.mode,
         trigger: req.trigger,
-        wtf: client.wtf().is_dir(),
+        wtf: !matches!(create::wtf(client), create::Wtf::Absent),
         running: req.running,
         backups: &backups,
         now,

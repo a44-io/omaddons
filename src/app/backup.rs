@@ -59,7 +59,7 @@ use crate::limits::{
 use crate::model::{
     Actor, BackupId, FolderName, PlanId, ReloadRequired, RunId, Target, TargetKey, TxId, TxKind,
 };
-use crate::output::{Outcome, Phase, ProgressSink, Style, table};
+use crate::output::{Outcome, Phase, ProgressSink, Style, table, trace};
 use crate::privacy::WtfPathRedactor;
 use crate::rules::TargetKind;
 use crate::state::config::AutoBackup;
@@ -1115,7 +1115,7 @@ pub fn create(ctx: &Context, args: &BackupCreateArgs) -> Result<BackupCreateOutc
                 targets.push(item);
             }
             Err(error) => {
-                let mut warning = Warning::item(&error);
+                let mut warning = Warning::item(&error).about([d.target.id.clone()]);
                 warning.message = format!("{}: {}", d.target.id, error.message);
                 warnings.push(warning);
                 targets.push(BackupCreateTarget {
@@ -1207,7 +1207,9 @@ fn auto_selection<'w>(ctx: &Context, world: &'w World) -> Result<Vec<&'w Discove
 
 /// The clients `backup create` backs up (M3-D43): those `-t` names, else every live
 /// client that has a `WTF/`, by id. Without `-t`, none is `target_not_found` (only test
-/// clients have one: one fix each, with `-t`) or `not_found` (no client has one).
+/// clients have one: one fix each, with `-t`) or `not_found` (no client has one). A
+/// `WTF` that is there and cannot be looked into counts as one (omad-snvqk): its client
+/// is kept, to fail on its own with the `io` error, never left out without a word.
 fn create_selection<'w>(
     ctx: &Context,
     world: &'w World,
@@ -1216,7 +1218,21 @@ fn create_selection<'w>(
     if ctx.target.is_some() {
         return world.select_many(ctx);
     }
-    let has_wtf = |d: &&DiscoveredTarget| ClientPaths::new(&d.target.client_dir).wtf().is_dir();
+    let has_wtf = |d: &&DiscoveredTarget| match capture::wtf(&ClientPaths::new(
+        &d.target.client_dir,
+    )) {
+        capture::Wtf::There(_) => true,
+        capture::Wtf::Absent => false,
+        capture::Wtf::Unreadable { kind, .. } => {
+            trace::emit(|| {
+                format!(
+                    "backup create: {}: its WTF cannot be looked into ({kind:?}); kept, to fail on its own",
+                    d.target.id
+                )
+            });
+            true
+        }
+    };
     let mut with_wtf: Vec<&DiscoveredTarget> =
         world.resolved.targets.iter().filter(has_wtf).collect();
     with_wtf.sort_by(|a, b| a.target.id.cmp(&b.target.id));

@@ -27,6 +27,7 @@ use crate::fsx::{
     self, ClonePolicy, Content, FsxError, InflightLock, LockUse, Op, PruneReason, RenameMode,
     ScopeTable, WriteSession, Writer, ensure_dir_all, mutate,
 };
+use crate::inventory::Unlistable;
 use crate::limits::BACKUP_CAPTURE_ATTEMPTS;
 use crate::model::{Actor, BackupId, Target, TxId};
 use crate::output::ProgressSink;
@@ -157,39 +158,88 @@ pub struct Source {
     pub outside_client: bool,
 }
 
-/// The `WTF/` of `client` (the target `target_id`), through a symlink to where it leads
-/// (the copy never follows one); `not_found` when the client has none.
-pub fn locate(client: &ClientPaths, target_id: &str) -> Result<Source> {
-    let wtf = client.wtf();
-    let none = || {
-        Error::new(
-            ErrorCode::NotFound,
-            format!("{target_id} has no WTF/ yet: it has not been launched"),
-            Suggestion::text("launch this client once; it creates WTF/"),
-        )
-        .details(serde_json::json!({ "target": target_id }))
+/// What a client's `WTF` is to a backup: a folder to read, none, or one that is there
+/// and cannot be looked into.
+#[derive(Debug)]
+pub enum Wtf {
+    /// A folder, or a link to one: where a capture reads.
+    There(Source),
+    /// No `WTF` (or a file by that name): the client has not been launched.
+    Absent,
+    /// There, and it cannot be looked into (omad-snvqk): a link that leads nowhere (a
+    /// drive that is not mounted) or that may not be followed, or a client folder that
+    /// cannot be listed. What it holds is not known, so it is never taken for a client
+    /// that was never launched.
+    Unreadable {
+        /// The `io` error a backup of it fails with, naming the folder and its fix.
+        error: Error,
+        /// The system's kind of failure, for a trace line that names no path.
+        kind: std::io::ErrorKind,
+    },
+}
+
+/// What `client`'s `WTF` is, found ignoring case as the client does.
+pub fn wtf(client: &ClientPaths) -> Wtf {
+    use std::io::ErrorKind;
+    let unreadable = |folder: &Path, err: &std::io::Error| Wtf::Unreadable {
+        error: Unlistable::of(folder, err).error(),
+        kind: err.kind(),
     };
-    let meta = std::fs::symlink_metadata(&wtf).map_err(|_| none())?;
+    let dir = client.client_dir();
+    let Some(wtf) = crate::discover::find_child(dir, "WTF") else {
+        // Not found in a client folder that lists: it does not exist.
+        return match std::fs::read_dir(dir) {
+            Ok(_) => Wtf::Absent,
+            // The client folder itself is gone: discovery reports that client missing.
+            Err(err) if err.kind() == ErrorKind::NotFound => Wtf::Absent,
+            Err(err) => unreadable(dir, &err),
+        };
+    };
+    let meta = match std::fs::symlink_metadata(&wtf) {
+        Ok(meta) => meta,
+        // Gone since it was found.
+        Err(err) if err.kind() == ErrorKind::NotFound => return Wtf::Absent,
+        // Found by listing a client folder that may not be entered.
+        Err(err) => return unreadable(dir, &err),
+    };
     if !meta.file_type().is_symlink() {
         return if meta.is_dir() {
-            Ok(Source {
+            Wtf::There(Source {
                 root: wtf,
                 outside_client: false,
             })
         } else {
-            Err(none())
+            Wtf::Absent
         };
     }
-    let root = std::fs::canonicalize(&wtf).map_err(|_| none())?;
+    let root = match std::fs::canonicalize(&wtf) {
+        Ok(root) => root,
+        Err(err) => return unreadable(&wtf, &err),
+    };
     if !root.is_dir() {
-        return Err(none());
+        return Wtf::Absent;
     }
-    let client_dir = std::fs::canonicalize(client.client_dir())
-        .unwrap_or_else(|_| client.client_dir().to_path_buf());
-    Ok(Source {
+    let client_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    Wtf::There(Source {
         outside_client: !root.starts_with(&client_dir),
         root,
     })
+}
+
+/// The `WTF/` of `client` (the target `target_id`), through a symlink to where it leads
+/// (the copy never follows one); `not_found` when the client has none, and the `io` error
+/// when it is there and cannot be looked into.
+pub fn locate(client: &ClientPaths, target_id: &str) -> Result<Source> {
+    match wtf(client) {
+        Wtf::There(source) => Ok(source),
+        Wtf::Absent => Err(Error::new(
+            ErrorCode::NotFound,
+            format!("{target_id} has no WTF/ yet: it has not been launched"),
+            Suggestion::text("launch this client once; it creates WTF/"),
+        )
+        .details(serde_json::json!({ "target": target_id }))),
+        Wtf::Unreadable { error, .. } => Err(error),
+    }
 }
 
 /// A staged capture: `<stage>/backup/` holding `WTF/`.
@@ -911,5 +961,162 @@ mod tests {
         assert_eq!(error.fix.argv(), None, "a prose fix");
         f.assert_no_leftovers();
         assert!(f.published().is_empty());
+    }
+
+    /// What [`wtf`] answered, as one word, and its error's code and message.
+    fn answer(client: &ClientPaths) -> (&'static str, Option<(ErrorCode, String)>) {
+        match wtf(client) {
+            Wtf::There(_) => ("there", None),
+            Wtf::Absent => ("absent", None),
+            Wtf::Unreadable { error, .. } => {
+                ("unreadable", Some((error.code, error.message.clone())))
+            }
+        }
+    }
+
+    /// Sets `dir` to mode 000 and back on drop; `None` when it still lists (a root run),
+    /// where the case cannot be made.
+    struct Closed(PathBuf);
+
+    impl Closed {
+        fn new(dir: &Path) -> Option<Self> {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).unwrap();
+            let closed = Self(dir.to_path_buf());
+            fs::read_dir(dir).is_err().then_some(closed)
+        }
+    }
+
+    impl Drop for Closed {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    /// A case of [`a_wtf_is_there_absent_or_unreadable`]: its name, what it does to the
+    /// fixture's client, and the answer it wants.
+    type WtfCase<'a> = (&'a str, &'a dyn Fn(&Fixture), &'a str);
+
+    /// omad-snvqk: a `WTF` is there, absent, or there and not to be looked into, and
+    /// only a folder (or a link to one) is read from.
+    #[test]
+    fn a_wtf_is_there_absent_or_unreadable() {
+        let cases: &[WtfCase<'_>] = &[
+            ("a folder", &|_| {}, "there"),
+            ("none", &|f| fs::remove_dir_all(f.wtf()).unwrap(), "absent"),
+            (
+                "spelled in lower case",
+                &|f| fs::rename(f.wtf(), f.target.client_dir.join("wtf")).unwrap(),
+                "there",
+            ),
+            (
+                "a file named WTF",
+                &|f| {
+                    fs::remove_dir_all(f.wtf()).unwrap();
+                    fs::write(f.wtf(), "not a folder").unwrap();
+                },
+                "absent",
+            ),
+            (
+                "a link to a folder",
+                &|f| {
+                    let away = f.root.join("sync/WTF");
+                    fs::create_dir_all(away.parent().unwrap()).unwrap();
+                    fs::rename(f.wtf(), &away).unwrap();
+                    std::os::unix::fs::symlink(&away, f.wtf()).unwrap();
+                },
+                "there",
+            ),
+            (
+                "a link to a file",
+                &|f| {
+                    fs::remove_dir_all(f.wtf()).unwrap();
+                    fs::write(f.root.join("file"), "").unwrap();
+                    std::os::unix::fs::symlink(f.root.join("file"), f.wtf()).unwrap();
+                },
+                "absent",
+            ),
+            (
+                "a link that leads nowhere",
+                &|f| {
+                    fs::remove_dir_all(f.wtf()).unwrap();
+                    std::os::unix::fs::symlink(f.root.join("unmounted/WTF"), f.wtf()).unwrap();
+                },
+                "unreadable",
+            ),
+            (
+                "a client folder that is gone",
+                &|f| fs::remove_dir_all(&f.target.client_dir).unwrap(),
+                "absent",
+            ),
+        ];
+        for (name, make, want) in cases {
+            let f = Fixture::new();
+            make(&f);
+            let (got, error) = answer(&f.client());
+            assert_eq!(got, *want, "{name}: {error:?}");
+            if let Some((code, message)) = error {
+                assert_eq!(code, ErrorCode::Io, "{name}");
+                assert_private(&message);
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_that_leads_nowhere_names_where_it_points_and_how_to_fix_it() {
+        let f = Fixture::new();
+        fs::remove_dir_all(f.wtf()).unwrap();
+        let away = f.root.join("unmounted/WTF");
+        std::os::unix::fs::symlink(&away, f.wtf()).unwrap();
+        let Err(error) = locate(&f.client(), "retail") else {
+            panic!("a dead link located");
+        };
+        assert_eq!(error.code, ErrorCode::Io);
+        assert_eq!(
+            error.message,
+            format!(
+                "{} is a link that leads nowhere: {} is not there",
+                f.wtf().display(),
+                away.display()
+            )
+        );
+        assert_eq!(error.fix.argv(), None, "a prose fix");
+        assert_eq!(error.details["path"], f.wtf().display().to_string());
+        // Created behind the link, it is read as any linked WTF.
+        fs::create_dir_all(&away).unwrap();
+        assert!(matches!(wtf(&f.client()), Wtf::There(s) if s.outside_client));
+    }
+
+    #[test]
+    fn a_client_folder_that_cannot_be_listed_is_not_one_without_wtf() {
+        let f = Fixture::new();
+        let Some(closed) = Closed::new(&f.target.client_dir) else {
+            return;
+        };
+        let (got, error) = answer(&f.client());
+        drop(closed);
+        assert_eq!(got, "unreadable", "{error:?}");
+        let (code, message) = error.unwrap();
+        assert_eq!(code, ErrorCode::Io);
+        assert!(
+            message.starts_with(&format!("{}: ", f.target.client_dir.display())),
+            "{message}"
+        );
+        assert_eq!(answer(&f.client()).0, "there", "listable again");
+    }
+
+    #[test]
+    fn a_link_into_a_folder_that_may_not_be_entered_is_unreadable() {
+        let f = Fixture::new();
+        let away = f.root.join("sync/WTF");
+        fs::create_dir_all(away.parent().unwrap()).unwrap();
+        fs::rename(f.wtf(), &away).unwrap();
+        std::os::unix::fs::symlink(&away, f.wtf()).unwrap();
+        let Some(closed) = Closed::new(away.parent().unwrap()) else {
+            return;
+        };
+        let (got, error) = answer(&f.client());
+        drop(closed);
+        assert_eq!(got, "unreadable", "{error:?}");
+        assert_eq!(error.unwrap().0, ErrorCode::Io);
     }
 }

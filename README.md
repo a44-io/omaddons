@@ -866,6 +866,7 @@ Backs up each selected client's `WTF/`, or without `-t`, every live client with 
 - **Hashed only with `--verify`** (`integrity: verified`, `baseline: capture`). Otherwise the manifest holds each entry's path, kind, size, mode and mtime (`integrity: metadata_only`).
 - **Owner only.** `backups/` and each backup `0700`, metadata `0600`.
 - **`--auto`** makes the after-play checkpoint of [Automatic backups](#automatic-backups) instead, when due. A skip is a success with `skipped: {reason}`.
+- **A `WTF` that cannot be looked into** (a link whose destination is gone or not mounted, or a client folder you may not list) is that client's failure, never a client that was never launched. Without `-t` the client is not left out: its entry carries the `io` error, one warning about it gives the fix, the other clients are backed up, and `partial` is `true`. Named with `-t`, it fails with that error. `--auto` fails on it the same way, where it would skip a client with no `WTF/` as `no_wtf`. A client with no `WTF/` at all is left out without a word.
 
 #### `backup list`
 

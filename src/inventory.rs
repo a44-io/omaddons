@@ -316,9 +316,10 @@ pub fn listable(target: &Target) -> std::result::Result<(), Unlistable> {
 }
 
 /// Why an `Interface/AddOns` that is there could not be listed, or the folder on the way
-/// to it that could not. A link whose destination is gone (deleted, or on a drive that is
-/// not mounted) is told from every other cause: its message names the link and where it
-/// points, and its fix is about that place, not about permissions. Nothing is ever
+/// to it that could not (and the same of a client's `WTF`, which a backup reads:
+/// `backup::create::wtf`). A link whose destination is gone (deleted, or on a drive that
+/// is not mounted) is told from every other cause: its message names the link and where
+/// it points, and its fix is about that place, not about permissions. Nothing is ever
 /// created behind such a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unlistable {
@@ -333,7 +334,8 @@ pub struct Unlistable {
 }
 
 impl Unlistable {
-    fn of(folder: &Path, err: &std::io::Error) -> Self {
+    /// `folder` could not be listed or looked into, failing with `err`.
+    pub(crate) fn of(folder: &Path, err: &std::io::Error) -> Self {
         let leads_to = (err.kind() == std::io::ErrorKind::NotFound)
             .then(|| std::fs::read_link(folder).ok())
             .flatten();
