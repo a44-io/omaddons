@@ -54,6 +54,11 @@ mod tests {
             "lcov.info",
             "default.profraw",
             ".cargo",
+            // A working tree's untracked agent files: there in one checkout and not
+            // in another, and a tree that holds them still passes.
+            "AGENTS.md",
+            "CLAUDE.md",
+            "CLAUDE.local.md",
         ];
         assert_eq!(unclassified(names), ["new-build-input.txt"]);
     }

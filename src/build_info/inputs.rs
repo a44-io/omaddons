@@ -76,6 +76,10 @@ pub const BUILD_ID_EXCLUDED: &[(&str, &str)] = &[
     ("LICENSE", "the license text; nothing compiles it in"),
     ("AGENTS.md", "prose"),
     ("CLAUDE.md", "prose"),
+    (
+        "CLAUDE.local.md",
+        "agent instructions a working tree keeps out of the repository: prose",
+    ),
     ("Argcfile.sh", "the task runner"),
     (
         "clippy.toml",
