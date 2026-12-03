@@ -27,6 +27,7 @@ use crate::engine::journal::{
     self as journals, JournalFamily, JournalVerdict, UnattributedCause, no_saved_variables,
 };
 use crate::engine::repair::journal::{self as repair_journal, half_tx};
+use crate::engine::repair::undo::{UndoState, undo_state};
 use crate::engine::repair::{JournalName, PreparedRead, guard, journal_file};
 use crate::engine::repair_action::Guard;
 use crate::error::{Error, ErrorCode, Result, Suggestion};
@@ -164,7 +165,8 @@ pub struct JournalView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairLineView {
     pub tx: TxId,
-    /// A later line reverts it: an undo committed.
+    /// An undo of it stands. An undo undone in turn (a redo) does not: the line it
+    /// reverted is in effect again (`engine::repair::undo::undo_state`).
     pub reverted: bool,
     pub ops: Vec<RepairOpView>,
     /// What its set-aside guards read now; `Hold` for a line with none.
@@ -320,7 +322,6 @@ impl GcView {
         journal_views.sort_by(|a, b| (a.tx, &a.protected).cmp(&(b.tx, &b.protected)));
 
         let read = history::read(paths, &HistoryFilter::default())?;
-        let reverted: BTreeSet<TxId> = read.entries.iter().filter_map(|e| e.reverts).collect();
         let guard_clients: Vec<(TargetKey, PathBuf)> = inputs
             .clients
             .iter()
@@ -328,19 +329,17 @@ impl GcView {
             .collect();
         let mut line_runs: Vec<(TxId, DoctorRunId)> = Vec::new();
         let mut repair_lines = Vec::new();
-        for entry in &read.entries {
+        for (at, entry) in read.entries.iter().enumerate() {
             if let Some(run) = entry.doctor_run_id.as_deref().and_then(DoctorRunId::parse) {
                 line_runs.push((entry.tx, run));
             }
             if entry.repairs.is_empty() {
                 continue;
             }
-            repair_lines.push(repair_line(
-                paths,
-                entry,
-                reverted.contains(&entry.tx),
-                &guard_clients,
-            ));
+            // Undone as strict undo reads it: while an undo of it stands. One undone in
+            // turn (a redo) put the line back in effect, and what it keeps is needed again.
+            let reverted = matches!(undo_state(&read.entries, at), UndoState::UndoneBy(_));
+            repair_lines.push(repair_line(paths, entry, reverted, &guard_clients));
         }
         repair_lines.sort_by_key(|line| line.tx);
         let unreadable_history: Vec<String> = read
@@ -1516,6 +1515,83 @@ mod tests {
         assert!(line.reverted);
         assert_eq!(line.guards, GuardState::Hold, "never read once undone");
         assert!(line.suspended.is_empty());
+    }
+
+    /// A set-aside undone and then redone (the undo of its undo) stands again, as strict
+    /// undo reads it (`undo_state`): the journal is back in quarantine, so its guards are
+    /// read, the repair it suspended is seen, and the plan keeps its run. The undo between
+    /// is the line that no longer stands (omad-rezlc, lead 6).
+    #[test]
+    fn a_set_aside_undone_and_redone_stands_again() {
+        let h = home();
+        let watched = h.base.join("watched");
+        let (s, stuck_run) = set_aside(&h, &watched);
+        let s_run = run_id("2026-09-10T00:00:00Z", 50);
+        let stuck = tx_at("2026-09-05T00:00:01Z", 51);
+        let mut lines: Vec<HistoryEntry> = history::read(&h.paths, &HistoryFilter::default())
+            .unwrap()
+            .entries;
+        // The undo's line is the inverse rename, and the redo's the rename once more:
+        // neither carries the guards, which stay on the set-aside's own line.
+        let aside = lines[0].repairs[0].clone();
+        let quarantined = aside.to.clone().unwrap();
+        let undo = tx_at("2026-09-11T00:00:00Z", 52);
+        let redo = tx_at("2026-09-12T00:00:00Z", 53);
+        lines.push(entry(
+            undo,
+            TxKind::Undo,
+            None,
+            vec![rename(quarantined.clone(), aside.path.clone(), Vec::new())],
+            Some(s),
+        ));
+        lines.push(entry(
+            redo,
+            TxKind::Undo,
+            None,
+            vec![rename(aside.path, quarantined, Vec::new())],
+            Some(undo),
+        ));
+        h.history(&lines, &[]);
+
+        let view = h.load();
+        let line = |tx: TxId| view.repairs.iter().find(|l| l.tx == tx).unwrap();
+        assert!(!line(s).reverted, "the set-aside stands again");
+        assert!(line(undo).reverted, "its undo was undone in turn");
+        assert!(!line(redo).reverted);
+        assert_eq!(line(s).guards, GuardState::Hold);
+        assert_eq!(
+            line(s).suspended,
+            vec![SuspendedRepair {
+                tx: stuck,
+                run: Some(stuck_run),
+            }]
+        );
+        let planned = plan(&view, DOCTOR_GC_MAX_DELETIONS);
+        let of_the_run = |run: &Option<String>| run.as_deref() == Some(s_run.as_str());
+        assert!(
+            !planned
+                .report
+                .deletions
+                .iter()
+                .any(|d| of_the_run(&d.run_id)),
+            "nothing of the set-aside's run is deleted: {:#?}",
+            planned.report
+        );
+        assert!(
+            planned
+                .report
+                .exclusions
+                .iter()
+                .any(|e| of_the_run(&e.run_id) && e.pin == Pin::RecoveryDependency),
+            "its run is a recovery dependency: {:#?}",
+            planned.report
+        );
+
+        // Its guards are read like any set-aside's: a change ends it.
+        fs::create_dir_all(&watched).unwrap();
+        let view = h.load();
+        let line = view.repairs.iter().find(|l| l.tx == s).unwrap();
+        assert_eq!(line.guards, GuardState::Changed, "the folder appeared");
     }
 
     #[test]

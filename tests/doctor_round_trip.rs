@@ -521,6 +521,100 @@ fn set_aside_round_trips() {
     round_trip(&log, &SET_ASIDE);
 }
 
+/// A set-aside undone and then redone (`undo` of its undo) stands again, and `doctor gc`
+/// keeps it like any set-aside that can still be reactivated. Between the two, gc may
+/// delete the undone set-aside's run, which nothing needs then: the redo puts the set
+/// back into that run's quarantine, and from there on the run is pinned as a
+/// `recovery_dependency` and nothing of it is listed. Its undo reactivates the journal.
+#[test]
+fn set_aside_undone_and_redone_is_kept_by_gc() {
+    let log = tlog!();
+    log.step("plant, set aside, undo");
+    let home = home(&log);
+    let fixture = (SET_ASIDE.fixture)();
+    let fm = fixture.id();
+    fixture.corrupt(&home);
+    let roots = fixture.subject(&home);
+    let planted = shot(&home, &roots);
+    let fixed = run(&log, &home, &fix_args(&SET_ASIDE, fm));
+    fixed.ok();
+    let fix_run = text(&fixed.envelope()["run_id"]).to_owned();
+    let repaired = shot(&home, &roots);
+    let undone = run(&log, &home, &["doctor", "undo", &fix_run]);
+    undone.ok();
+    let undo_tx = text(&undone.envelope()["undo_tx"]).to_owned();
+    assert!(
+        !undo_tx.is_empty(),
+        "the undo's transaction: {}",
+        undone.envelope()
+    );
+
+    // `doctor gc --before 30d <flag>` at `now`: what it lists of the fix's run, and the
+    // run's pins.
+    let gc = |step: &str, now: &str, flag: &str| -> (Vec<String>, Vec<String>) {
+        log.step(step);
+        let ran = checked(
+            cmd(&log, &home, &["doctor", "gc", "--before", "30d", flag])
+                .env("OMADDONS_NOW", now)
+                .run(),
+        );
+        ran.ok();
+        let report = ran.envelope();
+        log.json(step, report);
+        let of_run = |list: &Value, field: &str| -> Vec<String> {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["run_id"] == json!(fix_run))
+                .map(|item| text(&item[field]).to_owned())
+                .collect()
+        };
+        (
+            of_run(&report["deletions"], "kind"),
+            of_run(&report["exclusions"], "pin"),
+        )
+    };
+    let (deleted, pins) = gc(
+        "gc a month on: the undone run goes",
+        "2030-01-01T00:00:00Z",
+        "--yes",
+    );
+    assert!(
+        deleted.iter().any(|kind| kind == "run") && pins.is_empty(),
+        "an undone set-aside's run is deleted: {deleted:?} {pins:?}"
+    );
+
+    log.step("redo");
+    let redo = run(&log, &home, &["undo", &undo_tx]);
+    redo.ok();
+    let redo_tx = text(&redo.envelope()["data"]["tx"]).to_owned();
+    assert!(
+        !redo_tx.is_empty(),
+        "the redo's transaction: {}",
+        redo.envelope()
+    );
+    log.assert_eq("set aside again", &shot(&home, &roots), &repaired);
+
+    let (deleted, pins) = gc(
+        "gc later still: the set-aside stands again",
+        "2031-06-01T00:00:00Z",
+        "--dry-run",
+    );
+    log.assert_eq(
+        "nothing of the run is deleted",
+        &deleted,
+        &Vec::<String>::new(),
+    );
+    assert!(
+        !pins.is_empty() && pins.iter().all(|pin| pin == "recovery_dependency"),
+        "the run is a recovery dependency: {pins:?}"
+    );
+
+    log.step("undo the redo");
+    run(&log, &home, &["undo", &redo_tx]).ok();
+    log.assert_eq("the subject as planted", &shot(&home, &roots), &planted);
+}
+
 /// A set-aside whose client is away (its disk is not mounted) is kept by `doctor gc`:
 /// nothing of the client can be read there, which is not the change that ends a
 /// set-aside. A month on the preview lists nothing of the fix's run and pins it as a
