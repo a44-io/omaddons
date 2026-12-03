@@ -40,7 +40,7 @@ use crate::fsx::{
     self, FsxError, GlobalLock, GlobalLockGuard, InflightLock, LockState, LockUse, Op, PruneReason,
     RenameMode, ScopeTable, WriteSession, Writer, ensure_dir_all, failpoint, mutate, probe_global,
 };
-use crate::model::{Actor, TargetKey, TxId, TxKind};
+use crate::model::{Actor, FolderName, TargetKey, TxId, TxKind};
 use crate::state::doorbell;
 use crate::state::files_index::{FilesIndex, FolderIndex};
 use crate::state::history::{self, HistoryEntry, HistoryFilter};
@@ -876,6 +876,41 @@ pub fn pending(paths: &Paths) -> Result<Vec<Pending>> {
         });
     }
     Ok(found)
+}
+
+/// The folders of `client_dir`'s `Interface/AddOns` that an unfinished journal of that
+/// client renamed, named by either end of a step: half-swapped by a transaction that did
+/// not finish (or is running now), so until recovery settles them what they hold is that
+/// transaction's, never the player's (omad-9ypdx). A journal that cannot be read, and one
+/// that renamed nothing yet, name none. Writes nothing and takes no lock.
+pub fn pending_folders(paths: &Paths, client_dir: &Path) -> BTreeSet<FolderName> {
+    let addons = ClientPaths::new(client_dir).addons();
+    let mut found = BTreeSet::new();
+    let Ok(listed) = list(paths) else {
+        return found;
+    };
+    for (_, path) in listed {
+        let Ok(parsed) = read(&path) else {
+            continue;
+        };
+        let unfinished = matches!(parsed.phase, Phase::Prepared | Phase::Swapped);
+        let ours = parsed
+            .prepared
+            .as_ref()
+            .is_some_and(|p| p.client_dir == client_dir);
+        if !(unfinished && ours) {
+            continue;
+        }
+        for end in parsed.steps.iter().flat_map(|s| [&s.from, &s.to]) {
+            if end.parent() == Some(addons.as_path())
+                && let Some(name) = end.file_name().and_then(|n| n.to_str())
+                && let Ok(folder) = FolderName::new(name)
+            {
+                found.insert(folder);
+            }
+        }
+    }
+    found
 }
 
 /// Every transaction that puts settings back and did not finish, with the client its
@@ -3571,6 +3606,16 @@ mod tests {
             mutate(&mut s, &step.from, Op::Rename { to: &step.to, mode }).unwrap();
         }
         let bar = a.join("Interface/AddOns/Bar");
+        // The AddOns folder the unfinished journal renamed is its transaction's, on A
+        // alone; the stage it came from is no AddOns folder (omad-9ypdx).
+        let held = |client: &Path| -> Vec<String> {
+            pending_folders(&paths, client)
+                .iter()
+                .map(|f| f.as_str().to_owned())
+                .collect()
+        };
+        assert_eq!(held(&a), ["Bar"]);
+        assert!(held(&b).is_empty());
         let b_scopes = ScopeTable::new(&paths, std::slice::from_ref(&b), None).unwrap();
         let lock = GlobalLock::acquire(&paths, "test").unwrap();
         let clients = [a.clone(), b.clone()];

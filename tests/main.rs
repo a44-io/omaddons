@@ -120,6 +120,7 @@ mod install_multi_flavor;
 mod interface_unreadable;
 mod inventory;
 mod journal;
+mod journal_local_changes;
 mod list;
 mod live_probes;
 mod lua;

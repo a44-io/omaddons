@@ -483,6 +483,7 @@ mod tests {
                 handed_over: Vec::new(),
                 deps: DepFacts::default(),
                 local_changes: local,
+                after_recovery: Vec::new(),
                 archive_warnings: Vec::new(),
                 input: None,
             })),

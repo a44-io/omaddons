@@ -1263,6 +1263,10 @@ pub struct FolderWork {
     /// Files of the folders it replaces that changed on disk since they were indexed,
     /// found at plan time (M2-D17): the commit warns `local_changes_replaced`.
     pub local_changes: Option<LocalChanges>,
+    /// Folders it replaces that an unfinished transaction's journal named at plan time,
+    /// so their files were that transaction's and were not judged: the commit judges
+    /// them once recovery, under the lock, has settled them (omad-9ypdx).
+    pub after_recovery: Vec<FolderName>,
     /// What checking its archive warned at plan time: the verdicts of the folders that
     /// install (`out_of_date`, `toc_comma_on_legacy`) and `download_unverified`. The
     /// commit inspects and downloads nothing, so it warns again from the work.
@@ -1285,6 +1289,18 @@ pub struct LocalChanges {
 
 /// Changed paths a `local_changes_replaced` warning names.
 const LOCAL_CHANGES_SHOWN: usize = 10;
+
+/// The live folders `swap` replaces that are among `held`, by key, in swap order.
+fn replaced_among(swap: &[SwapOp], held: &BTreeSet<FolderName>) -> Vec<FolderName> {
+    swap.iter()
+        .filter_map(|op| match op {
+            SwapOp::Replace { live, .. } if held.contains(live.as_folder()) => {
+                Some(live.as_folder().clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 /// Folders a `snapshot_only_copy` warning names.
 const ONLY_COPY_SHOWN: usize = 10;
@@ -4248,6 +4264,13 @@ pub fn rejudge(
                     .local_changes
                     .clone()
                     .filter(|c| c.folders.iter().any(replaced));
+                // A folder an unfinished transaction held at plan time is judged now that
+                // recovery has settled it: what is changed there is the player's, such as
+                // an edit made before that transaction (omad-9ypdx). Only after a crash,
+                // so the walk rarely runs under the lock.
+                if folders.after_recovery.iter().any(replaced) {
+                    f.local_changes = planner.local_changes(&f.swap, &[]);
+                }
                 f.archive_warnings = folders.archive_warnings.clone();
             }
             Ok(Planned::change(rebuilt))
@@ -5677,8 +5700,18 @@ impl TargetPlanner<'_> {
             f.input = b.input;
             f.archive_warnings = archive_warnings;
             // Here, never in `build_install`: the walk stays out of the commit window
-            // that `rejudge` holds the lock for.
-            f.local_changes = self.local_changes(&f.swap);
+            // that `rejudge` holds the lock for. A folder an unfinished transaction
+            // holds is that transaction's until recovery settles it, so the commit
+            // judges it then (omad-9ypdx).
+            let held = super::journal::pending_folders(self.ctx.paths, &self.target.client_dir);
+            f.after_recovery = replaced_among(&f.swap, &held);
+            for folder in &f.after_recovery {
+                self.notes.borrow_mut().push(format!(
+                    "{}: local changes judged after recovery: an unfinished transaction holds it",
+                    folder.as_str()
+                ));
+            }
+            f.local_changes = self.local_changes(&f.swap, &f.after_recovery);
             if let Some(changes) = &f.local_changes {
                 planned.warnings.push(local_changes_warning(
                     &planned.work.addon,
@@ -5692,9 +5725,9 @@ impl TargetPlanner<'_> {
     }
 
     /// The files of the folders `swap` replaces that changed on disk since they were
-    /// indexed (a stat-first drift check of each); `None` when none did. An unindexed
-    /// folder has nothing to compare.
-    fn local_changes(&self, swap: &[SwapOp]) -> Option<LocalChanges> {
+    /// indexed (a stat-first drift check of each), but for those in `held`; `None` when
+    /// none did. An unindexed folder has nothing to compare.
+    fn local_changes(&self, swap: &[SwapOp], held: &[FolderName]) -> Option<LocalChanges> {
         let index = self.index?;
         let addons = self.target.addons_dir();
         let mut changes = LocalChanges {
@@ -5706,6 +5739,10 @@ impl TargetPlanner<'_> {
             let SwapOp::Replace { live, .. } = op else {
                 continue;
             };
+            // ubs:ignore — comparing folder name keys, not secrets
+            if held.iter().any(|h| h.key() == live.key()) {
+                continue;
+            }
             let Some(entry) = index.folders.get(live.key()) else {
                 continue;
             };
@@ -6046,6 +6083,7 @@ impl TargetPlanner<'_> {
                     handed_over: Vec::new(),
                     deps: DepFacts::default(),
                     local_changes: None,
+                    after_recovery: Vec::new(),
                     archive_warnings: Vec::new(),
                     input: None,
                 })),
@@ -6117,6 +6155,7 @@ impl TargetPlanner<'_> {
                     handed_over: Vec::new(),
                     deps: DepFacts::default(),
                     local_changes: None,
+                    after_recovery: Vec::new(),
                     archive_warnings: Vec::new(),
                     input: None,
                 })),
@@ -8332,6 +8371,39 @@ mod tests {
         }
     }
 
+    /// The folders a work replaces that an unfinished journal holds are set aside from
+    /// its local changes, in any case; one it adds or removes has none to judge, and
+    /// with no journal pending none is set aside (omad-9ypdx).
+    #[test]
+    fn a_replaced_folder_an_unfinished_journal_holds_is_set_aside() {
+        let folder = |n: &str| FolderName::new(n).unwrap().into_mutable().unwrap();
+        let replace = |n: &str| SwapOp::Replace {
+            name: folder(n),
+            live: folder(n),
+            old_tree: None,
+        };
+        let swap = [
+            replace("Foo"),
+            replace("FooOptions"),
+            SwapOp::Add {
+                name: folder("New"),
+            },
+            SwapOp::Remove {
+                live: folder("Old"),
+                old_tree: None,
+            },
+        ];
+        let held: BTreeSet<FolderName> = ["foo", "New", "Old"]
+            .iter()
+            .map(|n| FolderName::new(n).unwrap())
+            .collect();
+        let names = |found: Vec<FolderName>| -> Vec<String> {
+            found.iter().map(|f| f.as_str().to_owned()).collect()
+        };
+        assert_eq!(names(replaced_among(&swap, &held)), ["Foo"]);
+        assert!(replaced_among(&swap, &BTreeSet::new()).is_empty());
+    }
+
     #[test]
     fn only_copies_skip_what_the_transaction_keeps_or_another_warning_names() {
         let dir = tempfile::tempdir().unwrap();
@@ -8366,6 +8438,7 @@ mod tests {
                     count: 1,
                     folders: vec![FolderName::new("Foo").unwrap()],
                 }),
+                after_recovery: Vec::new(),
                 archive_warnings: Vec::new(),
                 input: None,
             })),
