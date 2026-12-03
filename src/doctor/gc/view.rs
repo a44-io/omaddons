@@ -28,6 +28,7 @@ use crate::engine::journal::{
 };
 use crate::engine::repair::journal::{self as repair_journal, half_tx};
 use crate::engine::repair::{JournalName, PreparedRead, guard, journal_file};
+use crate::engine::repair_action::Guard;
 use crate::error::{Error, ErrorCode, Result, Suggestion};
 use crate::fsx::{FileId, InflightLock, canonical_lenient};
 use crate::limits::API_RESPONSE_MAX_BYTES;
@@ -554,6 +555,11 @@ fn repair_line(
 
 /// Every guard of a set-aside's line, read now: `Unknown` when one cannot be read (fail
 /// closed: such a set-aside is kept), else `Changed` when one differs, else `Hold`.
+///
+/// A guard of a registered client that is away ([`away`]) cannot be read. Read as it
+/// lies, such a client has no marker, no `WTF/` and no folder: a change strict undo
+/// refuses at no cost, and one that here would delete a set-aside whose client is only
+/// out of reach (omad-rezlc, lead 7).
 fn guard_state(
     entry: &HistoryEntry,
     clients: &[(TargetKey, PathBuf)],
@@ -561,6 +567,9 @@ fn guard_state(
 ) -> GuardState {
     let mut changed = false;
     for recorded in entry.repairs.iter().flat_map(|op| &op.guards) {
+        if guarded_client(recorded, clients).is_some_and(away) {
+            return GuardState::Unknown;
+        }
         match guard::current(recorded, clients, paths) {
             Err(_) => return GuardState::Unknown,
             Ok(value) => changed |= value != guard::recorded(recorded),
@@ -571,6 +580,30 @@ fn guard_state(
     } else {
         GuardState::Hold
     }
+}
+
+/// The directory of the registered client `guard` reads in: the one its key names, or
+/// for a folder's epoch the one the folder lies in. `None` for a record's generation
+/// (read from the state directory) and for a client that is not registered, whose guards
+/// read as [`guard::current`] reads them.
+fn guarded_client<'a>(guard: &Guard, clients: &'a [(TargetKey, PathBuf)]) -> Option<&'a Path> {
+    let mut dirs = clients.iter().map(|(key, dir)| (key, dir.as_path()));
+    match guard {
+        Guard::Generation { .. } => None,
+        Guard::Marker { target, .. } | Guard::WtfEpoch { target, .. } => {
+            dirs.find(|(key, _)| *key == target).map(|(_, dir)| dir)
+        }
+        Guard::Epoch { path, .. } => dirs
+            .find(|(_, dir)| path.starts_with(dir) || path.starts_with(resolved(dir)))
+            .map(|(_, dir)| dir),
+    }
+}
+
+/// Whether nothing of the client at `dir` can be read: it holds no `Interface/`, as on a
+/// disk that is not mounted (the directory is gone, or is its bare mount point). A client
+/// Battle.net uninstalled keeps its `Interface/`, and is read as it is.
+fn away(dir: &Path) -> bool {
+    !ClientPaths::new(dir).interface().is_dir()
 }
 
 /// The doctor run a suspended repair journal's `prepared` line names, read where the
@@ -743,7 +776,6 @@ mod tests {
     use super::*;
     use crate::doctor::gc::{Pin, plan};
     use crate::engine::repair::{FORMAT, RepairKind, RepairLine, RepairPrepared, ResourcesWire};
-    use crate::engine::repair_action::Guard;
     use crate::engine::testing::{TreeEntry, tree_snapshot};
     use crate::limits::{DOCTOR_GC_MAX_DELETIONS, DOCTOR_SCAN_MAX_ENTRIES};
     use crate::model::{Actor, RunId, TxKind};
@@ -1298,6 +1330,17 @@ mod tests {
     /// A set-aside `s` of run `s_run` that suspended the repair journal of `stuck` (whose
     /// `prepared` line names `stuck_run`), guarded by the epoch of `watched`.
     fn set_aside(h: &Home, watched: &Path) -> (TxId, DoctorRunId) {
+        set_aside_guarded(
+            h,
+            vec![Guard::Epoch {
+                path: watched.to_path_buf(),
+                stamp: None,
+            }],
+        )
+    }
+
+    /// The same set-aside, under `guards`.
+    fn set_aside_guarded(h: &Home, guards: Vec<Guard>) -> (TxId, DoctorRunId) {
         let s_run = run_id("2026-09-10T00:00:00Z", 50);
         let s = tx_at("2026-09-10T00:00:01Z", 50);
         let stuck = tx_at("2026-09-05T00:00:01Z", 51);
@@ -1306,10 +1349,6 @@ mod tests {
         let to = s_dir.join(format!("quarantine/state/journal/{stuck}.repair.jsonl"));
         fs::create_dir_all(to.parent().unwrap()).unwrap();
         fs::write(&to, prepared_line(stuck, &stuck_run, None, &[])).unwrap();
-        let guards = vec![Guard::Epoch {
-            path: watched.to_path_buf(),
-            stamp: None,
-        }];
         h.history(
             &[entry(
                 s,
@@ -1359,6 +1398,72 @@ mod tests {
             GuardState::Unknown,
             "a guard that cannot be read"
         );
+    }
+
+    /// A registered client whose directory is not there (a disk not mounted) says nothing
+    /// about what its guards would read: its marker, its `WTF/` and every folder below it
+    /// read as gone, which is not the change that ends a set-aside (omad-rezlc, lead 7).
+    /// Such a set-aside is kept (`Unknown`), and holds again once the directory is back.
+    /// A client that is there without what was recorded did change.
+    #[test]
+    fn a_set_aside_of_a_client_whose_directory_is_not_there_is_unknown() {
+        type Observe = fn(&Home) -> Guard;
+        let cases: [(&str, Observe); 3] = [
+            ("marker", |h| {
+                guard::observe_marker(h.client.client_dir(), h.clients[0].target.key).unwrap()
+            }),
+            ("wtf_epoch", |h| {
+                guard::observe_wtf_epoch(h.client.client_dir(), h.clients[0].target.key).unwrap()
+            }),
+            ("folder_epoch", |h| {
+                let folder = crate::model::FolderName::new("Foo").unwrap();
+                guard::observe_folder_epoch(h.client.client_dir(), &folder).unwrap()
+            }),
+        ];
+        for (name, observe) in cases {
+            let mut h = home();
+            let dir = h.client.client_dir().to_path_buf();
+            let marker = h.client.marker();
+            fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            fs::write(&marker, "{}").unwrap();
+            fs::create_dir_all(h.client.wtf().join("Account")).unwrap();
+            fs::create_dir_all(h.client.addons().join("Foo")).unwrap();
+            let (s, _) = set_aside_guarded(&h, vec![observe(&h)]);
+            let state = |h: &Home| h.load().repairs.iter().find(|l| l.tx == s).unwrap().guards;
+            assert_eq!(state(&h), GuardState::Hold, "{name}: as recorded");
+
+            let away = h.base.join("unmounted");
+            fs::rename(&dir, &away).unwrap();
+            assert_eq!(
+                state(&h),
+                GuardState::Unknown,
+                "{name}: nothing of the client can be read"
+            );
+            // The disk's bare mount point where the client was.
+            fs::create_dir(&dir).unwrap();
+            assert_eq!(state(&h), GuardState::Unknown, "{name}: an empty directory");
+            // Unregistered, the client is gone for good: read as it lies, it changed.
+            let registered = std::mem::take(&mut h.clients);
+            assert_eq!(
+                state(&h),
+                GuardState::Changed,
+                "{name}: no longer registered"
+            );
+            h.clients = registered;
+            fs::remove_dir(&dir).unwrap();
+            fs::rename(&away, &dir).unwrap();
+            assert_eq!(state(&h), GuardState::Hold, "{name}: the client is back");
+
+            // What was recorded gone from a client that is there: a change.
+            fs::remove_file(&marker).unwrap();
+            fs::remove_dir_all(h.client.wtf()).unwrap();
+            fs::remove_dir_all(h.client.addons().join("Foo")).unwrap();
+            assert_eq!(
+                state(&h),
+                GuardState::Changed,
+                "{name}: gone from a client that is there"
+            );
+        }
     }
 
     #[test]

@@ -520,3 +520,77 @@ fn set_aside_round_trips() {
     let log = tlog!();
     round_trip(&log, &SET_ASIDE);
 }
+
+/// A set-aside whose client is away (its disk is not mounted) is kept by `doctor gc`:
+/// nothing of the client can be read there, which is not the change that ends a
+/// set-aside. A month on the preview lists nothing of the fix's run and pins it as a
+/// `recovery_dependency`, with the client there and with it away, and once the client is
+/// back the undo still puts the whole set back as planted.
+#[test]
+fn set_aside_of_a_client_that_is_away_is_kept_by_gc() {
+    let log = tlog!();
+    log.step("plant and set aside");
+    let home = home(&log);
+    let fixture = (SET_ASIDE.fixture)();
+    let fm = fixture.id();
+    fixture.corrupt(&home);
+    let roots = fixture.subject(&home);
+    let planted = shot(&home, &roots);
+    let fixed = run(&log, &home, &fix_args(&SET_ASIDE, fm));
+    fixed.ok();
+    let fix_run = text(&fixed.envelope()["run_id"]).to_owned();
+    assert!(!fix_run.is_empty(), "the fix's run: {}", fixed.envelope());
+
+    // The preview's verdict on the fix's run: what it would delete of it, and its pins.
+    let preview = |step: &str| -> (Vec<String>, Vec<String>) {
+        log.step(step);
+        let ran = checked(
+            cmd(
+                &log,
+                &home,
+                &["doctor", "gc", "--before", "30d", "--dry-run"],
+            )
+            .env("OMADDONS_NOW", "2030-01-01T00:00:00Z")
+            .run(),
+        );
+        ran.ok();
+        let report = ran.envelope();
+        log.json(step, report);
+        let of_run = |list: &Value, field: &str| -> Vec<String> {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["run_id"] == json!(fix_run))
+                .map(|item| text(&item[field]).to_owned())
+                .collect()
+        };
+        (
+            of_run(&report["deletions"], "kind"),
+            of_run(&report["exclusions"], "pin"),
+        )
+    };
+    let kept = |(deleted, pins): (Vec<String>, Vec<String>), when: &str| {
+        log.assert_eq(
+            &format!("nothing of the run is deleted {when}"),
+            &deleted,
+            &Vec::<String>::new(),
+        );
+        assert!(
+            !pins.is_empty() && pins.iter().all(|pin| pin == "recovery_dependency"),
+            "the run is a recovery dependency {when}: {pins:?}"
+        );
+    };
+    kept(preview("gc with the client there"), "with the client there");
+
+    let client = home.client("_retail_");
+    let away = home.env.root().join("away");
+    fs::rename(&client, &away).unwrap();
+    kept(preview("gc with the client away"), "with the client away");
+
+    log.step("the client is back: undo");
+    fs::rename(&away, &client).unwrap();
+    let undone = run(&log, &home, &["doctor", "undo", &fix_run]);
+    undone.ok();
+    log.assert_eq("state", &undone.envelope()["state"], &json!("DONE_OK"));
+    log.assert_eq("the subject as planted", &shot(&home, &roots), &planted);
+}
