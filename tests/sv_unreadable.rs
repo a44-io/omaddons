@@ -269,3 +269,45 @@ fn a_saved_variables_folder_that_is_not_there_refuses_nothing() {
         assert_eq!(fs::read_to_string(&account).unwrap(), SETTINGS, "{case}");
     }
 }
+
+/// A partial restore compares the backup's files with the live ones through the same
+/// walk: it is refused the same way, in a dry run too, and the settings stay as played.
+/// Once the folder lists again it brings the backed-up settings back.
+#[test]
+fn a_partial_restore_is_refused_while_a_wtf_folder_cannot_be_listed() {
+    let fixture = Fixture::new();
+    let created = fixture
+        .home
+        .run(&["backup", "create", "-t", &fixture.id])
+        .expect(0);
+    let backup = created["data"]["targets"][0]["backup"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // A play session since the backup.
+    let sv = fixture.client().join(ACCOUNT).join("SavedVariables");
+    fs::write(sv.join("Foo.lua"), "FooDB = { settings = \"played\" }\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let before = fixture.settings();
+    let restore = [
+        "backup",
+        "restore",
+        &backup,
+        "-t",
+        &fixture.id,
+        "--addon",
+        "Foo",
+    ];
+    let preview = [&restore[..], &["--dry-run"]].concat();
+    let Some(locked) = Locked::new(sv.clone()) else {
+        return;
+    };
+    for command in [&preview[..], &restore] {
+        let refused = fixture.home.run(command).expect(1);
+        assert_refused(&fixture, &refused, &format!("{command:?}"));
+    }
+    drop(locked);
+    assert_eq!(fixture.settings(), before);
+    fixture.home.run(&restore).expect(0);
+    assert_eq!(fs::read_to_string(sv.join("Foo.lua")).unwrap(), SETTINGS);
+}
