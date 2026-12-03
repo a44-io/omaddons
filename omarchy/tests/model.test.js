@@ -2659,6 +2659,29 @@ describe("the Issues and Search views", () => {
     expect(M.errorSections(null, [], "", at)).toEqual([])
   })
 
+  // omad-a6hhf: one client's AddOns cannot be read (a link whose destination is gone).
+  // `errors` still answers, so the view keeps the other clients' errors. The client that
+  // was not read says so in a line: never the card that offers BugGrabber, since nothing
+  // says it is missing, and never "No Lua errors".
+  test("the Errors view: a client whose AddOns cannot be read hides no other client's errors", () => {
+    const env = fixture("errors-unreadable")
+    expect([env.ok, env.partial, env.exit_code]).toEqual([true, true, 0])
+    const errors = M.reduceErrors(env)
+    expect(errors.targets.map((t) => [t.id, t.unreadable, t.capture, t.install])).toEqual([
+      ["classic", false, "buggrabber", null], ["era", true, "none", null], ["retail", false, "buggrabber", null]])
+    const status = M.reduceStatus(fixture("status-unreadable"), NOW)
+    const sections = M.errorSections(errors, status.targets, "", NOW)
+    expect(sections.map((s) => [s.target, s.rows.map((r) => r.addon), s.capture, s.empty, s.lines])).toEqual([
+      ["classic", ["Foo"], null, false, []],
+      ["era", [], null, false, ["Lua errors weren't read: the AddOns folder can't be read."]],
+      ["retail", ["Foo"], null, false, []]])
+    expect(M.errorRows(sections).map((r) => [r.target, r.addon, r["new"]])).toEqual([["classic", "Foo", 1], ["retail", "Foo", 1]])
+    // An envelope from before the field reads as a client that was read.
+    const older = JSON.parse(JSON.stringify(env))
+    for (const t of older.data.targets) delete t.addons_unreadable
+    expect(M.reduceErrors(older).targets.map((t) => t.unreadable)).toEqual([false, false, false])
+  })
+
   test("who most likely threw them, in words, from typed fields only", () => {
     const words = (a) => M.errorSourceText(Object.assign({ addon: "DBM", kind: "addon", confidence: "high", errors: [] }, a))
     expect(words({})).toBe("probably caused by it")

@@ -31,6 +31,7 @@ expression: s.stable(&c.envelope)
     ],
     "targets": [
       {
+        "addons_unreadable": false,
         "failed": [],
         "groups": [
           {

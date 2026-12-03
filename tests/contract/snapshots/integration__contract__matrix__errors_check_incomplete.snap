@@ -120,6 +120,7 @@ expression: s.stable(&c.envelope)
             "version": "1"
           }
         ],
+        "addons_unreadable": false,
         "capture": "buggrabber",
         "coverage": "complete",
         "databases": [

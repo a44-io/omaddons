@@ -91,6 +91,7 @@ mod errors_ledger_model;
 mod errors_ledger_procs;
 mod errors_light_read;
 mod errors_privacy;
+mod errors_unreadable;
 mod export;
 mod fail_closed;
 mod files_index;

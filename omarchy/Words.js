@@ -660,6 +660,7 @@ var COPY = {
   "errors.action.copy": "Copy report",
   "errors.action.open": "Show its errors",
   "errors.partial": "Some errors couldn't be read: the game was writing.",
+  "errors.unreadable": "Lua errors weren't read: the AddOns folder can't be read.",
   "errors.received": { "one": "1 error sent by other players (not counted)", "other": "{n} errors sent by other players (not counted)" },
   "errors.capture.none": "Lua errors aren't recorded on {client}: install BugGrabber to record them.",
   // When an error began, and the change before it (RG-60, design 7.3.1 and 7.7). The

@@ -44,7 +44,7 @@ use crate::errors::sanitize::{
 };
 use crate::errors::suspect::{Evidence, JudgmentGap, Relation, Unknown, grade};
 use crate::fsx::{FileStamp, GlobalLock, WriteSession, Writer, ensure_dir_all};
-use crate::inventory::{Depth, inventory_shared};
+use crate::inventory::{Depth, Inventory, inventory_shared};
 use crate::limits::{ERRORS_MAX_TOTAL_BYTES, ERRORS_SHOWN_PER_ADDON};
 use crate::model::{Actor, ReleaseKey, RunId, Target, TargetKey, TransitionChange, TxId, TxKind};
 use crate::output::{Outcome, Style, trace};
@@ -122,6 +122,10 @@ pub struct DismissData {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct DismissTarget {
     pub target: TargetRef,
+    /// `Interface/AddOns` is there and cannot be read (a warning about this client
+    /// carries the `io` error and its fix), so the client's errors were not read and
+    /// nothing of it is acknowledged.
+    pub addons_unreadable: bool,
     /// The databases acknowledged (or, with `--dry-run`, that would be), with the
     /// session acknowledged.
     pub acknowledged: Vec<AcknowledgedDb>,
@@ -165,8 +169,13 @@ impl Outcome for DismissOutcome {
         &self.warnings
     }
 
+    /// A database that was not read whole, or a client that was not read at all, is a
+    /// failed item of a run that answered.
     fn partial(&self) -> bool {
-        self.data.targets.iter().any(|t| !t.skipped.is_empty())
+        self.data
+            .targets
+            .iter()
+            .any(|t| !t.skipped.is_empty() || t.addons_unreadable)
     }
 
     fn render_human(&self, w: &mut dyn Write, _style: &Style) -> std::io::Result<()> {
@@ -177,6 +186,15 @@ impl Outcome for DismissOutcome {
         };
         for t in &self.data.targets {
             let n = t.acknowledged.len();
+            if t.addons_unreadable {
+                // The warning about the client says why, with its fix.
+                writeln!(
+                    w,
+                    "{}: nothing dismissed: its AddOns folder cannot be read",
+                    t.target.id
+                )?;
+                continue;
+            }
             if n == 0 && t.skipped.is_empty() {
                 writeln!(w, "{}: no BugGrabber data to dismiss", t.target.id)?;
                 continue;
@@ -366,6 +384,7 @@ fn dismissal(s: &Seen<'_>) -> DismissTarget {
             id: s.target.id.clone(),
             key: s.target.key,
         },
+        addons_unreadable: !s.read(),
         acknowledged: databases
             .iter()
             .filter(|d| d.state.complete())
@@ -416,7 +435,13 @@ pub struct ErrorsSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ErrorsTarget {
     pub target: TargetRef,
-    /// `buggrabber` when Lua errors are captured; `none` without BugGrabber.
+    /// `Interface/AddOns` is there and cannot be read (a warning about this client
+    /// carries the `io` error and its fix), so none of the client's errors were read:
+    /// `capture` is `none` whether or not BugGrabber is there, every count is zero, and
+    /// nothing is offered. What an earlier read remembered of the client is kept.
+    pub addons_unreadable: bool,
+    /// `buggrabber` when Lua errors are captured; `none` without BugGrabber, and for a
+    /// client that was not read (`addons_unreadable`).
     pub capture: CaptureState,
     /// Without BugGrabber, when the catalog knows no build of it for this client (so no
     /// `install_buggrabber` command is offered): why. Omitted otherwise.
@@ -1056,6 +1081,11 @@ impl Outcome for ErrorsOutcome {
         &self.commands
     }
 
+    /// A client whose addons could not be read is a failed item of a run that answered.
+    fn partial(&self) -> bool {
+        self.data.targets.iter().any(|t| t.addons_unreadable)
+    }
+
     fn assertion_failure(&self) -> Option<Error> {
         self.failure.clone()
     }
@@ -1179,6 +1209,13 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 const NO_BUGGRABBER_BUILD: &str = "no BugGrabber build for this client is known";
 
 fn render_target(w: &mut dyn Write, t: &ErrorsTarget, label: &str) -> std::io::Result<()> {
+    if t.addons_unreadable {
+        // The warning about the client says why, with its fix.
+        return writeln!(
+            w,
+            "{label} · Lua errors not read: its AddOns folder cannot be read"
+        );
+    }
     if t.capture == CaptureState::None {
         let why = t
             .capture_note
@@ -1355,15 +1392,19 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
     // is filed under.
     let registered_ids: Vec<(&str, &str)> = seen
         .iter()
+        .filter(|s| s.read())
         .filter(|s| s.filed_as != s.target.id && !seen.iter().any(|o| o.filed_as == s.target.id))
         .map(|s| (s.target.id.as_str(), s.filed_as.as_str()))
         .collect();
     for (id, _) in &registered_ids {
         memo.targets.remove(*id);
     }
-    // The ledger learns from the whole observation, never the filtered view (7.1.7).
+    // The ledger learns from the whole observation, never the filtered view (7.1.7), and
+    // nothing of a client that was not read: a read that saw no file there would call
+    // every error it knows gone.
     let clients: Vec<FullClient<'_>> = seen
         .iter()
+        .filter(|s| s.read())
         .map(|s| FullClient {
             target: s.target,
             filed_as: &s.filed_as,
@@ -1382,7 +1423,7 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
             return;
         }
         let mut next = memo.clone();
-        for s in &seen {
+        for s in seen.iter().filter(|s| s.read()) {
             let projection =
                 errors_ledger::project(stored.targets.get(&s.filed_as), &s.observation, now);
             let mut entry = target_memo(
@@ -1406,7 +1447,7 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
         } else {
             // A restore since a client's previous projection: `status` hid its links
             // behind it, and this projection, dated after it, shows them again.
-            let restored = seen.iter().any(|s| {
+            let restored = seen.iter().filter(|s| s.read()).any(|s| {
                 on_disk
                     .targets
                     .get(&s.filed_as)
@@ -1456,6 +1497,11 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
     };
     for s in &seen {
         let t = s.target;
+        labels.push(format!("{} ({}, {})", t.id, t.version, t.family));
+        if let Some(err) = &s.unread {
+            targets.push(view.unread(t, &s.filed_as, &s.observation, err));
+            continue;
+        }
         let record = s.record.as_ref();
         let latest = |addon: &str| latest_of(&remembered, t, record, &world.table, addon, &clock);
         let names = WtfPathRedactor::for_client(&s.client);
@@ -1470,7 +1516,6 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
             known,
             &remedies,
         ));
-        labels.push(format!("{} ({}, {})", t.id, t.version, t.family));
         if running_scan
             .clients
             .get(&t.client_dir)
@@ -1482,10 +1527,11 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
     if writable && !projected {
         memo::store(&world.paths, &memo, ctx.actor);
     }
+    // A client that was not read may capture them: the answer is then the partial one.
     if let Some(addon) = &args.addon
         && !targets
             .iter()
-            .any(|t| t.capture == CaptureState::Buggrabber)
+            .any(|t| t.capture == CaptureState::Buggrabber || t.addons_unreadable)
     {
         return Err(Error::new(
             ErrorCode::NotFound,
@@ -1526,6 +1572,35 @@ struct Seen<'w> {
     observation: Observation,
     /// Its folders and their dependencies, for the judge (design 7.1.7, phase 1).
     installed: Installed,
+    /// Its `Interface/AddOns` is there and could not be read (omad-a6hhf): the error that
+    /// said so. Nothing of the client was read then: `observation` holds nothing, and
+    /// neither the errors memo nor the ledger learns anything of the client from this
+    /// run. The failure is the client's, mirrored as a warning about it, never the run's.
+    unread: Option<Error>,
+}
+
+impl Seen<'_> {
+    /// Whether the client was read.
+    fn read(&self) -> bool {
+        self.unread.is_none()
+    }
+}
+
+/// What `errors` holds of a client whose `Interface/AddOns` could not be read: nothing.
+/// Without its folders no database an addon embeds can be found and no error attributed,
+/// so its files are not opened; the entry is the one `status` gives it (no capture known,
+/// no file read).
+fn nothing_read() -> Observation {
+    Observation {
+        capture: Capture::None,
+        coverage: Coverage::Complete,
+        skipped: crate::errors::locate::Skipped::default(),
+        listings: Vec::new(),
+        accounts: 0,
+        databases: Vec::new(),
+        entries: Vec::new(),
+        warnings: Vec::new(),
+    }
 }
 
 /// Every selected client's errors, observed whole (before any view filter), each one's
@@ -1555,9 +1630,30 @@ fn observe<'w>(
             None => None,
         };
         let shared = world.sibling_records(t)?;
-        let inventory = inventory_shared(t, record.as_ref(), &shared, &world.table, Depth::Full)?;
-        let owner = |folder: &str| owner_of(record.as_ref(), folder);
         let filed_as = t.key.map_or_else(|| t.id.clone(), |k| k.to_string());
+        // An `Interface/AddOns` that is there and cannot be read is this client's failure,
+        // never the run's (as `status` and `list` report it, omad-mvq1w): the other
+        // clients are read as they are, and of this one nothing is read or remembered.
+        let inventory =
+            match inventory_shared(t, record.as_ref(), &shared, &world.table, Depth::Full) {
+                Ok(inventory) => inventory,
+                Err(err) => {
+                    let warning = Warning::item(&err).about([t.id.clone()]);
+                    ctx.notes.warn(warning.clone());
+                    warnings.push(warning);
+                    seen.push(Seen {
+                        target: t,
+                        filed_as,
+                        client,
+                        record,
+                        observation: nothing_read(),
+                        installed: Installed::of(&Inventory::unread()),
+                        unread: Some(err),
+                    });
+                    continue;
+                }
+            };
+        let owner = |folder: &str| owner_of(record.as_ref(), folder);
         let observation = read_target(
             &Observe {
                 target: &t.id,
@@ -1584,6 +1680,7 @@ fn observe<'w>(
             record,
             observation,
             installed: Installed::of(&inventory),
+            unread: None,
         });
     }
     Ok(seen)
@@ -1846,6 +1943,7 @@ impl View<'_> {
                 id: t.id.clone(),
                 key: t.key,
             },
+            addons_unreadable: false,
             capture: match observation.capture {
                 Capture::BugGrabber => CaptureState::Buggrabber,
                 Capture::None => CaptureState::None,
@@ -1888,6 +1986,75 @@ impl View<'_> {
             addons,
             dismiss,
             dismissed_at: dismissed,
+        }
+    }
+
+    /// The entry of a client whose `Interface/AddOns` could not be read (omad-a6hhf):
+    /// nothing of it was read, so the entry counts nothing, offers nothing (no BugGrabber
+    /// to install, nothing to dismiss) and says why (`addons_unreadable`). `--check`
+    /// fails on it, with the error's own fix: a client that was not read cannot be
+    /// certified free of new errors.
+    fn unread(
+        &mut self,
+        t: &Target,
+        filed_as: &str,
+        observation: &Observation,
+        err: &Error,
+    ) -> ErrorsTarget {
+        if self.check && self.failure.is_none() {
+            self.failure = Some(
+                Error::new(
+                    ErrorCode::CheckFailed,
+                    format!(
+                        "{}'s addons cannot be read, so its Lua errors were not read: {}",
+                        t.id, err.message
+                    ),
+                    err.fix.clone(),
+                )
+                .details(serde_json::json!({"reason": "incomplete", "target": t.id})),
+            );
+        }
+        ErrorsTarget {
+            target: TargetRef {
+                id: t.id.clone(),
+                key: t.key,
+            },
+            addons_unreadable: true,
+            capture: CaptureState::None,
+            capture_note: None,
+            coverage: CoverageState::Complete,
+            files: Files {
+                read: 0,
+                accounts: 0,
+                partial: 0,
+                skipped: SkippedDirs {
+                    symlinked: 0,
+                    two_spellings: 0,
+                },
+            },
+            databases: Vec::new(),
+            summary: TargetSummary {
+                entries: 0,
+                occurrences: 0,
+                addons: 0,
+                new: 0,
+                matched: 0,
+                shown: 0,
+                uncertain: 0,
+                no_time: 0,
+                received: 0,
+            },
+            addons: Vec::new(),
+            dismiss: DismissInfo {
+                precondition: of_dismiss(&[DismissPart {
+                    key: t.key,
+                    filed_as,
+                    observation,
+                }])
+                .token(),
+                databases: 0,
+            },
+            dismissed_at: None,
         }
     }
 

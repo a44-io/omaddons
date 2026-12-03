@@ -3261,9 +3261,11 @@ fn clients_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
 /// Retail, Mists Classic and Classic Era, Foo one release behind on Retail and Era, and
 /// Era's `Interface/AddOns` a link whose destination is gone (omad-mvq1w): `status` and
 /// `list` as the panel reads them still answer, with Retail and Classic as they are and
-/// Era by its record alone.
+/// Era by its record alone. Then `errors` on the same home (omad-a6hhf): Retail's and
+/// Classic's errors, and Era's entry saying nothing of it was read.
 #[cfg(test)]
 fn unreadable_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use common::buggrabber::{self, BugDb, BugEntry, NOW, TimeKind, write_files};
     let mut home = Home::new(&["wow", "wow_classic", "wow_classic_era"]);
     let (old, new) = (Rel::new("Foo", "v1"), Rel::new("Foo", "v2"));
     home.installed_behind(
@@ -3294,6 +3296,48 @@ fn unreadable_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
             .collect();
         assert_eq!(unreadable, ["era"], "{envelope}");
     }
+    // `errors` as the Errors view reads it (omad-a6hhf): each client has a BugGrabber
+    // file with one error of Foo's. Retail's and Classic's are read; Era's is not, since
+    // nothing of a client is read without its AddOns folder.
+    for client in ["_retail_", "_classic_", "_classic_era_"] {
+        let message = format!(
+            "{} attempt to index a nil value",
+            buggrabber::stack_era_c("Foo", "core.lua", 12)
+        );
+        let db = BugDb::new(buggrabber::Writer::Modern, 5).entry(BugEntry::new(
+            &message,
+            5,
+            (TimeKind::Unix, NOW - 60),
+        ));
+        write_files(&home.client(client).join("WTF"), &[db.file()]);
+    }
+    // A file written this instant is not trusted as a settled state.
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let now = [("OMADDONS_NOW", "2026-10-15T18:30:00Z")];
+    let errors = home.exec_with(&fill(t, "errors", &[]), &now);
+    let errors = write_fixture(dir, "errors-unreadable", &errors, 0);
+    assert_eq!(errors["partial"], true, "{errors}");
+    let read: Vec<(&str, bool, u64)> = errors["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["target"]["id"].as_str().unwrap(),
+                c["addons_unreadable"].as_bool().unwrap(),
+                c["summary"]["entries"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("classic", false, 1),
+            ("era", true, 0),
+            ("retail", false, 1)
+        ],
+        "{errors}"
+    );
 }
 
 /// WeakAuras updated to 5.20.0 and a session played. `backup list` (plain and `-v`), an

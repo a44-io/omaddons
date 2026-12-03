@@ -2912,6 +2912,9 @@ function reduceErrors(env) {
       var clientId = str(target.id)
       return {
         "id": clientId,
+        // Its AddOns folder couldn't be read, so nothing of the client was read: `capture`
+        // is "none" whether or not BugGrabber is there (omad-a6hhf).
+        "unreadable": t.addons_unreadable === true,
         "capture": str(t.capture),
         "coverage": str(t.coverage),
         "dismissToken": dismiss && typeof dismiss.precondition === "string" ? dismiss.precondition : null,

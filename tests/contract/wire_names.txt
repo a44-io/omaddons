@@ -4284,6 +4284,7 @@ output adopt data<untagged=sources_skipped,targets,verify>.sources_skipped[].res
 output adopt data<untagged=sources_skipped,targets,verify>.sources_skipped[].source string!
 output adopt data<untagged=sources_skipped,targets,verify>.targets array!
 output adopt data<untagged=sources_skipped,targets,verify>.targets[] object
+output adopt data<untagged=sources_skipped,targets,verify>.targets[].addons_unreadable boolean!
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].failed array!
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].failed[] object
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].failed[].folder string!
@@ -4750,6 +4751,7 @@ output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.sources_skipped[].source string!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets array!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[] object
+output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].addons_unreadable boolean!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].failed array!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].failed[] object
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].failed[].folder string!
@@ -8605,6 +8607,7 @@ output errors data.targets[].addons[].managed boolean!
 output errors data.targets[].addons[].new integer! minimum=0
 output errors data.targets[].addons[].origin string!
 output errors data.targets[].addons[].version string?!
+output errors data.targets[].addons_unreadable boolean!
 output errors data.targets[].capture string!
 output errors data.targets[].capture_note string?
 output errors data.targets[].coverage string!
@@ -8652,6 +8655,7 @@ output errors dismiss data.targets[].acknowledged array!
 output errors dismiss data.targets[].acknowledged[] object
 output errors dismiss data.targets[].acknowledged[].database string!
 output errors dismiss data.targets[].acknowledged[].session integer?! minimum=0
+output errors dismiss data.targets[].addons_unreadable boolean!
 output errors dismiss data.targets[].errors integer! minimum=0
 output errors dismiss data.targets[].skipped array!
 output errors dismiss data.targets[].skipped[] object

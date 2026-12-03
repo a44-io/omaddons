@@ -1856,12 +1856,15 @@ function errorSections(errors, statusTargets, filter, nowMs) {
       }
     })
     var lines = []
+    // Not read at all: a line, and never the card that offers BugGrabber, since nothing
+    // says it is missing.
+    if (e.unreadable) lines.push(copy("errors.unreadable"))
     if (e.partial) lines.push(copy("errors.partial"))
     if (e.received > 0) lines.push(copy("errors.received", { "n": e.received }))
     sections.push({
       "target": e.id, "title": client, "count": count.join(" · "), "lines": lines, "rows": rows,
       // No BugGrabber here: a card, never a row among errors (§2.3).
-      "capture": e.capture === "none" ? {
+      "capture": e.capture === "none" && !e.unreadable ? {
         "text": copy(e.install ? "errors.capture.none" : "errors.capture.unknown", { "client": client }),
         "action": e.install && e.install.runnable ? e.install : null
       } : null,

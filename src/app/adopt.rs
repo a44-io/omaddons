@@ -39,7 +39,7 @@ use crate::engine::inspect::ArchiveLimits;
 use crate::engine::plan::{Checked, ReleaseCheck};
 use crate::engine::tx::CheckJob;
 use crate::error::{CommandHint, Error, ErrorCode, Result, Warning};
-use crate::inventory::{Depth, FolderEntry, inventory_shared};
+use crate::inventory::{Depth, FolderEntry, Inventory, inventory_shared};
 use crate::model::{FolderName, Ref, TxId, VersionConfidence};
 use crate::output::{Outcome, Phase, Style, Subject};
 use crate::politeness::SOURCE_RECHECK_MIN_INTERVAL;
@@ -115,6 +115,10 @@ pub struct VerifyPlan {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct AdoptTarget {
     pub target: TargetRef,
+    /// `Interface/AddOns` is there and cannot be read (a warning about this client
+    /// carries the `io` error and its fix), so no folder of the client was looked at:
+    /// `unmanaged` counts nothing, and `groups` and `failed` list nothing.
+    pub addons_unreadable: bool,
     /// Unmanaged entries in its AddOns folder.
     pub unmanaged: u32,
     /// By tier (`exact` first), name, then primary folder.
@@ -316,6 +320,11 @@ impl Outcome for AdoptOutcome {
 impl AdoptOutcome {
     fn render_report(&self, w: &mut dyn Write, report: &AdoptReport) -> std::io::Result<()> {
         for (t, heading) in report.targets.iter().zip(&self.headings) {
+            if t.addons_unreadable {
+                // The warning about the client says why, with its fix.
+                writeln!(w, "{heading}: not read: its AddOns folder cannot be read")?;
+                continue;
+            }
             writeln!(w, "{heading}: {} unmanaged", t.unmanaged)?;
             let width = t
                 .groups
@@ -355,7 +364,8 @@ impl AdoptOutcome {
                 )?;
             }
         }
-        if let Some(apply) = self.commands.iter().find(|c| c.action() == Action::Adopt) {
+        // One, or one per client when a client of the selection could not be read.
+        for apply in self.commands.iter().filter(|c| c.action() == Action::Adopt) {
             writeln!(w, "Apply exact + identified: {}", apply.command())?;
         }
         Ok(())
@@ -628,14 +638,28 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
 
     // Identification, per target.
     let mut works: Vec<TargetWork<'_>> = Vec::new();
+    // The report's clients whose `Interface/AddOns` could not be read, by id.
+    let mut unreadable: BTreeSet<String> = BTreeSet::new();
     for d in &targets {
         let record = records.get(&d.target.id);
-        let inventory = world.sibling_records(&d.target).and_then(|shared| {
-            inventory_shared(&d.target, record, &shared, &world.table, Depth::Full)
-        });
-        let inv = match inventory {
-            Ok(inv) => inv,
-            Err(error) => {
+        let read = world
+            .sibling_records(&d.target)
+            .map(|shared| inventory_shared(&d.target, record, &shared, &world.table, Depth::Full));
+        let inv = match read {
+            Ok(Ok(inv)) => inv,
+            // The report walks every client, and an `Interface/AddOns` that is there and
+            // cannot be read is that client's failure, never the run's (omad-a6hhf, as
+            // `status` and `list` report it): the client offers no folder, and a warning
+            // about it carries the error. A run that would adopt is refused as before:
+            // it was asked for a change it cannot work out.
+            Ok(Err(error)) if matches!(mode, Mode::Report) => {
+                let warning = Warning::item(&error).about([d.target.id.clone()]);
+                ctx.notes.warn(warning.clone());
+                warnings.push(warning);
+                unreadable.insert(d.target.id.clone());
+                Inventory::unread()
+            }
+            Ok(Err(error)) | Err(error) => {
                 // The Tukui list fetched above is still worth remembering (M4-D20).
                 cache.remember(&[]);
                 return Err(error);
@@ -810,6 +834,7 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
                 key: t.key,
                 mode: None,
             },
+            addons_unreadable: unreadable.contains(&t.id),
             unmanaged: work.unmanaged,
             groups,
             failed,
@@ -825,7 +850,8 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
         preview: None,
         warnings: unique(warnings),
         commands,
-        partial: verified.partial,
+        // A client that was not read is a failed item of a report that answered.
+        partial: verified.partial || !unreadable.is_empty(),
         headings,
         announcement,
         locks: Vec::new(),
@@ -868,7 +894,16 @@ fn report_commands(ctx: &Context, targets: &[AdoptTarget]) -> Vec<CommandHint> {
         })
         .map(|t| t.target.id.as_str())
         .collect();
-    if !applicable.is_empty() {
+    if targets.iter().any(|t| t.addons_unreadable) {
+        // `adopt --apply` over a selection holding a client that cannot be read is
+        // refused whole, so each client there is something to adopt on is named.
+        for id in &applicable {
+            commands.push(CommandHint::new(
+                Action::Adopt,
+                ["omaddons", "adopt", "--apply", "-t", *id],
+            ));
+        }
+    } else if !applicable.is_empty() {
         let mut argv = vec!["omaddons".to_owned(), "adopt".into(), "--apply".into()];
         match (applicable.as_slice(), &ctx.target) {
             ([one], _) => argv.extend(["-t".to_owned(), (*one).to_owned()]),

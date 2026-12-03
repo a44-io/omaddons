@@ -16,6 +16,7 @@ expression: s.stable(&c.envelope)
             "session": 10
           }
         ],
+        "addons_unreadable": false,
         "errors": 1,
         "skipped": [],
         "target": {

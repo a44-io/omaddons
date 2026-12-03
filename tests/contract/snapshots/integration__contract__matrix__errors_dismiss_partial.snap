@@ -11,6 +11,7 @@ expression: s.stable(&c.envelope)
     "targets": [
       {
         "acknowledged": [],
+        "addons_unreadable": false,
         "errors": 0,
         "skipped": [
           {
