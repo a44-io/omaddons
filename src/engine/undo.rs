@@ -54,6 +54,7 @@ use crate::fsx::{
     RenameMode, ScopeTable, SnapshotRoots, WriteSession, Writer, ensure_dir_all, failpoint, mutate,
     mutate_with, sha256_from_hex,
 };
+use crate::inventory::OwnedOn;
 use crate::model::{
     Actor, AddonRecord, FolderName, ReleaseKey, ReleaseTransition, ReloadRequired, RunId,
     SkipOrigin, SkippedNote, SkippedRelease, Target, TargetKey, TxId, TxKind,
@@ -845,6 +846,7 @@ fn plan(
             (record, index, changes)
         }
     };
+    let shared_warnings = check_shared_claims(ctx, target, entries, at, &current, &record)?;
 
     let policy_ctx = PolicyContext {
         target_id: &target.id,
@@ -891,6 +893,7 @@ fn plan(
     }
     let mut warnings: Vec<Warning> = running_now.warning().into_iter().collect();
     warnings.extend(judged.warnings);
+    warnings.extend(shared_warnings);
     let sv = plan_saved_variables(
         &client,
         reverted,
@@ -1017,6 +1020,137 @@ struct Marking {
     tx: Option<TxId>,
 }
 
+/// The folders `restored` lists and `current` does not, in record order: what an undo
+/// claims for its client, whether a folder moves or only its record comes back. A folder
+/// both list, in any spelling, is no claim.
+fn claimed<'a>(current: &TargetRecord, restored: &'a TargetRecord) -> Vec<&'a FolderName> {
+    let held: BTreeSet<&str> = current
+        .addons
+        .values()
+        .flat_map(|addon| &addon.folders)
+        .map(FolderName::key)
+        .collect();
+    restored
+        .addons
+        .values()
+        .flat_map(|addon| &addon.folders)
+        .filter(|folder| !held.contains(folder.key()))
+        .collect()
+}
+
+/// One folder has one owner across the clients sharing an AddOns directory, and an undo
+/// goes through no ownership check. So the folders the record it writes (`restored`)
+/// would claim are looked up in the sharing clients' records, read now (the plan runs
+/// again under the lock). Put back unasked, both records listed the folder, and removing
+/// the addon on either client deleted the folder the other one loads (omad-gijd9).
+///
+/// A folder one of them lists is a conflict when a later transaction of that client,
+/// still standing, changed it: `undo_conflict`, and the fix undoes that one first, as
+/// for a later transaction of this client. With no such transaction they listed it
+/// before `entries[at]` too (recorded on both before that was refused): the undo goes
+/// back to that, with the `target_addons_shared` warnings returned here.
+fn check_shared_claims(
+    ctx: &EngineCtx<'_>,
+    target: &Target,
+    entries: &[HistoryEntry],
+    at: usize,
+    current: &TargetRecord,
+    restored: &TargetRecord,
+) -> Result<Vec<Warning>> {
+    let claims = claimed(current, restored);
+    if claims.is_empty() {
+        return Ok(Vec::new());
+    }
+    let shared = crate::inventory::sibling_records(ctx.paths, target, ctx.known_targets)?;
+    let reverted = &entries[at];
+    let later = &entries[at + 1..];
+    let cancelled = cancelled_after(later, reverted.tx);
+    let mut warnings = Vec::new();
+    for folder in claims {
+        let owners = crate::inventory::shared_owners(&shared, folder.key());
+        let Some(owned) = owners.first() else {
+            continue;
+        };
+        let theirs = shared
+            .iter()
+            .find(|(id, _)| *id == owned.target)
+            .map(|(_, record)| record.key);
+        let changed = |e: &HistoryEntry| {
+            e.ops
+                .iter()
+                .any(|o| o.edit.is_none() && o.op.is_folder() && o.folder.key() == folder.key())
+        };
+        let conflicting: Vec<&HistoryEntry> = later
+            .iter()
+            .filter(|e| e.target.is_some() && e.target == theirs)
+            .filter(|e| changed(e) && !cancelled.contains(&e.tx))
+            .collect();
+        match conflicting.last() {
+            Some(newest) => {
+                return Err(shared_conflict(
+                    reverted,
+                    folder,
+                    owned,
+                    newest,
+                    &conflicting,
+                ));
+            }
+            None => {
+                if let Ok(name) = folder.clone().into_mutable() {
+                    let doubled = super::ownership::doubled(&name, owned);
+                    warnings.push(doubled.about([target.id.as_str()]));
+                }
+            }
+        }
+    }
+    Ok(warnings)
+}
+
+/// [`check_shared_claims`]'s refusal of undoing `reverted`: `folder` is `owned`'s now, by
+/// the `conflicting` transactions of that client, `newest` last. The alternative gives
+/// the folder up there, for a transaction that can no longer be undone.
+fn shared_conflict(
+    reverted: &HistoryEntry,
+    folder: &FolderName,
+    owned: &OwnedOn,
+    newest: &HistoryEntry,
+    conflicting: &[&HistoryEntry],
+) -> Error {
+    let listed: Vec<serde_json::Value> = conflicting
+        .iter()
+        .map(|e| serde_json::json!({ "tx": e.tx, "kind": e.kind, "folders": [folder.as_str()] }))
+        .collect();
+    Error::new(
+        ErrorCode::UndoConflict,
+        format!(
+            "{} is {}'s on {} now, which shares this AddOns directory: {} later transaction(s) there changed it; the newest is {}",
+            folder.as_str(),
+            owned.addon,
+            owned.target,
+            conflicting.len(),
+            newest.tx
+        ),
+        Suggestion::command([
+            "omaddons".to_owned(),
+            "undo".to_owned(),
+            newest.tx.to_string(),
+        ]),
+    )
+    .alternative(Suggestion::command([
+        "omaddons",
+        "remove",
+        owned.addon.as_str(),
+        "-t",
+        owned.target.as_str(),
+    ]))
+    .details(serde_json::json!({
+        "tx": reverted.tx,
+        "folder": folder.as_str(),
+        "target": owned.target,
+        "conflicting": listed,
+    }))
+}
+
 /// The skip marks an undo makes and clears, from the record `before` it to the record
 /// `after` it, per addon both hold: the marks only one side selects (a set difference
 /// by [`SkippedRelease::selects`]), each sorted. An addon the undo adds or takes away
@@ -1128,10 +1262,12 @@ fn select(entries: &[HistoryEntry], selector: UndoSelector) -> Result<usize> {
 ///
 /// It may be optimistic about SavedVariables: it does not ask whether a later whole
 /// restore wrote settings the undo would put back (the undo itself decides, and its
-/// error names its own fix), nor whether the client runs. A repair (`doctor undo`), a
-/// whole restore and a line undo does not revert are left to their own commands:
-/// `false`. So is a transaction an undo already reverted, even one whose settings were
-/// deferred: its folders are back, and there is nothing to go back from.
+/// error names its own fix), nor whether the client runs. It is optimistic about the
+/// clients sharing the AddOns directory too, having no target list: an undo that would
+/// claim a folder one of them records now is refused by the undo. A repair
+/// (`doctor undo`), a whole restore and a line undo does not revert are left to their
+/// own commands: `false`. So is a transaction an undo already reverted, even one whose
+/// settings were deferred: its folders are back, and there is nothing to go back from.
 pub fn undoable_now(paths: &Paths, client_dir: &Path, entries: &[HistoryEntry], at: usize) -> bool {
     let Some(reverted) = entries.get(at) else {
         return false;
@@ -4215,6 +4351,38 @@ mod tests {
         assert_eq!(f("Account/A/SavedVariables/.lua"), None);
         assert!(relative("../x").is_err() && relative("/x").is_err() && relative("").is_err());
         assert!(relative("Account/A/SavedVariables/Foo.lua").is_ok());
+    }
+
+    /// What an undo claims for its client (omad-gijd9): the folders the record it writes
+    /// lists and the record now does not, whichever addon lists them and however either
+    /// spells them. Those are what the sharing clients' records are asked about.
+    #[test]
+    fn an_undo_claims_the_folders_only_its_record_lists() {
+        let scene = TxScene::new();
+        let toc = "## Interface: 120105\n";
+        install_as(&scene, "gh:o/a", "a.zip", &[("A/A.toc", toc)]);
+        let one = record(&scene);
+        install_as(
+            &scene,
+            "gh:o/b",
+            "b.zip",
+            &[("B/B.toc", toc), ("BLib/BLib.toc", toc)],
+        );
+        let two = record(&scene);
+        let names = |claims: Vec<&FolderName>| -> Vec<String> {
+            claims.iter().map(|f| f.as_str().to_owned()).collect()
+        };
+        assert_eq!(names(claimed(&one, &two)), ["B", "BLib"]);
+        assert!(claimed(&two, &one).is_empty(), "releasing claims nothing");
+        assert!(claimed(&two, &two).is_empty());
+        assert_eq!(names(claimed(&TargetRecord::empty(one.key), &one)), ["A"]);
+        // Another spelling of a folder the record lists is that folder, under any addon.
+        let mut respelled = two.clone();
+        respelled.addons.remove("b").unwrap();
+        let a = respelled.addons.get_mut("a").unwrap();
+        a.folders.push(FolderName::new("blib").unwrap());
+        assert_eq!(names(claimed(&respelled, &two)), ["B"]);
+        assert!(claimed(&two, &respelled).is_empty());
     }
 
     /// Removing an addon whose only folder another work of the same transaction takes

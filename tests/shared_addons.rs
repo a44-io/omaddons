@@ -10,11 +10,14 @@ use std::fs;
 
 use common::home::{Run, wait};
 use serde_json::Value;
-use support::{Shared, argv_of, assert_owned_on, assert_owned_on_era, codes};
+use support::{
+    Shared, argv_of, assert_owned_on, assert_owned_on_era, assert_undo_conflict, codes,
+    history_len, tx_of,
+};
 
 #[cfg(test)]
 mod support {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::*;
     use common::addons::toc;
@@ -62,6 +65,25 @@ mod support {
             self.home.run(args)
         }
 
+        /// Copies `Both` into `folder` by hand and adopts it on Anniversary, which writes
+        /// only the record. Returns that transaction.
+        pub fn adopt_by_hand(&self, folder: &Path) -> String {
+            fs::create_dir_all(folder).unwrap();
+            for file in ["Both.toc", "b.lua"] {
+                fs::copy(self.both.join(file), folder.join(file)).unwrap();
+            }
+            let file_ref = self.file_ref();
+            tx_of(&self.run(&[
+                "adopt",
+                "Both",
+                "-t",
+                "anniversary",
+                "--ref",
+                &file_ref,
+                "--no-verify",
+            ]))
+        }
+
         /// The addon names `list` shows on `target`.
         pub fn listed(&self, target: &str) -> Vec<String> {
             let envelope = self.run(&["list", "-t", target]).expect(0);
@@ -72,6 +94,51 @@ mod support {
                 .map(|a| a["name"].as_str().unwrap().to_owned())
                 .collect()
         }
+    }
+
+    /// The transaction a successful run committed on its one client.
+    pub fn tx_of(r: &Run) -> String {
+        let data = &r.expect(0)["data"];
+        let tx = data["tx"].as_str().or(data["targets"][0]["tx"].as_str());
+        tx.unwrap_or_else(|| panic!("no transaction: {}", r.context()))
+            .to_owned()
+    }
+
+    /// History lines on both clients.
+    pub fn history_len(s: &Shared) -> usize {
+        ["era", "anniversary"]
+            .iter()
+            .map(|target| {
+                let envelope = s.run(&["history", "-t", target]).expect(0);
+                envelope["data"]["entries"].as_array().unwrap().len()
+            })
+            .sum()
+    }
+
+    /// `undo <tx>` (on Era) is refused because Anniversary's `newer` transaction changed
+    /// `Both` since: `undo_conflict` naming the folder, that client and that
+    /// transaction. Returns the fix.
+    pub fn assert_undo_conflict(s: &Shared, tx: &str, newer: &str, dry_run: bool) -> Vec<String> {
+        let mut args = vec!["undo", tx];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let r = s.run(&args);
+        let envelope = r.expect(4);
+        let error = &envelope["error"];
+        assert_eq!(error["code"], "undo_conflict", "{}", r.context());
+        assert_eq!(
+            error["details"],
+            serde_json::json!({
+                "tx": tx,
+                "folder": "Both",
+                "target": "anniversary",
+                "conflicting": [{ "tx": newer, "kind": "adopt", "folders": ["Both"] }],
+            }),
+            "{}",
+            r.context()
+        );
+        argv_of(&error["fix_argv"])
     }
 
     pub fn argv_of(value: &Value) -> Vec<String> {
@@ -327,6 +394,115 @@ fn a_folder_the_linking_client_records_is_not_added_by_the_other_once_gone() {
         assert!(!folder.exists(), "{args:?}: nothing was installed");
         assert_eq!(records(&s), (Vec::new(), vec!["Both".to_owned()]));
     }
+}
+
+/// An undo goes through no ownership check, so what it would give back to an addon here
+/// is looked up in the other client's record (omad-gijd9). Era removed `Both`, Anniversary
+/// adopted a copy put there by hand, and the folder is gone again: undoing the removal
+/// put it back and both records listed it. It is a conflict with Anniversary's newer
+/// transaction, as with a newer one of Era's own, and undoing that one first clears it.
+#[test]
+fn an_undo_never_gives_back_a_folder_the_other_client_recorded_since() {
+    let s = Shared::new();
+    let both = s.both.display().to_string();
+    let folder = s.home.addons("_classic_era_").join("Both");
+    s.run(&["install", &both, "-t", "era"]).expect(0);
+    let removed = tx_of(&s.run(&["remove", "Both", "-t", "era"]));
+    let adopted = s.adopt_by_hand(&folder);
+    fs::remove_dir_all(&folder).unwrap();
+    let records = |s: &Shared| (s.listed("era"), s.listed("anniversary"));
+    let lines = history_len(&s);
+
+    for dry_run in [true, false] {
+        let fix = assert_undo_conflict(&s, &removed, &adopted, dry_run);
+        assert_eq!(fix, ["omaddons", "undo", adopted.as_str()]);
+        assert!(!folder.exists(), "nothing was put back");
+        assert_eq!(records(&s), (Vec::new(), vec!["Both".to_owned()]));
+        assert_eq!(history_len(&s), lines, "and nothing was recorded");
+    }
+    // The fix, then the undo: the folder is Era's again, and only Era's.
+    s.run(&["undo", &adopted]).expect(0);
+    let undone = s.run(&["undo", &removed]);
+    let warned = codes(&undone.expect(0));
+    assert!(
+        !warned.iter().any(|code| code == "target_addons_shared"),
+        "{warned:?}: only Era records it"
+    );
+    assert!(folder.join("Both.toc").is_file());
+    assert_eq!(records(&s), (vec!["Both".to_owned()], Vec::new()));
+}
+
+/// The same when only the record would come back. Era's install of `Both` was undone
+/// with the folder already gone, so that undo dropped the record and moved nothing;
+/// undoing it in turn gives the record back, and must not while Anniversary records the
+/// folder (there again, adopted). The refusal's alternative, removing the addon on
+/// Anniversary, is the way out for a transaction that can no longer be undone.
+#[test]
+fn an_undo_never_gives_back_a_record_the_other_client_holds_since() {
+    let s = Shared::new();
+    let both = s.both.display().to_string();
+    let folder = s.home.addons("_classic_era_").join("Both");
+    let installed = tx_of(&s.run(&["install", &both, "-t", "era"]));
+    fs::remove_dir_all(&folder).unwrap();
+    let dropped = tx_of(&s.run(&["undo", &installed]));
+    let adopted = s.adopt_by_hand(&folder);
+    let records = |s: &Shared| (s.listed("era"), s.listed("anniversary"));
+    let lines = history_len(&s);
+
+    for dry_run in [true, false] {
+        assert_undo_conflict(&s, &dropped, &adopted, dry_run);
+        assert!(folder.join("Both.toc").is_file(), "the folder stays");
+        assert_eq!(records(&s), (Vec::new(), vec!["Both".to_owned()]));
+        assert_eq!(history_len(&s), lines);
+    }
+    let refused = s.run(&["undo", &dropped]);
+    let alternative = argv_of(&refused.envelope()["error"]["alternatives"][0]["argv"]);
+    assert_eq!(
+        alternative,
+        ["omaddons", "remove", "Both", "-t", "anniversary"]
+    );
+}
+
+/// A folder both records listed before that was refused: Era's removal of it is undone
+/// as any newest change is, back to both listing it, and says the other client sees it.
+/// No transaction of Anniversary's changed the folder since, so nothing conflicts.
+#[test]
+fn an_undo_goes_back_to_a_folder_both_recorded_with_the_warning() {
+    let s = Shared::new();
+    let both = s.both.display().to_string();
+    // Recorded on both while the directories were apart, then linked.
+    let anniversary = s.home.addons("_anniversary_");
+    fs::remove_file(&anniversary).unwrap();
+    fs::create_dir_all(&anniversary).unwrap();
+    s.run(&["install", &both, "-t", "era"]).expect(0);
+    s.run(&["install", &both, "-t", "anniversary"]).expect(0);
+    fs::remove_dir_all(&anniversary).unwrap();
+    s.link();
+    let removed = tx_of(&s.run(&["remove", "Both", "-t", "era"]));
+    let folder = s.home.addons("_classic_era_").join("Both");
+    assert!(!folder.exists());
+
+    let undone = s.run(&["undo", &removed]);
+    let envelope = undone.expect(0);
+    let warning = envelope["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["code"] == "target_addons_shared");
+    assert!(warning.is_some(), "{}", undone.context());
+    let warning = warning.unwrap();
+    assert_eq!(
+        argv_of(&warning["targets"]),
+        ["anniversary", "era"],
+        "{warning}"
+    );
+    assert_eq!(
+        argv_of(&warning["fix_argv"]),
+        ["omaddons", "status", "-t", "anniversary"]
+    );
+    assert!(folder.join("Both.toc").is_file());
+    let both_listed = (vec!["Both".to_owned()], vec!["Both".to_owned()]);
+    assert_eq!((s.listed("era"), s.listed("anniversary")), both_listed);
 }
 
 /// A client that records the folder while the other is planning, registering itself

@@ -523,7 +523,7 @@ pub fn owned_on_shared(folder: &str, owned: &OwnedOn, argv: &[String]) -> Error 
 
 /// `target_addons_shared` for a folder recorded here and by `owned` on a client sharing
 /// this AddOns directory (both recorded before that was refused).
-fn doubled(folder: &MutableFolderName, owned: &OwnedOn) -> Warning {
+pub(super) fn doubled(folder: &MutableFolderName, owned: &OwnedOn) -> Warning {
     Warning::new(
         WarningCode::TargetAddonsShared,
         format!(

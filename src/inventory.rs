@@ -350,7 +350,7 @@ pub fn sibling_records<'a>(
 }
 
 /// Every addon of the clients in `shared` that claims the folder `key`, sorted.
-fn shared_owners(shared: &[(String, TargetRecord)], key: &str) -> Vec<OwnedOn> {
+pub(crate) fn shared_owners(shared: &[(String, TargetRecord)], key: &str) -> Vec<OwnedOn> {
     let mut owned_on: Vec<OwnedOn> = shared
         .iter()
         .flat_map(|(target, record)| {
