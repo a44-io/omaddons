@@ -641,6 +641,38 @@ TestCase {
     verify(service.lastError !== null && service.lastError.code === "incompatible")
   }
 
+  // An answer the binary before a change of the setting gives late, in a contract this
+  // panel does not read, says nothing about the one it runs now (omad-gkjje): the phase,
+  // the open sheet and the bar stay; the same answer from this binary still counts.
+  function test_a_late_incompatible_answer_from_the_binary_before_changes_nothing() {
+    service.templates = Object.assign({}, Model.COMMANDS, fixtureTemplates)
+    ready(0)
+    var older = function() {
+      return JSON.stringify({ "ok": true, "schema_version": "1.1", "tool_version": "0.1.0", "command": "outdated",
+        "exit_code": 0, "partial": false, "warnings": [], "commands": [], "data": { "targets": [], "summary": {} } })
+    }
+    // A check with the old binary, still asking the sources.
+    verify(service.check())
+    var old = lastRun("outdated")
+    // The panel is pointed at another omaddons, which answers.
+    service.applySettings({ "binary": "/opt/other/omaddons" })
+    answer(lastRun("status"), statusEnvelope(0))
+    answer(lastRun("backup"), envelope("backup create", { "targets": [] }))
+    answer(lastRun("status"), statusEnvelope(0))
+    compare(service.phase, "ok")
+    compare(service.run("remove", { "target": "retail", "addon": "Baz" }, "Remove"), "")
+    answer(lastRun("remove"), removePreview("v1"))
+    verify(service.confirm !== null)
+    answer(old, older())
+    compare([service.phase, service.phaseCard, service.bar.state !== "broken"], ["ok", null, true],
+      "an answer from the binary before says nothing about this one")
+    verify(service.confirm !== null, "the sheet stays")
+    // This binary's own answer in that contract is the panel's to act on.
+    verify(service.check())
+    answer(lastRun("outdated"), older())
+    compare([service.phase, service.phaseCard.kind, service.confirm], ["incompatible", "too_old", null])
+  }
+
   // ---- confirmations (M3-D9, M3-D46, M4-D28)
 
   // RG-61: an error page's Go back, the envelope's argv as given: its dry run first, the
@@ -1066,6 +1098,24 @@ TestCase {
     verify(service.confirm.stale.indexOf("Changed since you looked: the files this repair checks") === 0, service.confirm.stale)
     compare(service.confirm.sheet.stale, service.confirm.stale, "the sheet's banner")
     compare(boundRepairs().length, 1, "the bound run is never launched twice: " + launchLog())
+  }
+
+  // The new preview after a stale bound run carries that run on: first in line, it takes
+  // the place of no change the player queued meanwhile, which runs after it (omad-osmkt).
+  function test_a_stale_repairs_new_preview_never_drops_a_change_the_player_queued() {
+    service.templates = Object.assign({}, Model.COMMANDS, fixtureTemplates)
+    ready(0)
+    var bound = confirmRepair()
+    compare(service.run("remove", { "target": "retail", "addon": "Baz" }, "Remove"), "")
+    compare(service.queues.mutation.map(function(r) { return r.label }), ["Remove"])
+    answer(bound, fixReport({ "state": "REFUSING", "exit": 4,
+      "error": doctorError("plan_stale", "the repair is no longer what its preview showed", { "changed": ["observed"] }) }))
+    var again = lastRun("doctor")
+    verify(again !== bound && again.command.indexOf("--dry-run") !== -1, "previewed again, first: " + launchLog())
+    compare(service.queues.mutation.map(function(r) { return r.label }), ["Remove"], "the removal still waits its turn")
+    answer(again, fixReport({ "dryRun": true }))
+    var remove = lastRun("remove")
+    verify(remove !== null && remove.process.running, "then the removal's preview runs: " + launchLog())
   }
 
   function test_a_repair_with_nothing_left_refreshes_and_runs_nothing() {
@@ -1919,6 +1969,24 @@ TestCase {
     answer(full, statusEnvelope(0))
     verify(!service.openFollowUp)
     compare(runs("status").length, statuses + 2, "once per open")
+  }
+
+  // A list the service read for itself (an automatic update's, an open's quiet one) that
+  // fails over rows already read: the view says the re-read failed and offers it again
+  // (design doc §7, "failed with data"), whoever asked; the failure card stays out, as
+  // for every background read (omad-rezlc, lead 13: decided, not a defect).
+  function test_a_background_lists_failure_is_the_views_notice_and_never_the_failure_card() {
+    ready(0)
+    verify(service.readView("updates"))
+    answer(lastRun("list"), envelope("list", { "targets": [] }))
+    var shown = function() { return Model.viewState("updates", { "service": service, "filter": "", "rows": 2, "allRows": 2 }) }
+    compare(shown().notices.length, 0)
+    service.request({ "resource": "list", "template": "list", "label": "Installed", "priority": "background" })
+    answer(lastRun("list"), failure("list", "io", "could not read the state"))
+    compare(service.lastError, null, "no failure card for a read nobody asked for")
+    var notices = shown().notices
+    compare([notices.length, notices[0].kind, notices[0].action.name], [1, "failed", "retry"])
+    verify(notices[0].sentence.indexOf("Couldn't read your addons again; showing what was read ") === 0, notices[0].sentence)
   }
 
   function test_a_view_reads_when_old_or_stale_and_a_doorbell_rereads_the_open_one() {

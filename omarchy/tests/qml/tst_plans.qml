@@ -622,4 +622,145 @@ TestCase {
     compare(runs("update").length, previews + 1, launchLog())
     spy.destroy()
   }
+
+  // ---- two checks that meet in the queue (omad-8lss5)
+
+  // The network lane busy with a search, so a check asked now waits its turn.
+  function busyNetworkLane() {
+    service.searchFor("dbm", "")
+    verify(lastRun("search").process.running)
+  }
+
+  function endSearch() {
+    lastRun("search").process.finish(0, envelope("search", { "query": "dbm", "results": [], "sources_skipped": [] }))
+  }
+
+  function askBackgroundCheck() {
+    service.request({ "resource": "check", "template": "check", "lane": "network", "priority": "background",
+      "label": "Automatic update check" })
+  }
+
+  function queuedChecks() {
+    return JSON.stringify(service.queues.network.map(function(r) { return [r.resource, r.priority, r.label] }))
+  }
+
+  // Check now while a due background check waits: one check runs, the player's, and the
+  // automatic update the background one was for is asked all the same, never put off to
+  // the next due check.
+  function test_a_check_now_that_takes_a_queued_background_checks_place_still_asks_for_the_automatic_update() {
+    service.applySettings({ "autoUpdate": "On" })
+    busyNetworkLane()
+    askBackgroundCheck()
+    verify(service.check(), "Check now is taken")
+    compare(queuedChecks(), JSON.stringify([["check", "user", "Check now"]]), "one check, the player's")
+    endSearch()
+    var check = lastRun("outdated")
+    verify(check !== null && check.process.running, "the check runs: " + launchLog())
+    check.process.finish(0, envelope("outdated", { "checked_at": "2100-01-01T00:00:00Z", "targets": [] }))
+    compare(runs("outdated").length, 1, "once")
+    answerReads(false, "plan-list-after")
+    var preview = lastRun("update")
+    verify(preview !== null && preview.command.indexOf("--dry-run") !== -1, "the automatic update is previewed: " + launchLog())
+    compare(words(preview.command), ["update", "--auto"])
+  }
+
+  // The other way round: the check that runs stays the player's, so the activity says
+  // Check now and its failure is theirs to see, never kept to the console.
+  function test_a_background_check_that_takes_a_queued_check_nows_place_stays_the_players() {
+    busyNetworkLane()
+    verify(service.check(), "Check now is taken")
+    askBackgroundCheck()
+    compare(queuedChecks(), JSON.stringify([["check", "user", "Check now"]]), "one check, the player's")
+    endSearch()
+    var check = lastRun("outdated")
+    verify(check !== null && check.process.running, "the check runs: " + launchLog())
+    compare(service.activities.network.label, "Check now")
+    check.process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+      "command": "outdated", "exit_code": 1, "partial": false, "warnings": [], "commands": [],
+      "error": { "code": "network", "message": "could not reach the sources", "fix": null } }))
+    verify(service.lastError !== null, "the player's check failed: the card says so")
+    compare(service.lastError.message, "could not reach the sources")
+  }
+
+  // ---- an install on several and the changes around it (omad-osmkt)
+
+  // A change the player asks for while an install on several previews its clients is the
+  // newer request: it is never dropped for the next client's preview, and nothing of the
+  // install it replaced is previewed further, shown or run.
+  function test_a_change_asked_during_an_install_on_several_takes_its_place() {
+    compare(service.installEach("gh:o/qux", "Qux", ["retail", "era"]), "")
+    var first = lastRun("install")
+    compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
+    compare(runs("remove").length, 0, "it waits its turn")
+    answer(first, "plan-install-two-retail")
+    compare(runs("install").length, 1, "the install's next client is not previewed: " + launchLog())
+    compare(service.eachInstall, null)
+    var remove = lastRun("remove")
+    verify(remove !== null && remove.process.running, "the removal's preview runs: " + launchLog())
+    answer(remove, "plan-remove")
+    compare(sheet().title, "Remove Bar from retail?")
+    compare(runs("apply").length, 0, "nothing ran: " + launchLog())
+  }
+
+  // A second install on several started while the first's previews run is its own: the
+  // first's late preview is nobody's, the second previews each of its clients, and its
+  // one sheet holds its own plans alone.
+  function test_a_second_install_on_several_holds_none_of_the_firsts_previews() {
+    compare(service.installEach("gh:o/qux", "Qux", ["retail", "era"]), "")
+    var first = lastRun("install")
+    compare(service.installEach("gh:o/bar", "Bar", ["retail", "era"]), "")
+    answer(first, "plan-install-two-retail")
+    compare(service.confirm, null)
+    compare([service.eachInstall.addon, service.eachInstall.done.length], ["Bar", 0], "Qux's preview is not Bar's")
+    var retail = lastRun("install")
+    verify(retail !== first && retail.process.running, "Bar's own first client is previewed: " + launchLog())
+    compare(words(retail.command), ["install", "-t", "retail", "--", "gh:o/bar"])
+    answer(retail, "plan-install-dependency")
+    var era = lastRun("install")
+    compare(words(era.command), ["install", "-t", "era", "--", "gh:o/bar"])
+    answer(era, "plan-update-noop")
+    // One sheet, Bar's plan on retail alone; era has it already.
+    verify(sheet().effects.map(function(e) { return e.text }).indexOf("era: Bar is already installed") !== -1,
+      JSON.stringify(sheet().effects))
+    compare(service.pendingConfirm.each.map(function(e) { return e.plan.planId }), [planIdOf("plan-install-dependency")])
+    compare(service.confirmYes(), "")
+    compare(words(lastRun("apply").command), ["apply", planIdOf("plan-install-dependency")])
+    compare(runs("apply").length, 1, "Qux's plan never runs: " + launchLog())
+  }
+
+  // ---- a new binary during an install on several (omad-5qq1x)
+
+  // The removal every later test of this section makes with no panel open: its result
+  // is said in a notification.
+  function removeBarUnseen() {
+    Quickshell.resetDetachedCommands()
+    compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
+    answer(lastRun("remove"), "plan-remove")
+    compare(service.confirmYes(), "")
+    answer(lastRun("apply"), "plan-remove-apply")
+    return toasts()
+  }
+
+  function test_a_change_that_ends_with_every_panel_closed_says_so() {
+    var said = removeBarUnseen()
+    compare(said.length, 1, JSON.stringify(Quickshell.detachedCommands))
+    compare(said[0].slice(7, 9), ["omaddons", "Removed 1 addon"])
+  }
+
+  // The binary setting changed while the first client's plan ran: the old binary's
+  // answers are dropped, so nothing would ever end the install. It is let go with them,
+  // and a later change that ends with every panel closed still says so.
+  function test_a_new_binary_during_an_install_on_several_lets_go_of_it() {
+    installTwo()
+    var apply = lastRun("apply")
+    verify(service.eachOutcome !== null && service.pendingInstalls.length === 1, "retail's plan runs, era's waits")
+    service.applySettings({ "binary": "/opt/other/omaddons" })
+    compare([service.eachInstall, service.eachOutcome, service.pendingInstalls.length, service.pendingDismissals.length], [null, null, 0, 0])
+    answer(apply, "plan-install-two-retail-apply")
+    answerReads(false, "plan-list-after")
+    compare(runs("apply").length, 1, "era's plan never runs: " + launchLog())
+    var said = removeBarUnseen()
+    compare(said.length, 1, "the later result is said: " + JSON.stringify(Quickshell.detachedCommands))
+    compare(said[0].slice(7, 9), ["omaddons", "Removed 1 addon"])
+  }
 }

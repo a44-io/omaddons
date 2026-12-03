@@ -1059,6 +1059,37 @@ describe("scheduler", () => {
     expect(M.laneOf(req({ resource: "update_all", kind: "mutation" }))).toBe("mutation")
   })
 
+  // Two checks that meet in the queue are one check that serves both who asked
+  // (omad-8lss5): the player's when either is (its label, so its failure is theirs to
+  // see), marked `autoUpdate` when either is the background's (1n2p.36), under the newer
+  // request's id.
+  test("two checks that meet in the queue are one that serves both", () => {
+    const players = () => req({ resource: "check", lane: "network", label: "Check now" })
+    const backgrounds = () => req({ resource: "check", lane: "network", priority: "background", label: "Automatic update check" })
+    const cases = [
+      ["check_now_over_a_background_check", backgrounds(), players(), ["user", "Check now", true]],
+      ["a_background_check_over_check_now", players(), backgrounds(), ["user", "Check now", true]],
+      ["two_background_checks", backgrounds(), backgrounds(), ["background", "Automatic update check", true]],
+      ["check_now_twice", players(), players(), ["user", "Check now", undefined]],
+    ]
+    for (const [name, queued, newer, want] of cases) {
+      const r = M.enqueue(M.enqueue(M.emptyQueues(), queued).queues, newer)
+      expect([name, r.accepted, r.replaced, r.queues.network.length]).toEqual([name, true, queued.id, 1])
+      const one = r.queues.network[0]
+      expect([name, one.id, one.priority, one.label, one.autoUpdate]).toEqual([name, newer.id].concat(want))
+      // Neither request given is changed: the merged one is its own.
+      expect([name, queued.autoUpdate, newer.autoUpdate]).toEqual([name, undefined, undefined])
+    }
+    // The mark stays through a third meeting, and only a check carries it.
+    let q = M.enqueue(M.emptyQueues(), backgrounds()).queues
+    q = M.enqueue(q, players()).queues
+    q = M.enqueue(q, players()).queues
+    expect([q.network[0].priority, q.network[0].autoUpdate]).toEqual(["user", true])
+    q = M.enqueue(M.emptyQueues(), req({ resource: "list", priority: "background" })).queues
+    q = M.enqueue(q, req({ resource: "list" })).queues
+    expect(q.local[0].autoUpdate).toBeUndefined()
+  })
+
   // A continuation carries on a preview (its plan, or the preview again): it goes first
   // and replaces nothing.
   const queuedChanges = () => {

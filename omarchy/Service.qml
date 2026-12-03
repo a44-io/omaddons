@@ -168,11 +168,14 @@ Item {
   // The dismissals `d` still has to send, one client at a time.
   property var pendingDismissals: []
   // An install on several clients (omad-3rre): the previews made so far while they run
-  // (`{addon, specs, done}`), then, after Yes, the plans still to apply and what the
-  // applies made so far (`{addon, committed}`).
+  // (`{id, addon, specs, done}`), then, after Yes, the plans still to apply and what the
+  // applies made so far (`{id, addon, committed}`). `id` is the install's own, on each of
+  // its specs too (`eachId`): an answer counts only for the install it was asked for,
+  // never for one started since (omad-osmkt).
   property var eachInstall: null
   property var pendingInstalls: []
   property var eachOutcome: null
+  property int eachSerial: 0
   property double backupsAt: 0
   property double historyAt: 0
   // The restore chooser's `backup list -v -t`, view-bound: `{selection, data}`.
@@ -329,6 +332,14 @@ Item {
     if (root.binary !== before) {
       contextGeneration++
       autoUpdateStage = ""
+      // What an install on several clients and `d` across clients keep between their
+      // steps waited for answers of the old binary, which are dropped from here on: let
+      // go, or a chain that can never end holds back the notification of every later
+      // result (omad-5qq1x).
+      eachInstall = null
+      pendingInstalls = []
+      eachOutcome = null
+      pendingDismissals = []
       refresh()
     }
     // `refreshIntervalSec` sets when an answer goes stale.
@@ -699,17 +710,25 @@ Item {
     if (!canAct) return incompatibleText || "omaddons is not ready"
     var ids = Array.isArray(targetIds) ? targetIds : []
     if (ids.length < 2) return "choose two clients or more"
+    var id = eachSerial + 1
     var specs = []
     for (var i = 0; i < ids.length; i++) {
       var spec = { "template": "install", "slots": { "target": String(ids[i]), "ref": String(ref || "") },
-        "label": "Install " + String(addon || ref), "priority": "user", "mode": "match", "shown": [], "each": true }
+        "label": "Install " + String(addon || ref), "priority": "user", "mode": "match", "shown": [], "each": true, "eachId": id }
       var refusal = trialBuild(spec)
       if (refusal) return refusal
       specs.push(spec)
     }
-    eachInstall = { "addon": String(addon || ref), "specs": specs, "done": [] }
+    eachSerial = id
+    eachInstall = { "id": id, "addon": String(addon || ref), "specs": specs, "done": [] }
     previewOf(specs[0], "", false)
     return ""
+  }
+
+  // Whether a change the player asked for waits its turn on the mutation lane. A
+  // continuation is none: it carries on a change that already runs.
+  function playersChangeWaits() {
+    return queues.mutation.some(function(q) { return q.priority === "user" && q.continuation !== true })
   }
 
   // One client's preview of an install on several: kept with its plan and sheet (or why
@@ -733,8 +752,16 @@ Item {
     var entry = { "spec": r.spec, "client": client, "plan": decision.plan, "sheet": decision.sheet || null, "nothing": nothing,
       "why": decision.plan && decision.sheet ? "" : nothing ? Model.copy("each.nothing", { "addon": each.addon }) : String(decision.line || "") }
     var done = each.done.concat([entry])
+    // A change the player asked for meanwhile waits in the queue: it is the newer
+    // request, as on the lane (Model.enqueue), and the next client's preview would take
+    // its place there. So this install ends here, nothing of it run, and the change the
+    // player asked for last takes its turn (omad-osmkt).
+    if (playersChangeWaits()) {
+      eachInstall = null
+      return
+    }
     if (done.length < each.specs.length) {
-      eachInstall = { "addon": each.addon, "specs": each.specs, "done": done }
+      eachInstall = { "id": each.id, "addon": each.addon, "specs": each.specs, "done": done }
       previewOf(each.specs[done.length], "", false)
       return
     }
@@ -749,7 +776,7 @@ Item {
       return
     }
     confirm = { "sheet": Model.eachSheet(each.addon, withPlans.map(function(e) { return e.sheet }), notes), "heading": "", "stale": "" }
-    pendingConfirm = { "each": withPlans, "addon": each.addon, "contextGeneration": r.contextGeneration }
+    pendingConfirm = { "each": withPlans, "addon": each.addon, "eachId": each.id, "contextGeneration": r.contextGeneration }
   }
 
   // One client's apply of an install on several: the next client's plan when it
@@ -766,7 +793,7 @@ Item {
     if (ok && pendingInstalls.length > 0) {
       var next = pendingInstalls[0]
       pendingInstalls = pendingInstalls.slice(1)
-      eachOutcome = { "addon": o.addon, "committed": committed }
+      eachOutcome = { "id": o.id, "addon": o.addon, "committed": committed }
       runPlan(next.plan, next.spec, r.contextGeneration)
       return
     }
@@ -854,13 +881,16 @@ Item {
   // applyPreview carries out what Model.previewDecision makes of it, runPlan applies the
   // plan it offered, and applyAction reads that `apply` and previews again when it was
   // refused. `again` marks a preview after a refused plan: it goes first, and is never
-  // applied without the dialog.
-  function previewOf(spec, stale, again) {
+  // applied without the dialog. `first` alone puts it first: the new preview after a
+  // bound run went stale carries that run on, so it replaces no change the player queued
+  // meanwhile (omad-osmkt).
+  function previewOf(spec, stale, again, first) {
     var fields = {
       "resource": spec.template || "cli", "template": spec.template || "", "slots": spec.slots || {},
       "cli": spec.cli || null, "label": spec.label, "priority": spec.priority || "user",
       "preview": true, "purpose": "preview", "spec": spec, "stale": stale || "",
-      "mode": spec.mode || "", "shown": spec.shown || null, "again": again === true, "continuation": again === true
+      "mode": spec.mode || "", "shown": spec.shown || null, "again": again === true,
+      "continuation": again === true || first === true
     }
     // A pasted list goes with its preview, and again with a preview made after its plan
     // was refused; never with the plan's apply, which holds the text (1n2p.37).
@@ -890,9 +920,12 @@ Item {
   function applyPreview(r, outcome, env) {
     confirm = null
     pendingConfirm = null
-    // One client's preview of an install on several (omad-3rre).
-    if (r.spec && r.spec.each === true && eachInstall) {
-      previewedEach(r, outcome, env)
+    // One client's preview of an install on several (omad-3rre): a step of the install
+    // the service holds. A step of another one (a newer install took its place, or it was
+    // let go) is nobody's: nothing of it is kept, shown or run (omad-osmkt). A client
+    // previewed again after its plan went stale is that client's own preview, read below.
+    if (r.spec && r.spec.each === true && r.again !== true) {
+      if (eachInstall && eachInstall.id === r.spec.eachId) previewedEach(r, outcome, env)
       return
     }
     // A bound repair (M4-D44): the doctor's envelope has no `data` (M4-D34) and a dry run
@@ -1030,7 +1063,7 @@ Item {
     pendingConfirm = null
     // An install on several clients: the first client's plan; the rest follow it.
     if (pending.each) {
-      eachOutcome = { "addon": pending.addon, "committed": [] }
+      eachOutcome = { "id": pending.eachId, "addon": pending.addon, "committed": [] }
       pendingInstalls = pending.each.slice(1)
       runPlan(pending.each[0].plan, pending.each[0].spec, pending.contextGeneration)
       return ""
@@ -1276,7 +1309,10 @@ Item {
       if (r.kind === "mutation") lastError = failureOf(r, outcome, tail)
       // An automatic update goes no further without its binary (1n2p.36).
       if (r.spec && r.spec.auto === true) autoUpdateStage = ""
-    } else if (outcome === "incompatible") {
+    } else if (outcome === "incompatible" && r.contextGeneration === contextGeneration) {
+      // Of this generation only (omad-gkjje): an answer the binary before a change of the
+      // setting gave late says nothing about the one the panel runs now, and is dropped
+      // below as every other late answer is.
       if (r.resource === "status") learn(r, env)
       enterIncompatible(env)
     } else if (Model.acceptResult(r, lastApplied, selectionFor(r), contextGeneration)) {
@@ -1385,8 +1421,9 @@ Item {
     } else if (r.resource === "check") {
       // A background check asks for an automatic update (1n2p.36); the status after it
       // says whether there is one to make (afterStatus). A list read asked for the last
-      // one has long answered.
-      if (r.priority === "background") {
+      // one has long answered. So does the player's check that took a queued background
+      // one's place (`autoUpdate`, Model.enqueue; omad-8lss5).
+      if (r.priority === "background" || r.autoUpdate === true) {
         autoUpdatePending = true
         if (autoUpdateStage === "list") autoUpdateStage = ""
       }
@@ -1513,8 +1550,9 @@ Item {
         if (r.purpose === "planned" && r.spec && Model.needsPreviewAgain(env)) previewOf(r.spec, Model.staleText(env, targets), true)
       }
       var stale = outcome === "failed" && env.error && env.error.code === "plan_stale"
-      // A preview gone stale is previewed again, never rerun with the same token.
-      if (stale && r.purpose === "confirmed" && r.spec) previewOf(r.spec, Model.staleText(env, targets), false)
+      // A preview gone stale is previewed again, never rerun with the same token; first
+      // in line, as the preview after a refused plan is.
+      if (stale && r.purpose === "confirmed" && r.spec) previewOf(r.spec, Model.staleText(env, targets), false, true)
       if (stale && r.purpose === "bind") {
         lastError = { "message": Model.boundStaleText(r.template, env), "code": "plan_stale", "fixes": [], "fixText": "" }
       }
@@ -1525,8 +1563,9 @@ Item {
       lastResult = { "ok": false, "line": lastError.message, "partial": false, "commands": [] }
     }
     // One client's apply of an install on several (omad-3rre): the next, or the end and
-    // its result. Only the end speaks.
-    if (r.purpose === "planned" && r.spec && r.spec.each === true && eachOutcome) appliedEach(r, outcome, env)
+    // its result. Only the end speaks. A plan of another install (one client's, previewed
+    // again by itself) is its own result.
+    if (r.purpose === "planned" && r.spec && r.spec.each === true && eachOutcome && eachOutcome.id === r.spec.eachId) appliedEach(r, outcome, env)
     var chaining = eachOutcome !== null
     // A change asked in the panel that finished after every panel closed: its result
     // line as a toast; a click opens the panel.

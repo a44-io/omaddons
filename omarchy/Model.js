@@ -1493,8 +1493,8 @@ function indexWhere(list, test) {
 // key; a continuation (the run that carries on a preview: its plan, or the preview
 // again after a refused plan) goes first and replaces nothing, nor is it replaced.
 // Local reads: one per key, the newest replacing the queued one. Network reads: a newer
-// search replaces a queued one, other reads coalesce per key, at most NETWORK_QUEUE_MAX
-// queued.
+// search replaces a queued one, other reads coalesce per key (two checks into one that
+// serves both, below), at most NETWORK_QUEUE_MAX queued.
 function enqueue(queues, request) {
   var out = copyQueues(queues)
   var lane = laneOf(request)
@@ -1523,6 +1523,22 @@ function enqueue(queues, request) {
       next = {}
       for (var field in request) if (request.hasOwnProperty(field)) next[field] = request[field]
       next.template = "status_full"
+    }
+    // Two checks are one check that serves both who asked (omad-8lss5). It is the
+    // player's when either is: Check now's label, and its failure theirs to see, never a
+    // background's kept to the console. It is marked `autoUpdate` when either is the
+    // background's, which asks for an automatic update when it answers (1n2p.36): the
+    // player's check taking a due one's place must not put that off to the next due one.
+    if (request.resource === "check" && list[at].resource === "check") {
+      var players = request.priority !== "background" ? request : (list[at].priority !== "background" ? list[at] : null)
+      var asks = request.priority === "background" || list[at].priority === "background" || list[at].autoUpdate === true
+      next = {}
+      for (var name in request) if (request.hasOwnProperty(name)) next[name] = request[name]
+      if (players) {
+        next.priority = players.priority
+        next.label = players.label
+      }
+      if (asks) next.autoUpdate = true
     }
     list[at] = next
     return { "queues": out, "accepted": true, "replaced": replaced }
