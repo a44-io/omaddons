@@ -114,6 +114,8 @@ pub struct Database {
     pub acknowledged: Option<Ack>,
     /// Relative to the client folder: for the memo only, never shown.
     pub path: String,
+    /// The file's stamp just before it was read: it names the state the entries, the
+    /// session and `written_at` are of.
     pub stamp: FileStamp,
     /// When the client last wrote the file.
     pub written_at: Option<Timestamp>,
@@ -224,11 +226,13 @@ pub fn read_target(cx: &Observe<'_>, budget: &mut u64) -> Observation {
             .memo
             .and_then(|m| m.databases.iter().find(|d| d.path == path))
             .filter(|p| p.session.is_some());
+        // A test saves the file again here: found in one state, read in the next.
+        let _ = crate::fsx::failpoint::hit("errors.read.located");
         // Not `cx.now` either: a change's light read may look at this file after the run
         // started and before this line, and the state it saw is then the older one.
         let observed_at = crate::clock::now();
         // The wall clock, not `cx.now`: it is compared with the file's `ctime`.
-        let (state, coverage, db, _) =
+        let (state, coverage, db, read_stamp) =
             read_stable(&file.path, budget, Timestamp::now().as_nanosecond());
         let session = db.session.or_else(|| {
             // Not read: what the last run saw stays.
@@ -316,7 +320,10 @@ pub fn read_target(cx: &Observe<'_>, budget: &mut u64) -> Observation {
             baseline,
             acknowledged: ack.filter(|a| session.is_none_or(|s| a.acked_session <= s)),
             path,
-            stamp: file.stamp,
+            // The stamp the read took, so the state is named by what was read: the game
+            // may have saved since the walk found the file (omad-83xqv). The walk's when
+            // the read found nothing there.
+            stamp: read_stamp.unwrap_or(file.stamp),
             written_at,
             observed_at,
         });
@@ -1183,6 +1190,76 @@ mod tests {
             (state, coverage, db.entries.len()),
             (ReadState::Complete, Coverage::Degraded(Gap::Unstable), 3),
             "the replaced file's old bytes are returned, and vouch for nothing"
+        );
+    }
+
+    /// The game saves again after the walk found the file and before it is read
+    /// (omad-83xqv): the database is named by the state that was read, not by the one
+    /// that was found.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_database_is_named_by_the_stamp_of_the_state_that_was_read() {
+        const POINT: &str = "errors.read.located";
+        let dir = tempfile::tempdir().unwrap();
+        let marks = tempfile::tempdir().unwrap();
+        let client_dir = dir.path().join("_retail_");
+        let sv = client_dir.join("WTF/Account/ACCOUNT/SavedVariables");
+        std::fs::create_dir_all(&sv).unwrap();
+        let path = written(&sv, &database(&entry(1), ""));
+        let found = FileStamp::read(&path).unwrap().unwrap();
+        let reader = {
+            let marks = marks.path().to_path_buf();
+            std::thread::spawn(move || {
+                crate::fsx::with_spec_in(&marks, &format!("{POINT}=pause"), || {
+                    let inventory = Inventory {
+                        addons_dir_missing: true,
+                        folders: Vec::new(),
+                        missing: Vec::new(),
+                        counts: crate::inventory::Counts::default(),
+                        stray_files: Vec::new(),
+                    };
+                    let mut budget = u64::MAX;
+                    read_target(
+                        &Observe {
+                            target: "retail",
+                            client: &ClientPaths::new(&client_dir),
+                            inventory: &inventory,
+                            owner: &|_| None,
+                            memo: None,
+                            ack: None,
+                            now: Timestamp::now(),
+                            tz: &TimeZone::UTC,
+                        },
+                        &mut budget,
+                    )
+                })
+            })
+        };
+        let reached = marks.path().join(format!("{POINT}.reached"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !reached.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the read never reached {POINT}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // Saved again, then past the timestamp slack, so the read that goes on is proved.
+        let three = format!("{}{}{}", entry(7), entry(8), entry(9));
+        let replacement = dir.path().join("replacement.lua");
+        std::fs::write(&replacement, database(&three, "")).unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let saved = FileStamp::read(&path).unwrap().unwrap();
+        assert_ne!(saved, found);
+        std::fs::write(marks.path().join(format!("{POINT}.resume")), "").unwrap();
+        let observation = reader.join().unwrap();
+        assert_eq!(observation.databases.len(), 1, "{observation:?}");
+        let db = &observation.databases[0];
+        assert_eq!(
+            (db.stamp, db.coverage, observation.entries.len()),
+            (saved, Coverage::Proved, 3),
+            "named by the state whose three entries were read"
         );
     }
 }
