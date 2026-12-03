@@ -775,6 +775,59 @@ fn a_dead_runs_moved_out_widget_is_reclaimed() {
     assert_eq!(desk.inflight_locks(), 0);
 }
 
+/// A live run's moved-out widget is left: a second install that runs to its end while
+/// the first waits in Omarchy's add prunes nothing of it, so when the first one's add
+/// fails too, the older widget goes back whole (omad-xyip6.2).
+#[test]
+fn a_second_install_leaves_the_older_widget_a_live_one_moved_out() {
+    let log = tlog!();
+    let desk = Desk::new();
+    desk.rendered();
+    desk.set("add-mode", "fail");
+    let before = tree(&desk.plugin());
+    let pause = Pause::new(desk.root());
+    let binary = Path::new(env!("CARGO_BIN_EXE_omaddons"));
+    let first = desk
+        .command(
+            binary,
+            &["omarchy", "install", "--json"],
+            &[("OMADDONS_FAILPOINTS", "omarchy.adding=pause"), pause.env()],
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    pause.reached("omarchy.adding");
+    log.step("the first install moved the older widget out and waits before the add");
+    assert!(!desk.plugin().exists());
+    let parked = desk.leftovers();
+    assert_eq!(parked.len(), 1, "{parked:?}");
+    assert!(parked[0].starts_with(".a44.omaddons.old-"), "{parked:?}");
+
+    let d = desk.run(&["omarchy", "install"]).expect(1);
+    log.step("the second install ran to its end");
+    assert_eq!(d["error"]["details"]["reason"], "plugin_add_failed", "{d}");
+    assert_eq!(
+        desk.leftovers(),
+        parked,
+        "the first run's moved-out widget is still there"
+    );
+
+    pause.resume("omarchy.adding");
+    let d = wait(first, &["omarchy", "install"]).expect(1);
+    log.step("the first install's add failed");
+    assert_eq!(d["error"]["code"], "download_failed", "{d}");
+    assert_eq!(d["error"]["details"]["reason"], "plugin_add_failed", "{d}");
+    assert_eq!(
+        tree(&desk.plugin()),
+        before,
+        "the older widget is back whole"
+    );
+    assert_eq!(desk.widget_lines().len(), 0);
+    assert_eq!(desk.leftovers(), Vec::<String>::new());
+    assert_eq!(desk.inflight_locks(), 0);
+}
+
 /// A folder in the widget's place that is neither its checkout nor a render (files
 /// copied by hand, another plugin's checkout) is refused, never moved.
 #[test]

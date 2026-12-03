@@ -22,10 +22,12 @@
 //! fails after a ping that answered still warns, because the shell can exit meanwhile.
 //!
 //! Moving out works as `remove` does: owning an operation under an in-flight lock, one
-//! rename under the global lock to the hidden `<plugins>/.a44.omaddons.old-<op>`, which
-//! Omarchy's registry ignores, pruned after the add. A widget a build before omad-o8g4
-//! left in `<plugins>/omaddons` would claim the id beside the new one, so it is moved out
-//! the same way.
+//! rename under the global lock to a hidden `<plugins>/.a44.omaddons.old-<id>`, which
+//! Omarchy's registry ignores, pruned after the add. Each moved-out folder's id has an
+//! in-flight lock of its own, held until the folder is pruned or back: another install
+//! running meanwhile prunes only what a dead run left, never a folder this run may still
+//! move back. A widget a build before omad-o8g4 left in `<plugins>/omaddons` would claim
+//! the id beside the new one, so it is moved out the same way.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -41,7 +43,7 @@ use crate::engine::fence;
 use crate::error::{Error, ErrorCode, Result, Suggestion, Warning};
 use crate::fsx::{
     self, FsxError, GlobalLock, InflightLock, LockUse, Op, PruneReason, RenameMode, ScopeTable,
-    WriteSession, Writer, mutate,
+    WriteSession, Writer, failpoint, mutate,
 };
 use crate::limits::OMARCHY_SHELL_JSON_MAX_BYTES;
 use crate::model::{TxId, TxKind};
@@ -422,13 +424,17 @@ fn replace(
         }
     };
     if let Some(url) = add {
-        let added = shell::plugin_add(url);
+        // An injected error stands for an add that failed before it cloned anything.
+        let added = failpoint::hit(ADDING)
+            .map_err(|err| err.to_string())
+            .and_then(|()| shell::plugin_add(url));
         // A tool that failed after moving the checkout into place (its rescan) added it.
         let id = paths.omarchy_plugin_id();
         let in_place = folder(&paths.omarchy_plugin_dir(), &id) == Folder::Checkout;
         match added {
             Err(said) if !in_place => {
                 let back = unpark(ctx, paths, &scopes, &parked);
+                release(&scopes, paths, parked.iter().map(|p| &p.lock));
                 prune_own(&scopes, &[], &inflight, paths, &op);
                 back?;
                 return Err(add_failed(url, &said));
@@ -440,18 +446,35 @@ fn replace(
             Ok(()) => {}
         }
         if let Err(err) = record(ctx, paths, &scopes, &op, warnings) {
+            release(&scopes, paths, parked.iter().map(|p| &p.lock));
             prune_own(&scopes, &[], &inflight, paths, &op);
             return Err(err);
         }
     }
-    let leftovers: Vec<PathBuf> = parked.into_iter().map(|(_, to)| to).collect();
+    // The folders first, while their locks still say a live run owns them.
+    let leftovers: Vec<PathBuf> = parked.iter().map(|p| p.to.clone()).collect();
     prune_own(&scopes, &leftovers, &inflight, paths, &op);
+    release(&scopes, paths, parked.iter().map(|p| &p.lock));
     Ok(())
 }
 
-/// Renames each of `older` to a hidden `.old-<op>` name under the global lock, recording
-/// the history line there too when `record_now`; `(from, to)` for each. A failed rename
-/// moves back those already parked.
+/// Debug-only failpoint (DEC-7): between moving the older widgets out and Omarchy's
+/// add, for the two-installs test.
+const ADDING: &str = "omarchy.adding";
+
+/// An older widget moved out: where it was, the hidden name it is parked under, and the
+/// in-flight lock of that name's id, held for as long as the folder may be moved back.
+/// Another run's [`reclaim`] leaves a parked folder whose lock is held; without one the
+/// folder reads as a dead run's leftover and is pruned while this run's add still runs.
+struct Parked {
+    from: PathBuf,
+    to: PathBuf,
+    lock: InflightLock,
+}
+
+/// Renames each of `older` to a hidden `.old-<id>` name under the global lock, each id
+/// its own, with its in-flight lock taken before the rename, recording the history line
+/// there too when `record_now`. A failed rename moves back those already parked.
 fn park(
     ctx: &Context,
     paths: &Paths,
@@ -460,7 +483,7 @@ fn park(
     op: &TxId,
     record_now: bool,
     warnings: &mut Vec<Warning>,
-) -> Result<Vec<(PathBuf, PathBuf)>> {
+) -> Result<Vec<Parked>> {
     let guard = GlobalLock::acquire(paths, ctx.command)?;
     {
         use crate::engine::journal::{no_saved_variables, recover_under};
@@ -473,16 +496,37 @@ fn park(
         ));
     }
     let mut s = WriteSession::untracked(Writer::Omarchy, scopes, ctx.command);
-    let mut parked: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut parked: Vec<Parked> = Vec::new();
+    // The error, and the lock of the folder it stopped at when that one was taken.
+    let mut failed: Option<(Error, Option<InflightLock>)> = None;
     for dir in older {
-        let to = paths.omarchy_old(&TxId::new());
-        if let Err(err) = rename_onto_absent(&mut s, dir, &to) {
-            for (from, to) in parked.iter().rev() {
-                let _ = rename_onto_absent(&mut s, to, from);
+        let id = TxId::new();
+        let lock = match InflightLock::create(paths, &id) {
+            Ok(lock) => lock,
+            Err(err) => {
+                failed = Some((err, None));
+                break;
             }
-            return Err(err);
+        };
+        let to = paths.omarchy_old(&id);
+        if let Err(err) = rename_onto_absent(&mut s, dir, &to) {
+            failed = Some((err, Some(lock)));
+            break;
         }
-        parked.push((dir.clone(), to));
+        parked.push(Parked {
+            from: dir.clone(),
+            to,
+            lock,
+        });
+    }
+    if let Some((err, unused)) = failed {
+        for p in parked.iter().rev() {
+            let _ = rename_onto_absent(&mut s, &p.to, &p.from);
+        }
+        drop(s);
+        drop(guard);
+        release(scopes, paths, parked.iter().map(|p| &p.lock).chain(&unused));
+        return Err(err);
     }
     if record_now {
         history_line(ctx, paths, &mut s, op, warnings);
@@ -494,22 +538,35 @@ fn park(
 
 /// Moves parked widgets back where they were, under the global lock, unless something
 /// took a place since.
-fn unpark(
-    ctx: &Context,
-    paths: &Paths,
-    scopes: &ScopeTable,
-    parked: &[(PathBuf, PathBuf)],
-) -> Result<()> {
+fn unpark(ctx: &Context, paths: &Paths, scopes: &ScopeTable, parked: &[Parked]) -> Result<()> {
     let guard = GlobalLock::acquire(paths, ctx.command)?;
     let mut s = WriteSession::untracked(Writer::Omarchy, scopes, ctx.command);
-    for (from, to) in parked.iter().rev() {
-        if std::fs::symlink_metadata(from).is_err() {
-            rename_onto_absent(&mut s, to, from)?;
+    for p in parked.iter().rev() {
+        if std::fs::symlink_metadata(&p.from).is_err() {
+            rename_onto_absent(&mut s, &p.to, &p.from)?;
         }
     }
     drop(s);
     drop(guard);
     Ok(())
+}
+
+/// Prunes the in-flight lock files of parked folders, each under its own lock, once the
+/// folders are back, pruned, or left for the next install to reclaim. Best effort, as
+/// [`prune_own`]: the next install reclaims a lock file with its folder.
+fn release<'a>(
+    scopes: &ScopeTable,
+    paths: &Paths,
+    locks: impl IntoIterator<Item = &'a InflightLock>,
+) {
+    for lock in locks {
+        let _ = fsx::prune(
+            scopes,
+            PruneReason::PostCommitCleanup,
+            &[paths.inflight_lock(&lock.tx())],
+            LockUse::Own(lock),
+        );
+    }
 }
 
 /// The `widget` history line, under the global lock.
