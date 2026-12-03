@@ -113,6 +113,8 @@ pub mod ids {
         }
     }
 
+    /// A client's `Interface/AddOns` is there and cannot be listed.
+    pub const ADDONS_UNREADABLE: &str = "fm-external_artifacts-addons-unreadable";
     /// Several addons of one client's record claim one AddOns folder.
     pub const OWNERSHIP_CONFLICT: &str = "fm-external_artifacts-ownership-conflict";
     /// AddOns entries whose names differ only in case.
@@ -735,6 +737,25 @@ pub static FAILURE_MODES: &[FailureMode] = &[
         }),
     },
     FailureMode {
+        id: ids::ADDONS_UNREADABLE,
+        subsystem: Subsystem::ExternalArtifacts,
+        severity: Severity::P1,
+        title: "a client's AddOns folder cannot be read",
+        description: "A client's Interface/AddOns is there and cannot be listed: it is a link whose destination is gone or on a drive that is not mounted, or a directory this user may not read.",
+        why: "Nothing in it can be reported or changed: status and list show the client by its record alone, every change on it is refused, and the checks that read its folders do not run.",
+        tier: Tier::Cached,
+        online: false,
+        cost_ms: 1,
+        requires: &[Layer::Discovery],
+        detect: Some(external::addons_unreadable),
+        fix: None,
+        manual: Some(Manual {
+            instruction: "restore or mount what the link points to, or make Interface/AddOns a real directory in the client; for a directory you may not read, check its permissions",
+            why: "only you can mount the drive, or decide where the client's addons live and who may read them",
+            remediation: addons_unreadable_manual,
+        }),
+    },
+    FailureMode {
         id: ids::CASE_COLLISION,
         subsystem: Subsystem::ExternalArtifacts,
         severity: Severity::P2,
@@ -1239,6 +1260,22 @@ fn forget_manual(f: &Finding) -> Remediation {
     hint(&forget_target_hint(target_id(f)))
 }
 
+/// An `Interface/AddOns` that cannot be listed: what the inventory's own error advises
+/// (`inventory::unlistable_fix`), about the link's destination when it leads nowhere and
+/// about permissions otherwise.
+fn addons_unreadable_manual(f: &Finding) -> Remediation {
+    let Some(path) = f.evidence.path.as_deref() else {
+        return prose("make the client's Interface/AddOns readable by you");
+    };
+    let leads_to = f
+        .evidence
+        .observed
+        .as_deref()
+        .filter(|_| f.evidence.reason == Some(external::LINK_LEADS_NOWHERE))
+        .map(std::path::Path::new);
+    prose(&crate::inventory::unlistable_fix(path, leads_to))
+}
+
 fn widget_manual(_: &Finding) -> Remediation {
     hint(&omarchy_status::reinstall_hint())
 }
@@ -1448,6 +1485,13 @@ fn unreachable_manual(f: &Finding) -> Remediation {
 fn incomplete_manual(f: &Finding) -> Remediation {
     // Its input could not be read: make it readable, then check again (omad-4h0d.12).
     if let (Some(_), Some("unreadable")) = (f.evidence.detector, f.evidence.reason) {
+        // An AddOns folder that is a link leading nowhere: its destination is what is
+        // missing, never a permission (omad-dgfu4).
+        if let (Some(path), Some(to)) = (f.evidence.path.as_deref(), f.evidence.observed.as_deref())
+        {
+            let fix = crate::inventory::unlistable_fix(path, Some(std::path::Path::new(to)));
+            return prose(&format!("{fix}, then run the check again"));
+        }
         let what = f
             .evidence
             .path
@@ -2003,9 +2047,9 @@ mod tests {
         // inventory rows of `external_artifacts`, the nine journal and lock rows of
         // `concurrency_primitives`, `caches`' blob row (F6), and F7's three online rows of
         // `network`, the `secrets` row, `plugins`' widget-invalid row and its
-        // skill-version-drift row (M4-D64), and `state_files`' snapshots-past-retention row
-        // (launch week).
-        assert_eq!(FAILURE_MODES.len(), 32);
+        // skill-version-drift row (M4-D64), `state_files`' snapshots-past-retention row
+        // (launch week), and `external_artifacts`' addons-unreadable row (omad-dgfu4).
+        assert_eq!(FAILURE_MODES.len(), 33);
     }
 
     /// Appendix B rows 1-10: the journal and lock rows, all `cached` and report-only.

@@ -673,14 +673,16 @@ fn summary_line(s: &Summary, after_update: bool) -> String {
 const NOTHING: &str = "Nothing needs doing";
 
 /// The first line of the report: [`summary_line`], led by the clients whose addons could
-/// not be read (`AddOns of era cannot be read · 1 update on 1 client`). Such a run is
-/// never "Nothing needs doing": the client's row and the warning say what is known of it
-/// and why no more.
+/// not be read and that carry no issue saying so (`AddOns of era cannot be read · 1
+/// update on 1 client`). The doctor's `addons-unreadable` finding is on registered
+/// clients only, and counted among the issues; a client omaddons never registered has
+/// none, and a run with one is still never "Nothing needs doing".
 fn first_line(summary: &Summary, targets: &[StatusTarget], after_update: bool) -> String {
     let line = summary_line(summary, after_update);
     let unreadable: Vec<&str> = targets
         .iter()
         .filter(|t| t.addons_unreadable)
+        .filter(|t| !t.issues.iter().any(|i| i.id == ids::ADDONS_UNREADABLE))
         .map(|t| t.id.as_str())
         .collect();
     if unreadable.is_empty() {
@@ -2181,12 +2183,25 @@ mod tests {
         assert_eq!(first_line(&s, &rows, false), "AddOns of era cannot be read");
         assert!(needs_attention(&rows, &[], false));
 
-        let rows = [target("retail", 2, &[], 0), era];
+        let rows = [target("retail", 2, &[], 0), era.clone()];
         let s = summary(&rows, &[], &[], false);
         assert_eq!(
             first_line(&s, &rows, false),
             "AddOns of era cannot be read · 2 updates on 1 client"
         );
+        // A registered client carries the doctor's finding, which the issues count: the
+        // line does not say it twice.
+        let mut found = era;
+        found.issues = vec![issue_with(
+            ids::ADDONS_UNREADABLE,
+            issues::Severity::P1,
+            "The AddOns folder cannot be read",
+            None,
+        )];
+        let rows = [fine.clone(), found];
+        let s = summary(&rows, &[], &[], false);
+        assert_eq!(s.state, SummaryState::Attention);
+        assert_eq!(first_line(&s, &rows, false), "1 issue (P1)");
         let rows = [fine];
         let s = summary(&rows, &[], &[], false);
         assert_eq!(first_line(&s, &rows, false), "Nothing needs doing");

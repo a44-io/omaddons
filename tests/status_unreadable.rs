@@ -16,11 +16,13 @@ use std::fs;
 use serde_json::Value;
 use support::{
     Unlistable, assert_others_reported, assert_unreadable_row, dangle, home, install, install_with,
-    row, warning,
+    issue, row, warning,
 };
 
 const ERA: &str = "wow_classic_era";
 const ERA_DIR: &str = "_classic_era_";
+/// The doctor's failure mode for a client whose AddOns folder cannot be read.
+const UNREADABLE: &str = "fm-external_artifacts-addons-unreadable";
 
 #[cfg(test)]
 mod support {
@@ -30,7 +32,7 @@ mod support {
 
     use serde_json::Value;
 
-    use super::{ERA, ERA_DIR};
+    use super::{ERA, ERA_DIR, UNREADABLE};
     use crate::common::addons::toc;
     use crate::common::archives::zip_text;
     use crate::common::home::Home;
@@ -134,8 +136,33 @@ mod support {
             assert_eq!(other["addons"]["total"], 1, "{other}");
             let attention = other["attention"].as_array().unwrap();
             assert!(attention.is_empty(), "{other}");
+            assert_eq!(other["issues"], serde_json::json!([]), "{other}");
         }
         assert_unreadable_row(row(envelope, ERA));
+        // The one issue is what the summary counts, and it is urgent.
+        let summary = &envelope["data"]["summary"];
+        assert_eq!(summary["issues"]["p1"], 1, "{summary}");
+        assert_eq!(summary["state"], "attention", "{summary}");
+    }
+
+    /// The one issue of an unreadable row: the doctor's `addons-unreadable` finding.
+    pub fn issue(era: &Value) -> &Value {
+        let issues = era["issues"].as_array().unwrap();
+        assert_eq!(
+            issues.len(),
+            1,
+            "one issue, and no folder called gone: {era}"
+        );
+        let issue = &issues[0];
+        assert_eq!(issue["id"], UNREADABLE, "{issue}");
+        assert_eq!(issue["severity"], "P1", "{issue}");
+        assert_eq!(
+            issue["title"], "The AddOns folder cannot be read",
+            "{issue}"
+        );
+        assert_eq!(issue["auto_fixable"], false, "{issue}");
+        assert_eq!(issue["remediation"]["argv"], Value::Null, "{issue}");
+        issue
     }
 
     pub fn assert_unreadable_row(era: &Value) {
@@ -162,8 +189,8 @@ mod support {
             serde_json::json!([]),
             "nothing is called missing: {era}"
         );
-        // The doctor's rows `status` runs call no folder of it gone either.
-        assert_eq!(era["issues"], serde_json::json!([]), "{era}");
+        // The doctor's rows `status` runs say why, once, and call no folder of it gone.
+        issue(era);
     }
 }
 
@@ -193,6 +220,8 @@ fn a_link_that_leads_nowhere_is_that_clients_failure_alone() {
             fix.contains("restore or mount") && !fix.contains("permissions"),
             "the fix of a link that leads nowhere: {fix}"
         );
+        // The issue advises the same, in the same words.
+        assert_eq!(issue(era)["remediation"]["command"], fix, "{era}");
     }
 }
 
@@ -213,6 +242,8 @@ fn a_directory_that_cannot_be_listed_is_that_clients_failure_alone() {
         );
         let fix = warning["fix"].as_str().unwrap();
         assert!(fix.contains("check the permissions of"), "{fix}");
+        let era = row(&envelope, ERA);
+        assert_eq!(issue(era)["remediation"]["command"], fix, "{era}");
     }
 }
 
@@ -257,13 +288,8 @@ fn the_human_report_names_the_unreadable_client_once() {
     let run = home.exec(&["status".to_owned()]);
     assert_eq!(run.code, 0, "{}", run.context());
     let lines: Vec<&str> = run.stdout.lines().collect();
-    // The first line never says that nothing needs doing.
-    assert_eq!(
-        lines[0],
-        format!("AddOns of {era} cannot be read"),
-        "{}",
-        run.context()
-    );
+    // The first line never says that nothing needs doing: it counts the client's issue.
+    assert_eq!(lines[0], "1 issue (P1)", "{}", run.context());
     let line_of = |id: &str| {
         lines
             .iter()
@@ -282,6 +308,15 @@ fn the_human_report_names_the_unreadable_client_once() {
         "{}",
         run.context()
     );
+    // Its issue is under its row, with what to do about the link.
+    assert!(
+        lines
+            .iter()
+            .any(|line| line
+                .starts_with("  P1 The AddOns folder cannot be read → restore or mount ")),
+        "{}",
+        run.context()
+    );
     // No folder of it is called gone, and no reinstall is recommended.
     assert!(
         !run.stdout.contains("folder is gone") && !run.stdout.contains("--reinstall"),
@@ -293,37 +328,122 @@ fn the_human_report_names_the_unreadable_client_once() {
     assert_eq!(said, 1, "the cause, once: {}", run.context());
 }
 
-/// `doctor` reads the same directory: with it unreadable, no folder of the client is
-/// known to be gone, so no finding says one is (its fix would be a reinstall, which is
-/// refused); the checks that list the directory say they did not run. With the
-/// directory back and empty, the folder that is truly gone is found.
+/// `doctor` reads the same directory: with it unreadable, one finding on the client says
+/// so, with the fix its cause needs; no folder of the client is known to be gone, so no
+/// finding says one is (its fix would be a reinstall, which is refused); and the checks
+/// that list the directory say they did not run, advising the same fix, never to check
+/// the permissions of a link that leads nowhere. With the directory back and empty, the
+/// folder that is truly gone is found and the finding is gone.
 #[test]
-fn doctor_calls_no_folder_of_the_unreadable_client_gone() {
+fn doctor_names_the_unreadable_client_once_and_calls_no_folder_gone() {
     let home = home();
-    let findings = |report: &Value| -> Vec<String> {
+    let status = home.run(&["status"]).expect(0);
+    let era_id = row(&status, ERA)["id"].as_str().unwrap().to_owned();
+    let findings = |report: &Value| -> Vec<Value> {
         report["findings"]
             .as_array()
             .unwrap_or_else(|| panic!("no findings: {report}"))
-            .iter()
-            .map(|f| f["id"].as_str().unwrap().to_owned())
-            .collect()
+            .clone()
     };
-    let gone = |ids: &[String]| ids.iter().any(|id| id.ends_with("record-folder-missing"));
+    let with_id = |found: &[Value], slug: &str| -> Vec<Value> {
+        let of = |f: &&Value| f["id"].as_str().unwrap().ends_with(slug);
+        found.iter().filter(of).cloned().collect()
+    };
     let healthy = home.run(&["doctor"]).envelope();
-    assert_eq!(findings(&healthy), [] as [&str; 0], "{healthy}");
+    assert_eq!(findings(&healthy), [] as [Value; 0], "{healthy}");
 
     let nowhere = dangle(&home);
     let dangling = home.run(&["doctor"]).envelope();
     let found = findings(&dangling);
-    assert!(!gone(&found), "{dangling}");
     assert!(
-        !found.is_empty() && found.iter().all(|id| id.ends_with("check-incomplete")),
-        "only checks that did not run: {dangling}"
+        with_id(&found, "record-folder-missing").is_empty(),
+        "{dangling}"
     );
+    let unreadable = with_id(&found, "addons-unreadable");
+    assert_eq!(unreadable.len(), 1, "once: {dangling}");
+    let finding = &unreadable[0];
+    assert_eq!(finding["id"], UNREADABLE, "{finding}");
+    assert_eq!(finding["severity"], "P1", "{finding}");
+    assert_eq!(finding["target"]["id"], era_id.as_str(), "{finding}");
+    let evidence = &finding["evidence"];
+    assert_eq!(evidence["reason"], "link_leads_nowhere", "{finding}");
+    assert_eq!(
+        evidence["path"],
+        home.addons(ERA_DIR).display().to_string(),
+        "{finding}"
+    );
+    assert_eq!(
+        evidence["observed"],
+        nowhere.display().to_string(),
+        "{finding}"
+    );
+    let fix = finding["remediation"]["command"].as_str().unwrap();
+    assert!(
+        fix.starts_with("restore or mount ") && fix.contains(&nowhere.display().to_string()),
+        "{fix}"
+    );
+    // The checks that list the directory did not run, and advise the same.
+    let incomplete = with_id(&found, "check-incomplete");
+    assert_eq!(
+        found.len(),
+        incomplete.len() + 1,
+        "nothing else: {dangling}"
+    );
+    assert!(!incomplete.is_empty(), "{dangling}");
+    for skipped in &incomplete {
+        let advice = skipped["remediation"]["command"].as_str().unwrap();
+        assert_eq!(
+            advice,
+            format!("{fix}, then run the check again"),
+            "{skipped}"
+        );
+    }
 
     fs::create_dir_all(&nowhere).unwrap();
     let mounted = home.run(&["doctor"]).envelope();
-    assert!(gone(&findings(&mounted)), "{mounted}");
+    let found = findings(&mounted);
+    assert_eq!(
+        with_id(&found, "record-folder-missing").len(),
+        1,
+        "{mounted}"
+    );
+    assert!(with_id(&found, "addons-unreadable").is_empty(), "{mounted}");
+    assert!(with_id(&found, "check-incomplete").is_empty(), "{mounted}");
+}
+
+/// A directory this user may not list is the same finding with the other reason, and the
+/// checks that did not run keep their advice about permissions. `doctor explain` knows
+/// the failure mode.
+#[test]
+fn doctor_says_unreadable_for_a_directory_that_cannot_be_listed() {
+    let home = home();
+    let Some(_unlistable) = Unlistable::new(&home) else {
+        return;
+    };
+    let report = home.run(&["doctor"]).envelope();
+    let found: Vec<&Value> = report["findings"].as_array().unwrap().iter().collect();
+    let unreadable: Vec<&&Value> = found.iter().filter(|f| f["id"] == UNREADABLE).collect();
+    assert_eq!(unreadable.len(), 1, "{report}");
+    let evidence = &unreadable[0]["evidence"];
+    assert_eq!(evidence["reason"], "unreadable", "{report}");
+    assert!(evidence.get("observed").is_none(), "{report}");
+    let addons = home.addons(ERA_DIR).display().to_string();
+    assert_eq!(
+        unreadable[0]["remediation"]["command"],
+        format!("check the permissions of {addons}"),
+        "{report}"
+    );
+    for skipped in found.iter().filter(|f| f["id"] != UNREADABLE) {
+        let advice = skipped["remediation"]["command"].as_str().unwrap();
+        assert!(advice.contains("check its permissions"), "{skipped}");
+    }
+
+    let explained = home.run(&["doctor", "explain", UNREADABLE]).envelope();
+    let text = explained.to_string();
+    assert!(
+        text.contains("a client's AddOns folder cannot be read") && text.contains(UNREADABLE),
+        "{explained}"
+    );
 }
 
 /// `list` follows the same rule, whatever it was asked to show: the other clients are

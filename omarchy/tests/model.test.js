@@ -303,10 +303,18 @@ describe("settings", () => {
   test("a client whose AddOns cannot be read leaves every client in the panel", () => {
     const env = fixture("status-unreadable")
     expect([env.ok, env.partial, env.exit_code]).toEqual([true, true, 0])
-    const targets = M.reduceStatus(env, NOW).targets
+    const reduced = M.reduceStatus(env, NOW)
+    const targets = reduced.targets
     expect(targets.map((t) => [t.id, t.missing, t.attention])).toEqual([
       ["classic", false, []], ["era", false, ["addons_unreadable"]], ["retail", false, []]])
-    expect(targets.map((t) => t.issues.length)).toEqual([0, 0, 0])
+    // The doctor's finding is the panel's word for it (omad-dgfu4): one urgent issue on
+    // that client, with advice about the link's destination and no command to run.
+    expect(targets.map((t) => t.issues.length)).toEqual([0, 1, 0])
+    const issue = targets[1].issues[0]
+    expect([issue.severity, issue.title]).toEqual(["P1", "The AddOns folder cannot be read"])
+    expect(env.data.targets[1].issues[0].remediation.argv).toBe(null)
+    expect(env.data.targets[1].issues[0].remediation.command).toMatch(/^restore or mount .+, or make .+ a real directory$/)
+    expect(reduced.summary.state).toBe("attention")
     expect(M.clientSettingRows(targets).filter((r) => r.kind === "name").length).toBe(3)
     const listEnv = fixture("list-unreadable")
     expect([listEnv.ok, listEnv.partial]).toEqual([true, true])

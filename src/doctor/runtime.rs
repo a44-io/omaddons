@@ -758,7 +758,9 @@ fn crashed(row: &FailureMode, location: Option<String>) -> Option<Finding> {
 /// to, nothing that varies between two runs of one state.
 /// `check-incomplete` for `skip`, a check its input kept from running with no failure
 /// to say why: on its client when it has one, naming the folder it could not read (the
-/// download cache, or the client's AddOns) when that is known.
+/// download cache, or the client's AddOns) when that is known. An AddOns folder that is a
+/// link leading nowhere carries where it points (`evidence.observed`), so the remediation
+/// is about that place and not about permissions.
 fn unreadable(view: &DoctorView, skip: &Skipped) -> Option<Finding> {
     let layer = skip.reason.layer()?;
     let client = skip.target.as_ref().and_then(|t| {
@@ -767,13 +769,23 @@ fn unreadable(view: &DoctorView, skip: &Skipped) -> Option<Finding> {
             Some(key) => d.target.key == Some(key),
             None => d.target.id == t.id,
         })?;
-        Some(d.target.client_dir.join("Interface").join("AddOns"))
+        Some(&d.target)
     });
+    // Why the client's AddOns cannot be listed, as the inventory's own read tells it.
+    let cause = client
+        .filter(|_| layer == Layer::Inventory)
+        .and_then(|target| crate::inventory::listable(target).err());
     let path = match layer {
         Layer::Caches => Some(view.paths().blobs_dir()),
-        Layer::Inventory => client,
+        Layer::Inventory => cause
+            .as_ref()
+            .map(|cause| cause.path.clone())
+            .or_else(|| client.map(|t| t.client_dir.join("Interface").join("AddOns"))),
         _ => None,
     };
+    let leads_to = cause
+        .and_then(|cause| cause.leads_to)
+        .map(|to| to.display().to_string());
     let what = match layer {
         Layer::Caches => "the download cache".to_owned(),
         Layer::Inventory => match &skip.target {
@@ -804,6 +816,7 @@ fn unreadable(view: &DoctorView, skip: &Skipped) -> Option<Finding> {
             detector: Some(skip.id),
             reason: Some(IncompleteLimit::Unreadable.as_str()),
             path,
+            observed: leads_to,
             ..Evidence::default()
         },
     }))

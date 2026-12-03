@@ -14,7 +14,7 @@ use crate::doctor::selection::Selection;
 use crate::doctor::view::DoctorView;
 use crate::drift::{DriftMode, DriftState};
 use crate::engine::inspect::SkippedFolder;
-use crate::inventory::{FolderClass, FolderEntry, Inventory};
+use crate::inventory::{FolderClass, FolderEntry, Inventory, Unlistable};
 use crate::model::{AddonRecord, AddonState, FolderName, Target, TargetKey};
 use crate::state::records::TargetRecord;
 use crate::toc::{Verdict, WrongFlavorReason};
@@ -91,6 +91,82 @@ pub(crate) fn keyed_clients<'v>(view: &'v DoctorView, sel: &Selection) -> Vec<Ke
         .collect();
     clients.sort_by(|a, b| a.id.cmp(&b.id));
     clients
+}
+
+// ---------------------------------------------------------------------------------------
+// `addons-unreadable`.
+
+/// `addons-unreadable`'s `evidence.reason` for a link whose destination is gone (deleted,
+/// or on a drive that is not mounted); `evidence.observed` is then where it points.
+pub(crate) const LINK_LEADS_NOWHERE: &str = "link_leads_nowhere";
+/// Its `evidence.reason` for every other cause, a directory this user may not list first.
+pub(crate) const UNREADABLE: &str = "unreadable";
+
+/// Every `evidence.reason` this file's checks give, as the evidence's schema lists them.
+#[cfg(feature = "schemas")]
+pub(crate) const REASONS: [&str; 2] = [LINK_LEADS_NOWHERE, UNREADABLE];
+
+/// `addons-unreadable`, from the Discovery layer: each registered client in scope whose
+/// `Interface/AddOns` is there and cannot be listed, sorted by id. One directory is
+/// opened per client and no entry of it is read, so `status --cached` affords the check.
+pub(crate) fn addons_unreadable(view: &DoctorView, sel: &Selection, _: &mut Budget) -> Detected {
+    let Some(world) = view.world() else {
+        return Detected::complete(Vec::new());
+    };
+    // A scope that does not resolve made the run fail before any detector ran.
+    let scope = sel.scope(view).ok();
+    let mut clients: Vec<(String, TargetKey, Unlistable)> = world
+        .resolved
+        .targets
+        .iter()
+        .filter_map(|d| {
+            let key = d.target.key?;
+            if !scope
+                .as_ref()
+                .is_none_or(|scope| scope.includes_client(Some(key), &d.target.id))
+            {
+                return None;
+            }
+            let cause = crate::inventory::listable(&d.target).err()?;
+            Some((view.target_ref(key).id, key, cause))
+        })
+        .collect();
+    clients.sort_by(|a, b| a.0.cmp(&b.0));
+    Detected::complete(
+        clients
+            .iter()
+            .map(|(id, key, cause)| {
+                let client = ClientRef { id, key: *key };
+                addons_unreadable_of(client, &cause.path, cause.leads_to.as_deref())
+            })
+            .collect(),
+    )
+}
+
+/// `addons-unreadable`'s finding for one client: its `Interface/AddOns` as found, and
+/// where that points when it is a link that leads nowhere.
+pub(crate) fn addons_unreadable_of(
+    client: ClientRef<'_>,
+    addons: &Path,
+    leads_to: Option<&Path>,
+) -> Observation {
+    Observation {
+        subject: client.subject(),
+        title: "The AddOns folder cannot be read".to_owned(),
+        confidence: Confidence::High,
+        addon: None,
+        folder: None,
+        evidence: Evidence {
+            path: Some(addons.to_path_buf()),
+            observed: leads_to.map(|to| to.display().to_string()),
+            reason: Some(if leads_to.is_some() {
+                LINK_LEADS_NOWHERE
+            } else {
+                UNREADABLE
+            }),
+            ..Evidence::default()
+        },
+    }
 }
 
 /// The inventory entry of each recorded folder of `addon`: the entry with the folder's
@@ -1289,6 +1365,85 @@ mod tests {
         assert_eq!(
             got[0]["remediation"]["argv"],
             json!(["omaddons", "update", "Foo", "-t", "classic"])
+        );
+    }
+
+    /// `addons-unreadable`: a link that leads nowhere carries where it points and is
+    /// remediated there; every other cause is `unreadable` and about permissions. Both
+    /// are P1 on the client, with advice and no command.
+    #[test]
+    fn an_unreadable_addons_folder_is_remediated_by_its_cause() {
+        let link = addons_unreadable_of(
+            client(),
+            Path::new(ADDONS),
+            Some(Path::new("/mnt/games/AddOns")),
+        );
+        let closed = addons_unreadable_of(client(), Path::new(ADDONS), None);
+        let got = findings(ids::ADDONS_UNREADABLE, vec![link, closed]);
+        for finding in &got {
+            assert_eq!(finding["id"], ids::ADDONS_UNREADABLE);
+            assert_eq!(finding["severity"], "P1", "{}", pretty(finding));
+            assert_eq!(finding["target"]["id"], "retail");
+            assert_eq!(finding["title"], "The AddOns folder cannot be read");
+            assert_eq!(finding["remediation"]["argv"], Value::Null);
+            assert_eq!(finding["remediation"]["auto_fixable"], false);
+        }
+        assert_eq!(
+            got[0]["evidence"],
+            json!({
+                "path": ADDONS,
+                "observed": "/mnt/games/AddOns",
+                "reason": "link_leads_nowhere"
+            })
+        );
+        assert_eq!(
+            got[0]["remediation"]["command"],
+            format!("restore or mount /mnt/games/AddOns, or make {ADDONS} a real directory")
+        );
+        assert_eq!(
+            got[1]["evidence"],
+            json!({ "path": ADDONS, "reason": "unreadable" })
+        );
+        assert_eq!(
+            got[1]["remediation"]["command"],
+            format!("check the permissions of {ADDONS}")
+        );
+        // One instance per client, whatever the cause.
+        assert_eq!(got[0]["instance"], got[1]["instance"]);
+    }
+
+    /// A check that did not run because the AddOns folder is a link leading nowhere
+    /// advises about the link's destination; without one it keeps its permission advice.
+    #[test]
+    fn a_check_skipped_for_a_dangling_link_advises_about_its_destination() {
+        let skipped = |observed: Option<&str>| {
+            let obs = Observation {
+                subject: client().subject().detector(ids::CASE_COLLISION),
+                title: "The check did not run".to_owned(),
+                confidence: Confidence::High,
+                addon: None,
+                folder: None,
+                evidence: Evidence {
+                    detector: Some(ids::CASE_COLLISION),
+                    reason: Some("unreadable"),
+                    path: Some(ADDONS.into()),
+                    observed: observed.map(str::to_owned),
+                    ..Evidence::default()
+                },
+            };
+            findings(ids::CHECK_INCOMPLETE, vec![obs]).remove(0)
+        };
+        assert_eq!(
+            skipped(Some("/mnt/games/AddOns"))["remediation"]["command"],
+            format!(
+                "restore or mount /mnt/games/AddOns, or make {ADDONS} a real directory, then run the check again"
+            )
+        );
+        assert_eq!(
+            skipped(None)["remediation"]["command"],
+            format!(
+                "make {ADDONS} readable by you (check its permissions), then run the check again"
+            )
         );
     }
 }

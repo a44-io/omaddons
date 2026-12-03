@@ -1006,6 +1006,7 @@ fn evidence_reasons() -> Vec<&'static str> {
         .collect();
     reasons.extend(crate::engine::journal::StopReason::ALL.map(|r| r.as_str()));
     reasons.extend(IncompleteLimit::ALL.map(IncompleteLimit::as_str));
+    reasons.extend(super::detectors::external::REASONS);
     reasons.extend(super::detectors::network::REASONS);
     reasons.extend(super::detectors::secrets::REASONS);
     reasons.extend(super::detectors::plugins::REASONS);
@@ -1282,8 +1283,8 @@ mod tests {
     }
 
     /// `evidence.reason` is published as a closed set, made of its sources only: the view's
-    /// failures, recovery's stops, the runtime's limits, and the network, secrets and
-    /// plugins checks' reasons.
+    /// failures, recovery's stops, the runtime's limits, and the external-artifacts,
+    /// network, secrets and plugins checks' reasons.
     #[test]
     fn evidence_reasons_are_closed() {
         let mut expected: Vec<&str> = crate::doctor::view::FailureReason::ALL
@@ -1306,6 +1307,8 @@ mod tests {
             "unresolvable",
         ]);
         expected.extend(["other_owner", "outside_config", "symlink"]);
+        // `addons-unreadable`'s (omad-dgfu4).
+        expected.extend(["link_leads_nowhere", "unreadable"]);
         expected.extend([
             "code_differs",
             "context_unknown",

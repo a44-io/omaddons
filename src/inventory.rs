@@ -186,7 +186,7 @@ pub fn inventory_shared(
     table: &RulesTable,
     depth: Depth,
 ) -> Result<Inventory> {
-    let Some(listing) = listing(target)? else {
+    let Some(listing) = listing(target).map_err(|cause| cause.error())? else {
         return Ok(Inventory::missing_dir());
     };
 
@@ -281,20 +281,21 @@ pub fn inventory_shared(
 }
 
 /// The listing of `target`'s `Interface/AddOns`, found ignoring case; `None` when it does
-/// not exist. One that is there and cannot be listed is error `io` ([`unlistable`]).
-fn listing(target: &Target) -> Result<Option<std::fs::ReadDir>> {
+/// not exist. One that is there and cannot be listed is [`Unlistable`].
+fn listing(target: &Target) -> std::result::Result<Option<std::fs::ReadDir>, Unlistable> {
     let Some(addons) = find_path(&target.client_dir, &["Interface", "AddOns"]) else {
         return Ok(None);
     };
     std::fs::read_dir(&addons)
         .map(Some)
-        .map_err(|err| unlistable(&addons, &err))
+        .map_err(|err| Unlistable::of(&addons, &err))
 }
 
-/// Whether `target`'s folders can be told at all: the error [`inventory`] would fail
-/// with when its `Interface/AddOns` is there and cannot be listed. A reader that asks
-/// folder by folder (drift) would take every folder of such a directory for gone.
-pub fn listable(target: &Target) -> Result<()> {
+/// Whether `target`'s folders can be told at all: why not, when its `Interface/AddOns`
+/// is there and cannot be listed ([`inventory`] fails with [`Unlistable::error`]). A
+/// reader that asks folder by folder (drift) would take every folder of such a directory
+/// for gone.
+pub fn listable(target: &Target) -> std::result::Result<(), Unlistable> {
     listing(target).map(|_| ())
 }
 
@@ -302,25 +303,62 @@ pub fn listable(target: &Target) -> Result<()> {
 /// is gone (deleted, or on a drive that is not mounted) is told from every other cause:
 /// its message names the link and where it points, and its fix is about that place, not
 /// about permissions. Nothing is ever created behind such a link.
-fn unlistable(addons: &Path, err: &std::io::Error) -> Error {
-    if err.kind() == std::io::ErrorKind::NotFound
-        && let Ok(to) = std::fs::read_link(addons)
-    {
-        let (link, to) = (addons.display(), to.display());
-        return Error::new(
-            ErrorCode::Io,
-            format!("{link} is a link that leads nowhere: {to} is not there"),
-            Suggestion::text(format!(
-                "restore or mount {to}, or make {link} a real directory"
-            )),
-        )
-        .details(serde_json::json!({ "path": link.to_string() }));
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlistable {
+    /// `Interface/AddOns` as found in the client.
+    pub path: PathBuf,
+    /// Where it points, as the link says it, when it is a link that leads nowhere;
+    /// `None` for every other cause.
+    pub leads_to: Option<PathBuf>,
+    /// The system's words for the failure (`Permission denied (os error 13)`).
+    cause: String,
+}
+
+impl Unlistable {
+    fn of(addons: &Path, err: &std::io::Error) -> Self {
+        let leads_to = (err.kind() == std::io::ErrorKind::NotFound)
+            .then(|| std::fs::read_link(addons).ok())
+            .flatten();
+        Self {
+            path: addons.to_path_buf(),
+            leads_to,
+            cause: err.to_string(),
+        }
     }
-    Error::io(
-        addons,
-        err,
-        Suggestion::text(format!("check the permissions of {}", addons.display())),
-    )
+
+    /// What to do about it, in words that name the paths: one wording for the `io`
+    /// error's fix and for the doctor's remediation.
+    pub fn fix(&self) -> String {
+        unlistable_fix(&self.path, self.leads_to.as_deref())
+    }
+
+    /// The `io` error a command that needs the listing fails with. `details.path`
+    /// carries the path.
+    pub fn error(&self) -> Error {
+        let path = self.path.display();
+        let message = match &self.leads_to {
+            Some(to) => format!(
+                "{path} is a link that leads nowhere: {} is not there",
+                to.display()
+            ),
+            None => format!("{path}: {}", self.cause),
+        };
+        Error::new(ErrorCode::Io, message, Suggestion::text(self.fix()))
+            .details(serde_json::json!({ "path": path.to_string() }))
+    }
+}
+
+/// [`Unlistable::fix`] from its parts, as a finding's evidence keeps them: the path, and
+/// where it leads when it is a link that leads nowhere.
+pub fn unlistable_fix(path: &Path, leads_to: Option<&Path>) -> String {
+    let path = path.display();
+    match leads_to {
+        Some(to) => format!(
+            "restore or mount {}, or make {path} a real directory",
+            to.display()
+        ),
+        None => format!("check the permissions of {path}"),
+    }
 }
 
 impl Inventory {
