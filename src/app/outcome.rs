@@ -162,6 +162,9 @@ pub enum SkipReason {
     AlreadyInstalled,
     NoBuildForTarget,
     LocalSource,
+    /// `copy`: `--from` and `--to` share one AddOns directory, so the addon's folders
+    /// are in `--to`'s already and stay `--from`'s to manage.
+    AddonsShared,
     /// Another request named the same addon.
     Duplicate,
     /// `update --auto`: the release it would move to was first seen by this machine
@@ -187,6 +190,7 @@ impl SkipReason {
             Self::AlreadyInstalled => "is already installed",
             Self::NoBuildForTarget => "has no build for this client",
             Self::LocalSource => "comes from a local source",
+            Self::AddonsShared => "is in the AddOns directory both clients share",
             Self::Duplicate => "was requested twice",
             Self::TooNew => "has a release too new for an automatic update",
             Self::DependencyHeld => "needs a release too new for an automatic update",

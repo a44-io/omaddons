@@ -163,6 +163,7 @@ impl Outcome for CopyOutcome {
                         }
                         SkipReason::AlreadyInstalled => "already installed".to_owned(),
                         SkipReason::LocalSource => "local source".to_owned(),
+                        SkipReason::AddonsShared => "shared AddOns directory".to_owned(),
                         other => other.phrase().to_owned(),
                     };
                     Some(format!("{} ({why})", item_name(i)))
@@ -224,6 +225,10 @@ pub fn run(ctx: &Context, args: &CopyArgs) -> Result<CopyOutcome> {
             Suggestion::command(["omaddons", "targets"]),
         ));
     }
+    // Two clients whose AddOns directory is one directory: every addon of `--from` is in
+    // `--to`'s already, and stays `--from`'s to manage. An install there could only be
+    // refused, with a fix that installs it where it is (omad-6c27v).
+    let shares = !crate::discover::shared::siblings(&to.target, [&from.target]).is_empty();
     let records = world.records()?;
     let source = records.get(&from.target.id);
     let destination = records.get(&to.target.id);
@@ -266,6 +271,10 @@ pub fn run(ctx: &Context, args: &CopyArgs) -> Result<CopyOutcome> {
                 name: Some(there.name.clone()),
                 ..skipped(s, SkipReason::AlreadyInstalled)
             });
+            continue;
+        }
+        if shares {
+            pushed.push(skipped(s, SkipReason::AddonsShared));
             continue;
         }
         if matches!(a.r#ref, Ref::File { .. }) {

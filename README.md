@@ -786,7 +786,7 @@ omaddons copy --from era --to anniversary --strict   # exit 6 when an addon fail
 omaddons copy --from era --to anniversary --no-deps  # only the addons copied, not what their TOCs require there
 ```
 
-Each side is exactly one client, and `-t` is a usage error. Each addon installs from its ref on its recorded channel as `install` would, taking the newest release that loads on `--to`, unpinned, since versions differ between flavors. Dependency records, skip marks and `--any-flavor` are not copied. Three kinds are skipped, never failed: one already on `--to` (`already_installed`), one from a local file or folder (`local_source`) and one with no build that loads there (`no_build_for_target`). A bound run's token covers the source client too.
+Each side is exactly one client, and `-t` is a usage error. Each addon installs from its ref on its recorded channel as `install` would, taking the newest release that loads on `--to`, unpinned, since versions differ between flavors. Dependency records, skip marks and `--any-flavor` are not copied. Four kinds are skipped, never failed: one already on `--to` (`already_installed`), one from a local file or folder (`local_source`), one with no build that loads there (`no_build_for_target`), and every addon when the two clients share one AddOns directory (`addons_shared`), where each is in `--to`'s directory already and stays `--from`'s to manage. A bound run's token covers the source client too.
 
 ### `remove <ADDON>...`
 

@@ -12,8 +12,9 @@ use common::home::{Run, wait};
 use common::http::Asset;
 use serde_json::Value;
 use support::{
-    Shared, argv_of, assert_owned_on, assert_owned_on_era, assert_undo_conflict, codes,
-    history_len, missing_dependencies, shared_with_a_dependency, statuses, tx_of,
+    Shared, argv_of, assert_owned_on, assert_owned_on_era, assert_undo_conflict, codes, copied,
+    history_len, missing_dependencies, release_for_every_client, shared_with_a_dependency,
+    statuses, tx_of,
 };
 
 #[cfg(test)]
@@ -246,6 +247,40 @@ mod support {
         );
         fs::write(dir.join("50-deps.toml"), text).unwrap();
         s
+    }
+
+    /// One GitHub release, `gh:o/all` (the folder `All`), which loads on retail too.
+    pub fn release_for_every_client(s: &Shared) {
+        let all = [Folder {
+            name: "All",
+            interface: "11509, 20506, 120105",
+            deps: &[],
+            optional: &[],
+        }];
+        release_graph(
+            &s.home.http,
+            &[Node {
+                base: "https://github.com/o/all",
+                tag: "v1",
+                folders: &all,
+            }],
+        );
+    }
+
+    /// Each item of a `copy` as `(name, status, skip_reason)`.
+    pub fn copied(envelope: &Value) -> Vec<(String, String, Option<String>)> {
+        envelope["data"]["targets"][0]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["name"].as_str().unwrap_or_default().to_owned(),
+                    i["status"].as_str().unwrap_or_default().to_owned(),
+                    i["skip_reason"].as_str().map(str::to_owned),
+                )
+            })
+            .collect()
     }
 
     /// The `missing_dependency` warnings of a run.
@@ -1116,4 +1151,118 @@ fn a_dependency_the_other_client_provides_installs_nothing() {
         "{}",
         r.context()
     );
+}
+
+/// A copy between two clients that share one AddOns directory has nothing to copy
+/// (omad-6c27v): every addon of `--from` is in `--to`'s directory already and stays
+/// `--from`'s, so each is skipped, never failed with a fix that installs it where it is.
+/// Nothing is planned, in a preview or a run, and `--strict` counts no skip.
+#[test]
+fn a_copy_between_the_two_clients_skips_what_they_share() {
+    let s = shared_with_a_dependency();
+    s.run(&["install", "gh:o/dep", "gh:o/req", "-t", "era"])
+        .expect(0);
+    let before = history_len(&s);
+    for more in [&["--dry-run"][..], &[][..], &["--strict"][..]] {
+        let mut argv = vec!["copy", "--from", "era", "--to", "anniversary"];
+        argv.extend(more);
+        let r = s.run(&argv);
+        let envelope = r.expect(0);
+        let shared = |name: &str| {
+            (
+                name.to_owned(),
+                "skipped".to_owned(),
+                Some("addons_shared".to_owned()),
+            )
+        };
+        assert_eq!(
+            (
+                copied(&envelope),
+                &envelope["data"]["targets"][0]["tx"],
+                &envelope["data"]["summary"]["skipped"],
+                &envelope["partial"],
+            ),
+            (
+                vec![shared("Dep"), shared("Req")],
+                &Value::Null,
+                &Value::from(2),
+                &Value::from(false),
+            ),
+            "{more:?}\n{}",
+            r.context()
+        );
+    }
+    assert_eq!(history_len(&s), before, "nothing was committed");
+    assert!(s.listed("anniversary").is_empty());
+
+    // For people: why there is nothing to copy.
+    let human = s
+        .home
+        .exec(&["copy", "--from", "era", "--to", "anniversary"].map(str::to_owned));
+    assert_eq!(human.code, 0, "{}", human.context());
+    assert!(
+        human
+            .stdout
+            .contains("Dep is in the AddOns directory both clients share"),
+        "{}",
+        human.context()
+    );
+}
+
+/// An addon both clients record (doubled before that was refused) is on `--to` as any
+/// installed addon is: `already_installed`, as before.
+#[test]
+fn a_copy_between_the_two_clients_knows_what_both_record() {
+    let s = Shared::new();
+    // Record Both on each client while their AddOns are apart.
+    let anniversary = s.home.addons("_anniversary_");
+    fs::remove_file(&anniversary).unwrap();
+    fs::create_dir_all(&anniversary).unwrap();
+    let both = s.both.display().to_string();
+    s.run(&["install", &both, "-t", "era"]).expect(0);
+    s.run(&["install", &both, "-t", "anniversary"]).expect(0);
+    fs::remove_dir_all(&anniversary).unwrap();
+    s.link();
+    assert_eq!(s.listed("anniversary"), ["Both"]);
+
+    let r = s.run(&["copy", "--from", "era", "--to", "anniversary"]);
+    assert_eq!(
+        copied(&r.expect(0)),
+        [(
+            "Both".to_owned(),
+            "skipped".to_owned(),
+            Some("already_installed".to_owned())
+        )],
+        "{}",
+        r.context()
+    );
+}
+
+/// A copy from a third client is the install it always was: a folder the client
+/// sharing `--to`'s directory records is that client's, and the refusal says so.
+#[test]
+fn a_copy_from_a_third_client_is_still_refused_what_the_sibling_records() {
+    let s = Shared::with(&["wow_classic_era", "wow_anniversary", "wow"]);
+    release_for_every_client(&s);
+    s.run(&["install", "gh:o/all", "-t", "era"]).expect(0);
+    s.run(&["install", "gh:o/all", "-t", "retail"]).expect(0);
+
+    let r = s.run(&["copy", "--from", "retail", "--to", "anniversary"]);
+    let envelope = r.expect(4);
+    let folder = &envelope["error"]["details"]["folders"][0];
+    assert_eq!(
+        (
+            &envelope["error"]["code"],
+            &folder["reason"],
+            &folder["owner_target"],
+        ),
+        (
+            &Value::from("ownership_conflict"),
+            &Value::from("owned_on_shared_target"),
+            &Value::from("era"),
+        ),
+        "{}",
+        r.context()
+    );
+    assert!(s.listed("anniversary").is_empty());
 }
