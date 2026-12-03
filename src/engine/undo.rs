@@ -2514,7 +2514,7 @@ fn plan_saved_variables(
         })
         .map(|op| op.folder.clone())
         .collect();
-    plan.out_of_scope = skipped.max(sv_candidates(client, &folders).skipped);
+    plan.out_of_scope = skipped.max(sv_candidates(client, &folders)?.skipped);
     plan.counts.kept = gone;
     if changed.is_empty() {
         return Ok(plan);

@@ -204,7 +204,7 @@ pub fn prestage_saved_variables(
     folders: &[FolderName],
 ) -> Result<SvPrestage> {
     let mut prestage = SvPrestage::default();
-    for (rel, present) in sv_candidates(client, folders).files {
+    for (rel, present) in sv_candidates(client, folders)?.files {
         let Some(source) = present else {
             continue;
         };
@@ -252,7 +252,7 @@ pub fn finish_saved_variables(
     mut prestage: SvPrestage,
 ) -> Result<SvReport> {
     failpoint::hit("engine.snapshot.sv").map_err(|e| fail(&client.wtf(), &e))?;
-    let candidates = sv_candidates(client, folders);
+    let candidates = sv_candidates(client, folders)?;
     let mut entries = Vec::new();
     let mut report = SvReport {
         sv_files_snapshotted: 0,
@@ -405,7 +405,33 @@ pub struct SvCandidates {
 /// `SavedVariables` directory counts only where it resolves inside the client directory:
 /// SavedVariables are protected there and nowhere else, as the write scope admits
 /// nothing else. A directory reached under two names is listed once.
-pub fn sv_candidates(client: &ClientPaths, folders: &[FolderName]) -> SvCandidates {
+///
+/// A folder on the way that is there and cannot be listed is an `io` error, never an
+/// empty one: its files would be recorded as absent, and an undo takes a file its
+/// manifest records as absent for one the new version created and moves it out of
+/// `WTF/`. So every caller stops there, before anything moves.
+pub fn sv_candidates(client: &ClientPaths, folders: &[FolderName]) -> Result<SvCandidates> {
+    candidates(client, folders).map_err(|e| unlistable(client, &e))
+}
+
+/// The `io` error of a SavedVariables walk that met a folder it could not list. It names
+/// the client's `WTF` folder and never the folder itself: the paths below `WTF/` hold
+/// account, realm and character names.
+fn unlistable(client: &ClientPaths, e: &std::io::Error) -> Error {
+    let wtf = client.wtf().display().to_string();
+    Error::new(
+        crate::error::ErrorCode::Io,
+        format!(
+            "{wtf}: a folder on the way to its SavedVariables cannot be listed ({e}), so the files there cannot be told from missing ones"
+        ),
+        Suggestion::text(format!(
+            "make every folder under {wtf} listable again (for a permission problem, `chmod -R u+rX` on it), then run the command again"
+        )),
+    )
+    .details(serde_json::json!({ "path": wtf }))
+}
+
+fn candidates(client: &ClientPaths, folders: &[FolderName]) -> std::io::Result<SvCandidates> {
     let mut out = SvCandidates::default();
     let mut seen = BTreeSet::new();
     // Each file once, whatever the case: a folder named twice (a handover's two ops on
@@ -419,8 +445,8 @@ pub fn sv_candidates(client: &ClientPaths, folders: &[FolderName]) -> SvCandidat
         .filter(|want| !want.to_ascii_lowercase().starts_with("savedvariables.lua"))
         .filter(|want| unique.insert(want.to_ascii_lowercase()))
         .collect();
-    for (rel, sv) in sv_dirs(client) {
-        let present: BTreeMap<String, String> = files(&sv)
+    for (rel, sv) in sv_dirs(client)? {
+        let present: BTreeMap<String, String> = unless_left_alone(client, &sv, files(&sv))?
             .into_iter()
             .map(|name| (name.to_ascii_lowercase(), name))
             .collect();
@@ -445,7 +471,7 @@ pub fn sv_candidates(client: &ClientPaths, folders: &[FolderName]) -> SvCandidat
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// The stamp digest of every file in every `SavedVariables` directory of the client's
@@ -453,16 +479,17 @@ pub fn sv_candidates(client: &ClientPaths, folders: &[FolderName]) -> SvCandidat
 /// [`sv_skip`] leaves alone excepted): what the preview of a partial restore observes.
 /// It covers more than the candidates, so that a play session since the preview refuses
 /// the bound run whichever addons it names, and naming other addons changes only the
-/// preview's selection (M3-D46).
+/// preview's selection (M3-D46). A walk that meets a folder it cannot list stamps
+/// nothing: the preview's plan ([`sv_candidates`]) has refused by then.
 pub fn sv_stamp(client: &ClientPaths) -> crate::fsx::StampDigest {
     use std::os::unix::fs::MetadataExt;
     let mut entries = Vec::new();
     let mut seen = BTreeSet::new();
-    for (rel, sv) in sv_dirs(client) {
+    for (rel, sv) in sv_dirs(client).unwrap_or_default() {
         if sv_skip(client, &sv).is_some() || !seen.insert(resolved(&sv)) {
             continue;
         }
-        for name in files(&sv) {
+        for name in files(&sv).unwrap_or_default() {
             let Ok(meta) = std::fs::symlink_metadata(sv.join(&name)) else {
                 continue;
             };
@@ -486,44 +513,64 @@ pub fn sv_stamp(client: &ClientPaths) -> crate::fsx::StampDigest {
 /// character, with its path relative to the WTF it is under, each folder spelled as on
 /// disk (an absent `SavedVariables` as `SavedVariables`). Every spelling of `WTF`,
 /// `Account` and `SavedVariables` is walked, so what a folder spelled two ways holds is
-/// counted.
-fn sv_dirs(client: &ClientPaths) -> Vec<(String, PathBuf)> {
+/// counted. An error when a folder of the walk (the client's, a `WTF`, an `Account`, an
+/// account's, a realm's or a character's) is there and cannot be listed, unless it is
+/// left alone anyway ([`unless_left_alone`]): the `SavedVariables` under it would be
+/// missed, or recorded as absent ones.
+fn sv_dirs(client: &ClientPaths) -> std::io::Result<Vec<(String, PathBuf)>> {
     let name = |path: &Path| {
         path.file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
+    let spelled = |dir: &Path, name: &str| unless_left_alone(client, dir, spellings(dir, name));
+    let folders = |dir: &Path| unless_left_alone(client, dir, dirs(dir));
     let mut out = Vec::new();
-    let mut add = |rel: String, dir: PathBuf| {
-        let spellings = find_children(&dir, "SavedVariables");
+    let mut add = |rel: String, dir: PathBuf| -> std::io::Result<()> {
+        let spellings = spelled(&dir, "SavedVariables")?;
         if spellings.is_empty() {
             out.push((format!("{rel}/SavedVariables"), dir.join("SavedVariables")));
         }
         for sv in spellings {
             out.push((format!("{rel}/{}", name(&sv)), sv));
         }
+        Ok(())
     };
-    for wtf in find_children(client.client_dir(), "WTF") {
-        for accounts in find_children(&wtf, "Account") {
+    for wtf in spelled(client.client_dir(), "WTF")? {
+        for accounts in spelled(&wtf, "Account")? {
             let a = name(&accounts);
-            for account in dirs(&accounts) {
+            for account in folders(&accounts)? {
                 let account_dir = accounts.join(&account);
-                add(format!("{a}/{account}"), account_dir.clone());
-                for realm in dirs(&account_dir) {
+                add(format!("{a}/{account}"), account_dir.clone())?;
+                for realm in folders(&account_dir)? {
                     if realm.eq_ignore_ascii_case("SavedVariables") {
                         continue;
                     }
-                    for character in dirs(&account_dir.join(&realm)) {
+                    for character in folders(&account_dir.join(&realm))? {
                         add(
                             format!("{a}/{account}/{realm}/{character}"),
                             account_dir.join(&realm).join(&character),
-                        );
+                        )?;
                     }
                 }
             }
         }
     }
-    out
+    Ok(out)
+}
+
+/// What listing `dir` gave on the SavedVariables walk, where a folder that is left alone
+/// anyway ([`sv_skip`]: it is outside the client, or under a folder spelled two ways)
+/// may fail to list: nothing under it is snapshotted or written, so it counts as empty.
+fn unless_left_alone<T: Default>(
+    client: &ClientPaths,
+    dir: &Path,
+    listed: std::io::Result<T>,
+) -> std::io::Result<T> {
+    match listed {
+        Err(_) if sv_skip(client, dir).is_some() => Ok(T::default()),
+        listed => listed,
+    }
 }
 
 /// Why the `SavedVariables` directory `sv` is left alone, if it is: a folder on its way
@@ -1119,34 +1166,88 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String> {
         .map_err(|e| fail(path, &e))
 }
 
-/// Directory names in `dir`, symlinks to directories included, sorted; nothing when it
-/// cannot be read.
-fn dirs(dir: &Path) -> Vec<String> {
-    entries(dir, true)
+/// Whether `e` says nothing is there to read: it is absent, a link that leads nowhere or
+/// in a circle, or not a directory.
+fn nothing_there(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(e.kind(), NotFound | NotADirectory)
+        || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
 }
 
-/// Regular file names in `dir` (never a symlink), sorted.
-fn files(dir: &Path) -> Vec<String> {
-    entries(dir, false)
+/// The entries of `dir`: none when nothing is there to list ([`nothing_there`]). Any
+/// other failure, of the listing or of one entry of it, is the error: a folder that is
+/// there and cannot be read is not an empty one.
+fn listed(dir: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(dir).and_then(Iterator::collect) {
+        Err(e) if nothing_there(&e) => Ok(Vec::new()),
+        listed => listed,
+    }
 }
 
-fn entries(dir: &Path, want_dirs: bool) -> Vec<String> {
-    let Ok(listing) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = listing
-        .filter_map(std::result::Result::ok)
-        .filter(|e| {
-            if want_dirs {
-                std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir())
-            } else {
-                e.file_type().is_ok_and(|t| t.is_file())
-            }
-        })
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
+/// The entry's own kind, never a symlink's target's; `None` when it is gone since the
+/// listing.
+fn kind(entry: &std::fs::DirEntry) -> std::io::Result<Option<std::fs::FileType>> {
+    match entry.file_type() {
+        Ok(kind) => Ok(Some(kind)),
+        Err(e) if nothing_there(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the symlink at `link` leads to a directory. One that leads nowhere does not.
+fn leads_to_dir(link: &Path) -> std::io::Result<bool> {
+    match std::fs::metadata(link) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e) if nothing_there(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Directory names in `dir`, symlinks to directories included, sorted ([`listed`]).
+fn dirs(dir: &Path) -> std::io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in listed(dir)? {
+        let Some(kind) = kind(&entry)? else {
+            continue;
+        };
+        let is_dir = kind.is_dir() || (kind.is_symlink() && leads_to_dir(&entry.path())?);
+        if is_dir && let Ok(name) = entry.file_name().into_string() {
+            names.push(name);
+        }
+    }
     names.sort();
-    names
+    Ok(names)
+}
+
+/// Regular file names in `dir` (never a symlink), sorted ([`listed`]).
+fn files(dir: &Path) -> std::io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in listed(dir)? {
+        if kind(&entry)?.is_some_and(|kind| kind.is_file())
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Every entry of `dir` named `name` ignoring ASCII case, sorted ([`listed`]): what
+/// `discover::find_children` gives, but a folder that cannot be listed is an error.
+fn spellings(dir: &Path, name: &str) -> std::io::Result<Vec<PathBuf>> {
+    let mut matches: Vec<PathBuf> = listed(dir)?
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })
+        .map(|entry| entry.path())
+        .collect();
+    matches.sort();
+    Ok(matches)
 }
 
 #[cfg(test)]
@@ -1722,7 +1823,7 @@ mod tests {
     /// [`candidates`] with every reason a file was skipped.
     fn candidates_skipped(scene: &Scene) -> (usize, usize, SvSkipped) {
         let folders = [name("Foo"), name("Gone")].map(MutableFolderName::into_folder);
-        let found = sv_candidates(&scene.client, &folders);
+        let found = sv_candidates(&scene.client, &folders).unwrap();
         let existing = found.files.iter().filter(|(_, f)| f.is_some()).count();
         (found.files.len(), existing, found.skipped)
     }
@@ -1737,7 +1838,8 @@ mod tests {
         assert_eq!(candidates(&scene), (8, 4, 0));
         // A folder named twice (a handover's two ops), in any case, is one candidate.
         let twice = [name("Foo"), name("Gone"), name("foo")].map(MutableFolderName::into_folder);
-        assert_eq!(sv_candidates(&scene.client, &twice).files.len(), 8);
+        let found = sv_candidates(&scene.client, &twice).unwrap();
+        assert_eq!(found.files.len(), 8);
 
         // WTF/ in a sync folder: nothing is a candidate, the existing files are counted.
         let scene = Scene::new();
@@ -1857,6 +1959,154 @@ mod tests {
         for private in ["123456", "RealmName", "CharName", "WTF/Account"] {
             assert!(!wire.contains(private), "{wire}");
         }
+    }
+
+    /// A folder at mode 000 until dropped, so the scene can be removed.
+    struct Locked(PathBuf);
+
+    impl Locked {
+        /// `None` when this user lists the folder anyway (root): the case cannot be made.
+        fn new(dir: &Path) -> Option<Self> {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let locked = Self(dir.to_path_buf());
+            std::fs::read_dir(dir).is_err().then_some(locked)
+        }
+    }
+
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    /// Every folder of the walk: one that is there and cannot be listed stops the
+    /// snapshot, where its SavedVariables were recorded as absent (and an undo then moved
+    /// them out of `WTF/` as files the new version created) or not looked for at all.
+    #[test]
+    fn a_folder_of_the_walk_that_cannot_be_listed_is_an_error_never_an_empty_one() {
+        let folders = [name("Foo"), name("Gone")].map(MutableFolderName::into_folder);
+        for rel in [
+            "",
+            "WTF",
+            "WTF/Account",
+            "WTF/Account/123456#1",
+            "WTF/Account/123456#1/SavedVariables",
+            "WTF/Account/123456#1/RealmName",
+            "WTF/Account/123456#1/RealmName/CharName",
+            "WTF/Account/123456#1/RealmName/CharName/SavedVariables",
+        ] {
+            let scene = Scene::new();
+            let wtf = scene.client.wtf().display().to_string();
+            let Some(locked) = Locked::new(&scene.client.client_dir().join(rel)) else {
+                return;
+            };
+            let error = sv_candidates(&scene.client, &folders).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Io, "{rel}: {error:?}");
+            assert!(error.message.starts_with(&wtf), "{rel}: {}", error.message);
+            assert!(
+                error.message.contains("Permission denied"),
+                "{rel}: {}",
+                error.message
+            );
+            assert_eq!(error.details["path"], wtf.as_str(), "{rel}");
+            // Never the folder: its path holds account, realm and character names.
+            let wire = serde_json::to_string(&error).unwrap();
+            for private in ["123456", "RealmName", "CharName", "WTF/Account"] {
+                assert!(!wire.contains(private), "{rel}: {wire}");
+            }
+            // Neither snapshot step writes a manifest that calls the files absent.
+            let mut s = scene.session();
+            let snapshot = scene.snapshot();
+            let prestaged = prestage_saved_variables(&mut s, &snapshot, &scene.client, &folders);
+            assert_eq!(prestaged.unwrap_err().code, ErrorCode::Io, "{rel}");
+            let finished = snapshot_saved_variables(&mut s, &scene.tx, &scene.client, &folders);
+            assert_eq!(finished.unwrap_err().code, ErrorCode::Io, "{rel}");
+            // (Looked for once the folder lists again: a locked client folder hides it.)
+            drop(locked);
+            assert!(!snapshot.join("WTF.manifest.json").exists(), "{rel}");
+            // Listable again, it is walked as ever.
+            assert_eq!(candidates(&scene), (8, 4, 0), "{rel}");
+        }
+    }
+
+    /// Nothing there to list is not a folder that cannot be read: an absent
+    /// `SavedVariables`, a link that leads nowhere or in a circle, and a plain file of
+    /// that name hold no settings, so their candidates are recorded as absent.
+    #[test]
+    fn a_saved_variables_folder_that_is_not_there_is_empty_not_an_error() {
+        let character = |scene: &Scene| {
+            scene
+                .client
+                .wtf()
+                .join("Account/123456#1/RealmName/CharName")
+        };
+        let gone = |scene: &Scene| {
+            let sv = character(scene).join("SavedVariables");
+            std::fs::remove_dir_all(&sv).unwrap();
+            sv
+        };
+        // A folder beside the client that is not there, for a link to lead to.
+        let nowhere = |scene: &Scene| scene.client.client_dir().with_file_name("unmounted");
+        // Absent: its four candidates stay, none existing; the account's are as ever.
+        let scene = Scene::new();
+        gone(&scene);
+        assert_eq!(candidates(&scene), (8, 2, 0));
+        // A link that leads nowhere.
+        let scene = Scene::new();
+        std::os::unix::fs::symlink(nowhere(&scene), gone(&scene)).unwrap();
+        assert_eq!(candidates(&scene), (8, 2, 0));
+        // A link that leads in a circle.
+        let scene = Scene::new();
+        std::os::unix::fs::symlink("SavedVariables", gone(&scene)).unwrap();
+        assert_eq!(candidates(&scene), (8, 2, 0));
+        // A plain file of that name.
+        let scene = Scene::new();
+        std::fs::write(gone(&scene), "").unwrap();
+        assert_eq!(candidates(&scene), (8, 2, 0));
+        // A dead link among the accounts, the realms and the characters is no folder.
+        let scene = Scene::new();
+        let account = scene.client.wtf().join("Account/123456#1");
+        for dir in [
+            account.parent().unwrap(),
+            account.as_path(),
+            &account.join("RealmName"),
+        ] {
+            std::os::unix::fs::symlink(nowhere(&scene), dir.join("Old")).unwrap();
+        }
+        assert_eq!(candidates(&scene), (8, 4, 0));
+    }
+
+    /// A folder that is left alone anyway may fail to list: nothing under it is
+    /// snapshotted or written, so it is no reason to stop a change. What can be listed
+    /// of it is still counted.
+    #[test]
+    fn a_folder_outside_the_client_that_cannot_be_listed_is_no_error() {
+        let sync = tempfile::tempdir().unwrap();
+        // The account's own SavedVariables cannot be listed: the character's count.
+        let scene = Scene::new();
+        let account = scene.client.wtf().join("Account/123456#1");
+        let away = sync.path().join("a/123456#1");
+        link_away(&account, &away);
+        assert_eq!(candidates(&scene), (0, 0, 4));
+        let Some(locked) = Locked::new(&away.join("SavedVariables")) else {
+            return;
+        };
+        assert_eq!(candidates(&scene), (0, 0, 2));
+        drop(locked);
+        // The account folder itself cannot be listed: nothing of it is counted.
+        let locked = Locked::new(&away).unwrap();
+        assert_eq!(candidates(&scene), (0, 0, 0));
+        drop(locked);
+        // Under a folder spelled two ways, the same.
+        let scene = Scene::new();
+        std::fs::create_dir_all(scene.client.client_dir().join("wtf")).unwrap();
+        let account = scene.client.wtf().join("Account/123456#1");
+        let locked = Locked::new(&account.join("SavedVariables")).unwrap();
+        let (files, existing, skipped) = candidates_skipped(&scene);
+        assert_eq!((files, existing, skipped.two_spellings), (0, 0, 2));
+        drop(locked);
     }
 
     #[test]

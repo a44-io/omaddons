@@ -158,7 +158,7 @@ pub fn plan(
         .unwrap_or_default();
     let owners = Owners::new(addons);
     let folders: Vec<FolderName> = addons.iter().flat_map(|a| a.folders.clone()).collect();
-    let live = sv_candidates(&client, &folders);
+    let live = sv_candidates(&client, &folders)?;
     // The backup's side counted apart: one file left alone on both sides is one file,
     // as undo counts them (each reason's larger count).
     let mut backup_side = SvSkipped::default();

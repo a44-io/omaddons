@@ -161,6 +161,7 @@ mod stage;
 mod status;
 mod status_errors;
 mod status_unreadable;
+mod sv_unreadable;
 mod sync;
 mod target_selection;
 mod targets;
