@@ -63,12 +63,25 @@ var HISTORY_LIMIT = 100
 var HISTORY_FIXED = ["backup", "config", "target", "auth", "export", "dismiss", "widget", "skill"]
 // The kinds whose lines name the addons they changed, and so a title that counts them.
 var HISTORY_ADDON_KINDS = ["install", "update", "remove", "adopt", "sync"]
+// What a `skip` transaction does to an addon's marks (README `history -v`).
+var HISTORY_SKIP_CHANGES = ["skip_marked", "skip_cleared", "skip_changed"]
 // History's glyphs (§5.4): a change, and a change an agent made.
 var HISTORY_GLYPH = 0xF02DA
 var AGENT_GLYPH = 0xF06A9
 
 function historyRef(t) {
   return t && typeof t === "object" ? { "id": str(t.id), "key": str(t.key) } : null
+}
+
+// The version labels of an item's skip notes (`skips_marked`, `skips_cleared`), each once.
+function skipVersions(notes) {
+  var out = []
+  var list = Array.isArray(notes) ? notes : []
+  for (var i = 0; i < list.length; i++) {
+    var version = list[i] && typeof list[i] === "object" ? str(list[i].version) : ""
+    if (version !== "" && out.indexOf(version) === -1) out.push(version)
+  }
+  return out
 }
 
 // `history -v --limit 200`'s envelope as History's model: `{failed, entries, truncated,
@@ -95,7 +108,8 @@ function reduceHistory(env) {
       "targets": refs.filter(function(t) { return !!t && t.id !== "" }),
       "items": (Array.isArray(l.items) ? l.items : []).filter(function(item) { return item && typeof item === "object" }).map(function(item) {
         return { "addon": strOrNull(item.addon), "change": str(item.change), "folders": num(item.folders),
-          "from": strOrNull(item.from_version), "to": strOrNull(item.to_version) }
+          "from": strOrNull(item.from_version), "to": strOrNull(item.to_version),
+          "skipsMarked": skipVersions(item.skips_marked), "skipsCleared": skipVersions(item.skips_cleared) }
       }),
       "backup": l.backup && typeof l.backup === "object" ? { "id": str(l.backup.id), "kind": str(l.backup.kind) } : null
     })
@@ -131,10 +145,16 @@ function historyStanding(entries) {
 }
 
 // An addon's change as one phrase: "DBM 12.1.14 → 12.1.15", "Bar 2.1.0", "DBM"; a
-// whole `WTF/` restore names no addon: "every setting".
+// whole `WTF/` restore names no addon: "every setting". A skip names the releases it
+// marked or cleared ("DBM 12.1.15"), never the installed one, which it leaves where it is
+// (as `history -v` prints it, omad-xyip6.3).
 function historyItemText(item) {
   var versions = item.from && item.to && item.from !== item.to ? item.from + " → " + item.to : (item.to || item.from || "")
   if (!item.addon) return copy("history.item.settings")
+  if (HISTORY_SKIP_CHANGES.indexOf(item.change) !== -1) {
+    var marks = item.change === "skip_cleared" ? item.skipsCleared : item.skipsMarked
+    versions = Array.isArray(marks) ? marks.join(", ") : ""
+  }
   return versions ? item.addon + " " + versions : item.addon
 }
 
@@ -152,6 +172,13 @@ function historyTitle(kind, items, revertedKind) {
   if (kind === "pin") {
     var unpinned = items.some(function(item) { return item.change === "unpinned" }) && !items.some(function(item) { return item.change === "pinned" })
     return addons.length ? copy(unpinned ? "history.title.unpin" : "history.title.pin", slots) : copy("history.title.pin.none")
+  }
+  // A skip or an offer-again when every addon's change is that one; marks changed both
+  // ways, or a line whose records are gone (`edited`), says only that they changed.
+  if (kind === "skip") {
+    var every = function(change) { return addons.length > 0 && items.every(function(item) { return item.change === change }) }
+    return every("skip_marked") ? copy("history.title.skip", slots) : every("skip_cleared") ? copy("history.title.unskip", slots)
+      : copy("history.title.skip.none")
   }
   if (kind === "update" && items.length > 0 && items.every(function(item) { return item.change === "reinstalled" })) {
     return copy("history.title.reinstall", slots)
@@ -370,7 +397,8 @@ function historyPage(history, key, statusTargets, nowMs) {
     changed.forEach(function(item) {
       // A whole `WTF/` names no addon: its own words ("Restored every setting").
       var id2 = (item.addon ? "history.change." : "history.change.whole.") + item.change
-      var text = COPY.hasOwnProperty(id2) ? copy(id2, { "item": historyItemText(item) }) : historyItemText(item)
+      var cleared = Array.isArray(item.skipsCleared) ? item.skipsCleared.join(", ") : ""
+      var text = COPY.hasOwnProperty(id2) ? copy(id2, { "item": historyItemText(item), "cleared": cleared }) : historyItemText(item)
       var line = { "kind": "item", "text": text, "addon": str(item.addon), "target": id, "index": items.length }
       items.push(line)
       lines.push(line)

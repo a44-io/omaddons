@@ -3634,6 +3634,32 @@ fn skip_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         &serde_json::json!("manual"),
     );
 
+    log.step("History after it: the skip, and the offer-again before it (omad-xyip6.3)");
+    let read = home.exec(&fill(t, "history", &[]));
+    let history = write_fixture(dir, "skip-skipped-history", &read, 0);
+    pin_history_times(dir, "skip-skipped-history", &read.stdout, HISTORY_NEWEST_AT);
+    let marks: Vec<(&str, &str)> = history["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "skip")
+        .map(|e| {
+            let item = &e["items"][0];
+            let change = item["change"].as_str().unwrap();
+            let notes = if change == "skip_marked" {
+                &item["skips_marked"]
+            } else {
+                &item["skips_cleared"]
+            };
+            (change, notes[0]["version"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [("skip_marked", "v2"), ("skip_cleared", "v2")],
+        "{history}"
+    );
+
     log.step("a WowAce re-tag: its row names revision 1402");
     let mut ace = Home::new(&["wow"]);
     log.env(&ace);

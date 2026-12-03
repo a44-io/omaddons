@@ -5455,6 +5455,51 @@ describe("History", () => {
     expect(M.historyPage(history(), "run:nosuch", [], soon())).toBeNull()
   })
 
+  // omad-xyip6.3. The scene (tests/omarchy_widget.rs skip_fixtures), newest first: Skip
+  // this release on Foo v2, the Offer again before it, the undo of the update to v2 and
+  // that update, with Foo v1 installed throughout the two skips. A skip's item carries
+  // the installed version in both its version fields: the release is in its marks.
+  test("a skip and an offer-again say so and name the release, never the installed version", () => {
+    const skips = () => M.reduceHistory(fixture("skip-skipped-history"))
+    const targets = [{ id: "retail", displayName: "Retail" }]
+    const rows = M.historyRows(skips(), "", targets, { nowMs: soon() })
+    expect(rows.slice(0, 4).map((r) => [r.kind, r.title, r.detail, r.state])).toEqual([
+      ["skip", "Skipped a release of Foo", "Foo v2", "undoable"],
+      ["skip", "Offered a release of Foo again", "Foo v2", "undoable"],
+      ["undo", "Undid the update", "Foo v2 → v1", "redo"],
+      ["update", "Updated Foo", "Foo v1 → v2", "undone"]])
+    const page = (row) => M.historyPage(skips(), row.key, targets, soon()).lines.map((l) => l.text)
+    expect([page(rows[0]), page(rows[1])]).toEqual([["Skipped Foo v2"], ["Offered Foo v2 again"]])
+    // Several addons are counted; marks that changed both ways, and a line whose records
+    // are gone (`edited`, no marks), say only that the skipped releases changed.
+    const item = (addon, change, marked, cleared) => ({ addon, change, folders: 0, from: "v1", to: "v1", skipsMarked: marked, skipsCleared: cleared })
+    table([
+      ["two_addons_skipped", [item("Foo", "skip_marked", ["v2"], []), item("Bar", "skip_marked", ["v3"], [])], "Skipped releases of 2 addons"],
+      ["two_addons_offered", [item("Foo", "skip_cleared", [], ["v2"]), item("Bar", "skip_cleared", [], ["v3"])], "Offered releases of 2 addons again"],
+      ["both_ways", [item("Foo", "skip_changed", ["v3"], ["v2"])], "Changed the skipped releases"],
+      ["one_of_each", [item("Foo", "skip_marked", ["v2"], []), item("Bar", "skip_cleared", [], ["v3"])], "Changed the skipped releases"],
+      ["records_gone", [item("Foo", "edited", [], [])], "Changed the skipped releases"],
+      ["no_item", [], "Changed the skipped releases"],
+    ], (items) => M.historyTitle("skip", items, ""))
+    table([
+      ["marked", item("Foo", "skip_marked", ["v2", "v3"], []), "Foo v2, v3"],
+      ["cleared", item("Foo", "skip_cleared", [], ["v2"]), "Foo v2"],
+      ["both_ways_names_the_marked", item("Foo", "skip_changed", ["v3"], ["v2"]), "Foo v3"],
+      ["no_mark_read", item("Foo", "skip_marked", [], []), "Foo"],
+      ["a_line_read_before_marks", { addon: "Foo", change: "skip_marked", from: "v1", to: "v1" }, "Foo"],
+      ["an_update_is_unchanged", item("Foo", "updated", [], []), "Foo v1"],
+    ], (it) => M.historyItemText(it))
+    // The page says both sides of marks that changed both ways.
+    const both = { entries: [{ tx: "A", run: "AR", kind: "skip", at: "2026-11-01T00:00:00Z", actor: "human", reason: null, reverts: null, plan: null,
+      targets: [{ id: "retail", key: "K" }], items: [item("Foo", "skip_changed", ["v3"], ["v2"])], restoredFrom: "" }] }
+    expect(M.historyPage(both, "run:AR", targets, soon()).lines.map((l) => l.text)).toEqual(["Skipped Foo v3 and offered v2 again"])
+    // The reader keeps each note's version once, and nothing that is no note.
+    const env = fixture("skip-skipped-history")
+    const first = JSON.parse(JSON.stringify(env))
+    first.data.entries[0].items[0].skips_marked = [{ addon: "Foo", version: "v2", release: null }, { addon: "Foo", version: "v2", release: null }, null, { addon: "Foo" }]
+    expect(M.reduceHistory(first).entries[0].items[0].skipsMarked).toEqual(["v2"])
+  })
+
   test("an addon's page lists its newest changes, each opening its change's page", () => {
     const page = M.addonPage({ name: "Bar", history: history(), statusTargets: [], nowMs: soon() })
     expect(page.changes.map((c) => c.text.replace(/ · 30 min ago/, ""))).toEqual([
