@@ -180,7 +180,7 @@ impl WarningCode {
             | Self::BackupCopied
             | Self::BeforeRestoreSkipped => "none: this warning carries no fix",
             Self::MissingDependency => {
-                "`omaddons install <ref> -t <id>` (or `--reinstall` its owner), `omaddons search <folder>`, a listing, or no `--no-deps`"
+                "`omaddons install <ref> -t <id>` (or with `--reinstall`), `omaddons search <folder>`, a listing, or no `--no-deps`"
             }
             Self::ClientNotLaunchedSincePatch => "prose: launch the client once",
             Self::WidgetOutdated => "`omaddons omarchy install`",

@@ -2513,13 +2513,15 @@ const MAX_ADDONS: &str = "DEPENDENCY_MAX_ADDONS";
 
 /// `missing_dependency`: `requester` needs `folder`, and nothing was installed for it.
 /// `detail` is the owner for `managed_folder_missing` and the limit's name for
-/// `limit_reached`.
+/// `limit_reached`. `committing` is the requester's ref when the run commits: what
+/// `--no-deps` left out is then asked for by installing the requester again.
 fn missing_dependency(
     target: &Target,
     requester: &str,
     unresolved: &Unresolved,
     detail: Option<&str>,
     argv: &[String],
+    committing: Option<&Ref>,
 ) -> Warning {
     let folder = unresolved.folder.as_str();
     let id = target.id.as_str();
@@ -2595,11 +2597,24 @@ fn missing_dependency(
         ),
         UnresolvedReason::NotRequested => (
             "--no-deps installs only what was named".to_owned(),
-            // The same command with its dependencies.
-            Suggestion::command(crate::cli::fix_argv(&crate::cli::without_switch(
-                argv,
-                "--no-deps",
-            ))),
+            match committing {
+                // Once the run commits, the requester is installed and current: the same
+                // command would stop there, before any dependency is read. Installing
+                // its recorded release again reads them.
+                Some(requester) => Suggestion::command([
+                    "omaddons".to_owned(),
+                    "install".to_owned(),
+                    requester.to_string(),
+                    "--reinstall".to_owned(),
+                    "-t".to_owned(),
+                    id.to_owned(),
+                ]),
+                // A preview installed nothing: the same command with its dependencies.
+                None => Suggestion::command(crate::cli::fix_argv(&crate::cli::without_switch(
+                    argv,
+                    "--no-deps",
+                ))),
+            },
         ),
         UnresolvedReason::NotShipped => (
             format!("{} does not ship it for this client", listed.join(", ")),
@@ -3348,9 +3363,27 @@ impl TargetPlanner<'_> {
         unresolved: Unresolved,
         detail: Option<&str>,
     ) {
+        // A run that commits leaves the requester installed, so its fix names it by the
+        // ref its work records; a preview's fix is the command itself.
+        let committing = (!self.req.dry_run)
+            .then(|| {
+                let key = TargetRecord::addon_key(requester);
+                tp.work
+                    .iter()
+                    .filter_map(AddonWork::record)
+                    .find(|r| TargetRecord::addon_key(&r.name) == key)
+                    .map(|r| r.r#ref.clone())
+            })
+            .flatten();
         // Tied to no work, so the commit keeps it as it keeps an unchanged addon's.
-        let warning =
-            missing_dependency(self.target, requester, &unresolved, detail, self.ctx.argv);
+        let warning = missing_dependency(
+            self.target,
+            requester,
+            &unresolved,
+            detail,
+            self.ctx.argv,
+            committing.as_ref(),
+        );
         push_new(&mut tp.warnings, vec![warning.clone()]);
         push_new(&mut tp.unchanged_warnings, vec![warning]);
         let report = tp.dependencies.entry(requester.to_owned()).or_default();

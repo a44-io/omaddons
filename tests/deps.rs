@@ -710,17 +710,110 @@ fn no_deps_installs_only_the_requester_and_warns() {
     let missing = warnings_with(&envelope, "missing_dependency");
     assert_eq!(missing.len(), 1, "{}", r.context());
     assert!(missing[0].contains("BigWigs") && missing[0].contains("--no-deps"));
-    // Its fix is the same install with its dependencies.
-    let warning = envelope["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|w| w["code"] == "missing_dependency")
-        .unwrap();
+    // The run committed, so the same install again would find LittleWigs current and
+    // stop there: the fix installs it again, this time with what it requires.
+    let fix = warning(&envelope, "missing_dependency")["fix_argv"].clone();
     assert_eq!(
-        warning["fix_argv"],
-        json!(["omaddons", "install", "littlewigs"]),
+        fix,
+        json!([
+            "omaddons",
+            "install",
+            "gh:o/littlewigs",
+            "--reinstall",
+            "-t",
+            "retail"
+        ]),
         "{}",
+        r.context()
+    );
+    let r = run_fix(&home, &fix);
+    r.expect(0);
+    assert_required_by_littlewigs(&home, &r);
+}
+
+/// Runs a warning's `fix_argv` as it stands (its program name aside), as `--json`.
+fn run_fix(home: &Home, fix: &Value) -> common::home::Run {
+    let argv: Vec<&str> = fix
+        .as_array()
+        .into_iter()
+        .flatten()
+        .skip(1)
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(!argv.is_empty(), "a fix that is a command: {fix}");
+    home.run(&argv)
+}
+
+/// BigWigs is installed as LittleWigs's dependency.
+fn assert_required_by_littlewigs(home: &Home, r: &common::home::Run) {
+    assert_eq!(
+        record_of(home, "BigWigs").map(|bw| (bw.reason, bw.required_by)),
+        Some((AddonReason::Dependency, vec!["LittleWigs".to_owned()])),
+        "{}",
+        r.context()
+    );
+}
+
+/// Nothing is installed after a preview, so its fix is the same command with its
+/// dependencies; the stored plan, once applied, has committed and says the other fix.
+#[test]
+fn a_no_deps_preview_keeps_the_same_command_as_its_fix_and_its_apply_does_not() {
+    let home = wigs();
+    let r = home.run(&["install", "littlewigs", "--no-deps", "--dry-run"]);
+    let envelope = r.expect(0);
+    assert_eq!(
+        warning(&envelope, "missing_dependency")["fix_argv"],
+        json!(["omaddons", "install", "littlewigs", "--dry-run"]),
+        "{}",
+        r.context()
+    );
+    assert!(!home.addons("_retail_").join("LittleWigs").exists());
+
+    let plan = envelope["data"]["plan_id"].as_str().unwrap().to_owned();
+    let r = home.run(&["apply", &plan]);
+    let envelope = r.expect(0);
+    assert!(record_of(&home, "LittleWigs").is_some(), "{}", r.context());
+    assert!(record_of(&home, "BigWigs").is_none());
+    let fix = warning(&envelope, "missing_dependency")["fix_argv"].clone();
+    assert_eq!(
+        fix,
+        json!([
+            "omaddons",
+            "install",
+            "gh:o/littlewigs",
+            "--reinstall",
+            "-t",
+            "retail"
+        ]),
+        "{}",
+        r.context()
+    );
+    let r = run_fix(&home, &fix);
+    r.expect(0);
+    assert_required_by_littlewigs(&home, &r);
+}
+
+/// `sync --no-deps` installs the listed addon alone; its fix, run after the commit,
+/// brings what it requires.
+#[test]
+fn the_fix_after_a_no_deps_sync_installs_what_the_listed_addon_requires() {
+    let home = wigs();
+    home.write_desired("[family.mainline]\naddons = [\"littlewigs\"]\n");
+    let r = home.run(&["sync", "--no-deps"]);
+    let envelope = r.expect(0);
+    assert!(record_of(&home, "LittleWigs").is_some(), "{}", r.context());
+    assert!(record_of(&home, "BigWigs").is_none());
+    let fix = warning(&envelope, "missing_dependency")["fix_argv"].clone();
+    let r = run_fix(&home, &fix);
+    r.expect(0);
+    assert_required_by_littlewigs(&home, &r);
+    // The file is still matched: a second sync changes nothing.
+    let r = home.run(&["sync"]);
+    r.expect(0);
+    assert_eq!(
+        common::state::history(&home).len(),
+        2,
+        "the sync and its fix\n{}",
         r.context()
     );
 }
@@ -1060,6 +1153,13 @@ fn update_no_deps_updates_only_the_requester_and_warns() {
     let missing = warnings_with(&envelope, "missing_dependency");
     assert_eq!(missing.len(), 1, "{}", r.context());
     assert!(missing[0].contains("BigWigs"));
+    // Nothing is outdated any more, so the same update would do nothing: the fix
+    // installs v2 again, with what it requires.
+    let fix = warning(&envelope, "missing_dependency")["fix_argv"].clone();
+    let r = run_fix(&home, &fix);
+    r.expect(0);
+    assert_required_by_littlewigs(&home, &r);
+    assert_eq!(record_of(&home, "LittleWigs").unwrap().version, "v2");
 }
 
 #[test]

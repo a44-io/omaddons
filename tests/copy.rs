@@ -415,6 +415,59 @@ fn named_addons_unknown_names_and_no_deps() {
     );
 }
 
+/// A committed `copy --no-deps` leaves the copied addon on `--to`, where the same copy
+/// would skip it as already installed: the warning's fix installs it there again, with
+/// what it requires.
+#[test]
+fn the_fix_after_a_no_deps_copy_installs_what_the_copied_addon_requires() {
+    let home = era_and_anniversary();
+    let r = home.run(&[
+        "copy",
+        "--from",
+        "era",
+        "--to",
+        "anniversary",
+        "Req",
+        "--no-deps",
+    ]);
+    let envelope = r.expect(0);
+    let fix = envelope["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["code"] == "missing_dependency")
+        .map_or(Value::Null, |w| w["fix_argv"].clone());
+    assert_eq!(
+        fix,
+        json!([
+            "omaddons",
+            "install",
+            "gh:o/req",
+            "--reinstall",
+            "-t",
+            "anniversary"
+        ]),
+        "{}",
+        r.context()
+    );
+    let argv: Vec<&str> = fix
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .map(|word| word.as_str().unwrap())
+        .collect();
+    let r = home.run(&argv);
+    r.expect(0);
+    let lib = record(&home, "anniversary").addons.get("lib").cloned();
+    assert_eq!(
+        lib.map(|lib| (lib.reason, lib.required_by)),
+        Some((AddonReason::Dependency, vec!["Req".to_owned()])),
+        "{}",
+        r.context()
+    );
+}
+
 #[test]
 fn each_side_is_one_other_client() {
     let home = era_and_anniversary();
