@@ -110,12 +110,31 @@ pub(crate) const REASONS: [&str; 2] = [LINK_LEADS_NOWHERE, UNREADABLE];
 /// `Interface/AddOns` is there and cannot be listed, sorted by id. One directory is
 /// opened per client and no entry of it is read, so `status --cached` affords the check.
 pub(crate) fn addons_unreadable(view: &DoctorView, sel: &Selection, _: &mut Budget) -> Detected {
+    let clients = unreadable_clients(view, sel, |target| crate::inventory::listable(target).err());
+    Detected::complete(
+        clients
+            .iter()
+            .map(|(id, key, cause): &(String, TargetKey, Unlistable)| {
+                let client = ClientRef { id, key: *key };
+                addons_unreadable_of(client, &cause.path, cause.leads_to.as_deref())
+            })
+            .collect(),
+    )
+}
+
+/// Each registered client in scope that `probe` finds a folder of unreadable, with what
+/// it found, sorted by id.
+fn unreadable_clients<T>(
+    view: &DoctorView,
+    sel: &Selection,
+    probe: impl Fn(&Target) -> Option<T>,
+) -> Vec<(String, TargetKey, T)> {
     let Some(world) = view.world() else {
-        return Detected::complete(Vec::new());
+        return Vec::new();
     };
     // A scope that does not resolve made the run fail before any detector ran.
     let scope = sel.scope(view).ok();
-    let mut clients: Vec<(String, TargetKey, Unlistable)> = world
+    let mut clients: Vec<(String, TargetKey, T)> = world
         .resolved
         .targets
         .iter()
@@ -127,20 +146,60 @@ pub(crate) fn addons_unreadable(view: &DoctorView, sel: &Selection, _: &mut Budg
             {
                 return None;
             }
-            let cause = crate::inventory::listable(&d.target).err()?;
-            Some((view.target_ref(key).id, key, cause))
+            let found = probe(&d.target)?;
+            Some((view.target_ref(key).id, key, found))
         })
         .collect();
     clients.sort_by(|a, b| a.0.cmp(&b.0));
+    clients
+}
+
+// ---------------------------------------------------------------------------------------
+// `saved-variables-unreadable`.
+
+/// `saved-variables-unreadable`, from the Discovery layer: each registered client in scope
+/// a folder of whose `WTF` tree is there and cannot be listed, sorted by id. It asks the
+/// walk a change makes before it moves an addon's folders
+/// ([`crate::engine::swap::sv_listable`]), so it reports exactly what such a change is
+/// refused for: one directory listed per account, realm and character, and each
+/// `SavedVariables`, no file read. A client folder that cannot be listed itself is
+/// `addons-unreadable`'s, which names that folder: the walk would fail there, above
+/// `WTF`, and this finding would only say it again, of the wrong folder.
+pub(crate) fn saved_variables_unreadable(
+    view: &DoctorView,
+    sel: &Selection,
+    _: &mut Budget,
+) -> Detected {
+    let clients = unreadable_clients(view, sel, |target| {
+        std::fs::read_dir(&target.client_dir).ok()?;
+        let client = crate::state::paths::ClientPaths::new(&target.client_dir);
+        crate::engine::swap::sv_listable(&client).err()?;
+        Some(client.wtf())
+    });
     Detected::complete(
         clients
             .iter()
-            .map(|(id, key, cause)| {
-                let client = ClientRef { id, key: *key };
-                addons_unreadable_of(client, &cause.path, cause.leads_to.as_deref())
-            })
+            .map(|(id, key, wtf)| saved_variables_unreadable_of(ClientRef { id, key: *key }, wtf))
             .collect(),
     )
+}
+
+/// `saved-variables-unreadable`'s finding for one client. Its evidence names the client's
+/// `WTF` folder and never the folder that failed, whose path holds account, realm and
+/// character names.
+pub(crate) fn saved_variables_unreadable_of(client: ClientRef<'_>, wtf: &Path) -> Observation {
+    Observation {
+        subject: client.subject(),
+        title: "A folder under WTF cannot be listed".to_owned(),
+        confidence: Confidence::High,
+        addon: None,
+        folder: None,
+        evidence: Evidence {
+            path: Some(wtf.to_path_buf()),
+            reason: Some(UNREADABLE),
+            ..Evidence::default()
+        },
+    }
 }
 
 /// `addons-unreadable`'s finding for one client: its `Interface/AddOns` as found, and
@@ -1410,6 +1469,30 @@ mod tests {
         );
         // One instance per client, whatever the cause.
         assert_eq!(got[0]["instance"], got[1]["instance"]);
+    }
+
+    /// `saved-variables-unreadable`: P1 on the client, naming its WTF folder only, and
+    /// advising what the io error of a refused change advises, with no command to run.
+    #[test]
+    fn an_unreadable_saved_settings_folder_is_remediated_as_a_change_is_refused() {
+        const WTF: &str = "/wow/_retail_/WTF";
+        let obs = saved_variables_unreadable_of(client(), Path::new(WTF));
+        let got = findings(ids::SAVED_VARIABLES_UNREADABLE, vec![obs]);
+        let finding = &got[0];
+        assert_eq!(finding["id"], ids::SAVED_VARIABLES_UNREADABLE);
+        assert_eq!(finding["severity"], "P1", "{}", pretty(finding));
+        assert_eq!(finding["target"]["id"], "retail");
+        assert_eq!(finding["title"], "A folder under WTF cannot be listed");
+        assert_eq!(
+            finding["evidence"],
+            json!({ "path": WTF, "reason": "unreadable" })
+        );
+        assert_eq!(finding["remediation"]["argv"], Value::Null);
+        assert_eq!(finding["remediation"]["auto_fixable"], false);
+        assert_eq!(
+            finding["remediation"]["command"],
+            crate::engine::swap::sv_unlistable_fix(Path::new(WTF))
+        );
     }
 
     /// A check that did not run because the AddOns folder is a link leading nowhere

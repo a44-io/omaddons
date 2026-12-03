@@ -115,6 +115,8 @@ pub mod ids {
 
     /// A client's `Interface/AddOns` is there and cannot be listed.
     pub const ADDONS_UNREADABLE: &str = "fm-external_artifacts-addons-unreadable";
+    /// A folder of a client's `WTF` tree is there and cannot be listed.
+    pub const SAVED_VARIABLES_UNREADABLE: &str = "fm-external_artifacts-saved-variables-unreadable";
     /// Several addons of one client's record claim one AddOns folder.
     pub const OWNERSHIP_CONFLICT: &str = "fm-external_artifacts-ownership-conflict";
     /// AddOns entries whose names differ only in case.
@@ -854,6 +856,25 @@ pub static FAILURE_MODES: &[FailureMode] = &[
         }),
     },
     FailureMode {
+        id: ids::SAVED_VARIABLES_UNREADABLE,
+        subsystem: Subsystem::ExternalArtifacts,
+        severity: Severity::P1,
+        title: "a folder under a client's WTF cannot be listed",
+        description: "A folder under a client's WTF is there and cannot be listed, most often for its permissions: WTF itself, Account, an account, realm or character folder, or a SavedVariables folder. The finding names the client's WTF folder, never the one that failed, whose path holds account, realm and character names.",
+        why: "The addons' settings in it cannot be told from missing ones, so every change that would move an addon's folders on the client is refused with io, in a dry run too, as are undo and backup restore --addon.",
+        tier: Tier::Quick,
+        online: false,
+        cost_ms: 2,
+        requires: &[Layer::Discovery],
+        detect: Some(external::saved_variables_unreadable),
+        fix: None,
+        manual: Some(Manual {
+            instruction: "make every folder under the client's WTF listable again; for a permission problem, chmod -R u+rX on it",
+            why: "only you decide who may read the client's settings, and omaddons never changes a permission",
+            remediation: saved_variables_unreadable_manual,
+        }),
+    },
+    FailureMode {
         id: ids::WRONG_FLAVOR,
         subsystem: Subsystem::ExternalArtifacts,
         severity: Severity::P2,
@@ -1274,6 +1295,15 @@ fn addons_unreadable_manual(f: &Finding) -> Remediation {
         .filter(|_| f.evidence.reason == Some(external::LINK_LEADS_NOWHERE))
         .map(std::path::Path::new);
     prose(&crate::inventory::unlistable_fix(path, leads_to))
+}
+
+/// A `WTF` tree with a folder that cannot be listed: what the refused change's own error
+/// advises (`engine::swap::sv_unlistable_fix`), about the client's `WTF` folder.
+fn saved_variables_unreadable_manual(f: &Finding) -> Remediation {
+    match f.evidence.path.as_deref() {
+        Some(wtf) => prose(&crate::engine::swap::sv_unlistable_fix(wtf)),
+        None => prose("make every folder under the client's WTF listable again"),
+    }
 }
 
 fn widget_manual(_: &Finding) -> Remediation {
@@ -2048,8 +2078,45 @@ mod tests {
         // `concurrency_primitives`, `caches`' blob row (F6), and F7's three online rows of
         // `network`, the `secrets` row, `plugins`' widget-invalid row and its
         // skill-version-drift row (M4-D64), `state_files`' snapshots-past-retention row
-        // (launch week), and `external_artifacts`' addons-unreadable row (omad-dgfu4).
-        assert_eq!(FAILURE_MODES.len(), 33);
+        // (launch week), and `external_artifacts`' addons-unreadable row (omad-dgfu4) and
+        // saved-variables-unreadable row (omad-w4bx2).
+        assert_eq!(FAILURE_MODES.len(), 34);
+    }
+
+    /// `saved-variables-unreadable`: P1, quick (one listing per account, realm and
+    /// character is more than `status --cached` reads), report-only, and remediated with
+    /// the fix of the io error a refused change gives, about the client's WTF folder.
+    #[test]
+    fn the_saved_variables_unreadable_row_is_remediated_as_the_change_is_refused() {
+        let row = row(ids::SAVED_VARIABLES_UNREADABLE).unwrap();
+        assert_eq!(
+            (row.severity, row.tier, row.online, row.fix.is_none()),
+            (Severity::P1, Tier::Quick, false, true)
+        );
+        assert_eq!(row.requires, &[Layer::Discovery]);
+        let found = row.finding(Observation {
+            subject: Subject::target("retail", K.parse::<TargetKey>().unwrap()),
+            title: "t".to_owned(),
+            confidence: Confidence::High,
+            addon: None,
+            folder: None,
+            evidence: Evidence {
+                path: Some("/wow/_retail_/WTF".into()),
+                reason: Some("unreadable"),
+                ..Evidence::default()
+            },
+        });
+        assert_eq!(
+            (
+                found.remediation.command.as_str(),
+                found.remediation.argv.as_ref()
+            ),
+            (
+                "make every folder under /wow/_retail_/WTF listable again (for a permission problem, `chmod -R u+rX` on it)",
+                None
+            )
+        );
+        assert!(invariant_violations(FAILURE_MODES).is_empty());
     }
 
     /// Appendix B rows 1-10: the journal and lock rows, all `cached` and report-only.

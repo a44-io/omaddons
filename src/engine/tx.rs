@@ -37,7 +37,7 @@ use super::plan::{
 use super::stage::{Staged, stage};
 use super::swap::{
     Seen, SvSkipped, SwapOp, finish_saved_variables, out_of_scope_warnings, predigest,
-    prestage_saved_variables, snapshot_state, swap_checked, with_predigests,
+    prestage_saved_variables, snapshot_state, sv_candidates, swap_checked, with_predigests,
 };
 use super::witness::{ApprovalWitness, Operations, RecheckCost, WitnessScope};
 use crate::backup::Trigger;
@@ -481,11 +481,19 @@ pub fn run(req: &TxRequest, ctx: &EngineCtx<'_>) -> Result<TxOutcomes> {
     // Said once for the run; every later look under the lock fails closed the same way.
     let mut warnings: Vec<Warning> = running.warning().into_iter().collect();
     if req.dry_run || !plan.has_ops() {
-        outcomes = plan
-            .targets
-            .iter()
-            .map(|tp| unchanged(tp, req.dry_run))
-            .collect();
+        for (i, tp) in plan.targets.iter().enumerate() {
+            // A preview never passes what its run refuses before anything moves: the
+            // SavedVariables walk over the folders it would move.
+            let refused = req
+                .targets
+                .get(i)
+                .filter(|_| req.dry_run)
+                .and_then(|tt| sv_refusal(&tt.discovered, tp));
+            match refused {
+                Some(error) => failures.push(target_failure(tp, error)),
+                None => outcomes.push(unchanged(tp, req.dry_run)),
+            }
+        }
         if !req.dry_run {
             warnings.extend(recover_waiting(ctx));
         }
@@ -542,13 +550,7 @@ pub fn run(req: &TxRequest, ctx: &EngineCtx<'_>) -> Result<TxOutcomes> {
                     outcomes.push(outcome);
                     warnings.extend(recovered);
                 }
-                Err(error) => failures.push(PlanFailure {
-                    r#ref: None,
-                    addon: None,
-                    target: tp.target.clone(),
-                    error: ErrorBody::from(error.clone()),
-                    cause: Some(error),
-                }),
+                Err(error) => failures.push(target_failure(tp, error)),
             }
         }
     }
@@ -559,6 +561,39 @@ pub fn run(req: &TxRequest, ctx: &EngineCtx<'_>) -> Result<TxOutcomes> {
         failures,
         warnings,
     })
+}
+
+/// A target's own failure, under no ref or addon: its whole transaction refused.
+fn target_failure(tp: &TargetPlan, error: Error) -> PlanFailure {
+    PlanFailure {
+        r#ref: None,
+        addon: None,
+        target: tp.target.clone(),
+        error: ErrorBody::from(error.clone()),
+        cause: Some(error),
+    }
+}
+
+/// What a dry run's commit would be refused with before anything moves: the
+/// SavedVariables walk ([`sv_candidates`]) over the folders `tp` would move, which fails
+/// on a folder of it that is there and cannot be listed (omad-w4bx2). A plan that moves
+/// no folder is never refused, as its commit is not. The commit walks again: a folder
+/// that stops listing after the preview refuses the run itself.
+fn sv_refusal(discovered: &DiscoveredTarget, tp: &TargetPlan) -> Option<Error> {
+    let folders: Vec<FolderName> = tp
+        .work
+        .iter()
+        .flat_map(|w| w.swap().iter().map(touched_folder))
+        .collect();
+    let client = ClientPaths::new(&discovered.target.client_dir);
+    let refused = sv_candidates(&client, &folders).err()?;
+    crate::output::trace::emit(|| {
+        format!(
+            "dry run: {}: refused as its commit would be: a SavedVariables folder cannot be listed",
+            discovered.target.id
+        )
+    });
+    Some(refused)
 }
 
 /// [`journal::recover_waiting`] for a run that commits nothing, writing SavedVariables

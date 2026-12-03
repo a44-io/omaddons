@@ -3849,6 +3849,7 @@ fm fm-external_artifacts-managed-files-modified
 fm fm-external_artifacts-out-of-date-toc
 fm fm-external_artifacts-ownership-conflict
 fm fm-external_artifacts-ownership-transferred
+fm fm-external_artifacts-saved-variables-unreadable
 fm fm-external_artifacts-wrong-flavor
 fm fm-network-credential-rejected
 fm fm-network-github-rate-limited

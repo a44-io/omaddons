@@ -4425,6 +4425,7 @@
     "fm fm-external_artifacts-out-of-date-toc": {"kind":"failure_mode"},
     "fm fm-external_artifacts-ownership-conflict": {"kind":"failure_mode"},
     "fm fm-external_artifacts-ownership-transferred": {"kind":"failure_mode"},
+    "fm fm-external_artifacts-saved-variables-unreadable": {"kind":"failure_mode"},
     "fm fm-external_artifacts-wrong-flavor": {"kind":"failure_mode"},
     "fm fm-network-credential-rejected": {"kind":"failure_mode"},
     "fm fm-network-github-rate-limited": {"kind":"failure_mode"},

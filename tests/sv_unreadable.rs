@@ -10,6 +10,11 @@
 //! Such a folder now stops the change with `io` before anything moves, as a settings file
 //! that cannot be copied always did. The error names the client's `WTF` folder and never
 //! the folder that failed, whose path holds account, realm and character names.
+//!
+//! A change's dry run is refused the same way, so a preview never passes what its run
+//! refuses, and `status` and `doctor` name the client's unreadable `WTF` folder before a
+//! change meets it (omad-w4bx2). A change to records alone moves no folder, has no
+//! settings to tell apart, and is never refused for it.
 #![cfg(test)]
 
 use std::fs;
@@ -20,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::common::addons::toc;
 use crate::common::archives::zip_text;
+use crate::common::graph::{Folder, Node, release_graph};
 use crate::common::home::Home;
 
 const ERA_DIR: &str = "_classic_era_";
@@ -310,4 +316,306 @@ fn a_partial_restore_is_refused_while_a_wtf_folder_cannot_be_listed() {
     assert_eq!(fixture.settings(), before);
     fixture.home.run(&restore).expect(0);
     assert_eq!(fs::read_to_string(sv.join("Foo.lua")).unwrap(), SETTINGS);
+}
+
+const ERA: &str = "era";
+const RETAIL: &str = "retail";
+const UNREADABLE: &str = "fm-external_artifacts-saved-variables-unreadable";
+
+/// Retail and Era, each with `All` (gh:o/all) at v1, `Other` (gh:o/other) on Retail
+/// alone, and All's settings on Era for the account and one character; All's v2 is out.
+/// The desired file asks for Other on Era too, so `sync` would install it there.
+struct Pair {
+    home: Home,
+}
+
+impl Pair {
+    fn new() -> Self {
+        let home = Home::new(&["wow", "wow_classic_era"]);
+        let status = home.run(&["status"]).expect(0);
+        let interfaces: Vec<String> = status["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["interface"].as_u64().unwrap().to_string())
+            .collect();
+        let interfaces = interfaces.join(", ");
+        let release = |name: &str, base: &str, tag: &str| {
+            let folders = [Folder {
+                name,
+                interface: &interfaces,
+                deps: &[],
+                optional: &[],
+            }];
+            let node = Node {
+                base,
+                tag,
+                folders: &folders,
+            };
+            release_graph(&home.http, &[node]);
+        };
+        release("All", "https://github.com/o/all", "v1");
+        release("Other", "https://github.com/o/other", "v1");
+        for id in [ERA, RETAIL] {
+            home.run(&["install", "gh:o/all", "-t", id]).expect(0);
+        }
+        home.run(&["install", "gh:o/other", "-t", RETAIL]).expect(0);
+        release("All", "https://github.com/o/all", "v2");
+        home.write_desired(
+            "[target.\"era\"]\naddons = [\"gh:o/all\", \"gh:o/other\"]\n\n[target.\"retail\"]\naddons = [\"gh:o/all\", \"gh:o/other\"]\n",
+        );
+        let pair = Self { home };
+        for dir in [ACCOUNT, CHARACTER] {
+            let sv = pair.era().join(dir).join("SavedVariables");
+            fs::create_dir_all(&sv).unwrap();
+            fs::write(sv.join("All.lua"), SETTINGS).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        pair
+    }
+
+    fn era(&self) -> PathBuf {
+        self.home.client(ERA_DIR)
+    }
+
+    /// The version of All installed on `dir`.
+    fn all(&self, dir: &str) -> String {
+        let toc = fs::read_to_string(self.home.addons(dir).join("All/All.toc")).unwrap();
+        let line = toc.lines().find(|l| l.starts_with("## Version:")).unwrap();
+        line.trim_start_matches("## Version:").trim().to_owned()
+    }
+}
+
+/// The entry of client `id` in an envelope's `data.targets`.
+fn entry<'a>(envelope: &'a Value, id: &str) -> &'a Value {
+    envelope["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["target"]["id"] == id || t["id"] == id)
+        .unwrap_or_else(|| panic!("no entry for {id}: {envelope}"))
+}
+
+/// Era's error in an envelope: the envelope's own when the command failed as a whole (a
+/// change on Era alone), else Era's entry's (`sync` and `copy` fail an item, not the run).
+fn era_error(envelope: &Value) -> &Value {
+    match &envelope["error"] {
+        Value::Null => &entry(envelope, ERA)["error"],
+        error => error,
+    }
+}
+
+/// `assert_refused` for the Era client of a [`Pair`].
+fn assert_era_refused(pair: &Pair, envelope: &Value, what: &str) {
+    let wtf = pair.era().join("WTF").display().to_string();
+    let error = era_error(envelope);
+    assert_eq!(error["code"], "io", "{what}: {envelope}");
+    assert_eq!(
+        error["message"],
+        format!(
+            "{wtf}: a folder on the way to its SavedVariables cannot be listed (Permission denied (os error 13)), so the files there cannot be told from missing ones"
+        ),
+        "{what}"
+    );
+    assert_eq!(error["details"]["path"], json!(wtf), "{what}");
+    let text = envelope.to_string();
+    for private in ["ACC4711", "Stormrage", "Thrallina"] {
+        assert!(!text.contains(private), "{what}: {envelope}");
+    }
+}
+
+/// Every change that would move a folder on Era is refused in its dry run with the error
+/// its run is refused with, for a locked account folder and a locked `SavedVariables`:
+/// an update, a reinstall, a removal, a sync that installs there and a copy to it.
+/// Nothing moves either way. The same commands go through once the folder lists again.
+#[test]
+fn a_dry_run_is_refused_as_its_run_is_while_a_wtf_folder_cannot_be_listed() {
+    for folder in [ACCOUNT, "WTF/Account/ACC4711/SavedVariables"] {
+        let pair = Pair::new();
+        let synced = pair.home.env.config().join("omaddons/addons.toml");
+        let synced = synced.display().to_string();
+        let changes: [&[&str]; 5] = [
+            &["update", "-t", ERA, "--refresh"],
+            &["install", "gh:o/all", "-t", ERA, "--reinstall"],
+            &["remove", "All", "-t", ERA],
+            &["sync", &synced, "-t", ERA],
+            &["copy", "--from", RETAIL, "--to", ERA],
+        ];
+        let Some(locked) = Locked::new(pair.era().join(folder)) else {
+            return;
+        };
+        for change in changes {
+            let preview = [change, &["--dry-run"]].concat();
+            let r = pair.home.run(&preview);
+            let refused = r.envelope();
+            assert_era_refused(&pair, &refused, &format!("{folder} {}", r.context()));
+            let ran = pair.home.run(change);
+            assert_eq!(
+                (r.code, era_error(&refused)),
+                (ran.code, era_error(&ran.envelope())),
+                "{folder} {change:?}: the preview and its run disagree\n{}",
+                ran.context()
+            );
+        }
+        assert_eq!(pair.all(ERA_DIR), "v1", "{folder}: All moved");
+        assert!(
+            !pair.home.addons(ERA_DIR).join("Other").exists(),
+            "{folder}: Other moved in"
+        );
+        drop(locked);
+        for change in changes {
+            let preview = [change, &["--dry-run"]].concat();
+            pair.home.run(&preview).expect(0);
+        }
+    }
+}
+
+/// Over every client the unreadable one is that client's failure: the dry run of an
+/// update of both answers for Retail in full, as its run then does, and fails Era with
+/// the run's error, `partial`.
+#[test]
+fn over_every_client_only_the_unreadable_one_is_refused() {
+    let pair = Pair::new();
+    let Some(_locked) = Locked::new(pair.era().join(ACCOUNT)) else {
+        return;
+    };
+    let r = pair.home.run(&["update", "--refresh", "--dry-run"]);
+    let preview = r.envelope();
+    assert_eq!(preview["partial"], true, "{}", r.context());
+    let ran = pair.home.run(&["update", "--refresh"]);
+    let run = ran.envelope();
+    assert_eq!(r.code, ran.code, "{}\n{}", r.context(), ran.context());
+    assert_eq!(run["partial"], true, "{}", ran.context());
+    let era = entry(&preview, ERA);
+    assert_eq!(era["error"]["code"], "io", "{era}");
+    assert_eq!(era["error"], entry(&run, ERA)["error"], "{}", ran.context());
+    let to = |envelope: &Value| {
+        let items = entry(envelope, RETAIL)["items"].as_array().unwrap().clone();
+        let all = items.iter().find(|i| i["name"] == "All").cloned().unwrap();
+        (all["status"].clone(), all["to_version"].clone())
+    };
+    assert_eq!(
+        to(&preview),
+        (json!("updated"), json!("v2")),
+        "{}",
+        r.context()
+    );
+    assert_eq!(
+        to(&run),
+        (json!("updated"), json!("v2")),
+        "{}",
+        ran.context()
+    );
+    assert_eq!(pair.all("_retail_"), "v2");
+    assert_eq!(pair.all(ERA_DIR), "v1");
+}
+
+/// A change that moves no folder has no settings to tell apart: a pin, its dry run, and
+/// a dry run with nothing to do go through while a folder of the walk cannot be listed.
+#[test]
+fn a_change_that_moves_no_folder_is_not_refused() {
+    let pair = Pair::new();
+    let Some(_locked) = Locked::new(pair.era().join(ACCOUNT)) else {
+        return;
+    };
+    pair.home
+        .run(&["pin", "All", "-t", ERA, "--dry-run"])
+        .expect(0);
+    pair.home.run(&["pin", "All", "-t", ERA]).expect(0);
+    let r = pair
+        .home
+        .run(&["install", "gh:o/all", "-t", ERA, "--dry-run"]);
+    let unchanged = r.expect(0);
+    assert_eq!(unchanged["error"], Value::Null, "{}", r.context());
+    pair.home.run(&["unpin", "All", "-t", ERA]).expect(0);
+}
+
+/// `status` and `doctor` name the client whose `WTF` folder cannot be listed, with the
+/// fix the refused change gives and no account, realm or character, and say nothing of
+/// the other client. Once the folder lists again the issue is gone.
+#[test]
+fn status_and_doctor_name_the_unreadable_wtf_folder() {
+    let pair = Pair::new();
+    let wtf = pair.era().join("WTF").display().to_string();
+    let fix = format!(
+        "make every folder under {wtf} listable again (for a permission problem, `chmod -R u+rX` on it)"
+    );
+    let ids = |row: &Value| -> Vec<String> {
+        row["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let whole = pair.home.run(&["status"]).expect(0);
+    assert!(
+        !ids(entry(&whole, ERA)).contains(&UNREADABLE.to_owned()),
+        "{whole}"
+    );
+    for folder in [
+        CHARACTER,
+        "WTF/Account/ACC4711/Stormrage/Thrallina/SavedVariables",
+    ] {
+        let Some(locked) = Locked::new(pair.era().join(folder)) else {
+            return;
+        };
+        let r = pair.home.run(&["status"]);
+        let status = r.envelope();
+        let era = entry(&status, ERA);
+        let issue = era["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == UNREADABLE)
+            .unwrap_or_else(|| panic!("{folder}: {}", r.context()));
+        assert_eq!(
+            (
+                &issue["severity"],
+                &issue["remediation"]["command"],
+                &issue["remediation"]["argv"]
+            ),
+            (&json!("P1"), &json!(fix), &Value::Null),
+            "{folder}: {issue}"
+        );
+        assert_eq!(
+            ids(entry(&status, RETAIL)),
+            ids(entry(&whole, RETAIL)),
+            "{folder}"
+        );
+        let r = pair.home.run(&["doctor"]);
+        let doctor = r.envelope();
+        let found: Vec<&Value> = doctor["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["id"] == UNREADABLE)
+            .collect();
+        assert_eq!(found.len(), 1, "{folder}: {}", r.context());
+        assert_eq!(found[0]["target"]["id"], ERA, "{folder}");
+        assert_eq!(
+            found[0]["evidence"],
+            json!({ "path": wtf, "reason": "unreadable" }),
+            "{folder}"
+        );
+        for envelope in [&status, &doctor] {
+            let text = envelope.to_string();
+            for private in ["ACC4711", "Stormrage", "Thrallina"] {
+                assert!(!text.contains(private), "{folder}: {envelope}");
+            }
+        }
+        drop(locked);
+        let status = pair.home.run(&["status"]).expect(0);
+        assert!(
+            !ids(entry(&status, ERA)).contains(&UNREADABLE.to_owned()),
+            "{folder}: {status}"
+        );
+    }
+    let explained = pair.home.run(&["doctor", "explain", UNREADABLE]).envelope();
+    let text = explained.to_string();
+    assert!(
+        text.contains("a folder under a client's WTF cannot be listed")
+            && text.contains(UNREADABLE),
+        "{explained}"
+    );
 }

@@ -409,26 +409,55 @@ pub struct SvCandidates {
 /// A folder on the way that is there and cannot be listed is an `io` error, never an
 /// empty one: its files would be recorded as absent, and an undo takes a file its
 /// manifest records as absent for one the new version created and moves it out of
-/// `WTF/`. So every caller stops there, before anything moves.
+/// `WTF/`. So every caller stops there, before anything moves, and a change's dry run
+/// asks the same of the folders it would move. With no folder there is nothing to tell
+/// apart, so nothing is listed: a change to records alone is never refused here.
 pub fn sv_candidates(client: &ClientPaths, folders: &[FolderName]) -> Result<SvCandidates> {
     candidates(client, folders).map_err(|e| unlistable(client, &e))
+}
+
+/// Whether the SavedVariables walk of a change ([`sv_candidates`]) lists every folder it
+/// meets under the client's `WTF/`, looking for no file: one directory per account, realm
+/// and character, and each `SavedVariables`. The error is the `io` error a change that
+/// moves an addon's folders is refused with. `status` and the doctor ask it, so they
+/// report what such a change would meet (omad-w4bx2).
+pub fn sv_listable(client: &ClientPaths) -> Result<()> {
+    let walk = || -> std::io::Result<()> {
+        for (_, sv) in sv_dirs(client)? {
+            unless_left_alone(client, &sv, files(&sv))?;
+        }
+        Ok(())
+    };
+    walk().map_err(|e| unlistable(client, &e))
+}
+
+/// What makes a walk that met a folder it could not list go through: the fix of its
+/// `io` error, and the remediation of the doctor's `saved-variables-unreadable`. It names
+/// the client's `WTF` folder only.
+pub fn sv_unlistable_fix(wtf: &Path) -> String {
+    format!(
+        "make every folder under {} listable again (for a permission problem, `chmod -R u+rX` on it)",
+        wtf.display()
+    )
 }
 
 /// The `io` error of a SavedVariables walk that met a folder it could not list. It names
 /// the client's `WTF` folder and never the folder itself: the paths below `WTF/` hold
 /// account, realm and character names.
 fn unlistable(client: &ClientPaths, e: &std::io::Error) -> Error {
-    let wtf = client.wtf().display().to_string();
+    let wtf = client.wtf();
     Error::new(
         crate::error::ErrorCode::Io,
         format!(
-            "{wtf}: a folder on the way to its SavedVariables cannot be listed ({e}), so the files there cannot be told from missing ones"
+            "{}: a folder on the way to its SavedVariables cannot be listed ({e}), so the files there cannot be told from missing ones",
+            wtf.display()
         ),
         Suggestion::text(format!(
-            "make every folder under {wtf} listable again (for a permission problem, `chmod -R u+rX` on it), then run the command again"
+            "{}, then run the command again",
+            sv_unlistable_fix(&wtf)
         )),
     )
-    .details(serde_json::json!({ "path": wtf }))
+    .details(serde_json::json!({ "path": wtf.display().to_string() }))
 }
 
 fn candidates(client: &ClientPaths, folders: &[FolderName]) -> std::io::Result<SvCandidates> {
@@ -445,6 +474,9 @@ fn candidates(client: &ClientPaths, folders: &[FolderName]) -> std::io::Result<S
         .filter(|want| !want.to_ascii_lowercase().starts_with("savedvariables.lua"))
         .filter(|want| unique.insert(want.to_ascii_lowercase()))
         .collect();
+    if wanted.is_empty() {
+        return Ok(out);
+    }
     for (rel, sv) in sv_dirs(client)? {
         let present: BTreeMap<String, String> = unless_left_alone(client, &sv, files(&sv))?
             .into_iter()
@@ -2023,8 +2055,15 @@ mod tests {
             assert_eq!(prestaged.unwrap_err().code, ErrorCode::Io, "{rel}");
             let finished = snapshot_saved_variables(&mut s, &scene.tx, &scene.client, &folders);
             assert_eq!(finished.unwrap_err().code, ErrorCode::Io, "{rel}");
+            // No folder, nothing to tell apart: nothing is listed, nothing refused.
+            let none = sv_candidates(&scene.client, &[]);
+            assert_eq!(none.unwrap(), SvCandidates::default(), "{rel}");
+            // What status and the doctor ask: the same walk, the same error, until the
+            // folder lists again.
+            assert_eq!(sv_listable(&scene.client), Err(error), "{rel}");
             // (Looked for once the folder lists again: a locked client folder hides it.)
             drop(locked);
+            assert_eq!(sv_listable(&scene.client), Ok(()), "{rel}");
             assert!(!snapshot.join("WTF.manifest.json").exists(), "{rel}");
             // Listable again, it is walked as ever.
             assert_eq!(candidates(&scene), (8, 4, 0), "{rel}");
