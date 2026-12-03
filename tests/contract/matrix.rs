@@ -1326,7 +1326,14 @@ fn plans_show() {
     assert_eq!(validate::validate_envelope(&c.envelope, ""), Ok(()));
     insta::assert_json_snapshot!("plans_show_completed", s.stable(&c.envelope));
 
-    let c = s.json(&["plans", "show", "01M8Q2VA7K3N5P8R1T4W6X9Y0Z"], 3);
+    // The id encodes 2026-11-30T20:37:54Z, and the message names that instant once it is
+    // more than a day old ("since …" for "in the last 24 hours"). The clock is pinned
+    // inside that day, so the snapshot does not turn with the calendar (omad-xyip6.4).
+    let c = s.json_env(
+        &["plans", "show", "01M8Q2VA7K3N5P8R1T4W6X9Y0Z"],
+        &[("OMADDONS_NOW", "2026-11-30T21:00:00Z")],
+        3,
+    );
     assert_eq!(c.envelope["error"]["code"], "plan_not_found");
     insta::assert_json_snapshot!("plans_show_not_found", s.stable(&c.envelope));
 
