@@ -157,10 +157,11 @@ impl Outcome for SearchOutcome {
         for r in &d.results {
             let mut facts = vec![source_label(r.source).to_owned()];
             facts.extend(r.popularity.map(popularity_text));
-            facts.extend(
-                r.updated_at
-                    .map(|t| format!("updated {}", t.strftime("%Y"))),
-            );
+            // The year where the player is, as `info` says the day (omad-xyip6.15).
+            facts.extend(r.updated_at.map(|t| {
+                let year = t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y");
+                format!("updated {year}")
+            }));
             let compat: Vec<String> = r
                 .compat
                 .iter()
@@ -184,7 +185,11 @@ impl Outcome for SearchOutcome {
                 SourceSkipReason::NoIndex => "no index yet".to_owned(),
                 SourceSkipReason::RateLimited => s.reset_at.map_or_else(
                     || "rate limited".to_owned(),
-                    |t| format!("rate limited until {t}"),
+                    |t| {
+                        let tz = jiff::tz::TimeZone::system();
+                        let until = super::outcome::time_of_day(t, jiff::Timestamp::now(), &tz);
+                        format!("rate limited until {until}")
+                    },
                 ),
             };
             writeln!(

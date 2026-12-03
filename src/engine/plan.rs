@@ -1712,10 +1712,6 @@ fn same_name_in_transaction(first: &AddonRecord, build: &PendingBuild) -> Error 
 /// (`sync`'s keep set); this adds what the addons installed now require, known only once
 /// their archives are read.
 fn kept_prunes(prunes: &[String], steps: &[Step], record: &TargetRecord) -> BTreeSet<String> {
-    let pruned: Vec<&AddonRecord> = prunes
-        .iter()
-        .filter_map(|addon| record.addons.get(&TargetRecord::addon_key(addon)))
-        .collect();
     let required: Vec<&FolderName> = steps
         .iter()
         .filter_map(|step| match step {
@@ -1723,6 +1719,39 @@ fn kept_prunes(prunes: &[String], steps: &[Step], record: &TargetRecord) -> BTre
             _ => None,
         })
         .flat_map(|deps| deps.requires.iter().chain(&deps.unknown_condition))
+        .collect();
+    prunes_requiring(prunes, &required, record)
+}
+
+/// [`kept_prunes`] for what the planned works require, the dependencies the rounds
+/// installed among them: a dependency's own requirements are known only once the rounds
+/// have read its archive, after the prunes were judged (omad-xyip6.14).
+fn prunes_works_require(
+    prunes: &[String],
+    works: &[AddonWork],
+    record: &TargetRecord,
+) -> BTreeSet<String> {
+    let required: Vec<&FolderName> = works
+        .iter()
+        .filter_map(|w| match &w.mode {
+            WorkMode::Folders(f) => Some(&f.deps),
+            WorkMode::Records(_) => None,
+        })
+        .flat_map(|deps| deps.requires.iter().chain(&deps.unknown_condition))
+        .collect();
+    prunes_requiring(prunes, &required, record)
+}
+
+/// The addons of `prunes`, by key, that own one of the `required` folders, and then, to
+/// a fixpoint, each the record says one of those requires.
+fn prunes_requiring(
+    prunes: &[String],
+    required: &[&FolderName],
+    record: &TargetRecord,
+) -> BTreeSet<String> {
+    let pruned: Vec<&AddonRecord> = prunes
+        .iter()
+        .filter_map(|addon| record.addons.get(&TargetRecord::addon_key(addon)))
         .collect();
     let key = |a: &AddonRecord| TargetRecord::addon_key(&a.name);
     let mut kept: BTreeSet<String> = pruned
@@ -2092,6 +2121,8 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
         // when it is judged after the failure, and never a handover the commit refuses.
         let mut withheld: BTreeSet<String> = BTreeSet::new();
         let (blank, judged_from) = (tp.clone(), failures.len());
+        // What the dependency rounds held back so far: rounds run again start from here.
+        let held_from = (planner.held.borrow().len(), planner.held_for.borrow().len());
         loop {
             // Before any claim is judged: the folders an owner's own work stops shipping.
             *planner.view.borrow_mut() = WorkingView::default();
@@ -2148,15 +2179,40 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
             }
             let unagreed = unagreed_handovers(&tp.work);
             if unagreed.is_empty() {
-                break;
+                settle_handovers(&mut tp.work, &mut tp.changes, Some(&mut tp.ops));
+                planner.dependency_rounds(&mut tp, &mut failures, &tr.dependency_locks);
+                // A prune of what a dependency installed by these rounds requires changes
+                // nothing either, and is known only now that its archive is read: the
+                // steps are judged again with that addon kept, so the rounds find it
+                // installed (omad-xyip6.14). Each pass keeps more, so this ends.
+                let still: Vec<String> = steps
+                    .iter()
+                    .filter_map(|step| match step {
+                        Step::Remove(addon) if prunes.contains(addon) => Some(addon.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let needed = prunes_works_require(&still, &tp.work, &record);
+                if needed.is_empty() {
+                    break;
+                }
+                for step in &mut steps {
+                    if let Step::Remove(addon) = step
+                        && prunes.contains(addon)
+                        && needed.contains(&TargetRecord::addon_key(addon))
+                    {
+                        *step = Step::Ready(None, Some(addon.clone()), Ok(Planned::nothing()));
+                    }
+                }
+                planner.held.borrow_mut().truncate(held_from.0);
+                planner.held_for.borrow_mut().truncate(held_from.1);
+            } else {
+                // Each pass withholds more addons, so this ends.
+                withheld.extend(unagreed);
             }
-            // Each pass withholds more addons, so this ends.
-            withheld.extend(unagreed);
             tp = blank.clone();
             failures.truncate(judged_from);
         }
-        settle_handovers(&mut tp.work, &mut tp.changes, Some(&mut tp.ops));
-        planner.dependency_rounds(&mut tp, &mut failures, &tr.dependency_locks);
         settle_handovers(&mut tp.work, &mut tp.changes, Some(&mut tp.ops));
         planner.unrequire(&mut tp, &mut failures);
         planner.bridges(&mut tp);

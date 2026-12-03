@@ -635,6 +635,52 @@ fn a_rate_limited_tukui_list_makes_the_run_partial() {
     );
 }
 
+/// The year a hit was updated, and when a rate limit lifts, are said where the player
+/// is, as `info` says its days: never in UTC (omad-xyip6.15). A hit pushed at 20:00 UTC
+/// on New Year's Eve was updated in the new year fourteen hours east of Greenwich.
+#[test]
+fn search_says_its_times_in_the_local_zone() {
+    let home = Home::new(&["wow"]);
+    github_search(
+        &home.http,
+        "ellesmere",
+        &[(
+            "EllesmereGaming",
+            "EllesmereUI",
+            "A user interface for World of Warcraft",
+            50,
+            "2025-12-31T20:00:00Z",
+        )],
+    );
+    let argv = ["search", "ellesmere", "--source", "github"].map(str::to_owned);
+    for (zone, year) in [("Pacific/Kiritimati", "2026"), ("UTC", "2025")] {
+        let human = home.exec_with(&argv, &[("TZ", zone)]);
+        assert_eq!(human.code, 0, "{}", human.context());
+        assert!(
+            human.stdout.contains(&format!("updated {year}")),
+            "{zone}\n{}",
+            human.context()
+        );
+    }
+
+    let limited = Resp::status(429).header("retry-after", "3600");
+    fixture_seq(&home.http, "tukui-list", TUKUI_LIST, &[limited]);
+    let argv = ["search", "elvui", "--source", "tukui"].map(str::to_owned);
+    let human = home.exec_with(&argv, &[("TZ", "Pacific/Kiritimati")]);
+    let line = human
+        .stdout
+        .lines()
+        .chain(human.stderr.lines())
+        .find(|l| l.contains("rate limited until"))
+        .unwrap_or_else(|| panic!("no rate limit line\n{}", human.context()))
+        .to_owned();
+    let until = line.rsplit("rate limited until ").next().unwrap();
+    assert!(
+        until.len() >= 5 && until.as_bytes()[2] == b':' && !until.contains('Z'),
+        "an hour and minute of the local day, never an RFC 3339 instant: {line}"
+    );
+}
+
 /// No client is guessed from no evidence (bmcx.6). A GitHub hit nothing judges is
 /// `unknown` everywhere and gets an `info` hint, which judges each client; once the
 /// release memo remembers its newest release, that release judges each client at no

@@ -62,6 +62,35 @@ mod support {
         home
     }
 
+    /// Top requires Mid, Mid requires Base; Bar stands alone. The catalog knows Mid and
+    /// Base by their folders, so each resolves as a dependency.
+    pub fn chain_home() -> Home {
+        use super::common::graph::{Node, release_graph};
+        let home = Home::new(&["wow"]);
+        let node = |base, folders| Node {
+            base,
+            tag: "v1",
+            folders,
+        };
+        release_graph(
+            &home.http,
+            &[
+                node("https://github.com/o/top", &[folder("Top", &["Mid"])]),
+                node("https://github.com/o/mid", &[folder("Mid", &["Base"])]),
+                node("https://github.com/o/base", &[folder("Base", &[])]),
+                node("https://github.com/o/bar", &[folder("Bar", &[])]),
+            ],
+        );
+        let catalog_d = home.env.config().join("omaddons/catalog.d");
+        std::fs::create_dir_all(&catalog_d).unwrap();
+        std::fs::write(
+            catalog_d.join("50-chain.toml"),
+            "schema_version = \"1.0\"\n\n[[addon]]\nname = \"Mid\"\nref = \"gh:o/mid\"\nfolders = [\"Mid\"]\n\n[[addon]]\nname = \"Base\"\nref = \"gh:o/base\"\nfolders = [\"Base\"]\n",
+        )
+        .unwrap();
+        home
+    }
+
     /// `export`'s document on `home`, written to `<root>/<name>.toml`.
     pub fn exported(home: &Home, name: &str) -> String {
         let content = home.run(&["export"]).expect(0)["data"]["content"]
@@ -1849,6 +1878,73 @@ fn prune_keeps_what_an_addon_installed_by_the_same_run_requires() {
     assert!(record_of(&home, "retail", "Bar").is_none());
 
     // Idempotent: the record now says what LittleWigs requires.
+    let r = home.run(&["sync", "--prune"]);
+    assert_eq!(r.expect(0)["data"]["summary"]["changed"], 0);
+}
+
+/// The same one link further (omad-xyip6.14): the listed Top is new and requires Mid,
+/// which this run installs for it, and Mid requires Base, installed by hand and not
+/// listed. Base is required by a kept addon, so it stays as it is; Bar goes.
+#[test]
+fn prune_keeps_what_a_dependency_installed_by_the_same_run_requires() {
+    let home = support::chain_home();
+    for r in ["gh:o/base", "gh:o/bar"] {
+        home.run(&["install", r, "-t", "retail"]).expect(0);
+    }
+    let before = record_of(&home, "retail", "Base").unwrap();
+    home.write_desired("[family.mainline]\naddons = [\"gh:o/top\"]\n");
+
+    for (what, args) in [
+        ("preview", &["sync", "--prune", "--dry-run"][..]),
+        ("run", &["sync", "--prune"][..]),
+    ] {
+        let r = home.run(args);
+        let envelope = r.expect(0);
+        let statuses = statuses(&envelope, "retail");
+        assert!(
+            statuses.contains(&pair("Bar", "removed")),
+            "{what}: {statuses:?}"
+        );
+        // Its record gains the requester (`edited`), and nothing else happens to it.
+        assert!(
+            !statuses
+                .iter()
+                .any(|(request, status)| request == "Base" && status != "edited"),
+            "{what}: Base is neither removed nor installed again: {statuses:?}\n{}",
+            r.context()
+        );
+        assert!(
+            statuses.contains(&pair("gh:o/top", "installed"))
+                && statuses.contains(&pair("Mid", "installed")),
+            "{what}: {statuses:?}"
+        );
+        let codes: Vec<&str> = envelope["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w["code"].as_str())
+            .collect();
+        assert!(
+            !codes.contains(&"missing_dependency"),
+            "{what}: {codes:?}\n{}",
+            r.context()
+        );
+    }
+    let after = record_of(&home, "retail", "Base").expect("Base stays installed");
+    assert_eq!(
+        (&after.version, after.installed_at, after.reason),
+        (&before.version, before.installed_at, before.reason),
+        "as it was"
+    );
+    assert_eq!(after.required_by, ["Mid"]);
+    assert_eq!(
+        record_of(&home, "retail", "Mid").unwrap().required_by,
+        ["Top"]
+    );
+    assert!(home.addons("_retail_").join("Base").is_dir());
+    assert!(record_of(&home, "retail", "Bar").is_none());
+
+    // Idempotent: the records now say what Top and Mid require.
     let r = home.run(&["sync", "--prune"]);
     assert_eq!(r.expect(0)["data"]["summary"]["changed"], 0);
 }
