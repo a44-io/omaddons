@@ -6353,6 +6353,18 @@ describe("viewState", () => {
       ["issues_not_errors", state("issues", service({ outcomes: { errors: "failed" } })), ["firstLoad", "Checking…", null, false, []]],
       ["backups_failed", state("backups", service({ outcomes: { backups: "failed" } })), ["failed", "Couldn't read your backups.", "retry", false, []]],
       ["search_failed", state("search", service({ outcomes: { search: "failed" } }), { query: "dbm" }), ["failed", "The search didn't finish.", "retry", false, []]],
+      // A search the full network lane refused (omad-xyip6.19) is not on its way: never
+      // "Searching…", whatever the last search's outcome and whatever the lane searches.
+      ["search_refused", state("search", service(), { query: "dbm", refused: true }), ["failed", "The search didn't finish.", "retry", false, []]],
+      ["search_refused_after_an_answer", state("search", service({ outcomes: { search: "ok" } }), { query: "dbm", refused: true }),
+        ["failed", "The search didn't finish.", "retry", false, []]],
+      ["search_refused_while_another_runs", state("search", service({ reading: ["search"] }), { query: "dbm", refused: true }),
+        ["failed", "The search didn't finish.", "retry", false, []]],
+      // Over the last query's rows: a notice with Try again, and no "Searching…" line.
+      ["search_refused_over_rows", state("search", service({ reading: ["search"] }), { query: "dbm", refused: true, rows: 2 }),
+        ["rows", "", null, false, [["failed", "The search didn't finish.", "retry"]]]],
+      // Only a search is refused this way: another view's read is its own.
+      ["refused_is_the_searchs_alone", state("updates", service(), { refused: true }), ["firstLoad", "Reading your addons…", null, false, []]],
       // Asked again: loading, not the last failure.
       ["failed_then_reading", state("updates", service({ outcomes: { list: "failed" }, reading: ["list"] })), ["firstLoad", "Reading your addons…", null, false, []]],
     ]

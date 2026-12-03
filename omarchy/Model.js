@@ -3908,10 +3908,13 @@ function skippedNotices(skipped) {
 }
 
 // What `view` shows around its rows (design doc §7). `input` is `{service, filter, rows,
-// allRows, query, nowMs}`: the service (or any object with its fields), the client
-// filter, how many rows the view shows and how many it would under All, the search's
-// query. The answer is `{view, state, glyph, sentence, detail, action, refreshing,
-// notices}`, `action` and each notice's `{name, text}` or null.
+// allRows, query, refused, nowMs}`: the service (or any object with its fields), the
+// client filter, how many rows the view shows and how many it would under All, the
+// search's query, and whether the full network lane refused the search for that query
+// and client (omad-xyip6.19): it is not on its way, so the view says it did not finish,
+// with Try again, whatever else the lane searches. The answer is `{view, state, glyph,
+// sentence, detail, action, refreshing, notices}`, `action` and each notice's `{name,
+// text}` or null.
 function viewState(view, input) {
   var i = input && typeof input === "object" ? input : {}
   var s = i.service && typeof i.service === "object" ? i.service : {}
@@ -3920,9 +3923,10 @@ function viewState(view, input) {
   var nowMs = typeof i.nowMs === "number" ? i.nowMs : Date.now()
   var targets = Array.isArray(s.targets) ? s.targets : []
   var resource = VIEW_RESOURCES.hasOwnProperty(view) ? VIEW_RESOURCES[view] : ""
-  var reading = Array.isArray(s.reading) && s.reading.indexOf(resource) !== -1
+  var refused = view === "search" && i.refused === true
+  var reading = !refused && Array.isArray(s.reading) && s.reading.indexOf(resource) !== -1
   var outcome = s.outcomes && typeof s.outcomes === "object" ? s.outcomes[resource] : undefined
-  var failed = typeof outcome === "string" && outcome !== "ok" && !reading
+  var failed = refused || (typeof outcome === "string" && outcome !== "ok" && !reading)
   var client = filter ? sheetClient(targets, filter, "") : ""
   // Rows on screen: the view's data, or rows from elsewhere (Issues lists `status`'s
   // problems before Lua errors are read).

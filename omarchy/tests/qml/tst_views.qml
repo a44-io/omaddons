@@ -1651,7 +1651,10 @@ TestCase {
     compare(svc.cliRuns.length, 1)
     compare(json(svc.cliRuns[0][0]), json(["omaddons", "skip", "Foo", "--back", "--tx", "01M8Q2VA00000000000000000A", "-t", "retail"]))
     compare(svc.cliRuns[0][1], "Go back")
-    // The mouse: the same button, clicked.
+    // The mouse: the same button, clicked where it is once the page is laid out. Before
+    // the window's polish its sections sit higher than they will, and a click sent
+    // there lands where the button no longer is by the time it arrives.
+    verify(waitForPolish(testCase.Window.window), "the page is laid out")
     mouseClick(buttons(1).itemAt(0))
     compare(svc.cliRuns.length, 2)
   }
@@ -2918,6 +2921,138 @@ TestCase {
     tryVerify(function() { return sheet.keyItem.activeFocus })
     keyClick("y")
     compare(launches("apply").length, 1, "Yes applies the plan")
+    real.service.destroy()
+  }
+
+  // ------------------------------------------------------------- a full network lane (omad-xyip6.19)
+
+  readonly property string laneFull: Model.copy("activity.lane_full")
+
+  // A check running on `service`'s network lane, and the most it queues behind it
+  // (Model.NETWORK_QUEUE_MAX): another check and three other clients' release notes. A
+  // search, an addon page's read, its releases' and Retail's release notes each need a
+  // place of their own, and there is none.
+  function fillNetworkLane(service) {
+    verify(service.check())
+    verify(service.check())
+    var clients = ["era", "classic", "anniversary"]
+    for (var i = 0; i < clients.length; i++) verify(service.readChangelog(clients[i], "Foo"))
+    compare(service.queues.network.length, Model.NETWORK_QUEUE_MAX)
+  }
+
+  // The running check answers: the lane starts the next request, and one place is free.
+  function freeOnePlace(service) {
+    var checks = launches("outdated")
+    checks[checks.length - 1].process.finish(0, JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+      "command": "outdated", "exit_code": 0, "partial": false, "warnings": [], "commands": [],
+      "data": { "checked_at": "2100-01-01T00:00:00Z", "targets": [], "summary": {} } }))
+    compare(service.queues.network.length, Model.NETWORK_QUEUE_MAX - 1)
+  }
+
+  // A search the lane cannot take: the panel says why, the view says the search did not
+  // finish (never "Searching…" with nothing on its way), the box keeps the query, and
+  // Try again sends it once there is room.
+  function test_a_search_the_full_network_lane_refuses_says_so_and_try_again_sends_it() {
+    var real = realFrame([addon("Baz", "v1", "v1", "current")])
+    var frame = real.frame
+    fillNetworkLane(real.service)
+    keyClick("3")
+    compare(frame.view, "search")
+    var search = findChild(frame, "content").item
+    var field = findChild(search, "searchField")
+    keyClick("s")
+    tryVerify(function() { return field.activeFocus })
+    field.text = "dbm"
+    keyClick(Qt.Key_Return)
+    compare(findChild(frame, "toastLine").text, laneFull)
+    verify(findChild(findChild(frame, "toast"), "alertGlyph").visible, "a refusal carries the alert glyph")
+    compare(field.text, "dbm", "the box keeps the query")
+    var state = findChild(findChild(search, "viewState"), "stateEmpty")
+    compare([state.sentence, state.actionText], ["The search didn't finish.", "Try again"])
+    compare(launches("dbm").length, 0, "nothing was sent")
+    verify(real.service.reading.indexOf("search") === -1)
+    // Still full: Enter in the box asks again, and is told again.
+    frame.dropNote()
+    keyClick("s")
+    tryVerify(function() { return field.activeFocus })
+    keyClick(Qt.Key_Return)
+    compare(findChild(frame, "toastLine").text, laneFull)
+    compare(state.sentence, "The search didn't finish.")
+    // Room again: Try again sends it.
+    freeOnePlace(real.service)
+    state.action()
+    compare(state.sentence, "Searching…")
+    verify(real.service.queues.network.some(function(r) { return r.resource === "search" && r.selection.query === "dbm" }),
+      "the search waits its turn on the lane")
+    real.service.destroy()
+  }
+
+  // An addon page's read the lane cannot take: the page says so where it would say
+  // "Reading about it…", and the panel too; the page opened again reads it. Its Versions
+  // the same way: `v` closing and opening them asks again.
+  function test_an_addon_page_and_its_versions_the_full_network_lane_refuses_say_so_and_ask_again() {
+    var real = realFrame([addon("Baz", "v1", "v1", "current")])
+    var frame = real.frame
+    fillNetworkLane(real.service)
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return frame.pages.length === 1 })
+    var page = findChild(frame, "page").item
+    compare([page.name, page.ref], ["Baz", "gh:o/baz"])
+    tryCompare(findChild(page, "pageState"), "text", Model.copy("page.failed", { "why": laneFull }))
+    compare(findChild(frame, "toastLine").text, laneFull)
+    compare(launches("gh:o/baz").length, 0, "nothing was sent")
+    // Room again: the page opened again reads it.
+    freeOnePlace(real.service)
+    keyClick(Qt.Key_Escape)
+    tryVerify(function() { return frame.pages.length === 0 })
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return frame.pages.length === 1 })
+    page = findChild(frame, "page").item
+    tryCompare(findChild(page, "pageState"), "text", "Reading about it…")
+    verify(real.service.reading.indexOf("addon_info") !== -1, "the page's read waits its turn on the lane")
+    // That read took the last place: its Versions' read is refused.
+    frame.cursor = 0
+    frame.cursorActive = true
+    frame.dropNote()
+    compare(frame.notice, "")
+    keyClick("v")
+    compare(page.page.versions.state, "failed")
+    compare(findChild(page, "versionsState").text, Model.copy("page.versions.failed", { "why": laneFull }))
+    compare(findChild(frame, "toastLine").text, laneFull)
+    freeOnePlace(real.service)
+    keyClick("v")
+    compare(page.page.versions.open, false)
+    keyClick("v")
+    compare(page.page.versions.state, "reading")
+    compare(findChild(page, "versionsState").text, "Listing its releases…")
+    verify(real.service.reading.indexOf("addon_releases") !== -1, "asked again, the releases' read waits its turn")
+    real.service.destroy()
+  }
+
+  // A row's release notes the lane cannot take: the row says so, and the panel too; `e`
+  // closing and opening them asks again.
+  function test_release_notes_the_full_network_lane_refuses_say_so_and_e_asks_again() {
+    var real = realFrame([addon("DBM", "12.1.14", "12.1.15", "update_available")])
+    var frame = real.frame
+    fillNetworkLane(real.service)
+    keyClick("1")
+    compare(frame.view, "updates")
+    tryVerify(function() { return frame.rowCount === 1 })
+    frame.cursor = 0
+    frame.cursorActive = true
+    keyClick("e")
+    var entry = findChild(findChild(frame, "content").item, "updateRow_0")
+    verify(findChild(entry, "notes").visible)
+    compare(findChild(entry, "notesStatus").text, Model.copy("updates.notes.failed", { "why": laneFull }))
+    compare(findChild(frame, "toastLine").text, laneFull)
+    compare(launches("DBM").length, 0, "nothing was sent")
+    freeOnePlace(real.service)
+    keyClick("e")
+    verify(!findChild(entry, "notes").visible)
+    keyClick("e")
+    compare(findChild(entry, "notesStatus").text, "Reading the release notes…")
+    verify(real.service.queues.network.some(function(r) { return r.resource === "changelog" && r.target === "retail" }),
+      "asked again, the notes' read waits its turn")
     real.service.destroy()
   }
 }

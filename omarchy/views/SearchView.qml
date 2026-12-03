@@ -55,8 +55,14 @@ Item {
   // A query the pause is about to search says "Searching…" already.
   readonly property string shownQuery: link ? link.text : browsing ? ""
     : (asked !== "" ? asked : (Model.searchesLive(field.text) ? field.text.trim() : ""))
+  // The query and client of a search the full network lane could not take
+  // (Service.searchFor answered false, omad-xyip6.19), until a search is taken or the box
+  // is emptied: nothing is on its way for them, so the view says the search did not
+  // finish, with Try again, never "Searching…". The box keeps its text.
+  property var refused: null
   readonly property var viewState: Model.viewState("search", { "service": svc, "filter": filter,
-    "query": shownQuery, "rows": rows.length, "nowMs": frame ? frame.nowMs : Date.now() })
+    "query": shownQuery, "refused": !!refused && refused.query === shownQuery && refused.target === filter,
+    "rows": rows.length, "nowMs": frame ? frame.nowMs : Date.now() })
   readonly property int rowCount: chooserOpen ? 0 : rows.length
   // Past LONG_LIST_ROWS (the catalog browse, a long search) the rows are a VirtualList
   // that builds only those in view and scrolls itself (1n2p.38).
@@ -136,6 +142,7 @@ Item {
       debounce.stop()
       pending = ""
       asked = ""
+      refused = null
       if (frame) frame.cursor = 0
       if (current) askCatalog()
       return
@@ -164,7 +171,20 @@ Item {
     if (q === "" || Model.searchLink(q) || !svc) return false
     if (q === asked && (answers(q, filter) || searchingFor(q, filter))) return false
     asked = q
-    svc.searchFor(q, filter)
+    return ask(q)
+  }
+
+  // `query` asked of the service for the scope's client; whether it was taken. A search
+  // the full network lane could not take is remembered (`refused`), and the panel says
+  // why (UX-42, omad-xyip6.19): asking again, by Enter or Try again, sends it once the
+  // lane has room.
+  function ask(query) {
+    if (svc.searchFor(query, filter) === false) {
+      refused = { "query": query, "target": filter }
+      if (frame) frame.laneFull()
+      return false
+    }
+    refused = null
     return true
   }
 
@@ -220,6 +240,7 @@ Item {
     debounce.stop()
     pending = ""
     asked = ""
+    refused = null
     if (frame) {
       frame.cursor = 0
       frame.cursorActive = false
@@ -232,7 +253,7 @@ Item {
   function searchAgain() {
     if (asked === "" || !svc) return false
     debounce.stop()
-    svc.searchFor(asked, filter)
+    ask(asked)
     return true
   }
 

@@ -640,15 +640,20 @@ Item {
   // A search, view-bound to its query and target filter; All ("") searches every client
   // in one request. A newer query replaces a queued search (Model.enqueue) and stops one
   // still running for another query or client (1n2p.25): its answer would be dropped as
-  // late, and the newer one would wait behind it.
+  // late, and the newer one would wait behind it. Whether the search was taken: false
+  // when the network lane's queue is full (UX-42). A search not taken is nobody's
+  // (omad-xyip6.19): the one before it stays the lane's own, so one still running keeps
+  // its answer, and the view that asked says this one is not on its way.
   function searchFor(query, target) {
     var selection = { "query": String(query || ""), "target": String(target || "") }
+    var before = searchSelection
     searchSelection = selection
     var shape = Model.searchRequest(selection.query, selection.target)
     var taken = request({
       "resource": "search", "template": shape.template, "lane": "network", "kind": "view", "target": selection.target,
       "selection": selection, "slots": shape.slots, "label": "Search"
     })
+    if (!taken) searchSelection = before
     var running = networkLane.request
     if (taken && running && running.resource === "search" && running.selection
         && (running.selection.query !== selection.query || running.selection.target !== selection.target)) {
@@ -774,16 +779,21 @@ Item {
 
   // An addon page opened on `ref` (its ref, else its name): what its source says of it,
   // its records and release notes, on the network lane, view-bound to that ref, so a
-  // late answer for another page never lands. Read once per page open.
+  // late answer for another page never lands. Read once per page open. Whether the read
+  // was taken: one the full network lane could not take (UX-42) is told to the page as a
+  // read that failed, in the lane's words, never left "Reading about it…" with nothing
+  // on its way (omad-xyip6.19); the page opened again asks again.
   function readAddonInfo(ref) {
     var selection = { "ref": String(ref || "") }
     if (selection.ref === "") return false
     addonInfoSelection = selection
     addonInfo = { "selection": selection, "data": null, "failed": "" }
-    return request({
+    var taken = request({
       "resource": "addon_info", "template": "addon_info", "lane": "network", "kind": "view",
       "selection": selection, "slots": { "ref": selection.ref }, "label": "About " + selection.ref
     })
+    if (!taken) addonInfo = { "selection": selection, "data": null, "failed": Model.copy("activity.lane_full") }
+    return taken
   }
 
   // The page closed: a late answer is dropped.
@@ -795,26 +805,42 @@ Item {
   }
 
   // An addon page's Versions (1n2p.24): its source's recent releases, with how likely
-  // each loads on each client; asked once per ref while the page stays open.
+  // each loads on each client; asked once per ref while the page stays open. A read the
+  // full network lane could not take is one that failed, as readAddonInfo's: said in the
+  // lane's words, and asked again the next time `v` opens them (omad-xyip6.19).
   function readAddonReleases(ref) {
     var selection = { "ref": String(ref || "") }
     if (selection.ref === "") return false
     if (addonReleases && addonReleases.selection.ref === selection.ref && !addonReleases.failed) return true
     addonReleasesSelection = selection
     addonReleases = { "selection": selection, "data": null, "failed": "" }
-    return request({
+    var taken = request({
       "resource": "addon_releases", "template": "addon_releases", "lane": "network", "kind": "view",
       "selection": selection, "slots": { "ref": selection.ref }, "label": "Releases of " + selection.ref
     })
+    if (!taken) addonReleases = { "selection": selection, "data": null, "failed": Model.copy("activity.lane_full") }
+    return taken
   }
 
+  // A row's release notes (`e`, 1n2p.21), view-bound to that row. Whether the read was
+  // taken. Taken, a row told before that its notes could not be read reads again. Not
+  // taken (the network lane's queue is full, UX-42), the row is told so in the lane's
+  // words, never left "Reading the release notes…" with nothing on its way; notes
+  // already read for that very row stay as read (omad-xyip6.19).
   function readChangelog(target, addon) {
     var selection = { "target": String(target || ""), "addon": String(addon || "") }
     changelogSelection = selection
-    return request({
+    var taken = request({
       "resource": "changelog", "template": "changelog", "lane": "network", "kind": "view", "target": selection.target,
       "selection": selection, "slots": { "target": selection.target, "addon": selection.addon }, "label": "Changelog"
     })
+    var mine = !!changelog && !!changelog.selection && changelog.selection.target === selection.target
+      && changelog.selection.addon === selection.addon
+    if (taken && mine && changelog.failed) changelog = null
+    if (!taken && !(mine && !changelog.failed)) {
+      changelog = { "selection": selection, "data": null, "failed": Model.copy("activity.lane_full") }
+    }
+    return taken
   }
 
   function mutation(fields) {

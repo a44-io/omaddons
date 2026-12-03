@@ -1701,6 +1701,139 @@ TestCase {
     compare(check.process.signals, [])
   }
 
+  // ---- a full network lane (omad-xyip6.19)
+
+  readonly property string laneFull: Model.copy("activity.lane_full")
+
+  function checkAnswer() {
+    return envelope("outdated", { "checked_at": "2100-01-01T00:00:00Z", "targets": [], "summary": {} })
+  }
+
+  // The most the network lane queues (Model.NETWORK_QUEUE_MAX) behind whatever it runs:
+  // a check and three clients' release notes. None is a search, an addon page's read or
+  // its releases', so each of those needs a place of its own.
+  function queueFour() {
+    verify(service.check())
+    var clients = ["era", "classic", "anniversary"]
+    for (var i = 0; i < clients.length; i++) verify(service.readChangelog(clients[i], "Foo"))
+    compare(service.queues.network.length, Model.NETWORK_QUEUE_MAX)
+  }
+
+  // A check running, and four requests waiting behind it.
+  function fillNetworkLane() {
+    verify(service.check())
+    queueFour()
+  }
+
+  // The running check answers: the lane starts the next request, and one place is free.
+  function freeOnePlace() {
+    answer(lastRun("outdated"), checkAnswer())
+    compare(service.queues.network.length, Model.NETWORK_QUEUE_MAX - 1)
+  }
+
+  // Answers what the network lane runs, in turn, until it runs `resource`'s request.
+  function drainNetworkTo(resource) {
+    var word = { "check": "outdated", "changelog": "info", "addon_info": "info", "addon_releases": "info", "search": "search" }
+    for (var i = 0; i <= Model.NETWORK_QUEUE_MAX + 1; i++) {
+      var running = service.laneNamed("network").request
+      verify(running !== null, "the network lane runs something: " + launchLog())
+      if (running.resource === resource) return
+      answer(lastRun(word[running.resource]), running.resource === "check" ? checkAnswer() : envelope("info", {}))
+    }
+    fail("the network lane never ran " + resource + ": " + launchLog())
+  }
+
+  // A search the full lane cannot take is nobody's search: nothing reads "search", no
+  // selection waits for an answer, and the same query asked again once there is room is
+  // sent.
+  function test_a_search_the_full_network_lane_refuses_is_not_waited_for() {
+    ready(0)
+    fillNetworkLane()
+    compare(service.searchFor("dbm", ""), false)
+    compare(service.searchSelection, null, "no search is on its way")
+    compare(service.reading.indexOf("search"), -1)
+    compare(service.queues.network.length, Model.NETWORK_QUEUE_MAX, "nothing was dropped to make room")
+    freeOnePlace()
+    compare(service.searchFor("dbm", ""), true)
+    compare([service.searchSelection.query, service.searchSelection.target], ["dbm", ""])
+    verify(service.reading.indexOf("search") !== -1)
+    drainNetworkTo("search")
+    compare(words(lastRun("search").command), ["search", "--limit", "20", "--", "dbm"])
+  }
+
+  // The search still running when a newer one is refused stays the lane's own: it is
+  // not stopped, and its answer lands, never dropped as late for a search nobody runs.
+  function test_a_refused_search_leaves_the_running_one_its_answer() {
+    ready(0)
+    service.searchFor("weak", "")
+    var first = lastRun("search")
+    queueFour()
+    compare(service.searchFor("dbm", ""), false)
+    compare(first.process.signals, [], "the running search is not stopped")
+    compare([service.searchSelection.query, service.searchSelection.target], ["weak", ""])
+    answer(first, envelope("search", { "query": "weak", "results": [{ "name": "WeakAuras", "ref": "gh:WeakAuras/WeakAuras2",
+      "source": "catalog", "compat": {} }], "sources_skipped": [] }))
+    verify(service.search !== null, "its answer lands")
+    compare([service.search.selection.query, service.search.rows[0].name], ["weak", "WeakAuras"])
+  }
+
+  // An addon page's read the full lane cannot take says so on the page, never "Reading
+  // about it…" with nothing on its way; the page opened again reads it.
+  function test_an_addon_page_read_the_full_network_lane_refuses_says_so() {
+    ready(0)
+    fillNetworkLane()
+    compare(service.readAddonInfo("gh:o/foo"), false)
+    compare([service.addonInfo.selection.ref, service.addonInfo.data, service.addonInfo.failed], ["gh:o/foo", null, laneFull])
+    compare(service.reading.indexOf("addon_info"), -1)
+    compare(service.lastError, null, "no failure card: nothing ran")
+    freeOnePlace()
+    compare(service.readAddonInfo("gh:o/foo"), true)
+    compare([service.addonInfo.data, service.addonInfo.failed], [null, ""], "reading, as a page just opened")
+    drainNetworkTo("addon_info")
+    compare(words(lastRun("info").command), ["info", "--changelog", "--", "gh:o/foo"])
+  }
+
+  // Its Versions' read the same way: refused, it is said and may be asked again, where a
+  // read on its way is asked once.
+  function test_a_releases_read_the_full_network_lane_refuses_is_asked_again() {
+    ready(0)
+    fillNetworkLane()
+    compare(service.readAddonReleases("gh:o/foo"), false)
+    compare([service.addonReleases.selection.ref, service.addonReleases.data, service.addonReleases.failed], ["gh:o/foo", null, laneFull])
+    compare(service.reading.indexOf("addon_releases"), -1)
+    freeOnePlace()
+    compare(service.readAddonReleases("gh:o/foo"), true)
+    verify(service.reading.indexOf("addon_releases") !== -1, "asked again, the request is queued")
+    compare(service.addonReleases.failed, "")
+    // On its way now: asked once.
+    var queued = service.queues.network.length
+    compare(service.readAddonReleases("gh:o/foo"), true)
+    compare(service.queues.network.length, queued)
+    drainNetworkTo("addon_releases")
+    compare(words(lastRun("info").command), ["info", "--releases", "--", "gh:o/foo"])
+  }
+
+  // A row's release notes the same way; notes already read for that row stay as read.
+  function test_release_notes_the_full_network_lane_refuses_say_so_and_keep_what_was_read() {
+    ready(0)
+    verify(service.readChangelog("retail", "DBM"))
+    var notes = { "changelog": { "entries": [{ "version": "12.1.15", "text": "Fixes the pull timer." }] } }
+    answer(lastRun("info"), envelope("info", notes))
+    compare(service.changelog.data.changelog.entries[0].version, "12.1.15")
+    fillNetworkLane()
+    // The same row again: what was read stays.
+    compare(service.readChangelog("retail", "DBM"), false)
+    compare([service.changelog.selection.addon, service.changelog.data.changelog.entries.length], ["DBM", 1])
+    // Another row: told its notes are not on their way.
+    compare(service.readChangelog("retail", "Details"), false)
+    compare([service.changelog.selection.target, service.changelog.selection.addon, service.changelog.data, service.changelog.failed],
+      ["retail", "Details", null, laneFull])
+    freeOnePlace()
+    compare(service.readChangelog("retail", "Details"), true)
+    verify(service.queues.network.some(function(r) { return r.resource === "changelog" && r.target === "retail" }))
+    compare(service.changelog, null, "asked again and taken: the row reads, it no longer says it could not")
+  }
+
   function test_a_late_status_applies_when_nothing_newer_did() {
     var startup = lastRun("status")
     service.refresh()

@@ -643,8 +643,15 @@ Item {
   // A check the full network lane could not take says so, never only on the console
   // (UX-42).
   function checkNow() {
-    if (svc.check() === false) notice = Model.copy("activity.lane_full")
+    if (svc.check() === false) laneFull()
     return true
+  }
+
+  // The same words for a view's own read the lane could not take (a search, an addon
+  // page, its releases, a row's release notes: omad-xyip6.19). The view calls this when
+  // the service answers false, and says beside what it asked that it is not on its way.
+  function laneFull() {
+    notice = Model.copy("activity.lane_full")
   }
 
   // The last change's undo; when the cached status cannot tell which change is last

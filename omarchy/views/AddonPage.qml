@@ -97,7 +97,9 @@ Item {
     }
     askedFor = query
     copied = ""
-    svc.readAddonInfo(query)
+    // A read the full network lane could not take (omad-xyip6.19): the page says so
+    // where it would say "Reading about it…" (the service's `failed`), and the panel too.
+    if (svc.readAddonInfo(query) === false && frame) frame.laneFull()
     // Its changes come from History's read, made once if nothing read it yet (local).
     if (!svc.history && typeof svc.readHistory === "function") svc.readHistory()
   }
@@ -167,7 +169,9 @@ Item {
       return true
     }
     versionsFor = line.target
-    svc.readAddonReleases(page.ref)
+    // Not taken by the full network lane: said under their heading and by the panel;
+    // `v` closing and opening them asks again (omad-xyip6.19).
+    if (svc.readAddonReleases(page.ref) === false) frame.laneFull()
     // Brought into view at once, laid out first: the cursor on their first line (as a
     // key's move brings it), else their heading while the releases are read.
     column.forceLayout()

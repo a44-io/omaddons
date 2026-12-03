@@ -131,7 +131,9 @@ Item {
       return
     }
     expanded = row.key
-    svc.readChangelog(row.target, row.name)
+    // Not taken by the full network lane: the row says so (the service's `failed`), and
+    // the panel too; `e` closing and opening the notes asks again (omad-xyip6.19).
+    if (svc.readChangelog(row.target, row.name) === false && frame) frame.laneFull()
   }
 
   function select(index) {
