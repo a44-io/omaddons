@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::discover::find_path;
+use crate::discover::{find_child, find_path};
 use crate::error::{Error, ErrorCode, Result, Suggestion};
 use crate::model::{FolderName, Target};
 use crate::rules::{ClientRules, RulesTable};
@@ -281,31 +281,49 @@ pub fn inventory_shared(
 }
 
 /// The listing of `target`'s `Interface/AddOns`, found ignoring case; `None` when it does
-/// not exist. One that is there and cannot be listed is [`Unlistable`].
+/// not exist. One that is there and cannot be listed is [`Unlistable`], and so is a
+/// folder on the way to it (`Interface`, the client folder): what a folder that cannot be
+/// listed holds is not known, so its `AddOns` is never taken for one that does not exist
+/// yet, which would call every recorded folder missing (omad-s8vuo).
 fn listing(target: &Target) -> std::result::Result<Option<std::fs::ReadDir>, Unlistable> {
-    let Some(addons) = find_path(&target.client_dir, &["Interface", "AddOns"]) else {
-        return Ok(None);
-    };
-    std::fs::read_dir(&addons)
+    let mut at = target.client_dir.clone();
+    for part in ["Interface", "AddOns"] {
+        if let Some(child) = find_child(&at, part) {
+            at = child;
+            continue;
+        }
+        // Not found in a folder that lists: it does not exist.
+        return match std::fs::read_dir(&at) {
+            Ok(_) => Ok(None),
+            // The client folder itself is gone: discovery reports that client missing.
+            Err(err) if at == target.client_dir && err.kind() == std::io::ErrorKind::NotFound => {
+                Ok(None)
+            }
+            Err(err) => Err(Unlistable::of(&at, &err)),
+        };
+    }
+    std::fs::read_dir(&at)
         .map(Some)
-        .map_err(|err| Unlistable::of(&addons, &err))
+        .map_err(|err| Unlistable::of(&at, &err))
 }
 
 /// Whether `target`'s folders can be told at all: why not, when its `Interface/AddOns`
-/// is there and cannot be listed ([`inventory`] fails with [`Unlistable::error`]). A
-/// reader that asks folder by folder (drift) would take every folder of such a directory
-/// for gone.
+/// is there and cannot be listed, or a folder on the way to it cannot ([`inventory`]
+/// fails with [`Unlistable::error`]). A reader that asks folder by folder (drift) would
+/// take every folder of such a directory for gone.
 pub fn listable(target: &Target) -> std::result::Result<(), Unlistable> {
     listing(target).map(|_| ())
 }
 
-/// Why an `Interface/AddOns` that is there could not be listed. A link whose destination
-/// is gone (deleted, or on a drive that is not mounted) is told from every other cause:
-/// its message names the link and where it points, and its fix is about that place, not
-/// about permissions. Nothing is ever created behind such a link.
+/// Why an `Interface/AddOns` that is there could not be listed, or the folder on the way
+/// to it that could not. A link whose destination is gone (deleted, or on a drive that is
+/// not mounted) is told from every other cause: its message names the link and where it
+/// points, and its fix is about that place, not about permissions. Nothing is ever
+/// created behind such a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unlistable {
-    /// `Interface/AddOns` as found in the client.
+    /// The folder that could not be listed, as found in the client: `Interface/AddOns`,
+    /// or `Interface` or the client folder when the failure is there.
     pub path: PathBuf,
     /// Where it points, as the link says it, when it is a link that leads nowhere;
     /// `None` for every other cause.
@@ -315,12 +333,12 @@ pub struct Unlistable {
 }
 
 impl Unlistable {
-    fn of(addons: &Path, err: &std::io::Error) -> Self {
+    fn of(folder: &Path, err: &std::io::Error) -> Self {
         let leads_to = (err.kind() == std::io::ErrorKind::NotFound)
-            .then(|| std::fs::read_link(addons).ok())
+            .then(|| std::fs::read_link(folder).ok())
             .flatten();
         Self {
-            path: addons.to_path_buf(),
+            path: folder.to_path_buf(),
             leads_to,
             cause: err.to_string(),
         }
@@ -676,6 +694,95 @@ mod tests {
             );
         }
         mode(0o755).unwrap();
+    }
+
+    /// A folder on the way to `Interface/AddOns` that cannot be listed is not an `AddOns`
+    /// that does not exist yet: the error names that folder, as it does for `AddOns`
+    /// itself. A folder that lists and does not hold the next one still reads as "not
+    /// there yet", and so does a client folder that is gone.
+    #[test]
+    fn an_interface_link_that_leads_nowhere_is_not_a_missing_addons_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        // Never launched: no `Interface`, then an `Interface` holding no `AddOns`.
+        let fresh = dir.path().join("_classic_");
+        std::fs::create_dir_all(&fresh).unwrap();
+        assert!(read(&fresh).unwrap().addons_dir_missing);
+        std::fs::create_dir_all(fresh.join("Interface")).unwrap();
+        assert!(read(&fresh).unwrap().addons_dir_missing);
+        // Gone altogether, or a link to nowhere itself: discovery's to report.
+        assert!(read(&dir.path().join("_gone_")).unwrap().addons_dir_missing);
+        let unmounted = dir.path().join("_classic_era_");
+        std::os::unix::fs::symlink(dir.path().join("unmounted/era"), &unmounted).unwrap();
+        assert!(read(&unmounted).unwrap().addons_dir_missing);
+
+        let client = dir.path().join("_retail_");
+        std::fs::create_dir_all(&client).unwrap();
+        let link = client.join("Interface");
+        let nowhere = dir.path().join("unmounted/Interface");
+        std::os::unix::fs::symlink(&nowhere, &link).unwrap();
+
+        let err = read(&client).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Io);
+        let (link_text, to) = (link.display().to_string(), nowhere.display().to_string());
+        assert_eq!(
+            err.message,
+            format!("{link_text} is a link that leads nowhere: {to} is not there")
+        );
+        assert_eq!(
+            err.fix,
+            Suggestion::text(format!(
+                "restore or mount {to}, or make {link_text} a real directory"
+            ))
+        );
+        assert_eq!(err.details, serde_json::json!({ "path": link_text }));
+        assert!(!nowhere.exists(), "nothing is created behind the link");
+
+        // Once what it points to is back, the same read lists its `AddOns`; with no
+        // `AddOns` there, it is the folder a first install makes.
+        std::fs::create_dir_all(&nowhere).unwrap();
+        assert!(read(&client).unwrap().addons_dir_missing);
+        std::fs::create_dir_all(nowhere.join("AddOns/Foo")).unwrap();
+        let inv = read(&client).unwrap();
+        assert_eq!(inv.folders.len(), 1);
+        assert!(!inv.addons_dir_missing);
+    }
+
+    /// `Interface`, or the client folder, that this user may not enter: the same failure
+    /// in the permission wording, naming that folder.
+    #[test]
+    fn a_folder_on_the_way_that_cannot_be_entered_keeps_the_permission_wording() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let client = dir.path().join("_retail_");
+        std::fs::create_dir_all(client.join("Interface/AddOns/Foo")).unwrap();
+        for locked in [client.join("Interface"), client.clone()] {
+            let mode =
+                |mode| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode));
+            mode(0o000).unwrap();
+            // Root enters it anyway: the case cannot be made.
+            if std::fs::read_dir(&locked).is_ok() {
+                mode(0o755).unwrap();
+                return;
+            }
+            let answer = read(&client);
+            mode(0o755).unwrap();
+            let err = answer.unwrap_err();
+            let path = locked.display().to_string();
+            assert_eq!(err.code, ErrorCode::Io);
+            assert!(
+                err.message.starts_with(&format!("{path}: "))
+                    && err.message.contains("Permission denied"),
+                "{}",
+                err.message
+            );
+            assert_eq!(
+                err.fix,
+                Suggestion::text(format!("check the permissions of {path}"))
+            );
+            assert_eq!(err.details, serde_json::json!({ "path": path }));
+        }
+        // Entered again, it lists.
+        assert_eq!(read(&client).unwrap().folders.len(), 1);
     }
 
     #[test]

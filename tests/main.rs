@@ -115,6 +115,7 @@ mod install_any_flavor;
 mod install_first_launch;
 mod install_look_back;
 mod install_multi_flavor;
+mod interface_unreadable;
 mod inventory;
 mod journal;
 mod list;
