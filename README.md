@@ -875,7 +875,7 @@ Newest capture first (`--limit N` keeps N per client), never walking or hashing 
 
 #### `backup restore`
 
-Puts a client's whole `WTF/` back as a backup holds it (files and modes exactly) in one atomic exchange under the lock, undone by `omaddons undo <tx>`.
+Puts a client's whole `WTF/` back as a backup holds it (files and modes exactly, while the `WTF/` folder itself keeps the mode it has) in one atomic exchange under the lock, undone by `omaddons undo <tx>`.
 
 - **Refused before anything is copied.** A client running or maybe running (`game_running`, whatever `running_policy` or `--while-running` say), a backup not restorable or whose tree differs from its manifest (`state_corrupt`), and no atomic exchange of `WTF/` on its mount (`filesystem_unsupported`, no fallback).
 - The current `WTF/` becomes a `before_restore` backup where the filesystem clones, else `before_restore_skipped` (the undo snapshot keeps the replaced tree).
@@ -1831,7 +1831,7 @@ An automatic backup that fails is only `auto_backup_failed`, and the change goes
 | A file named like a folder the change creates | `unmanaged_folder` with reason `not_a_folder`, even with `--force` |
 | A name that differs only in case from an existing folder | `case_collision`, even with `--force`. Wine folds case, so the game would see only one |
 | A folder two addons of the same transaction both claim | `ownership_conflict`, even with `--force` |
-| Another managed addon's folder | `ownership_conflict`, but `--force` transfers it and marks the old owner degraded |
+| Another managed addon's folder, on disk or deleted by hand | `ownership_conflict`, but `--force` transfers it and marks the old owner degraded |
 | A folder another client's records own, in an AddOns directory the two share (class `shared`) | `ownership_conflict` naming that client, even with `--force` |
 | An unmanaged folder | `unmanaged_folder`, whose fix adopts it under the ref being installed. `--force`, the alternative, replaces it, and the snapshot keeps the original for undo (`snapshot_only_copy`) |
 

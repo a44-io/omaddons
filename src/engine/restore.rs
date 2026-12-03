@@ -646,7 +646,8 @@ fn stage(
         &mut s,
         &backup.wtf(),
         staged,
-        &CloneOpts::restore(ClonePolicy::Preferred),
+        // `WTF/` itself keeps the mode it has: the backup records what is below it.
+        &CloneOpts::restore(ClonePolicy::Preferred).root_like(topology.wtf.as_deref()),
         Some(&plan.manifest.entries),
         ctx.progress,
     )
@@ -1301,7 +1302,8 @@ fn stage_snapshot(
     let copy = match source {
         Some(source) => {
             let mut s = WriteSession::untracked(Writer::BackupRestore, scopes, "restore-stage");
-            let opts = CloneOpts::restore(ClonePolicy::Preferred);
+            // The tree as it was, its own root's mode included.
+            let opts = CloneOpts::restore(ClonePolicy::Preferred).root_like(Some(source));
             let copy = clone_tree(&mut s, source, into, &opts, None, ctx.progress)
                 .map_err(|e| e.error(names))?;
             failpoint::hit("engine.restore.staged")
@@ -2062,6 +2064,34 @@ mod tests {
                 .find(|e| Some(e.tx) == tx)
                 .unwrap()
         }
+    }
+
+    /// omad-xyip6.8: `WTF/` itself keeps its mode. A backup records what is below it, and
+    /// a staged copy's root is a new folder, so a restore (and the undo that stages the
+    /// old tree again) once left a private `WTF/` open to everyone.
+    #[test]
+    fn a_restore_its_undo_and_the_redo_leave_the_mode_of_wtf_itself() {
+        let r = Restorable::new(false);
+        let wtf = r.scene.client.wtf();
+        let mode = || fs::metadata(&wtf).unwrap().permissions().mode() & 0o7777;
+        chmod(&wtf, 0o700);
+        let restored = r.restore().unwrap().tx;
+        assert_eq!(mode(), 0o700, "after the restore");
+        assert_eq!(
+            r.live(),
+            r.before,
+            "and everything below as the backup holds it"
+        );
+        let undo = r
+            .undo(restored, SvPolicy::Auto)
+            .unwrap()
+            .outcome
+            .tx
+            .unwrap();
+        assert_eq!(mode(), 0o700, "after its undo");
+        r.undo(undo, SvPolicy::Auto).unwrap();
+        assert_eq!(mode(), 0o700, "after the redo");
+        r.assert_no_leftovers();
     }
 
     #[test]

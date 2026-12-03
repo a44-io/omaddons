@@ -52,6 +52,10 @@ pub struct CloneOpts {
     /// backup's manifest); otherwise each stays owner-writable, so a stored copy can
     /// always be pruned.
     pub exact_modes: bool,
+    /// The mode of the copy's own root, which no manifest records: a restore gives the
+    /// tree it stages the mode of the `WTF/` it replaces, so the folder itself is left
+    /// as the player set it. `None`: as created (omad-xyip6.8).
+    pub root_mode: Option<u32>,
 }
 
 impl CloneOpts {
@@ -63,6 +67,7 @@ impl CloneOpts {
             max_entries: BACKUP_TREE_MAX_ENTRIES,
             max_depth: BACKUP_TREE_MAX_DEPTH,
             exact_modes: false,
+            root_mode: None,
         }
     }
 
@@ -73,6 +78,18 @@ impl CloneOpts {
             exact_modes: true,
             ..Self::capture(policy)
         }
+    }
+
+    /// The same, with the copy's own root given the mode of the folder at `like` (the
+    /// tree the copy will replace, or the one it copies); as created when that is no
+    /// folder.
+    pub fn root_like(self, like: Option<&Path>) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let root_mode = like
+            .and_then(|path| std::fs::symlink_metadata(path).ok())
+            .filter(std::fs::Metadata::is_dir)
+            .map(|meta| meta.permissions().mode() & 0o7777);
+        Self { root_mode, ..self }
     }
 }
 
@@ -231,10 +248,14 @@ pub fn walk(root: &Path, max_entries: usize, max_depth: usize) -> Result<Walk, C
             } else if kind.is_symlink() {
                 let target = std::fs::read_link(join(root, &child))
                     .map_err(|e| vanished_or_io(&child, &e))?;
-                (
-                    EntryKind::Symlink,
-                    Some(target.to_string_lossy().into_owned()),
-                )
+                // A target that is not UTF-8 cannot be recorded as it is. Left out and
+                // counted, as a name that is not UTF-8 is: never stored, and so never
+                // restored, pointing somewhere else (omad-xyip6.9).
+                let Some(target) = target.to_str() else {
+                    skipped += 1;
+                    continue;
+                };
+                (EntryKind::Symlink, Some(target.to_owned()))
             } else {
                 skipped += 1;
                 continue;
@@ -348,6 +369,10 @@ pub(crate) fn clone_tree_with(
         };
         mutate(s, &join(to, &entry.path), Op::Chmod { mode })
             .map_err(|e| fsx_error(&entry.path, e))?;
+    }
+    // The root itself last of all, before its stamps are taken.
+    if let Some(mode) = opts.root_mode {
+        mutate(s, to, Op::Chmod { mode }).map_err(|e| fsx_error("", e))?;
     }
     hook(Step::Done);
     if identity(from)? != root_before {
@@ -1147,6 +1172,69 @@ mod tests {
             body.details,
             serde_json::json!({ "limit": 3, "constant": "BACKUP_TREE_MAX_DEPTH" })
         );
+    }
+
+    /// omad-xyip6.9: a link whose target is not UTF-8 cannot be recorded as it is. It is
+    /// left out and counted, never stored pointing somewhere else.
+    #[test]
+    fn a_symlink_whose_target_is_not_utf8_is_skipped_and_never_stored_changed() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let f = Fixture::new();
+        let target = OsStr::from_bytes(b"/mnt/donn\xE9es/Config.wtf");
+        std::os::unix::fs::symlink(target, f.wtf().join("Latin1.link")).unwrap();
+        let walked = walk(&f.wtf(), usize::MAX, usize::MAX).unwrap();
+        assert_eq!(walked.skipped, 1);
+        assert!(walked.entries.iter().all(|e| e.path != "Latin1.link"));
+        let copy = f
+            .copy(
+                &f.stage("latin1"),
+                &CloneOpts::capture(ClonePolicy::Preferred),
+            )
+            .unwrap();
+        assert_eq!(
+            (copy.skipped, copy.symlinks),
+            (1, 1),
+            "the UTF-8 link is kept"
+        );
+        assert!(
+            fs::symlink_metadata(f.stage("latin1").join("Latin1.link")).is_err(),
+            "no link with another target"
+        );
+        assert_eq!(copy.consistency, Consistency::Stable);
+    }
+
+    /// omad-xyip6.8: the copy's own root takes the mode of the folder it is told to be
+    /// like, before its stamps are taken; without one it is as created.
+    #[test]
+    fn the_copys_root_takes_the_mode_it_is_given() {
+        let f = Fixture::new();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        fs::set_permissions(f.wtf(), fs::Permissions::from_mode(0o700)).unwrap();
+        let plain = CloneOpts::restore(ClonePolicy::Preferred);
+        assert_eq!(plain.root_mode, None);
+        f.copy(&f.stage("plain"), &plain).unwrap();
+        let created = mode(&f.stage("plain"));
+        assert_ne!(created, 0o700, "a new folder's mode, whatever the umask");
+
+        let like = plain.root_like(Some(&f.wtf()));
+        assert_eq!(like.root_mode, Some(0o700));
+        let copy = f.copy(&f.stage("like"), &like).unwrap();
+        assert_eq!(mode(&f.stage("like")), 0o700);
+        assert_eq!(
+            copy.stamp_digest,
+            StampDigest::compute(&f.stage("like")).unwrap(),
+            "stamped after the root's mode was set"
+        );
+        // No folder to be like: as created.
+        for none in [
+            None,
+            Some(f.wtf().join("Config.wtf")),
+            Some(f.wtf().join("gone")),
+        ] {
+            assert_eq!(plain.root_like(none.as_deref()).root_mode, None, "{none:?}");
+        }
     }
 
     #[test]

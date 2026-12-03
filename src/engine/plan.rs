@@ -3368,11 +3368,19 @@ fn step_releases(step: &Step, record: &TargetRecord) -> Vec<(FolderName, String)
     }
 }
 
+/// Whether a work's record after its change (`None`: the addon is removed) still lists
+/// `folder`.
+fn lists(record: Option<&AddonRecord>, folder: &FolderName) -> bool {
+    record.is_some_and(|r| r.folders.iter().any(|f| f.key() == folder.key()))
+}
+
 /// The addons, by key, that `works` take a folder from as handed over while no work of
 /// theirs removes it: their own work failed after the claim was judged, so they never
 /// let it go; under the lock, their work re-judged unchanged or dropped
 /// (omad-bug-hunt-0shtt.43). Read before [`settle_handovers`] takes each removal handed
-/// over out of its work; a removal it already took counts (`handed_over`).
+/// over out of its work; a removal it already took counts (`handed_over`), and so does
+/// a folder gone from disk that the work's record stops listing: there is no removal to
+/// plan for it (omad-xyip6.10).
 pub(crate) fn unagreed_handovers(works: &[AddonWork]) -> BTreeSet<String> {
     let key = |addon: &str| TargetRecord::addon_key(addon);
     let removes = |from: &str, folder: &FolderName| {
@@ -3381,7 +3389,8 @@ pub(crate) fn unagreed_handovers(works: &[AddonWork]) -> BTreeSet<String> {
                 && (w.swap().iter().any(
                     |op| matches!(op, SwapOp::Remove { live, .. } if live.key() == folder.key()),
                 ) || matches!(&w.mode, WorkMode::Folders(f)
-                        if f.handed_over.iter().any(|h| h.key() == folder.key())))
+                        if f.handed_over.iter().any(|h| h.key() == folder.key())
+                            || !lists(f.record.as_ref(), folder)))
         })
     };
     works
@@ -3442,7 +3451,10 @@ pub fn settle_handovers(
                 let before = f.swap.len();
                 f.swap
                     .retain(|op| !matches!(op, SwapOp::Remove { live, .. } if gone(live.key())));
-                if f.swap.len() != before && !f.handed_over.contains(&folder) {
+                // A folder gone from disk has no removal to take, and is let go all the
+                // same once its addon's record stops listing it (omad-xyip6.10).
+                let let_go = f.swap.len() != before || !lists(f.record.as_ref(), &folder);
+                if let_go && !f.handed_over.contains(&folder) {
                     f.handed_over.push(folder.clone());
                 }
             }

@@ -574,6 +574,58 @@ fn a_downloaded_archive_installs_under_the_given_ref() {
     assert_eq!(r.expect(2)["error"]["code"], "usage", "{}", r.context());
 }
 
+/// A folder an addon's record lists is that addon's while the record says so, on disk or
+/// not. Sack ships `Sack` and the library `Lib`; `Lib` is deleted by hand; another addon
+/// that ships `Lib` is then refused as for a folder that is there, and takes it over only
+/// with `--force`. Without that, both records listed `Lib`, and removing Sack deleted
+/// the other addon's folder (omad-xyip6.10).
+#[test]
+fn a_recorded_folder_gone_from_disk_is_still_its_owners() {
+    let home = Home::new(&["wow"]);
+    let addons = home.addons("_retail_");
+    let text = toc("120105", &[]);
+    let dl = home.env.root().join("dl");
+    fs::create_dir_all(&dl).unwrap();
+    let archive = |name: &str, entries: &[(&str, &str)]| {
+        let path = dl.join(name);
+        fs::write(&path, zip_text(entries)).unwrap();
+        path.display().to_string()
+    };
+    let sack = archive(
+        "Sack.zip",
+        &[("Sack/Sack.toc", &text), ("Lib/Lib.toc", &text)],
+    );
+    let lib = archive("Lib.zip", &[("Lib/Lib.toc", &text)]);
+    home.run(&["install", "gh:o/sack", "--file", &sack, "-t", "retail"])
+        .expect(0);
+    fs::remove_dir_all(addons.join("Lib")).unwrap();
+
+    let install = ["install", "gh:o/lib", "--file", &lib, "-t", "retail"];
+    let r = home.run(&install);
+    let envelope = r.expect(4);
+    assert_eq!(
+        envelope["error"]["code"],
+        "ownership_conflict",
+        "{}",
+        r.context()
+    );
+    assert!(!addons.join("Lib").exists(), "nothing was installed");
+
+    let mut forced = install.to_vec();
+    forced.push("--force");
+    let r = home.run(&forced);
+    let envelope = r.expect(0);
+    assert!(
+        warning_codes(&envelope).contains(&"ownership_transferred"),
+        "{}",
+        r.context()
+    );
+    // One record lists the folder now: removing Sack leaves the library alone.
+    home.run(&["remove", "Sack", "-t", "retail"]).expect(0);
+    assert!(addons.join("Lib/Lib.toc").is_file(), "Lib is the other's");
+    assert!(!addons.join("Sack").exists());
+}
+
 #[test]
 fn refusals_exit_4_and_force_resolves_only_ownership_and_unmanaged() {
     let mut home = Home::new(&["wow"]);

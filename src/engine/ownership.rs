@@ -296,6 +296,42 @@ pub fn check_in(
                     );
                     continue;
                 }
+                // A folder the record lists is its addon's while the record says so,
+                // gone from disk or not: another addon's is handed over, refused or
+                // (`--force`) taken, as a live one is. Added with no question, both
+                // records listed it, and removing either addon removed the folder from
+                // both (omad-xyip6.10).
+                let others: Vec<&str> = inventory
+                    .missing
+                    .iter()
+                    .filter(|m| m.folder.eq_ignore_ascii_case(name.as_str()))
+                    .map(|m| m.addon.as_str())
+                    .filter(|owner| TargetRecord::addon_key(owner) != me)
+                    .collect();
+                let handed = view.released_by(name.as_folder()).filter(|by| {
+                    others
+                        .iter()
+                        .any(|o| TargetRecord::addon_key(o) == TargetRecord::addon_key(by))
+                });
+                match (handed, others.first()) {
+                    (Some(from), _) => outcome.transfers.push(Transfer {
+                        folder: name.as_folder().clone(),
+                        from: from.to_owned(),
+                        to: installing.to_owned(),
+                        handover: true,
+                    }),
+                    (None, Some(owner)) if !force => {
+                        refuse(
+                            name.as_str(),
+                            ErrorCode::OwnershipConflict,
+                            "owned_by_another",
+                            json!({ "owner": owner }),
+                        );
+                        continue;
+                    }
+                    (None, Some(owner)) => taken(&mut outcome, &name, owner, installing),
+                    (None, None) => {}
+                }
                 outcome.allowed.push(AllowedOp::Add { name: name.clone() });
             }
             continue;
@@ -404,26 +440,7 @@ pub fn check_in(
             }
         };
         if let Previous::Transferred { from } = &previous {
-            outcome.transfers.push(Transfer {
-                folder: live_name.as_folder().clone(),
-                from: from.clone(),
-                to: installing.to_owned(),
-                handover: false,
-            });
-            let from_key = TargetRecord::addon_key(from);
-            if !outcome.degraded.contains(&from_key) {
-                outcome.degraded.push(from_key);
-            }
-            outcome.warnings.push(
-                Warning::new(
-                    WarningCode::OwnershipTransferred,
-                    format!(
-                        "{} now belongs to {installing}; {from} is marked degraded",
-                        live_name.as_str()
-                    ),
-                )
-                .with_fix(Suggestion::command(["omaddons", "list", "--verbose"])),
-            );
+            taken(&mut outcome, &live_name, from, installing);
         }
         outcome.allowed.push(AllowedOp::Replace {
             name: name.clone(),
@@ -437,6 +454,31 @@ pub fn check_in(
     }
     violations.sort_by_key(|v| std::cmp::Reverse(rank(v.code, v.reason)));
     Err(refusal(&violations, argv, adopt))
+}
+
+/// `installing` takes `folder` from `from` with `--force`: the transfer, `from` degraded,
+/// and the `ownership_transferred` warning.
+fn taken(outcome: &mut OwnershipOutcome, folder: &MutableFolderName, from: &str, installing: &str) {
+    outcome.transfers.push(Transfer {
+        folder: folder.as_folder().clone(),
+        from: from.to_owned(),
+        to: installing.to_owned(),
+        handover: false,
+    });
+    let from_key = TargetRecord::addon_key(from);
+    if !outcome.degraded.contains(&from_key) {
+        outcome.degraded.push(from_key);
+    }
+    outcome.warnings.push(
+        Warning::new(
+            WarningCode::OwnershipTransferred,
+            format!(
+                "{} now belongs to {installing}; {from} is marked degraded",
+                folder.as_str()
+            ),
+        )
+        .with_fix(Suggestion::command(["omaddons", "list", "--verbose"])),
+    );
 }
 
 /// `ownership_conflict` for `folder`, which `owned`'s addon on another client sharing

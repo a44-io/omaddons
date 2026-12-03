@@ -313,6 +313,94 @@ fn a_failed_update_hands_over_nothing() {
     }
 }
 
+/// The same two cases with the dropped folder gone from disk (omad-xyip6.10). It is A's
+/// while A's record lists it: A's update lets it go and B adds it, in either order, and
+/// one record lists it afterwards; a failed update of A lets go of nothing, and B is
+/// refused as for a folder that is there, never recorded as a second owner.
+#[test]
+fn a_dropped_folder_gone_from_disk_is_handed_over_and_a_failed_update_hands_over_none() {
+    let owners_of_old = |home: &Home| -> Vec<String> {
+        common::state::record(home, "retail")
+            .addons
+            .values()
+            .filter(|a| a.folders.iter().any(|f| f.as_str() == "Old"))
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    for order in [["gh:o/a", "gh:o/b"], ["gh:o/b", "gh:o/a"]] {
+        let home = handover_home();
+        let addons = home.addons("_retail_");
+        std::fs::remove_dir_all(addons.join("Old")).unwrap();
+        let r = home.run(&["install", order[0], order[1], "-t", "retail"]);
+        let envelope = r.expect(0);
+        let mut got = items(&envelope);
+        got.sort();
+        assert_eq!(
+            got,
+            [pair("gh:o/a", "updated"), pair("gh:o/b", "installed")],
+            "{order:?}\n{}",
+            r.context()
+        );
+        let codes: Vec<&str> = envelope["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w["code"].as_str())
+            .collect();
+        assert!(!codes.contains(&"ownership_transferred"), "{codes:?}");
+        assert_eq!(owners_of_old(&home), ["B"], "{order:?}");
+        let record = common::state::record(&home, "retail");
+        assert_eq!(record.addons["a"].state, omaddons::model::AddonState::Ok);
+        assert!(addons.join("Old").is_dir());
+        home.run(&["undo"]).expect(0);
+        assert_eq!(owners_of_old(&home), ["A"], "{order:?}: undone");
+        assert!(!addons.join("Old").exists());
+    }
+
+    for order in [["gh:o/a", "gh:o/b"], ["gh:o/b", "gh:o/a"]] {
+        let mut home = Home::new(&["wow"]);
+        let (a1, a2) = (
+            Rel::new("A", "v1", &["A", "Old"]),
+            Rel::new("A", "v2", &["A", "ALocales"]),
+        );
+        home.installed_behind(A, ("v1", &a1.assets()), ("v2", &a2.assets()), &["retail"]);
+        let b = Rel::new("B", "v1", &["B", "Old"]);
+        gh_release(&home.http, B, "v1", &b.assets());
+        // A hand-made folder the update would overwrite: A's update fails.
+        let addons = home.addons("_retail_");
+        std::fs::create_dir_all(addons.join("ALocales")).unwrap();
+        std::fs::write(
+            addons.join("ALocales/ALocales.toc"),
+            "## Interface: 120105\n",
+        )
+        .unwrap();
+        std::fs::remove_dir_all(addons.join("Old")).unwrap();
+        let before = tree_hash(&addons);
+        let run = ["install", order[0], order[1], "-t", "retail"];
+        let mut preview = run.to_vec();
+        preview.push("--dry-run");
+        for (what, args) in [("preview", preview.as_slice()), ("run", run.as_slice())] {
+            let r = home.run(args);
+            let envelope = r.expect(4);
+            let refused = envelope["error"]["details"]["items"]
+                .as_array()
+                .unwrap_or(&Vec::new())
+                .iter()
+                .find(|i| i["request"] == "gh:o/b")
+                .map(|i| i["error"].clone())
+                .unwrap_or_default();
+            assert_eq!(
+                (&refused["code"], &refused["message"]),
+                (&json!("ownership_conflict"), &json!("Old belongs to A")),
+                "{order:?} {what}\n{}",
+                r.context()
+            );
+        }
+        assert_eq!(tree_hash(&addons), before, "{order:?}: nothing moved");
+        assert_eq!(owners_of_old(&home), ["A"], "{order:?}");
+    }
+}
+
 #[test]
 fn a_ref_asked_for_twice_installs_once() {
     let home = Home::new(&["wow"]);
