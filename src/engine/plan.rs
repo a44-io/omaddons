@@ -2507,17 +2507,7 @@ fn spread_holds(
 /// that cannot be read (its changes have failed already): the token pairs a witness
 /// with every target.
 fn bare_witness(target: &Target) -> ApprovalWitness {
-    witness::bare(target).unwrap_or_else(|_| {
-        ApprovalWitness::new(
-            crate::model::TargetRef::of(target.key, &target.id),
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            target.judge.clone(),
-        )
-    })
+    witness::bare(target).unwrap_or_else(|_| witness::unmarked(target))
 }
 
 /// A target whose witness could not be collected: nothing of it can commit. Each change

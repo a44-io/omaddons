@@ -725,6 +725,23 @@ impl TargetsData {
         self.recount();
     }
 
+    /// Marks a target that a run with nothing to change could not witness (omad-yt53w):
+    /// its entry carries `error`, which makes the run partial, and the warning that
+    /// mirrors it is returned. The entry is created when the target has none. Its items
+    /// stay as they were judged: nothing was to change there.
+    pub fn unwitnessed(&mut self, target: TargetRef, error: &Error) -> Warning {
+        let id = target.id.clone();
+        if !self.targets.iter().any(|t| t.target.id == id) {
+            self.push_target(TargetResult::empty(target));
+        }
+        if let Some(t) = self.targets.iter_mut().find(|t| t.target.id == id) {
+            t.error = Some(ErrorBody::from(error.clone()));
+        }
+        let mut warning = Warning::item(error).about([id.as_str()]);
+        warning.message = format!("{id}: {}", error.message);
+        warning
+    }
+
     /// Adds a target that never reached the engine (a `sync` target without a section).
     pub fn push_target(&mut self, target: TargetResult) {
         self.targets.push(target);

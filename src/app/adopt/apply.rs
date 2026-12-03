@@ -847,6 +847,8 @@ pub(super) fn commit(
         }
     }
 
+    // The clients a run with nothing to adopt could not witness, each with its error.
+    let mut unwitnessed = Vec::new();
     if !tx_targets.is_empty() {
         let run = RunId::new();
         let req = TxRequest {
@@ -892,8 +894,9 @@ pub(super) fn commit(
         }
     } else {
         // Even a run with nothing to adopt checks its token before any recovery.
-        out.data.precondition =
-            precondition::check_noop(ctx, "adopt", &scope, &PlanExtras::default())?;
+        let noop = precondition::check_noop_each(ctx, "adopt", &scope, &PlanExtras::default())?;
+        out.data.precondition = noop.token;
+        unwitnessed = noop.unwitnessed;
         engine.recover_waiting(ctx);
         if ctx.dry_run {
             out.data = out.data.with_approval(Some(Approval::nothing(&flags)));
@@ -901,6 +904,16 @@ pub(super) fn commit(
     }
     for (target, item) in decided {
         out.data.push_item(target, item);
+    }
+    // A client that could not be witnessed says so on its own entry; the others stand.
+    for u in unwitnessed {
+        let target = TargetRef {
+            id: u.target.id.clone(),
+            key: u.target.key,
+            mode: None,
+        };
+        let warning = out.data.unwitnessed(target, &u.error);
+        out.warnings.push(warning);
     }
     for t in &mut out.data.targets {
         t.identifications = Some(identified.remove(&t.target.id).unwrap_or_default());

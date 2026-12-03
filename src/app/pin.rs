@@ -273,6 +273,8 @@ fn run(ctx: &Context, addon: &str, mode: Mode<'_>) -> Result<PinOutcome> {
         ..ApprovalFlags::default()
     };
     let token;
+    // The clients a run with nothing to change could not witness, each with its error.
+    let mut unwitnessed = Vec::new();
     if !changes.is_empty() {
         let engine = Engine::new(ctx, &world, command)?;
         let freshness = if ctx.offline {
@@ -377,12 +379,14 @@ fn run(ctx: &Context, addon: &str, mode: Mode<'_>) -> Result<PinOutcome> {
         data.recount();
     } else {
         // A stale bound no-op must refuse before it can recover any journal.
-        token = precondition::check_noop(
+        let noop = precondition::check_noop_each(
             ctx,
             command,
             &noop_targets(&found, &records),
             &PlanExtras::default(),
         )?;
+        token = noop.token;
+        unwitnessed = noop.unwitnessed;
         recover_waiting(ctx, &world, command);
         if ctx.dry_run {
             data = data.with_approval(Some(Approval::nothing(&flags)));
@@ -390,6 +394,15 @@ fn run(ctx: &Context, addon: &str, mode: Mode<'_>) -> Result<PinOutcome> {
     }
     for (target, item) in unchanged {
         data.push_item(target, item);
+    }
+    // A client that could not be witnessed says so on its own entry; the others stand.
+    for u in unwitnessed {
+        let target = TargetRef {
+            id: u.target.id.clone(),
+            key: u.target.key,
+            mode: None,
+        };
+        warnings.push(data.unwitnessed(target, &u.error));
     }
     for t in &data.targets {
         for i in t.items.iter().filter(|i| i.status == ItemStatus::Failed) {

@@ -447,6 +447,8 @@ pub fn run(ctx: &Context, args: &UpdateArgs) -> Result<UpdateOutcome> {
         ..PlanExtras::default()
     };
     let run = RunId::new();
+    // The clients a run with nothing to change could not witness, each with its error.
+    let mut unwitnessed: Vec<(TargetRef, Error)> = Vec::new();
     let (done, token, plan_precondition): (
         Option<TxOutcomes>,
         Option<String>,
@@ -461,8 +463,8 @@ pub fn run(ctx: &Context, args: &UpdateArgs) -> Result<UpdateOutcome> {
                 generation: records.get(&d.target.id).map_or(0, |r| r.generation),
             })
             .collect();
-        let token = match precondition::check_noop(ctx, "update", &idle, &extras) {
-            Ok(token) => token,
+        let noop = match precondition::check_noop_each(ctx, "update", &idle, &extras) {
+            Ok(noop) => noop,
             Err(error) => {
                 // What the statuses fetched is still worth remembering, so a re-preview
                 // after a stale run sees it (M4-D20).
@@ -470,8 +472,16 @@ pub fn run(ctx: &Context, args: &UpdateArgs) -> Result<UpdateOutcome> {
                 return Err(error);
             }
         };
+        unwitnessed.extend(noop.unwitnessed.into_iter().map(|u| {
+            let target = TargetRef {
+                id: u.target.id.clone(),
+                key: u.target.key,
+                mode: None,
+            };
+            (target, u.error)
+        }));
         recover_waiting(ctx, &world, "update");
-        (None, token, None)
+        (None, noop.token, None)
     } else {
         let req = TxRequest {
             targets: targets
@@ -587,6 +597,10 @@ pub fn run(ctx: &Context, args: &UpdateArgs) -> Result<UpdateOutcome> {
                 mode: None,
             }));
         }
+    }
+    // A client that could not be witnessed says so on its own entry; the others stand.
+    for (target, error) in unwitnessed {
+        warnings.push(data.unwitnessed(target, &error));
     }
     // By name, each with its dependencies right after it.
     for t in &mut data.targets {

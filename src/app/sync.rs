@@ -866,14 +866,17 @@ pub fn run(ctx: &Context, args: &SyncArgs) -> Result<SyncOutcome> {
     let run = RunId::new();
     // Nothing to change anywhere: no engine, no cache, no request (unless a crash left a
     // journal to recover). A stale bound run changes nothing, not even a recovery.
+    // The clients such a run could not witness, each with its error.
+    let mut unwitnessed = Vec::new();
     let (done, token, plan_precondition): (
         Option<TxOutcomes>,
         Option<String>,
         Option<Precondition>,
     ) = if changes.is_empty() {
-        let token = precondition::check_noop(ctx, "sync", &idle, &extras)?;
+        let noop = precondition::check_noop_each(ctx, "sync", &idle, &extras)?;
+        unwitnessed = noop.unwitnessed;
         recover_waiting(ctx, &world, "sync");
-        (None, token, None)
+        (None, noop.token, None)
     } else {
         let engine = Engine::new(ctx, &world, "sync")?;
         let freshness = if ctx.offline {
@@ -952,6 +955,15 @@ pub fn run(ctx: &Context, args: &SyncArgs) -> Result<SyncOutcome> {
         if !data.targets.iter().any(|t| t.target.id == d.target.id) {
             data.push_target(TargetResult::empty(target_ref(d)));
         }
+    }
+    // A client that could not be witnessed says so on its own entry; the others stand.
+    for u in unwitnessed {
+        let target = TargetRef {
+            id: u.target.id.clone(),
+            key: u.target.key,
+            mode: None,
+        };
+        warnings.push(data.unwitnessed(target, &u.error));
     }
     for t in &mut data.targets {
         let Some(order) = order.get(&t.target.id) else {

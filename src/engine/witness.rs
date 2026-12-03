@@ -705,6 +705,21 @@ pub fn bare(target: &Target) -> Result<ApprovalWitness> {
     ))
 }
 
+/// [`bare`] for a target whose marker cannot be read: its judge alone, with no marker.
+/// A marker that reads again differs from none, so a token over this witness is stale
+/// from then on.
+pub fn unmarked(target: &Target) -> ApprovalWitness {
+    ApprovalWitness::new(
+        TargetRef::of(target.key, &target.id),
+        None,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        target.judge.clone(),
+    )
+}
+
 /// The input an install reads from `location`: a zip outside the blob cache (its SHA-256
 /// is `blob_sha256`), a directory (its listing hash) or a git checkout (its commit). A
 /// download, a cached blob or a WowAce tree is no input: `releases[]` names it.
@@ -1973,6 +1988,44 @@ mod tests {
         assert!(matches!(w.target, TargetRef::Key(_)), "{}", shown(w));
         assert!(!w.judge.is_empty());
         assert_eq!(w.judge, target.judge);
+    }
+
+    /// A marker that is there and cannot be read still fails the bare witness; who
+    /// receives that failure is the caller's to decide (omad-yt53w). The witness without
+    /// a marker names the same target and judge, and differs from the readable one in
+    /// the marker alone.
+    #[test]
+    fn an_unreadable_marker_fails_the_bare_witness_and_unmarked_covers_the_rest() {
+        if rustix::process::geteuid().is_root() {
+            return; // root reads a mode-000 file
+        }
+        let scene = TxScene::new();
+        let zip = scene.zip("foo.zip", &[("Foo/Foo.toc", TOC)]);
+        scene.run(vec![scene.install("gh:o/foo", &zip)]).unwrap();
+        let target = scene.current_target().target;
+        let readable = bare(&target).unwrap();
+        assert!(
+            readable.marker.is_some(),
+            "registered\n{}",
+            shown(&readable)
+        );
+
+        let marker = crate::discover::registry::marker_path(&target.client_dir);
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&marker, fs::Permissions::from_mode(0o000)).unwrap();
+        let unread = bare(&target);
+        fs::set_permissions(&marker, fs::Permissions::from_mode(0o644)).unwrap();
+        let error = unread.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Io, "{error:?}");
+        assert_eq!(error.details["reason"], "unindexable", "{error:?}");
+
+        let w = unmarked(&target);
+        assert_eq!(
+            (&w.target, &w.judge, &w.marker),
+            (&readable.target, &readable.judge, &None),
+            "{}",
+            shown(&w)
+        );
     }
 
     #[test]

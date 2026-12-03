@@ -582,6 +582,8 @@ fn run(ctx: &Context, mode: Mode<'_>) -> Result<SkipOutcome> {
         ..ApprovalFlags::default()
     };
     let token;
+    // The clients a run with nothing to change could not witness, each with its error.
+    let mut unwitnessed = Vec::new();
     if !changes.is_empty() {
         let engine = Engine::new(ctx, &world, command)?;
         let req = TxRequest {
@@ -679,12 +681,14 @@ fn run(ctx: &Context, mode: Mode<'_>) -> Result<SkipOutcome> {
         data.recount();
     } else {
         // A stale bound no-op must refuse before it can recover any journal.
-        token = precondition::check_noop(
+        let noop = precondition::check_noop_each(
             ctx,
             command,
             &noop_targets(&found, &records),
             &PlanExtras::default(),
         )?;
+        token = noop.token;
+        unwitnessed = noop.unwitnessed;
         recover_waiting(ctx, &world, command);
         if ctx.dry_run {
             data = data.with_approval(Some(Approval::nothing(&flags)));
@@ -692,6 +696,15 @@ fn run(ctx: &Context, mode: Mode<'_>) -> Result<SkipOutcome> {
     }
     for (target, item) in unchanged {
         data.push_item(target, item);
+    }
+    // A client that could not be witnessed says so on its own entry; the others stand.
+    for u in unwitnessed {
+        let target = TargetRef {
+            id: u.target.id.clone(),
+            key: u.target.key,
+            mode: None,
+        };
+        warnings.push(data.unwitnessed(target, &u.error));
     }
     // Each name installed nowhere is a failed item on the first client, its own error
     // kept whole for a run that has nothing else.

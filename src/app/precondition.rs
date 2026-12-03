@@ -807,13 +807,66 @@ pub fn of_noop(
     targets: &[Idle<'_>],
     extras: &PlanExtras<'_>,
 ) -> Result<Precondition> {
+    let (precondition, unwitnessed) = of_noop_each(command, targets, extras)?;
+    match unwitnessed.into_iter().next() {
+        Some(first) => Err(first.error),
+        None => Ok(precondition),
+    }
+}
+
+/// A target a run with nothing to change could not witness, and why: its marker is
+/// there and cannot be read.
+#[derive(Debug)]
+pub struct Unwitnessed<'a> {
+    pub target: &'a Target,
+    pub error: Error,
+}
+
+/// [`of_noop`] for a run over several targets, where one target's failure is that
+/// target's (omad-yt53w): a target whose marker cannot be read is witnessed without it,
+/// as the planner witnesses a target whose changes failed, and is returned with its
+/// error for the caller to report on its entry. The token stays fail closed: once the
+/// marker reads again it differs, so a run bound to it is refused as stale. When no
+/// target could be witnessed the first error fails it, as on one target alone.
+pub fn of_noop_each<'a>(
+    command: &'static str,
+    targets: &[Idle<'a>],
+    extras: &PlanExtras<'_>,
+) -> Result<(Precondition, Vec<Unwitnessed<'a>>)> {
     let entries: Vec<(&Target, u64)> = targets.iter().map(|i| (i.target, i.generation)).collect();
     let mut plan = Plan::idle(&entries, &[], Actor::Agent);
-    plan.witnesses = targets
-        .iter()
-        .map(|i| witness::bare(i.target))
-        .collect::<Result<_>>()?;
-    Ok(of_plan(command, &plan, &plan.witnesses, extras))
+    let mut unwitnessed = Vec::new();
+    for i in targets {
+        match witness::bare(i.target) {
+            Ok(witnessed) => plan.witnesses.push(witnessed),
+            Err(error) => {
+                plan.witnesses.push(witness::unmarked(i.target));
+                unwitnessed.push(Unwitnessed {
+                    target: i.target,
+                    error,
+                });
+            }
+        }
+    }
+    // No target witnessed: the refusal is the run's.
+    if unwitnessed.len() == targets.len()
+        && let Some(first) = unwitnessed.first()
+    {
+        return Err(first.error.clone());
+    }
+    Ok((
+        of_plan(command, &plan, &plan.witnesses, extras),
+        unwitnessed,
+    ))
+}
+
+/// What [`check_noop_each`] found.
+#[derive(Debug, Default)]
+pub struct Noop<'a> {
+    /// A dry run's token; `None` on a real run.
+    pub token: Option<String>,
+    /// The targets that could not be witnessed, each with its error; never every target.
+    pub unwitnessed: Vec<Unwitnessed<'a>>,
 }
 
 /// The token check of a run that found nothing to change and never reaches the engine
@@ -832,6 +885,26 @@ pub fn check_noop(
     let actual = of_noop(command, targets, extras)?;
     check(ctx.if_match.as_deref(), &actual, &preview_argv(&ctx.argv))?;
     Ok(ctx.dry_run.then(|| actual.token()))
+}
+
+/// [`check_noop`] for a command over several targets: a target whose marker cannot be
+/// read does not fail the others ([`of_noop_each`]). It is returned with its error, in
+/// a dry run and in a bound run alike; an unbound real run reads nothing and names none.
+pub fn check_noop_each<'a>(
+    ctx: &Context,
+    command: &'static str,
+    targets: &[Idle<'a>],
+    extras: &PlanExtras<'_>,
+) -> Result<Noop<'a>> {
+    if !collects_witnesses(ctx) {
+        return Ok(Noop::default());
+    }
+    let (actual, unwitnessed) = of_noop_each(command, targets, extras)?;
+    check(ctx.if_match.as_deref(), &actual, &preview_argv(&ctx.argv))?;
+    Ok(Noop {
+        token: ctx.dry_run.then(|| actual.token()),
+        unwitnessed,
+    })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3501,6 +3574,69 @@ mod tests {
         assert!(matches!(unbound, Ok(None)), "{unbound:?}");
         let error = dry.unwrap_err();
         assert_eq!(error.code, ErrorCode::Io, "{error:?}");
+    }
+
+    /// Over several targets an unreadable marker is its target's failure (omad-yt53w):
+    /// the others are witnessed, the target is covered without its marker (so only what
+    /// was observed differs from the readable token), and it is named with its error. A
+    /// target alone, or [`of_noop`], still fails with it.
+    #[test]
+    fn a_noop_over_several_targets_leaves_an_unread_marker_to_its_target() {
+        if rustix::process::geteuid().is_root() {
+            return; // root reads a mode-000 file
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let retail = client(&tmp.path().join("retail"), "retail", Some(key(KEY)));
+        let era = client(&tmp.path().join("era"), "era", Some(key(OTHER)));
+        let idle = [
+            Idle {
+                target: &retail,
+                generation: 7,
+            },
+            Idle {
+                target: &era,
+                generation: 3,
+            },
+        ];
+        let extras = PlanExtras::default();
+        let readable = of_noop("update", &idle, &extras).unwrap();
+        let marker = crate::discover::registry::marker_path(&era.client_dir);
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let each = of_noop_each("update", &idle, &extras);
+        let whole = of_noop("update", &idle, &extras);
+        let alone = of_noop_each("update", &idle[1..], &extras);
+        let dry = check_noop_each(&ctx(true, None), "update", &idle, &extras);
+        let unbound = check_noop_each(&ctx(false, None), "update", &idle, &extras);
+        std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let (actual, unwitnessed) = each.unwrap();
+        let named: Vec<(&str, ErrorCode)> = unwitnessed
+            .iter()
+            .map(|u| (u.target.id.as_str(), u.error.code))
+            .collect();
+        assert_eq!(named, [("era", ErrorCode::Io)]);
+        let changed = check(Some(&readable.token()), &actual, &argv(PREVIEW))
+            .err()
+            .map(|e| e.details["changed"].clone());
+        assert_eq!(
+            changed,
+            Some(json!(["observed"])),
+            "{}",
+            shown(&readable, &actual)
+        );
+        assert_eq!(whole.unwrap_err().code, ErrorCode::Io);
+        assert_eq!(alone.map(|(p, _)| p).unwrap_err().code, ErrorCode::Io);
+        let dry = dry.unwrap();
+        assert_eq!(
+            (dry.token, dry.unwitnessed.len()),
+            (Some(actual.token()), 1)
+        );
+        let unbound = unbound.unwrap();
+        assert!(
+            unbound.token.is_none() && unbound.unwitnessed.is_empty(),
+            "an unbound real run reads nothing: {unbound:?}"
+        );
     }
 
     #[test]
