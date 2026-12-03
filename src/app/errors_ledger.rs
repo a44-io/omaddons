@@ -16,6 +16,19 @@
 //! Neither half can fail or delay a change past `LEDGER_LOCK_TIMEOUT`: what goes wrong
 //! is one `-vv` line, and that change has no mark.
 //!
+//! A look vouches for a file's lifetime only when no other omaddons process was inside
+//! a commit window around it (omad-hceya). A restore takes the time its history line
+//! carries under the transaction lock, then swaps the files, then appends the line: a
+//! look in between sees the file about to be replaced and is dated after the restore,
+//! and one between the swap and the line sees the restored file before history says
+//! so. Neither reader takes that lock, so each, after its looks, asks without waiting
+//! whether another process holds it ([`in_commit_window`]), and then stamps each file
+//! once more ([`unchanged`]). A lock found free after a look means every window that
+//! held the look has closed: its swap shows in the second stamp, and its line is in the
+//! history read that follows. A sighting that fails either is passed as one that proves
+//! nothing ([`Gap::Contended`]: what it holds was there all the same), an unparsed one
+//! is not passed at all, and neither gets a mark.
+//!
 //! The full read is `errors`' (7.1.7): every database it read, whole, sighted with
 //! [`SightMode::Full`] in one session; then, outside any lock, each appearance still owed
 //! a judgment judged from history and the client's folders (7.2.1), and the verdicts
@@ -24,7 +37,7 @@
 //! fingerprint only.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -45,13 +58,13 @@ use crate::errors::ledger::{
 };
 use crate::errors::locate::{self, Coverage as WalkCoverage};
 use crate::errors::memo::{self, DbProjection, MemoLink, Projection, TargetMemo};
-use crate::errors::observe::{Coverage, Observation, Observed, SourceKind, read_stable};
+use crate::errors::observe::{Coverage, Gap, Observation, Observed, SourceKind, read_stable};
 use crate::errors::sanitize::{family_key, identities};
 use crate::errors::suspect::{
     Appeared, ChangeFact, ChangeOp, JudgeContext, JudgmentGap, JudgmentState, Suspect, Verdict,
     grade, judge, onset,
 };
-use crate::fsx::{FileStamp, ScopeTable};
+use crate::fsx::{FileStamp, LockState, ScopeTable, global_lock_held, probe_global};
 use crate::inventory::Inventory;
 use crate::limits::{
     LEDGER_PRECHANGE_MAX_BYTES, MEMO_LINKS_PER_ADDON, SUSPECT_ALGORITHM, SUSPECT_FRESH_MAX_AGE,
@@ -270,6 +283,66 @@ struct CapturedDb {
     /// Where the file is, for the second look only: never recorded.
     path: PathBuf,
     sighting: DbSighting,
+    /// The look vouches for the file's lifetime: no other process held the transaction
+    /// lock just after it, and the file was still in that state then (omad-hceya).
+    vouches: bool,
+}
+
+impl CapturedDb {
+    /// What a session is given for this database: the sighting as captured when its look
+    /// vouches. Otherwise one that proves nothing when the file was parsed (what it
+    /// holds was there all the same), and none when it was not, so that it cannot stand
+    /// for the newest proved read's state at a time a restore may have overtaken.
+    fn passed(&self) -> Option<DbSighting> {
+        let mut sighting = self.sighting.clone();
+        if !self.vouches {
+            withhold(sighting.read.as_mut()?);
+        }
+        Some(sighting)
+    }
+}
+
+/// Whether another omaddons process holds the transaction lock now, and so may be
+/// inside a commit window: past the time its history line will carry and before its
+/// swap of the files, or past the swap and before the line (omad-hceya). Asked without
+/// waiting, and nothing is written. A lock this process holds excludes every other; one
+/// that cannot be probed counts as held. A transaction that died holds none (the kernel
+/// let its lock go), so its journal never keeps a look from vouching.
+fn in_commit_window(paths: &Paths) -> bool {
+    if global_lock_held() {
+        return false;
+    }
+    !matches!(
+        probe_global(paths),
+        Ok(LockState::Free | LockState::Missing)
+    )
+}
+
+/// Whether the file at `path` is still in the state `stamp` names.
+fn unchanged(path: &Path, stamp: &str) -> bool {
+    FileStamp::read(path)
+        .ok()
+        .flatten()
+        .is_some_and(|now| now.fingerprint() == stamp)
+}
+
+/// Makes `read` one that proves nothing, when it proved anything: its look cannot vouch
+/// for the file's lifetime. A read already degraded keeps its own reason.
+fn withhold(read: &mut DbRead) {
+    if read.coverage == Coverage::Proved {
+        read.coverage = Coverage::Degraded(Gap::Contended);
+    }
+}
+
+/// The `-vv` line for looks that vouch for nothing (omad-hceya): `count` of the `of`
+/// made on the client `id`, and which of the two checks they failed.
+fn unvouched_line(id: &str, count: usize, of: usize, contended: bool) -> String {
+    let why = if contended {
+        "another omaddons process held the transaction lock after them"
+    } else {
+        "the files were no longer as they were looked at"
+    };
+    format!("errors ledger: {id}: {count} of {of} looks are not recorded as reads: {why}")
 }
 
 /// Since when a restore can concern a database `ledger` (a client's, as loaded) shows:
@@ -399,6 +472,7 @@ fn look(
                 session: None,
                 read: None,
             },
+            vouches: true,
         });
     }
     // The wall clock, not the run's: it is compared with the file's `ctime`.
@@ -434,6 +508,7 @@ fn look(
             session: db.session,
             read: Some(DbRead { coverage, entries }),
         },
+        vouches: true,
     })
 }
 
@@ -483,10 +558,27 @@ pub fn capture(
             // known yet: each is parsed, so that this light read is the first read there
             // and its mark has a proved read to name.
             let compared = ledger.filter(|_| target.key.is_some());
-            let dbs = files
+            let mut dbs: Vec<CapturedDb> = files
                 .into_iter()
                 .filter_map(|file| look(file, compared, looked_at, &mut budget, &tz))
                 .collect();
+            // After the looks, the lock; after the lock, each file once more (omad-hceya).
+            let contended = !dbs.is_empty() && in_commit_window(paths);
+            for db in &mut dbs {
+                db.vouches = !contended && unchanged(&db.path, &db.sighting.stamp);
+            }
+            // A read that proved nothing by itself loses nothing here, and is not counted.
+            let unvouched = dbs
+                .iter()
+                .filter(|db| !db.vouches)
+                .filter(|db| {
+                    let read = db.sighting.read.as_ref();
+                    read.is_none_or(|read| read.coverage == Coverage::Proved)
+                })
+                .count();
+            if unvouched > 0 {
+                trace::emit(|| unvouched_line(&target.id, unvouched, dbs.len(), contended));
+            }
             let since = restores_horizon(ledger, loaded_at);
             CapturedClient {
                 target: (*target).clone(),
@@ -535,12 +627,7 @@ pub fn commit(
             let settled = client
                 .dbs
                 .iter()
-                .map(|db| {
-                    FileStamp::read(&db.path)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|now| now.fingerprint() == db.sighting.stamp)
-                })
+                .map(|db| unchanged(&db.path, &db.sighting.stamp))
                 .collect();
             let ran = ran(client.running, running(&client.target));
             let restores = restores_since(paths, &client.target, client.since);
@@ -592,10 +679,13 @@ pub fn commit(
                 moved,
             });
         }
-        let dbs: Vec<DbSighting> = client.dbs.iter().map(|db| db.sighting.clone()).collect();
+        // A look that cannot vouch and was not parsed is left out: the client was not
+        // seen whole then.
+        let dbs: Vec<DbSighting> = client.dbs.iter().filter_map(CapturedDb::passed).collect();
+        let whole = client.discovered && client.dbs.iter().all(|db| db.vouches);
         // A history that cannot be read whole may hide a restore: nothing appears.
         let (restores, discovered) = match restores {
-            Some(restores) => (restores.as_slice(), client.discovered),
+            Some(restores) => (restores.as_slice(), whole),
             None => {
                 trace::emit(|| {
                     format!(
@@ -626,6 +716,10 @@ pub fn commit(
         }
         let mut marked = 0;
         for (db, settled) in client.dbs.iter().zip(settled) {
+            // The state a mark names must be one its look vouched for.
+            if !db.vouches {
+                continue;
+            }
             let Some(mark) = mark_of(&session.ledger, client, db, run, *ran, *settled) else {
                 continue;
             };
@@ -636,7 +730,7 @@ pub fn commit(
         if marked < client.dbs.len() {
             trace::emit(|| {
                 format!(
-                    "errors ledger: {}: {marked} of {} databases marked (a state that is not a proved read, or a replaced file, gets none)",
+                    "errors ledger: {}: {marked} of {} databases marked (a state that is not a proved read, a replaced file, or a look that could not vouch gets none)",
                     client.target.id,
                     client.dbs.len()
                 )
@@ -1191,6 +1285,30 @@ pub fn proved(observation: &Observation, index: usize) -> bool {
 /// databases may have met (`None`: the history does not read whole).
 type Prepared<'c, 'a> = (&'c FullClient<'a>, Vec<DbSighting>, Option<Vec<Restored>>);
 
+/// Makes each proved sighting of a full read whose look cannot vouch for its file's
+/// lifetime one that proves nothing ([`withhold`], omad-hceya): every one when another
+/// process held the transaction lock after the looks (`contended`), else each whose
+/// file is no longer in the state that was read. `dbs` are `client`'s sightings, in its
+/// observation's order. Returns how many.
+fn withhold_unvouched(dbs: &mut [DbSighting], client: &FullClient<'_>, contended: bool) -> usize {
+    let mut unvouched = 0;
+    for (sighting, db) in dbs.iter_mut().zip(&client.observation.databases) {
+        let Some(read) = sighting.read.as_mut() else {
+            continue;
+        };
+        if read.coverage != Coverage::Proved {
+            continue;
+        }
+        // Relative to the client folder; whole when the file is not under it.
+        let path = client.target.client_dir.join(&db.path);
+        if contended || !unchanged(&path, &sighting.stamp) {
+            withhold(read);
+            unvouched += 1;
+        }
+    }
+    unvouched
+}
+
 /// `errors`' full read of `clients` (design 7.1.7): the restores each client's databases
 /// may have met, read before the lock; one session under the evidence lock that sights
 /// every database each read whole (`SightMode::Full`) and stores the ledger; then the
@@ -1224,18 +1342,21 @@ pub fn full_read(
             carried: Vec::new(),
         }
     };
-    // Looked at first, the restores after: a restore that commits after this read is
-    // after every look, and the next session finds it.
+    // Looked at first; then the lock, and each file once more (omad-hceya); the restores
+    // after: a restore that commits after this read is after every look, and the next
+    // session finds it.
+    let contended = in_commit_window(paths);
     let prepared: Vec<Prepared<'_, '_>> = clients
         .iter()
         .map(|client| {
             let known = loaded.as_ref().and_then(|l| l.targets.get(client.filed_as));
             let since = restores_horizon(known, now);
-            (
-                client,
-                sightings(client.observation),
-                restores_since(paths, client.target, since),
-            )
+            let mut dbs = sightings(client.observation);
+            let unvouched = withhold_unvouched(&mut dbs, client, contended);
+            if unvouched > 0 {
+                trace::emit(|| unvouched_line(&client.target.id, unvouched, dbs.len(), contended));
+            }
+            (client, dbs, restores_since(paths, client.target, since))
         })
         .collect();
     let scopes = match ScopeTable::new(paths, &[], None) {
@@ -2769,6 +2890,156 @@ mod tests {
             "test",
             Actor::Human,
         );
+    }
+
+    /// The transaction lock held by another thread until this is dropped, as another
+    /// process holds it: this thread's own count of the lock stays at zero.
+    struct HeldElsewhere {
+        release: Option<std::sync::mpsc::Sender<()>>,
+        holder: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl HeldElsewhere {
+        fn new(paths: &Paths) -> Self {
+            let (taken, is_taken) = std::sync::mpsc::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let paths = paths.clone();
+            let holder = std::thread::spawn(move || {
+                let _held = crate::fsx::GlobalLock::acquire(&paths, "another").unwrap();
+                taken.send(()).unwrap();
+                // Until the sender is dropped.
+                let _ = released.recv();
+            });
+            is_taken.recv().unwrap();
+            Self {
+                release: Some(release),
+                holder: Some(holder),
+            }
+        }
+    }
+
+    impl Drop for HeldElsewhere {
+        fn drop(&mut self) {
+            drop(self.release.take());
+            if let Some(holder) = self.holder.take() {
+                let _ = holder.join();
+            }
+        }
+    }
+
+    /// The families met only in reads that proved nothing, and the appearances.
+    fn pending_and_appeared(ledger: &TargetLedger) -> (usize, usize) {
+        let pending = ledger
+            .families
+            .values()
+            .filter(|family| matches!(family.first, FamilyFirst::Pending(_)))
+            .count();
+        (pending, ledger.clusters.len())
+    }
+
+    /// omad-hceya: a change's look that another holder of the transaction lock follows
+    /// may be of a file a restore is replacing, dated after that restore. It is no
+    /// proved read and gets no mark, whether the file was parsed (`played`: what it
+    /// holds was there all the same, so its new family is met, not placed) or its known
+    /// state only seen again (which must not date that state past the restore). With
+    /// the lock free, both are recorded as ever.
+    #[test]
+    fn a_look_another_holder_of_the_transaction_lock_follows_is_no_read_and_gets_no_mark() {
+        let frozen = std::env::var_os("OMADDONS_NOW").is_some();
+        for (contended, played) in [(false, true), (true, true), (false, false), (true, false)] {
+            let case = format!("contended: {contended}, played since: {played}");
+            let client = Client::new();
+            client.save(5, &[OLD]);
+            client.light_read(RunId::new());
+            let before = client.db();
+            if played {
+                client.save(6, &[OLD, NEW]);
+            }
+            let held = contended.then(|| HeldElsewhere::new(&client.paths));
+            let captured = capture(&client.paths, &[&client.target], &|_| Some(false));
+            drop(held);
+            let looked = &captured.clients[0].dbs[0];
+            assert_eq!(looked.sighting.read.is_some(), played, "{case}");
+            assert_eq!(looked.vouches, !contended, "{case}");
+            let run = RunId::new();
+            commit(
+                &client.paths,
+                captured,
+                run,
+                &|_| Some(false),
+                "test",
+                Actor::Human,
+            );
+            let db = client.db();
+            assert_eq!(db.generation, before.generation, "{case}");
+            assert_eq!(
+                db.marks.iter().any(|mark| mark.run == run),
+                !contended,
+                "{case}: {db:?}"
+            );
+            let sessions: Vec<Option<u32>> = db.reads.iter().map(|read| read.session).collect();
+            let was = before.reads.last().unwrap().last_observed_at;
+            let newest = db.reads.last().unwrap().last_observed_at;
+            let expected = match (contended, played) {
+                // The new state is the newest proved read, and Bar's error appeared.
+                (false, true) => {
+                    assert_eq!(sessions, [Some(5), Some(6)], "{case}");
+                    (0, 1)
+                }
+                // Seen again: the known state is dated by this look.
+                (false, false) => {
+                    assert_eq!(sessions, [Some(5)], "{case}");
+                    assert!(frozen || newest > was, "{case}: {db:?}");
+                    (0, 0)
+                }
+                // Nothing a restore's line could no longer overtake.
+                (true, _) => {
+                    assert_eq!(db.reads, before.reads, "{case}");
+                    (usize::from(played), 0)
+                }
+            };
+            assert_eq!(pending_and_appeared(&client.ledger()), expected, "{case}");
+        }
+    }
+
+    /// omad-hceya: a full read's look vouches for its file's lifetime only when the
+    /// transaction lock was free after it and the file is still the one that was read
+    /// (a restore that swapped and let its lock go in between shows in the stamp).
+    /// Otherwise it is recorded as a read that proves nothing: `errors` still has its
+    /// ledger, the lifetime's reads are untouched, and nothing appears.
+    #[test]
+    fn a_full_read_proves_nothing_of_a_file_it_cannot_vouch_for() {
+        for case in [
+            "free",
+            "another holder of the lock",
+            "the file written since",
+        ] {
+            let client = Client::new();
+            client.save(5, &[OLD]);
+            client.light_read(RunId::new());
+            let before = client.db();
+            client.save(6, &[OLD, NEW]);
+            let started = crate::clock::now();
+            let observation = client.observe(started);
+            assert!(proved(&observation, 0), "{case}: read whole and stable");
+            let held =
+                (case == "another holder of the lock").then(|| HeldElsewhere::new(&client.paths));
+            if case == "the file written since" {
+                client.save(7, &[OLD]);
+            }
+            client.record(&observation, started);
+            drop(held);
+            let db = client.db();
+            if case == "free" {
+                let sessions: Vec<Option<u32>> = db.reads.iter().map(|read| read.session).collect();
+                assert_eq!(sessions, [Some(5), Some(6)], "{case}");
+                assert_eq!(pending_and_appeared(&client.ledger()), (0, 1), "{case}");
+            } else {
+                assert_eq!(db.reads, before.reads, "{case}");
+                assert_eq!(db.generation, before.generation, "{case}");
+                assert_eq!(pending_and_appeared(&client.ledger()), (1, 0), "{case}");
+            }
+        }
     }
 
     /// An entry of family `family` and fingerprint `fingerprint`, in `session`, once,

@@ -74,7 +74,8 @@ pub enum Coverage {
 }
 
 /// Why a read cannot vouch for an error's absence: the first of [`read_stable`]'s
-/// conditions it failed.
+/// conditions it failed, or what the ledger's readers found around the look
+/// ([`Gap::Contended`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gap {
     /// Not a regular file reached through the rules `locate` applies.
@@ -91,6 +92,11 @@ pub enum Gap {
     Unrecognized,
     /// At least one entry was skipped: malformed, or past the entry cap.
     Dropped,
+    /// Read whole, but another omaddons process held the transaction lock just after the
+    /// look, or the file was no longer in that state then: the look may be of a file a
+    /// restore was replacing, so it vouches for no lifetime (omad-hceya). Never
+    /// [`read_stable`]'s: the ledger's readers set it, after their looks.
+    Contended,
 }
 
 /// One BugGrabber database: one file of one account (or one embedding addon's).

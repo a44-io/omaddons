@@ -5,19 +5,23 @@
 //! with a change mark naming the run. A dry run and a request made only of record edits
 //! leave the ledger byte for byte; an evidence lock another process holds costs the
 //! change its mark and never fails or noticeably delays it; a restore ends the lifetime
-//! of the databases it replaced. The tables of the pure parts are unit tests in
-//! `src/app/errors_ledger.rs`; RG-13 proves the ledger end to end.
+//! of the databases it replaced, and a look made inside its commit window, a change's
+//! or `errors`', stands for neither lifetime (omad-hceya). The tables of the pure parts
+//! are unit tests in `src/app/errors_ledger.rs`; RG-13 proves the ledger end to end.
 #![cfg(test)]
 
 use crate::common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use common::buggrabber::{BugDb, BugEntry, NOW, TimeKind, Writer, stack_era_c, write_files};
 use common::engine::Scene;
-use omaddons::errors::ledger::{ErrorsLedger, TargetLedger};
+use common::pause::Pause;
+use common::tlog::{Running, TestLog};
+use omaddons::errors::ledger::{BaselineReason, ErrorsLedger, FamilyFirst, TargetLedger};
 use omaddons::fsx::ScopeTable;
 use omaddons::limits::LEDGER_LOCK_TIMEOUT;
 use omaddons::state::paths::Paths;
@@ -378,4 +382,283 @@ fn a_database_the_errors_memo_does_not_list_is_looked_at_by_the_next_change() {
         &(&mark.stamp, &mark.generation),
     );
     assert!(clusters[0].judgment.is_some(), "judged: {:?}", clusters[0]);
+}
+
+/// `account`'s `!BugGrabber.lua` saved in `session`, holding Foo's error and, when
+/// `with_bar`, one of Bar's; its write time set to `written`, then past the timestamp
+/// slack, as `save` waits.
+fn save_at(scene: &Scene, account: &str, session: u32, with_bar: bool, written: SystemTime) {
+    let foo = format!(
+        "{} attempt to index a nil value",
+        stack_era_c("Foo", "core.lua", 12)
+    );
+    let mut db =
+        BugDb::new(Writer::Modern, session).entry(BugEntry::new(&foo, 5, (TimeKind::Unix, NOW)));
+    if with_bar {
+        let bar = format!(
+            "{} attempt to call a nil value",
+            stack_era_c("Bar", "init.lua", 7)
+        );
+        db = db.entry(BugEntry::new(&bar, session, (TimeKind::Unix, NOW)));
+    }
+    let file = db.file_of(account);
+    let wtf = scene.home.client("_retail_").join("WTF");
+    let path = wtf.join(&file.rel);
+    write_files(&wtf, &[file]);
+    let handle = fs::File::options().write(true).open(&path).unwrap();
+    handle.set_modified(written).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+}
+
+/// The stage of omad-hceya's race, on each of `accounts`: the ledger has read the file
+/// in session 5; a backup holds a later session (7) with an error of Bar's the ledger
+/// has never seen; the live file is an earlier session (6) without it, written before
+/// the backed-up one. The restored file's counter is then not lower, and its file not
+/// older, than anything a look at the live file shows: only the restore's history line
+/// can end the lifetime. Returns the ledger after its one read, and the backup's id.
+fn a_backup_holding_an_error_the_ledger_never_saw(
+    log: &TestLog,
+    scene: &Scene,
+    accounts: &[&str],
+) -> (TargetLedger, String) {
+    let now = SystemTime::now();
+    let ago = |seconds: u64| now - Duration::from_secs(seconds);
+    log.step("the ledger reads each file once, in session 5");
+    for account in accounts {
+        save_at(scene, account, 5, false, ago(3000));
+    }
+    log.cmd(scene, &scene.args(&["errors"])).run().ok();
+    let read = retail(scene);
+    log.json("the ledger after its one read", &read);
+    assert_eq!(read.databases.len(), accounts.len(), "{read:?}");
+
+    log.step("session 7 with an error of Bar's, which only the backup keeps");
+    for account in accounts {
+        save_at(scene, account, 7, true, ago(1000));
+    }
+    let created = log.cmd(scene, &scene.args(&["backup", "create"])).run();
+    created.ok();
+    let id = created.data()["targets"][0]["backup"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    log.step("the live files: session 6 without it, written before the backed-up ones");
+    for account in accounts {
+        save_at(scene, account, 6, false, ago(2000));
+    }
+    (read, id)
+}
+
+/// `backup restore <id>` started and held at `engine.journal.prepared`: after the time
+/// its history line will carry, before its swap, the transaction lock in its hand.
+fn a_restore_held_before_its_swap(log: &TestLog, scene: &Scene, id: &str) -> (Pause, Running) {
+    let pause = Pause::new(scene.home.env.root());
+    let restore = log
+        .cmd(scene, &scene.args(&["backup", "restore", id]))
+        .failpoints("engine.journal.prepared=pause")
+        .pause(&pause)
+        .spawn();
+    pause.reached("engine.journal.prepared");
+    (pause, restore)
+}
+
+/// The next `errors` run after the restore: every database's lifetime starts at the
+/// restored file (session 7), what that file holds are baselines (Bar's error of the
+/// new lifetime), and nothing appeared.
+fn the_next_read_starts_from_the_restored_files(log: &TestLog, scene: &Scene, read: &TargetLedger) {
+    log.step("errors reads the restored files");
+    log.cmd(scene, &scene.args(&["errors"])).run().ok();
+    let ledger = retail(scene);
+    log.json("the ledger after the read of the restored files", &ledger);
+    for (key, db) in &ledger.databases {
+        assert_ne!(
+            db.generation, read.databases[key].generation,
+            "{key}: the restore ended the lifetime the first read started"
+        );
+        log.assert_eq(
+            &format!("{key}: the new lifetime's one read is the restored file's"),
+            &db.reads.iter().map(|r| r.session).collect::<Vec<_>>(),
+            &vec![Some(7)],
+        );
+        assert_eq!(db.invalidated_at, None, "{key}: {db:?}");
+    }
+    let firsts: Vec<Option<BaselineReason>> = ledger
+        .families
+        .values()
+        .map(|family| match &family.first {
+            FamilyFirst::Baseline { reason, .. } => Some(*reason),
+            _ => None,
+        })
+        .collect();
+    log.assert_eq(
+        "Foo's error is the first read's baseline, Bar's the new lifetime's",
+        &firsts.iter().copied().collect::<BTreeSet<_>>(),
+        &BTreeSet::from([
+            Some(BaselineReason::FirstRead),
+            Some(BaselineReason::NewGeneration),
+        ]),
+    );
+    log.assert_eq("two families", &ledger.families.len(), &2);
+    log.assert_eq("nothing appeared", &ledger.clusters.len(), &0);
+}
+
+/// omad-hceya: a restore takes the time its history line carries before it swaps the
+/// files, and `errors` takes no transaction lock. A full read made in between sees the
+/// file that is about to be replaced and is dated after the restore; recorded as a
+/// proved read, it would keep the restore from ever ending the lifetime (the line is
+/// older than the newest state), and the backup's errors would read as newly appeared.
+/// The read finds the transaction lock held after its look, so it proves nothing: it
+/// answers all the same, and the restore ends the lifetime.
+#[test]
+fn a_full_read_inside_a_restores_commit_window_is_no_read_of_either_lifetime() {
+    let log = common::tlog::tlog!();
+    let scene = scene();
+    log.env(&scene);
+    let (read, id) = a_backup_holding_an_error_the_ledger_never_saw(&log, &scene, &["FAKEACCT"]);
+    let (pause, restore) = a_restore_held_before_its_swap(&log, &scene, &id);
+
+    log.step("errors, between the restore's history time and its swap");
+    let inside = log.cmd(&scene, &scene.args(&["errors", "-vv"])).run();
+    inside.ok();
+    log.assert_eq(
+        "it answers: the live file's one error",
+        &inside.data()["targets"][0]["summary"]["entries"],
+        &serde_json::json!(1),
+    );
+    assert!(
+        inside
+            .stderr()
+            .contains("retail: 1 of 1 looks are not recorded as reads: another omaddons process held the transaction lock"),
+        "one -vv line says so: {}",
+        inside.stderr()
+    );
+    let ledger = retail(&scene);
+    log.json("the ledger after the look in the window", &ledger);
+    // The lifetime's counter and file time rise with any look; its reads do not.
+    let proved = |ledger: &TargetLedger| {
+        let db = ledger.databases.values().next().unwrap().clone();
+        (db.generation, db.reads, db.invalidated_at, db.marks)
+    };
+    log.assert_eq(
+        "the lifetime's reads are as the first read left them: nothing overtakes the restore",
+        &proved(&ledger),
+        &proved(&read),
+    );
+
+    pause.resume("engine.journal.prepared");
+    restore.wait().ok();
+    the_next_read_starts_from_the_restored_files(&log, &scene, &read);
+}
+
+/// omad-hceya, the other order: `errors` reads one account's file inside the window,
+/// and reaches its ledger session only after the restore has swapped the files,
+/// appended its line and let the lock go. The lock is free then, and the line is in the
+/// history the read finds: dated after it, the look at the replaced file would start
+/// the new lifetime from what the restore replaced. The second stamp of the file tells:
+/// it is no longer the file that was read. The other account's file, read after the
+/// swap, is the restored one and starts its lifetime in this same run.
+#[test]
+fn a_full_read_that_a_restore_overtakes_does_not_start_the_lifetime_from_the_replaced_file() {
+    let log = common::tlog::tlog!();
+    let scene = scene();
+    log.env(&scene);
+    let accounts = ["FAKEACCT", "SECONDACCT"];
+    let (read, id) = a_backup_holding_an_error_the_ledger_never_saw(&log, &scene, &accounts);
+    let (pause, restore) = a_restore_held_before_its_swap(&log, &scene, &id);
+
+    log.step("errors reads the first file in the window, and stops before the second");
+    let reader = Pause::new(scene.home.env.root());
+    let errors = log
+        .cmd(&scene, &scene.args(&["errors", "-vv"]))
+        .failpoints("errors.read.located=pause@2")
+        .pause(&reader)
+        .spawn();
+    reader.reached("errors.read.located");
+
+    log.step("the restore finishes; then errors goes on");
+    pause.resume("engine.journal.prepared");
+    restore.wait().ok();
+    reader.resume("errors.read.located");
+    let errors = errors.wait();
+    errors.ok();
+    assert!(
+        errors
+            .stderr()
+            .contains("retail: 1 of 2 looks are not recorded as reads: the files were no longer as they were looked at"),
+        "one -vv line says so: {}",
+        errors.stderr()
+    );
+    let ledger = retail(&scene);
+    log.json("the ledger after the overtaken read", &ledger);
+    log.assert_eq(
+        "no read of the replaced file: session 6 is in no lifetime",
+        &ledger
+            .databases
+            .values()
+            .flat_map(|db| db.reads.iter().map(|r| r.session))
+            .filter(|session| *session == Some(6))
+            .count(),
+        &0,
+    );
+    log.assert_eq("nothing appeared", &ledger.clusters.len(), &0);
+
+    the_next_read_starts_from_the_restored_files(&log, &scene, &read);
+}
+
+/// omad-hceya, a change's light read: an install whose capture looks inside the window,
+/// and whose own commit and ledger session come after the restore's line. Its look at
+/// the file about to be replaced is dated after the restore, so with the line found it
+/// would start the new lifetime from the replaced file, and carry the install's mark.
+/// The capture finds the transaction lock held, so the look proves nothing and the
+/// install has no mark; the change itself is untouched.
+#[test]
+fn a_changes_look_inside_a_restores_commit_window_leaves_no_read_and_no_mark() {
+    let log = common::tlog::tlog!();
+    let scene = scene();
+    log.env(&scene);
+    let (read, id) = a_backup_holding_an_error_the_ledger_never_saw(&log, &scene, &["FAKEACCT"]);
+    let (pause, restore) = a_restore_held_before_its_swap(&log, &scene, &id);
+
+    log.step("bar's install looks in the window, and stops before it asks for the lock");
+    let installer = Pause::new(scene.home.env.root());
+    let mut args = scene.install_args("gh:o/bar", "bar");
+    args.push("-vv".to_owned());
+    let install = log
+        .cmd(&scene, &args)
+        .failpoints("engine.snapshot.prestaged=pause")
+        .pause(&installer)
+        .spawn();
+    installer.reached("engine.snapshot.prestaged");
+
+    log.step("the restore finishes; then the install commits and records its look");
+    pause.resume("engine.journal.prepared");
+    restore.wait().ok();
+    installer.resume("engine.snapshot.prestaged");
+    let install = install.wait();
+    install.ok();
+    assert!(
+        install
+            .stderr()
+            .contains("retail: 1 of 1 looks are not recorded as reads: another omaddons process held the transaction lock"),
+        "one -vv line says so: {}",
+        install.stderr()
+    );
+    let run = last_run(&scene);
+    let ledger = retail(&scene);
+    log.json("the ledger after the install", &ledger);
+    let db = ledger.databases.values().next().unwrap();
+    log.assert_eq(
+        "no read of the replaced file: the first read's is still the newest",
+        &db.reads.iter().map(|r| r.session).collect::<Vec<_>>(),
+        &vec![Some(5)],
+    );
+    assert!(
+        db.marks.iter().all(|mark| mark.run.to_string() != run),
+        "the install left no mark: {:?}",
+        db.marks
+    );
+    assert!(db.invalidated_at.is_some(), "the restore ended it: {db:?}");
+
+    the_next_read_starts_from_the_restored_files(&log, &scene, &read);
 }
