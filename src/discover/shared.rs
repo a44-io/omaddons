@@ -1,14 +1,20 @@
 //! Targets that share one AddOns directory, such as an `Interface/AddOns` symlinked
 //! between two Classic clients. Each target keeps its own records and files index, so
-//! an addon installed through one shows up on the other as unmanaged folders, and
-//! adopting them there would record the same folders twice. `status` warns
-//! (`target_addons_shared`); M4's doctor reports the same groups.
+//! a folder one of them records is class `shared` on the others, which never adopt,
+//! replace or remove it. `status` warns (`target_addons_shared`); M4's doctor reports the
+//! same groups.
+//!
+//! Either client changes the directory. The one whose `Interface/AddOns` is the link
+//! writes outside its own client dir to do so, which the write-scope table admits only
+//! for a link to another client's own AddOns directory ([`linked_addons`],
+//! [`linked_holder`]); a link that leads anywhere else is never written through.
 //!
 //! Read-only: each AddOns directory is resolved with `canonicalize` only to compare it.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use crate::model::Target;
+use crate::state::paths::ClientPaths;
 
 /// Targets whose AddOns directories resolve to one directory, or one inside another.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +37,75 @@ pub fn siblings<'a>(target: &Target, all: impl IntoIterator<Item = &'a Target>) 
         .filter(|t| t.client_dir != target.client_dir)
         .filter(|t| std::fs::canonicalize(t.addons_dir()).is_ok_and(|p| p == mine))
         .collect()
+}
+
+/// Where the AddOns directory of the client at `client_dir` really is, when that is not
+/// in the client itself: `Interface/AddOns`, or `Interface`, is a link leading
+/// elsewhere. Canonical. `None` for a client's own directory, however its parts are
+/// spelled; one that does not exist yet is judged by where it would be created.
+///
+/// The filesystem writer follows no link out of a client, so a change of such a client's
+/// folders needs this directory admitted ([`linked_holder`] says when it may be).
+pub fn linked_addons(client_dir: &Path) -> Option<PathBuf> {
+    let addons = ClientPaths::new(client_dir).addons();
+    let resolved = std::fs::canonicalize(&addons).ok().or_else(|| {
+        let interface = std::fs::canonicalize(addons.parent()?).ok()?;
+        Some(interface.join(addons.file_name()?))
+    })?;
+    let own = std::fs::canonicalize(client_dir).ok()?;
+    let inside = resolved.strip_prefix(&own).is_ok_and(|below| {
+        let parts: Vec<_> = below.components().collect();
+        matches!(
+            parts.as_slice(),
+            [Component::Normal(interface), Component::Normal(addons)]
+                if interface.eq_ignore_ascii_case("Interface") && addons.eq_ignore_ascii_case("AddOns")
+        )
+    });
+    (!inside).then_some(resolved)
+}
+
+/// Whether the `Interface` of the client at `client_dir` is a directory of the client
+/// itself, so that its bookkeeping (`Interface/.omaddons/`: stage, snapshots, trash) is
+/// in the client. With `Interface` itself a link that bookkeeping would be another
+/// directory's, which nothing admits.
+pub fn own_interface(client_dir: &Path) -> bool {
+    let interface = std::fs::canonicalize(ClientPaths::new(client_dir).interface());
+    let own = std::fs::canonicalize(client_dir);
+    matches!((interface, own), (Ok(interface), Ok(own)) if interface.parent() == Some(own.as_path()))
+}
+
+/// The client among `all` whose own AddOns directory `linked` is (a directory
+/// [`linked_addons`] returned): the one `target` shares it with by a link, and whose
+/// directory omaddons already writes. `None` when the link leads to no client's own
+/// AddOns directory, which omaddons never writes through, and when the link is
+/// `target`'s `Interface` and not its `AddOns` ([`own_interface`]).
+pub fn linked_holder<'a>(
+    target: &Target,
+    linked: &Path,
+    all: impl IntoIterator<Item = &'a Target>,
+) -> Option<&'a Target> {
+    if !own_interface(&target.client_dir) {
+        return None;
+    }
+    siblings(target, all).into_iter().find(|sibling| {
+        linked_addons(&sibling.client_dir).is_none()
+            && std::fs::canonicalize(sibling.addons_dir()).is_ok_and(|own| own == linked)
+    })
+}
+
+/// [`linked_holder`] by the path alone, for journal recovery, which knows no clients: the
+/// directory `dir` such that `linked` is `<dir>/Interface/AddOns` and is `dir`'s own
+/// AddOns directory. Whether a client lives there is the caller's to ask (its target
+/// marker).
+pub fn linked_holder_dir(linked: &Path) -> Option<PathBuf> {
+    let interface = linked.parent()?;
+    let dir = interface.parent()?;
+    let named = linked.file_name()?.eq_ignore_ascii_case("AddOns")
+        && interface.file_name()?.eq_ignore_ascii_case("Interface");
+    let own = named
+        && linked_addons(dir).is_none()
+        && std::fs::canonicalize(ClientPaths::new(dir).addons()).is_ok_and(|own| own == linked);
+    own.then(|| dir.to_path_buf())
 }
 
 /// Every group of two or more `targets` sharing an AddOns directory. A target whose
@@ -124,6 +199,86 @@ mod tests {
             }]
         );
         assert!(shared_addons(&targets[1..2]).is_empty());
+    }
+
+    /// Where a client's AddOns directory really is, and whose it is (omad-6p8q2): a
+    /// client's own directory is no link however it is spelled or whether it exists; a
+    /// link to another client's own AddOns directory names that client as its holder; a
+    /// link anywhere else, a linked `Interface` included, has none.
+    #[test]
+    fn a_linked_addons_dir_is_held_by_the_client_whose_own_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let client = |name: &str| root.join("wow").join(name);
+        let (era, anniversary, lower) = (client("era"), client("anniversary"), client("lower"));
+        std::fs::create_dir_all(era.join("Interface/AddOns")).unwrap();
+        std::fs::create_dir_all(anniversary.join("Interface")).unwrap();
+        symlink(
+            era.join("Interface/AddOns"),
+            anniversary.join("Interface/AddOns"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(lower.join("interface/addons")).unwrap();
+        // Never launched: no Interface yet.
+        let fresh = client("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        // A link out of every client, one to a link, and a linked Interface.
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("AddOns")).unwrap();
+        let (out, chained, whole) = (client("out"), client("chained"), client("whole"));
+        for c in [&out, &chained] {
+            std::fs::create_dir_all(c.join("Interface")).unwrap();
+        }
+        symlink(elsewhere.join("AddOns"), out.join("Interface/AddOns")).unwrap();
+        symlink(
+            anniversary.join("Interface/AddOns"),
+            chained.join("Interface/AddOns"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(&whole).unwrap();
+        symlink(&elsewhere, whole.join("Interface")).unwrap();
+
+        for own in [&era, &lower, &fresh] {
+            assert_eq!(linked_addons(own), None, "{}", own.display());
+        }
+        let eras = era.join("Interface/AddOns");
+        assert_eq!(linked_addons(&anniversary), Some(eras.clone()));
+        assert_eq!(linked_addons(&chained), Some(eras.clone()), "resolved");
+        assert_eq!(linked_addons(&out), Some(elsewhere.join("AddOns")));
+        assert_eq!(linked_addons(&whole), Some(elsewhere.join("AddOns")));
+
+        let all = [
+            target("era", &era),
+            target("anniversary", &anniversary),
+            target("chained", &chained),
+            target("out", &out),
+            target("whole", &whole),
+        ];
+        let holder = |of: &Target| {
+            let linked = linked_addons(&of.client_dir).unwrap();
+            linked_holder(of, &linked, &all).map(|t| t.id.as_str())
+        };
+        assert_eq!(holder(&all[1]), Some("era"));
+        assert_eq!(holder(&all[2]), Some("era"), "never another linking client");
+        // `out` and `whole` share a directory that is no client's own.
+        assert_eq!(holder(&all[3]), None);
+        assert_eq!(holder(&all[4]), None);
+        // Without the holder among the known clients there is none.
+        let linked = linked_addons(&anniversary).unwrap();
+        assert!(linked_holder(&all[1], &linked, &all[1..]).is_none());
+        // A whole Interface linked to Era's: the AddOns directory is Era's own, and the
+        // bookkeeping beside it would be Era's too, so nobody holds it for this client.
+        let twin = client("twin");
+        std::fs::create_dir_all(&twin).unwrap();
+        symlink(era.join("Interface"), twin.join("Interface")).unwrap();
+        assert_eq!(linked_addons(&twin), Some(eras));
+        assert!(own_interface(&anniversary) && !own_interface(&twin));
+        let twin = target("twin", &twin);
+        assert!(linked_holder(&twin, &linked, &all).is_none());
+        // By the path alone, for recovery: only a directory's own Interface/AddOns.
+        assert_eq!(linked_holder_dir(&linked), Some(era.clone()));
+        assert_eq!(linked_holder_dir(&elsewhere.join("AddOns")), None);
+        assert_eq!(linked_holder_dir(&root), None);
     }
 
     #[test]

@@ -859,7 +859,7 @@ enum error:plan_stale details.changed[] command,observed,selection,targets
 enum error:plan_stale details.reason already_applied,binary_changed,expired,input_missing
 enum error:protected_folder details.folders[].class invalid,linked
 enum error:protected_folder details.folders[].reason case_collision,case_duplicates,linked,not_a_folder,owned_by_another,owned_on_shared_target,protected,unmanaged
-enum error:scope_denied details.reason marker_mismatch,skill_dir,symlink,wtf_symlinked
+enum error:scope_denied details.reason addons_symlinked,marker_mismatch,skill_dir,symlink,wtf_symlinked
 enum error:state_corrupt details.reason journal_unreadable,preservation_incomplete,snapshot_mismatch,unattributed
 enum error:state_too_new details.reason journal_too_new,unattributed
 enum error:undo_conflict details.changed_guards[] epochs,generation,marker

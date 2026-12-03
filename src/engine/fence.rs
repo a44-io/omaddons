@@ -583,6 +583,81 @@ pub fn table(
     Ok(ScopeTable::new(paths, client_dirs, skill_dir)?.with_fences(load(paths, client_dirs)))
 }
 
+/// [`table`] for a transaction that moves AddOns folders of `targets`. A target whose
+/// `Interface/AddOns` is a link to the own AddOns directory of a client sharing it (one
+/// of `known`) gets that directory admitted as its own
+/// ([`ScopeTable::add_linked_addons`]): README offers either client to manage a shared
+/// directory from, and the directory is one omaddons writes already, as the other
+/// client. A link that leads anywhere else admits nothing, so the writer still refuses
+/// to follow it (omad-6p8q2).
+pub fn table_for<'a>(
+    paths: &Paths,
+    targets: impl IntoIterator<Item = &'a Target>,
+    known: &[Target],
+) -> Result<ScopeTable> {
+    let targets: Vec<&Target> = targets.into_iter().collect();
+    let client_dirs: Vec<PathBuf> = targets.iter().map(|t| t.client_dir.clone()).collect();
+    let mut scopes = table(paths, &client_dirs, None)?;
+    for target in targets {
+        admit_linked_addons(&mut scopes, target, known)?;
+    }
+    Ok(scopes)
+}
+
+/// Admits `target`'s linked AddOns directory in `scopes` when a client of `known` holds
+/// it as its own (see [`table_for`]). Whether it did.
+pub fn admit_linked_addons(
+    scopes: &mut ScopeTable,
+    target: &Target,
+    known: &[Target],
+) -> Result<bool> {
+    let Some(linked) = crate::discover::shared::linked_addons(&target.client_dir) else {
+        return Ok(false);
+    };
+    if crate::discover::shared::linked_holder(target, &linked, known).is_none() {
+        return Ok(false);
+    }
+    scopes.add_linked_addons(&target.client_dir, &linked)?;
+    Ok(true)
+}
+
+/// Why no folder of `target` can change: its AddOns directory is reached by a link that
+/// [`table_for`] admits nothing for (it leads out of every client, or the link is the
+/// client's `Interface`). `None` for every other target. A plan that moves a folder
+/// fails with this before it stages anything, so the preview and the run agree; the
+/// writer would refuse the same paths at commit as outside every scope (omad-6p8q2).
+/// Changes of records alone (`adopt`, `pin`) write nothing there and are not refused.
+pub fn linked_out(target: &Target, known: &[Target]) -> Option<Error> {
+    let linked = crate::discover::shared::linked_addons(&target.client_dir)?;
+    if crate::discover::shared::linked_holder(target, &linked, known).is_some() {
+        return None;
+    }
+    let client = ClientPaths::new(&target.client_dir);
+    let (link, name) = if crate::discover::shared::own_interface(&target.client_dir) {
+        (client.addons(), "Interface/AddOns")
+    } else {
+        (client.interface(), "Interface")
+    };
+    // Where the link itself leads: `linked` for AddOns, its parent's place for Interface.
+    let leads = std::fs::canonicalize(&link).unwrap_or(linked);
+    let error = Error::new(
+        ErrorCode::ScopeDenied,
+        format!(
+            "{}'s {name} is a link out of the client, to {}; omaddons never writes through one",
+            target.id,
+            leads.display()
+        ),
+        Suggestion::text(format!(
+            "make {name} a real directory in the client, then retry"
+        )),
+    );
+    Some(error.details(serde_json::json!({
+        "reason": "addons_symlinked",
+        "path": link.display().to_string(),
+        "link_target": leads.display().to_string(),
+    })))
+}
+
 /// The commit's gate, under the global lock after its recovery and `refuse_newer_state`,
 /// before its first write. In order:
 ///

@@ -9,6 +9,7 @@ use crate::common;
 use std::fs;
 
 use common::home::{Run, wait};
+use common::http::Asset;
 use serde_json::Value;
 use support::{
     Shared, argv_of, assert_owned_on, assert_owned_on_era, assert_undo_conflict, codes,
@@ -32,7 +33,13 @@ mod support {
 
     impl Shared {
         pub fn new() -> Self {
-            let home = Home::new(&["wow_classic_era", "wow_anniversary"]);
+            Self::with(&["wow_classic_era", "wow_anniversary"])
+        }
+
+        /// [`Shared::new`] in a root that holds these products (Era and Anniversary
+        /// among them).
+        pub fn with(products: &[&str]) -> Self {
+            let home = Home::new(products);
             let both = home.env.root().join("src/Both");
             fs::create_dir_all(&both).unwrap();
             fs::write(
@@ -394,6 +401,337 @@ fn a_folder_the_linking_client_records_is_not_added_by_the_other_once_gone() {
         assert!(!folder.exists(), "{args:?}: nothing was installed");
         assert_eq!(records(&s), (Vec::new(), vec!["Both".to_owned()]));
     }
+}
+
+/// Either client manages the directory (omad-6p8q2). Through Anniversary, whose AddOns is
+/// the link, an install, a reinstall of changed files, a removal and its undo move the
+/// folder in Era's directory, and the preview agrees with the run. Before, the writer
+/// refused the linked directory at commit (`scope_denied`) after the preview had passed.
+/// Anniversary's bookkeeping stays in its own client: nothing of it is in Era's but the
+/// folder, which Era lists as `shared`.
+#[test]
+fn the_linking_client_changes_the_shared_directory() {
+    let s = Shared::new();
+    let both = s.both.display().to_string();
+    let folder = s.home.addons("_classic_era_").join("Both");
+    let install = ["install", both.as_str(), "-t", "anniversary"];
+    let mut preview = install.to_vec();
+    preview.push("--dry-run");
+    s.run(&preview).expect(0);
+    assert!(!folder.exists(), "a preview");
+    s.run(&install).expect(0);
+    assert!(folder.join("Both.toc").is_file());
+    let records = |s: &Shared| (s.listed("era"), s.listed("anniversary"));
+    let anniversary_only = (Vec::new(), vec!["Both".to_owned()]);
+    assert_eq!(records(&s), anniversary_only);
+    let era = s.run(&["list", "-t", "era"]).expect(0);
+    assert_eq!(era["data"]["targets"][0]["counts"]["shared"], 1);
+
+    fs::write(s.both.join("b.lua"), "-- both, again").unwrap();
+    let mut again = install.to_vec();
+    again.push("--reinstall");
+    s.run(&again).expect(0);
+    let lua = || fs::read_to_string(folder.join("b.lua")).unwrap();
+    assert_eq!(lua(), "-- both, again");
+
+    let removed = tx_of(&s.run(&["remove", "Both", "-t", "anniversary"]));
+    assert!(!folder.exists());
+    assert_eq!(records(&s), (Vec::new(), Vec::new()));
+    s.run(&["undo", &removed]).expect(0);
+    assert_eq!(lua(), "-- both, again");
+    assert_eq!(records(&s), anniversary_only);
+
+    let meta = |client: &str| {
+        let addons = s.home.addons(client);
+        addons.parent().unwrap().join(".omaddons")
+    };
+    assert!(meta("_anniversary_").join("snapshots").is_dir());
+    for kept in ["snapshots", "stage", "trash"] {
+        let theirs = meta("_classic_era_").join(kept);
+        assert!(!theirs.exists(), "{} in Era's client", theirs.display());
+    }
+}
+
+/// `update` on the linking client replaces the folder where the link leads, as its preview
+/// said it would.
+#[test]
+fn the_linking_client_updates_an_addon_in_the_shared_directory() {
+    let mut s = Shared::new();
+    let toc = |v: &str| common::addons::toc("11509, 20506", &[&format!("## Version: {v}")]);
+    let (t1, t2) = (toc("v1"), toc("v2"));
+    let a1: [Asset<'_>; 1] = [("Foo.zip", &[], vec![("Foo/Foo.toc", t1.as_str())])];
+    let a2: [Asset<'_>; 1] = [("Foo.zip", &[], vec![("Foo/Foo.toc", t2.as_str())])];
+    let base = "https://github.com/o/foo";
+    s.home
+        .installed_behind(base, ("v1", &a1), ("v2", &a2), &["anniversary"]);
+    let toc_file = s.home.addons("_classic_era_").join("Foo/Foo.toc");
+    let version = || {
+        let text = fs::read_to_string(&toc_file).unwrap();
+        let line = text.lines().find(|l| l.starts_with("## Version:"));
+        line.unwrap().to_owned()
+    };
+    assert_eq!(version(), "## Version: v1");
+    // Each addon's status and versions.
+    let updates = |r: &Run| -> Vec<Value> {
+        let data = r.expect(0)["data"].clone();
+        let items = data["targets"][0]["items"].as_array().unwrap().iter();
+        items
+            .map(|i| serde_json::json!([i["status"], i["from_version"], i["to_version"]]))
+            .collect()
+    };
+    let updated = [serde_json::json!(["updated", "v1", "v2"])];
+    let preview = s.run(&["update", "-t", "anniversary", "--dry-run"]);
+    assert_eq!(updates(&preview), updated, "{}", preview.context());
+    assert_eq!(version(), "## Version: v1", "a preview");
+    let r = s.run(&["update", "-t", "anniversary"]);
+    assert_eq!(updates(&r), updated, "{}", r.context());
+    assert_eq!(version(), "## Version: v2");
+    assert_eq!(
+        (s.listed("era"), s.listed("anniversary").len()),
+        (Vec::new(), 1)
+    );
+}
+
+/// A link that leads out of every client is never written through, and the change that
+/// would move a folder there is refused when it is planned: the preview and the run say
+/// the same `scope_denied`, with nothing staged, journaled or recorded. Before, the
+/// preview passed and the run failed at its swap with "outside every write scope". A
+/// change of records alone goes through, and so does the refused one once the directory
+/// is the client's own again, which is the fix it names.
+#[test]
+fn a_link_out_of_every_client_is_refused_when_the_change_is_planned() {
+    let s = Shared::new();
+    let both = s.both.display().to_string();
+    // Anniversary on its own directory first, where `Both` is installed.
+    let addons = s.home.addons("_anniversary_");
+    fs::remove_file(&addons).unwrap();
+    fs::create_dir_all(&addons).unwrap();
+    let installed = tx_of(&s.run(&["install", &both, "-t", "anniversary"]));
+    // Then the directory is moved out of the client, a link in its place.
+    let elsewhere = s.home.env.root().join("elsewhere");
+    fs::rename(&addons, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &addons).unwrap();
+    let elsewhere = fs::canonicalize(&elsewhere).unwrap();
+
+    let solo = s.home.env.root().join("src/Solo");
+    fs::create_dir_all(&solo).unwrap();
+    fs::write(
+        solo.join("Solo.toc"),
+        common::addons::toc("11509, 20506", &[]),
+    )
+    .unwrap();
+    let solo = solo.display().to_string();
+    let stage = s
+        .home
+        .client("_anniversary_")
+        .join("Interface/.omaddons/stage");
+    let left = |s: &Shared| {
+        let count = |dir: std::path::PathBuf| fs::read_dir(dir).map_or(0, Iterator::count);
+        (
+            count(stage.clone()),
+            count(s.home.state().join("journal")),
+            history_len(s),
+            count(elsewhere.clone()),
+            fs::read_to_string(elsewhere.join("Both/b.lua")).unwrap(),
+        )
+    };
+    let before = left(&s);
+    let changes: [&[&str]; 4] = [
+        &["install", &solo, "-t", "anniversary"],
+        &["install", &both, "-t", "anniversary", "--reinstall"],
+        &["remove", "Both", "-t", "anniversary"],
+        &["undo", &installed],
+    ];
+    for change in changes {
+        for dry_run in [true, false] {
+            let mut args = change.to_vec();
+            if dry_run {
+                args.push("--dry-run");
+            }
+            let r = s.run(&args);
+            let error = &r.expect(4)["error"];
+            assert_eq!(error["code"], "scope_denied", "{}", r.context());
+            let details = &error["details"];
+            assert_eq!(details["reason"], "addons_symlinked", "{}", r.context());
+            assert_eq!(
+                (details["path"].as_str(), details["link_target"].as_str()),
+                (addons.to_str(), elsewhere.to_str()),
+                "{}",
+                r.context()
+            );
+            let fix = "make Interface/AddOns a real directory in the client, then retry";
+            assert_eq!(error["fix"], fix, "{}", r.context());
+            assert!(error["fix_argv"].is_null(), "{}", r.context());
+            assert_eq!(left(&s), before, "{args:?} left something");
+        }
+    }
+    // Records alone: nothing is written where the link leads.
+    s.run(&["pin", "Both", "-t", "anniversary"]).expect(0);
+    s.run(&["unpin", "Both", "-t", "anniversary"]).expect(0);
+
+    // The fix, then the same removal.
+    fs::remove_file(&addons).unwrap();
+    fs::rename(&elsewhere, &addons).unwrap();
+    s.run(&["remove", "Both", "-t", "anniversary"]).expect(0);
+    assert!(!addons.join("Both").exists());
+}
+
+/// An addon the linking client records with its folder on disk (adopted there) is removed
+/// there. Before, no client could: here the writer refused the linked directory, and on
+/// Era the folder is `shared`. That removal is the alternative the refusals in this suite
+/// name.
+#[test]
+fn an_addon_the_linking_client_adopted_is_removed_there() {
+    let s = Shared::new();
+    let folder = s.home.addons("_classic_era_").join("Both");
+    s.adopt_by_hand(&folder);
+    assert_eq!(s.listed("anniversary"), ["Both"]);
+    s.run(&["remove", "Both", "-t", "anniversary"]).expect(0);
+    assert!(!folder.exists());
+    assert!(s.listed("era").is_empty() && s.listed("anniversary").is_empty());
+}
+
+/// A change through the link that died in its swap is settled by the next change, on
+/// whichever client. A reinstall dies after it exchanged the folder and before it said
+/// so, which recovery rolls back by moving the folder in Era's directory again: it
+/// admits that directory for Anniversary's journal as the transaction did. From a third
+/// client that is by Era's target marker, which registering Era wrote.
+#[test]
+fn a_change_through_the_link_that_died_is_settled_from_any_client() {
+    for settle_on in ["anniversary", "era", "retail"] {
+        let s = Shared::with(&["wow_classic_era", "wow_anniversary", "wow"]);
+        let both = s.both.display().to_string();
+        let solo = s.home.env.root().join("src/Solo");
+        fs::create_dir_all(&solo).unwrap();
+        let everywhere = common::addons::toc("11509, 20506, 120105", &[]);
+        fs::write(solo.join("Solo.toc"), everywhere).unwrap();
+        let solo = solo.display().to_string();
+        // Era is a registered client: its marker is there.
+        let first = s.home.env.root().join("src/First");
+        fs::create_dir_all(&first).unwrap();
+        fs::write(
+            first.join("First.toc"),
+            common::addons::toc("11509, 20506", &[]),
+        )
+        .unwrap();
+        let first = first.display().to_string();
+        s.run(&["install", &first, "-t", "era"]).expect(0);
+
+        s.run(&["install", &both, "-t", "anniversary"]).expect(0);
+        fs::write(s.both.join("b.lua"), "-- both, again").unwrap();
+        let argv = [
+            "install",
+            both.as_str(),
+            "-t",
+            "anniversary",
+            "--reinstall",
+            "--json",
+        ];
+        let died = s.home.exec_with(
+            &argv.map(str::to_owned),
+            &[("OMADDONS_FAILPOINTS", "engine.swap.after_exchange=abort")],
+        );
+        assert_eq!(died.code, -1, "{}", died.context());
+        let folder = s.home.addons("_classic_era_").join("Both");
+        let lua = || fs::read_to_string(folder.join("b.lua")).unwrap();
+        assert_eq!(lua(), "-- both, again", "exchanged before it died");
+
+        let next = s.run(&["install", &solo, "-t", settle_on]);
+        let envelope = next.expect(0);
+        assert!(
+            codes(&envelope).contains(&"journal_recovered".to_owned()),
+            "{settle_on}: {}",
+            next.context()
+        );
+        assert_eq!(lua(), "-- both", "{settle_on}: rolled back");
+        assert!(
+            s.listed("anniversary").contains(&"Both".to_owned()),
+            "{settle_on}"
+        );
+    }
+}
+
+/// Wherever a change through the link dies, the next change on either client settles it:
+/// no journal is left waiting (`journal_pending`, which before read "outside every write
+/// scope"), the folder is whole as it was or as it was meant to be, and Anniversary's
+/// record agrees with it.
+#[test]
+fn a_change_through_the_link_that_died_anywhere_is_settled_from_either_client() {
+    const AT: [&str; 11] = [
+        "engine.journal.prepared",
+        "engine.snapshot.prestaged",
+        "engine.snapshot.state",
+        "engine.snapshot.sv",
+        "engine.swap.before_rename",
+        "engine.swap.after_exchange",
+        "engine.swapped",
+        "engine.record.written",
+        "engine.history.appended",
+        "engine.committed",
+        "engine.cleanup.done",
+    ];
+    let mut died = 0;
+    for (at, removing, settle_on) in AT
+        .into_iter()
+        .flat_map(|at| [(at, false), (at, true)])
+        .flat_map(|(at, removing)| [(at, removing, "era"), (at, removing, "anniversary")])
+    {
+        let case = format!("{at}, removing: {removing}, settled on {settle_on}");
+        let s = Shared::new();
+        let both = s.both.display().to_string();
+        let other = s.home.env.root().join("src/Other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join("Other.toc"),
+            common::addons::toc("11509, 20506", &[]),
+        )
+        .unwrap();
+        let other = other.display().to_string();
+        s.run(&["install", &both, "-t", "anniversary"]).expect(0);
+        fs::write(s.both.join("b.lua"), "-- both, again").unwrap();
+
+        let change: &[&str] = if removing {
+            &["remove", "Both", "-t", "anniversary", "--json"]
+        } else {
+            &[
+                "install",
+                &both,
+                "-t",
+                "anniversary",
+                "--reinstall",
+                "--json",
+            ]
+        };
+        let argv: Vec<String> = change.iter().map(|a| (*a).to_owned()).collect();
+        let spec = format!("{at}=abort");
+        let run = s.home.exec_with(&argv, &[("OMADDONS_FAILPOINTS", &spec)]);
+        // A failpoint this change never reaches lets it finish.
+        assert!([-1, 0].contains(&run.code), "{case}: {}", run.context());
+        died += usize::from(run.code == -1);
+
+        let next = s.run(&["install", &other, "-t", settle_on]);
+        let warned = codes(&next.expect(0));
+        assert!(
+            !warned.contains(&"journal_pending".to_owned()),
+            "{case}: {}",
+            next.context()
+        );
+        let journals = fs::read_dir(s.home.state().join("journal")).map_or(0, Iterator::count);
+        assert_eq!(journals, 0, "{case}: a journal is left");
+        let folder = s.home.addons("_classic_era_").join("Both");
+        let lua = fs::read_to_string(folder.join("b.lua")).ok();
+        let recorded = s.listed("anniversary").contains(&"Both".to_owned());
+        assert_eq!(recorded, lua.is_some(), "{case}: the record and the folder");
+        let whole: &[Option<&str>] = if removing {
+            &[Some("-- both"), None]
+        } else {
+            &[Some("-- both"), Some("-- both, again")]
+        };
+        assert!(whole.contains(&lua.as_deref()), "{case}: {lua:?}");
+        assert!(folder.with_file_name("Other").is_dir(), "{case}");
+    }
+    // Most of them are reached by both changes.
+    assert!(died >= 32, "only {died} of 44 runs died");
 }
 
 /// An undo goes through no ownership check, so what it would give back to an addon here

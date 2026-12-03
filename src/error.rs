@@ -539,7 +539,7 @@ warning_codes! {
     BridgeDependency            = "bridge_dependency",
         "A newly installed addon's bridge or plugin expects another addon that is not installed.";
     /// Two or more targets share one AddOns directory (a symlink): each keeps its own
-    /// records, so each sees the other's addons as unmanaged.
+    /// records, so a folder one of them records is class `shared` on the others.
     TargetAddonsShared          = "target_addons_shared",
         "Several clients share one AddOns directory while keeping separate management records.";
     /// Lines of `history.jsonl` that are not cut-short writes did not read: their

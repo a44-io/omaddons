@@ -3710,7 +3710,8 @@ expression: schemas
           "wtf_symlinked",
           "marker_mismatch",
           "skill_dir",
-          "symlink"
+          "symlink",
+          "addons_symlinked"
         ]
       },
       "recovery_error": {

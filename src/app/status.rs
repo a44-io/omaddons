@@ -743,14 +743,14 @@ fn shared_warning(group: &SharedAddons) -> Warning {
     Warning::new(
         WarningCode::TargetAddonsShared,
         format!(
-            "{names} share one AddOns directory ({}): each keeps its own records, so each \
-             sees the others' addons as unmanaged",
+            "{names} share one AddOns directory ({}): each keeps its own records, so a \
+             folder one of them records is `shared` on the others, which never adopt, \
+             replace or remove it",
             group.path.display()
         ),
     )
     .with_fix(Suggestion::text(format!(
-        "manage these addons from one client (-t {first}) and do not adopt them on the \
-         others, or stop sharing the directory"
+        "manage these addons from one client (-t {first}), or stop sharing the directory"
     )))
     .about(group.targets.iter().map(String::as_str))
 }

@@ -260,6 +260,10 @@ pub struct ScopeTable {
     /// admits them.
     completion_file: Option<(PathBuf, PathBuf)>,
     client_dirs: Vec<PathBuf>,
+    /// The AddOns directories that clients reach through an `Interface/AddOns` link,
+    /// each with its client's directory, both canonical
+    /// ([`ScopeTable::add_linked_addons`]).
+    linked_addons: Vec<(PathBuf, PathBuf)>,
     /// What stuck journals protect (M4-D62): empty unless [`ScopeTable::with_fences`].
     fences: FenceSet,
 }
@@ -289,6 +293,7 @@ impl ScopeTable {
             export_file: None,
             completion_file: None,
             client_dirs: Vec::new(),
+            linked_addons: Vec::new(),
             fences: FenceSet::new(),
         };
         for dir in client_dirs {
@@ -375,6 +380,19 @@ impl ScopeTable {
         let dir = canonical(dir)?;
         if !self.client_dirs.contains(&dir) {
             self.client_dirs.push(dir);
+        }
+        Ok(())
+    }
+
+    /// Admits `addons`, the directory the `Interface/AddOns` link of the client at
+    /// `client` leads to, as that client's AddOns row: the same writers and folder rules,
+    /// with backups on that client's side. Nothing else around `addons` is admitted. The
+    /// table follows no link by itself: the caller has decided that the directory is one
+    /// omaddons may write, the own AddOns directory of a client sharing it (omad-6p8q2).
+    pub fn add_linked_addons(&mut self, client: &Path, addons: &Path) -> Result<()> {
+        let row = (canonical(addons)?, canonical(client)?);
+        if !self.linked_addons.contains(&row) {
+            self.linked_addons.push(row);
         }
         Ok(())
     }
@@ -867,6 +885,15 @@ impl ScopeTable {
                 _ => {}
             }
         }
+        // A client's AddOns directory where its link leads: that client's AddOns row, for
+        // what is below it. The directory itself is the other client's to create.
+        for (addons, client) in &self.linked_addons {
+            let below = path.strip_prefix(addons);
+            if below.is_ok_and(|below| !below.as_os_str().is_empty()) {
+                let side = Side::Client(client.clone());
+                found.push(Candidate::new(Scope::AddOns, Position::Below, side));
+            }
+        }
         found
     }
 }
@@ -1031,6 +1058,69 @@ mod tests {
         ALL.into_iter()
             .filter(|&w| t.check(w, owned_set, &p(path), access).is_ok())
             .collect()
+    }
+
+    /// A linked AddOns directory is its client's AddOns row and nothing more
+    /// (omad-6p8q2): what is below it goes to the writers the client's own AddOns goes
+    /// to, with backups on that client's side, and nothing else of the client holding
+    /// the directory is admitted: not the directory itself, its `Interface`, its
+    /// bookkeeping, its `WTF` or its game files. The deny-list still applies there.
+    #[test]
+    fn a_linked_addons_dir_admits_what_is_below_it_as_the_clients_own_addons() {
+        let mut t = table();
+        let retail = p("games/wow/_retail_");
+        let holder = "games/wow/_classic_era_";
+        let linked = p(&format!("{holder}/Interface/AddOns"));
+        t.add_linked_addons(&retail, &linked).unwrap();
+        let owned_set = owned(&["Foo"]);
+        let writers = |t: &ScopeTable, path: &str, access: Access| -> Vec<Writer> {
+            ALL.into_iter()
+                .filter(|&w| t.check(w, &owned_set, &p(path), access).is_ok())
+                .collect()
+        };
+        for access in [Access::Write, Access::Rename, Access::CreateDir] {
+            for below in ["Foo", "Foo/Foo.toc", "Foo/libs/a.lua"] {
+                let own = format!("games/wow/_retail_/Interface/AddOns/{below}");
+                let theirs = format!("{holder}/Interface/AddOns/{below}");
+                let want = writers(&t, &own, access);
+                assert!(!want.is_empty(), "{access:?} {own}");
+                assert_eq!(writers(&t, &theirs, access), want, "{access:?} {theirs}");
+                assert!(
+                    writers(&table(), &theirs, access).is_empty(),
+                    "{access:?} {theirs} without the link"
+                );
+            }
+            for outside in [
+                "Interface/AddOns",
+                "Interface",
+                "Interface/.omaddons/stage/01ARZ3NDEKTSV4RRFFQ69G5FAV/Foo",
+                "Interface/.omaddons/snapshots/01ARZ3NDEKTSV4RRFFQ69G5FAV/AddOns/Foo",
+                "Interface/.omaddons/target.json",
+                "Interface/AddOns.old/Foo",
+                "WTF/Account/A/SavedVariables/Foo.lua",
+                "Wow.exe",
+                "",
+            ] {
+                let path = format!("{holder}/{outside}");
+                let got = writers(&t, &path, access);
+                assert!(got.is_empty(), "{access:?} {path} → {got:?}");
+            }
+            // A protected folder stays refused where the link leads.
+            let blizzard = format!("{holder}/Interface/AddOns/Blizzard_Foo/a.lua");
+            let got = writers(&t, &blizzard, access);
+            assert!(got.is_empty(), "{access:?} {blizzard} → {got:?}");
+        }
+        // Backups of a write there are kept on the linking client's side.
+        let path = p(&format!("{holder}/Interface/AddOns/Foo/Foo.toc"));
+        let matched = t
+            .check(Writer::Mutating, &owned_set, &path, Access::Write)
+            .unwrap();
+        assert_eq!(matched.scope, Scope::AddOns);
+        assert_eq!(matched.side, Side::Client(retail));
+        // Given twice, one row.
+        t.add_linked_addons(&p("games/wow/_retail_"), &linked)
+            .unwrap();
+        assert_eq!(t.linked_addons.len(), 1);
     }
 
     #[test]

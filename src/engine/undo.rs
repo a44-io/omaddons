@@ -288,7 +288,7 @@ pub fn undo(req: &UndoRequest, ctx: &EngineCtx<'_>) -> Result<UndoOutcome> {
     // Before anything is staged: never refused only at the save, after the swap.
     super::tx::refuse_newer_state(ctx.paths, target)?;
 
-    let scopes = super::fence::table(ctx.paths, std::slice::from_ref(&target.client_dir), None)?;
+    let scopes = super::fence::table_for(ctx.paths, [target], ctx.known_targets)?;
     let tx = TxId::new();
     let inflight = InflightLock::create(ctx.paths, &tx)?;
     let client = ClientPaths::new(&target.client_dir);
@@ -837,6 +837,13 @@ fn plan(
             FolderPlan::inverse(reverted, &client, target, index.as_ref())?
         }
     };
+    // Folders that would move through a link out of the client: refused here, where a
+    // preview sees it too, and not by the writer at the swap.
+    if !folders.swap.is_empty()
+        && let Some(refusal) = super::fence::linked_out(target, ctx.known_targets)
+    {
+        return Err(refusal);
+    }
     let (record, index, changes) = match sv_only {
         Some(_) => (current.clone(), IndexChanges::default(), Vec::new()),
         None => {

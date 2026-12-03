@@ -383,14 +383,14 @@ pub fn check_releases(jobs: &[CheckJob], ctx: &EngineCtx<'_>) -> Result<CheckedR
 
 /// Runs a mutating request to the end.
 pub fn run(req: &TxRequest, ctx: &EngineCtx<'_>) -> Result<TxOutcomes> {
-    let client_dirs: Vec<PathBuf> = req
-        .targets
-        .iter()
-        .map(|t| t.discovered.target.client_dir.clone())
-        .collect();
     // Fenced (E14): a stuck repair refuses this run's writes that overlap what it
-    // protects, its dry run's included.
-    let scopes = super::fence::table(ctx.paths, &client_dirs, None)?;
+    // protects, its dry run's included. A target's AddOns directory held by a client
+    // sharing it is admitted with its client (omad-6p8q2).
+    let scopes = super::fence::table_for(
+        ctx.paths,
+        req.targets.iter().map(|t| &t.discovered.target),
+        ctx.known_targets,
+    )?;
     let blobs = BlobCache::new(ctx.paths).with_max_download(ctx.limits.max_download);
     let plan_tx = TxId::new();
     // Planning writes only cache scratch (downloads, inspections), so its lock lives in

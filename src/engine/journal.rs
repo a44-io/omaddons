@@ -1749,6 +1749,13 @@ pub fn recoverable(paths: &Paths) -> Result<bool> {
 /// dir once that dir's target marker names the journal's target (registration writes
 /// markers under the lock, before any journal). `None`: the journal names a directory
 /// that is not its target's now, which recovery never writes.
+///
+/// A client whose `Interface/AddOns` is a link to the own AddOns directory of another
+/// had that directory admitted for its transaction (`fence::table_for`), and its
+/// journal's swap names paths there. Recovery admits it again when a target marker says
+/// a registered client lives where the link leads (omad-6p8q2). With none (a client
+/// only ever discovered), the journal waits for a command on its own client or on the
+/// one holding the directory, whose tables admit it by themselves.
 fn journal_scopes(env: &RecoveryEnv<'_>, prepared: &Prepared) -> Option<ScopeTable> {
     let marker = crate::discover::registry::read_marker(&prepared.client_dir);
     // ubs:ignore — comparing target keys (public ULIDs), not secrets
@@ -1757,6 +1764,14 @@ fn journal_scopes(env: &RecoveryEnv<'_>, prepared: &Prepared) -> Option<ScopeTab
     }
     let mut scopes = env.scopes.clone();
     scopes.add_client_dir(&prepared.client_dir).ok()?;
+    if let Some(linked) = crate::discover::shared::linked_addons(&prepared.client_dir)
+        && let Some(holder) = crate::discover::shared::linked_holder_dir(&linked)
+        && crate::discover::registry::read_marker(&holder).is_some()
+    {
+        scopes
+            .add_linked_addons(&prepared.client_dir, &linked)
+            .ok()?;
+    }
     Some(scopes)
 }
 

@@ -2228,6 +2228,14 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
         tp.creates_addons_dir =
             live.addons_dir_missing && tp.work.iter().any(|w| w.inspected().is_some());
         tp.notes.extend(planner.notes.take());
+        // Folders that would move through a link out of the client: nothing of this
+        // target commits, which a preview says as the run does. Changes of records
+        // alone plan no folder op and go through.
+        if !tp.ops.is_empty()
+            && let Some(refusal) = super::fence::linked_out(target, ctx.known_targets)
+        {
+            unwitnessed(&mut tp, &mut failures, target, &refusal);
+        }
         let planned: Vec<&AddonRecord> = tp.work.iter().filter_map(AddonWork::record).collect();
         tp.held = spread_holds(
             planner.held.take(),

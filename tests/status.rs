@@ -711,6 +711,13 @@ fn clients_sharing_one_addons_directory_are_warned_once() {
         "{}",
         shared[0]
     );
+    // By the class `list` and the refusals use for such a folder (omad-6p8q2); it said
+    // "unmanaged", which is what the folders were before the class existed.
+    assert!(
+        shared[0].contains("`shared`") && !shared[0].contains("unmanaged"),
+        "{}",
+        shared[0]
+    );
     // Every client of the group, typed (omad-5cg5).
     let typed: Vec<&Value> = envelope["warnings"]
         .as_array()
