@@ -303,15 +303,32 @@ pub fn prune_selected(
         .flat_map(|tx| snapshot_dirs(paths, client, tx))
         .filter(|p| p.exists())
         .collect();
-    if !victims.is_empty() {
-        fsx::prune(
-            scopes,
-            PruneReason::Retention,
-            &victims,
-            LockUse::Held(lock),
-        )?;
+    if victims.is_empty() {
+        return Ok(due);
     }
-    Ok(due)
+    let report = fsx::prune(
+        scopes,
+        PruneReason::Retention,
+        &victims,
+        LockUse::Held(lock),
+    )?;
+    // A prune is best effort: what a stuck repair's fence or a live transaction holds is
+    // left in place, and a snapshot still there was not pruned (omad-xyip6.17). One that
+    // was gone already, or waits in trash for the next sweep, is out of its place.
+    let left: Vec<&Path> = report
+        .skipped
+        .iter()
+        .filter(|s| matches!(s.reason, fsx::SkipReason::Fenced | fsx::SkipReason::Held))
+        .map(|s| s.victim.as_path())
+        .collect();
+    Ok(due
+        .into_iter()
+        .filter(|tx| {
+            !snapshot_dirs(paths, client, tx)
+                .iter()
+                .any(|dir| left.contains(&dir.as_path()))
+        })
+        .collect())
 }
 
 /// The apparent size of `txs`' snapshots (both halves, under either name), visiting at
@@ -1238,6 +1255,47 @@ mod tests {
         let due: Vec<TxId> = judgment.due().iter().map(|t| t.tx).collect();
         assert_eq!(due.len(), 1, "{due:?}");
         assert!(!due.contains(&oldest), "{due:?}");
+    }
+
+    /// omad-xyip6.17: `doctor fix`'s prune names the transactions whose snapshots went.
+    /// Behind a closed fence (a repair journal that cannot be read) a prune deletes
+    /// nothing, so it names none; once the fence is gone the same call names them all.
+    #[test]
+    fn the_doctors_prune_names_only_the_snapshots_that_went() {
+        let f = fixture();
+        burst(&f, &f.client, f.key, &burst_ages());
+        let limits = RetentionLimits::default();
+        let planned: Vec<TxId> = judged(&f, &limits, Sizes::Unmeasured)
+            .due()
+            .iter()
+            .map(|t| t.tx)
+            .collect();
+        assert!(!planned.is_empty());
+        let lock = fsx::GlobalLock::acquire(&f.paths, "doctor fix").unwrap();
+        let prune = |scopes: &ScopeTable| {
+            let (paths, client) = (&f.paths, &f.client);
+            prune_selected(
+                paths, scopes, f.key, client, &planned, &limits, f.clock, &lock,
+            )
+            .unwrap()
+        };
+
+        // The table a stuck repair closed, as `fence::table` builds it for one.
+        let stuck = TxId::new();
+        let stop =
+            crate::engine::fence::repair_stop(stuck, crate::error::ErrorCode::Io, None, true);
+        let mut closed = fsx::FenceSet::new();
+        closed.close(format!("journal:{stuck}"), stop);
+        let fenced = f.scopes.clone().with_fences(closed);
+        assert_eq!(prune(&fenced), Vec::<TxId>::new(), "nothing went");
+        for tx in &planned {
+            assert_eq!(f.has_snapshot(tx), (true, true), "{tx}: left in place");
+        }
+
+        assert_eq!(prune(&f.scopes), planned, "every planned one went");
+        for tx in &planned {
+            assert_eq!(f.has_snapshot(tx), (false, false), "{tx}");
+        }
     }
 
     #[test]

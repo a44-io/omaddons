@@ -311,7 +311,10 @@ pub fn discover_cached(
         (Some(old), Ok(new)) => store::encode(old).ok().as_ref() != Some(&new),
         _ => true,
     };
-    if changed && mode.writes_cache() {
+    // A cache a newer omaddons wrote is not this binary's to replace: read past, and
+    // left for the one that can read it (omad-xyip6.16).
+    let newer = || store::newer_on_disk::<DiscoveryCache>(&paths.discovery_cache());
+    if changed && mode.writes_cache() && !newer() {
         match write_cache(paths, &fresh) {
             Ok(()) => stats.written = true,
             Err(note) => diagnostics.push(format!("discovery cache not written: {note}")),
@@ -548,6 +551,26 @@ mod tests {
             "case full_writes: {stats:?}"
         );
         assert!(written.discovery_cache().exists(), "case full_writes");
+
+        // omad-xyip6.16: a cache written by a newer omaddons (a later minor, a later
+        // major) is scanned past and never overwritten.
+        for version in ["1.99", "9.0"] {
+            let (_newer, paths) = home();
+            std::fs::create_dir_all(paths.cache_dir()).unwrap();
+            let theirs =
+                format!("{{\"schema_version\":\"{version}\",\"roots\":[],\"later\":true}}");
+            std::fs::write(paths.discovery_cache(), &theirs).unwrap();
+            let stats = run(&paths, DiscoveryMode::Full);
+            assert!(
+                stats.scanned && !stats.written,
+                "case newer_{version}: {stats:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(paths.discovery_cache()).unwrap(),
+                theirs,
+                "case newer_{version}: left as the newer omaddons wrote it"
+            );
+        }
 
         let (_second, paths) = home();
         let stats = run(&paths, DiscoveryMode::FullNoWrite);
