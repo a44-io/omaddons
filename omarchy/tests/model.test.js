@@ -297,6 +297,28 @@ describe("settings", () => {
     expect(M.reduceStatus(fixture("status-renamed"), NOW).targets.map((t) => t.displayName)).toContain("My main")
   })
 
+  // omad-mvq1w: one client's AddOns cannot be read (a link whose destination is gone).
+  // `status` and `list` still answer, so the panel keeps every client: the others as they
+  // are, the unreadable one by its record, with no folder of it called gone.
+  test("a client whose AddOns cannot be read leaves every client in the panel", () => {
+    const env = fixture("status-unreadable")
+    expect([env.ok, env.partial, env.exit_code]).toEqual([true, true, 0])
+    const targets = M.reduceStatus(env, NOW).targets
+    expect(targets.map((t) => [t.id, t.missing, t.attention])).toEqual([
+      ["classic", false, []], ["era", false, ["addons_unreadable"]], ["retail", false, []]])
+    expect(targets.map((t) => t.issues.length)).toEqual([0, 0, 0])
+    expect(M.clientSettingRows(targets).filter((r) => r.kind === "name").length).toBe(3)
+    const listEnv = fixture("list-unreadable")
+    expect([listEnv.ok, listEnv.partial]).toEqual([true, true])
+    const lists = M.reduceList(listEnv).targets
+    expect(lists.map((t) => [t.id, t.addons.map((a) => a.name)])).toEqual([["classic", []], ["era", ["Foo"]], ["retail", ["Foo"]]])
+    for (const t of lists) for (const a of t.addons) expect(a.missingFolders).toEqual([])
+    // Its rows are the Installed view's as any client's: none carries a "folder gone" mark.
+    const rows = M.installedRows({ "targets": lists }, "", targets, "installed")
+    expect(rows.map((r) => [r.key, r.problem])).toEqual([["era/Foo", false], ["retail/Foo", false]])
+    expect(JSON.stringify(rows)).not.toContain(M.copy("installed.chip.missing"))
+  })
+
   test("a step changes one setting within its bounds; a path is typed", () => {
     expect(M.steppedSetting({}, "panelWidth", 1, true)).toBe(620)
     expect(M.steppedSetting({ panelWidth: 800 }, "panelWidth", 1, false)).toBe(800)

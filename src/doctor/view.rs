@@ -207,7 +207,9 @@ impl DoctorView {
     /// The drift of the registered client `key` in at least `mode`, computed once per
     /// client from the Discovery and Records layers: a stored report as deep or deeper
     /// answers (Presence < Stat < Deep), and a shallower one is replaced. `None` when the
-    /// client is not discovered or its record is unavailable.
+    /// client is not discovered, its record is unavailable, or its `Interface/AddOns` is
+    /// there and cannot be listed (a link that leads nowhere, no permission): every folder
+    /// of it would read as gone, and none is known to be.
     pub fn drift(&self, key: TargetKey, mode: DriftMode) -> Option<Rc<DriftReport>> {
         let stored = self
             .drift
@@ -224,6 +226,7 @@ impl DoctorView {
             .targets
             .iter()
             .find(|d| d.target.key == Some(key))?;
+        crate::inventory::listable(&target.target).ok()?;
         let record = self.records()?.get(&key)?;
         let report = Rc::new(crate::app::drift::report(
             &self.paths,

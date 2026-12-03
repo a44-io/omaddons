@@ -10,6 +10,7 @@ expression: s.stable(&checked.envelope)
       {
         "addons": [],
         "addons_dir_missing": false,
+        "addons_unreadable": false,
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_classic_",
         "counts": {
           "invalid": 0,
@@ -265,6 +266,7 @@ expression: s.stable(&checked.envelope)
           }
         ],
         "addons_dir_missing": false,
+        "addons_unreadable": false,
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_retail_",
         "counts": {
           "invalid": 0,

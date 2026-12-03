@@ -67,6 +67,11 @@ pub struct ListTarget {
     pub client_dir: Option<PathBuf>,
     /// `Interface/AddOns` does not exist yet.
     pub addons_dir_missing: bool,
+    /// `Interface/AddOns` is there and cannot be read (a warning about this client
+    /// carries the `io` error and its fix): `addons` is what its record holds, with no
+    /// folder called missing and no drift checked; `counts` counts nothing, and
+    /// `unmanaged` and `protected` list nothing.
+    pub addons_unreadable: bool,
     /// Sorted by name, ignoring case.
     pub addons: Vec<ListAddon>,
     pub counts: ListCounts,
@@ -250,6 +255,11 @@ impl Outcome for ListOutcome {
         &self.warnings
     }
 
+    /// A client whose addons could not be read is a failed item of a run that answered.
+    fn partial(&self) -> bool {
+        self.data.targets.iter().any(|t| t.addons_unreadable)
+    }
+
     fn render_human(&self, w: &mut dyn Write, style: &Style) -> std::io::Result<()> {
         if self.data.targets.is_empty() {
             return writeln!(
@@ -292,7 +302,15 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
             None => None,
         };
         let shared = world.sibling_records(&d.target)?;
-        let inv = inventory_shared(&d.target, record.as_ref(), &shared, &world.table, depth)?;
+        // An `Interface/AddOns` that is there and cannot be read is this client's failure,
+        // never the run's (as `status` reports it): the other clients are listed as they
+        // are, and this one by its record alone.
+        let read = inventory_shared(&d.target, record.as_ref(), &shared, &world.table, depth);
+        let unreadable = read.is_err();
+        let inv = read.unwrap_or_else(|err| {
+            warnings.push(Warning::item(&err).about([d.target.id.clone()]));
+            Inventory::unread()
+        });
         let rows = record
             .as_ref()
             .map(|r| remembered.statuses(&d.target, r, &world.table))
@@ -316,8 +334,16 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
             verbose,
             &world.table,
         );
-        // Drift only on request: a plain `list` stays as cheap as the inventory.
-        if let (true, Some(record)) = (verbose || args.deep, &record) {
+        if unreadable {
+            // No folder was looked for, so none is known to be missing.
+            listed.addons_unreadable = true;
+            for a in &mut listed.addons {
+                a.missing_folders.clear();
+            }
+        }
+        // Drift only on request: a plain `list` stays as cheap as the inventory. None in
+        // a directory that cannot be read, where every file would read as gone.
+        if let (true, false, Some(record)) = (verbose || args.deep, unreadable, &record) {
             let mode = if args.deep {
                 DriftMode::Deep
             } else {
@@ -400,6 +426,7 @@ fn list_target(
         label: t.label.clone(),
         client_dir: verbose.then(|| t.client_dir.clone()),
         addons_dir_missing: inv.addons_dir_missing,
+        addons_unreadable: false,
         addons: listed,
         counts: ListCounts {
             managed: inv.counts.managed,
@@ -574,6 +601,14 @@ fn render_target(w: &mut dyn Write, style: &Style, t: &ListTarget) -> std::io::R
         writeln!(w, "  {} {}", style.dim("protected:"), names.join(", "))?;
     }
     let c = t.counts;
+    if t.addons_unreadable {
+        // No folder was counted: what its record holds, and why no more.
+        let counts = format!(
+            "  {} recorded · AddOns cannot be read",
+            crate::output::count(t.addons.len(), "addon")
+        );
+        return writeln!(w, "{}", style.dim(&counts));
+    }
     // Addons and folders both named: a folder count alone reads as addons.
     let mut counts = format!(
         "  {} · {} unmanaged · {} protected · {}",

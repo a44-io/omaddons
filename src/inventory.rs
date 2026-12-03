@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::discover::find_path;
-use crate::error::{Error, Result, Suggestion};
+use crate::error::{Error, ErrorCode, Result, Suggestion};
 use crate::model::{FolderName, Target};
 use crate::rules::{ClientRules, RulesTable};
 use crate::state::paths::Paths;
@@ -186,16 +186,9 @@ pub fn inventory_shared(
     table: &RulesTable,
     depth: Depth,
 ) -> Result<Inventory> {
-    let Some(addons) = find_path(&target.client_dir, &["Interface", "AddOns"]) else {
+    let Some(listing) = listing(target)? else {
         return Ok(Inventory::missing_dir());
     };
-    let listing = std::fs::read_dir(&addons).map_err(|err| {
-        Error::io(
-            &addons,
-            &err,
-            Suggestion::text(format!("check the permissions of {}", addons.display())),
-        )
-    })?;
 
     let owners = ownership(record);
     let mut stray_files = Vec::new();
@@ -287,10 +280,64 @@ pub fn inventory_shared(
     })
 }
 
+/// The listing of `target`'s `Interface/AddOns`, found ignoring case; `None` when it does
+/// not exist. One that is there and cannot be listed is error `io` ([`unlistable`]).
+fn listing(target: &Target) -> Result<Option<std::fs::ReadDir>> {
+    let Some(addons) = find_path(&target.client_dir, &["Interface", "AddOns"]) else {
+        return Ok(None);
+    };
+    std::fs::read_dir(&addons)
+        .map(Some)
+        .map_err(|err| unlistable(&addons, &err))
+}
+
+/// Whether `target`'s folders can be told at all: the error [`inventory`] would fail
+/// with when its `Interface/AddOns` is there and cannot be listed. A reader that asks
+/// folder by folder (drift) would take every folder of such a directory for gone.
+pub fn listable(target: &Target) -> Result<()> {
+    listing(target).map(|_| ())
+}
+
+/// Why an `Interface/AddOns` that is there could not be listed. A link whose destination
+/// is gone (deleted, or on a drive that is not mounted) is told from every other cause:
+/// its message names the link and where it points, and its fix is about that place, not
+/// about permissions. Nothing is ever created behind such a link.
+fn unlistable(addons: &Path, err: &std::io::Error) -> Error {
+    if err.kind() == std::io::ErrorKind::NotFound
+        && let Ok(to) = std::fs::read_link(addons)
+    {
+        let (link, to) = (addons.display(), to.display());
+        return Error::new(
+            ErrorCode::Io,
+            format!("{link} is a link that leads nowhere: {to} is not there"),
+            Suggestion::text(format!(
+                "restore or mount {to}, or make {link} a real directory"
+            )),
+        )
+        .details(serde_json::json!({ "path": link.to_string() }));
+    }
+    Error::io(
+        addons,
+        err,
+        Suggestion::text(format!("check the permissions of {}", addons.display())),
+    )
+}
+
 impl Inventory {
     fn missing_dir() -> Self {
         Self {
             addons_dir_missing: true,
+            ..Self::unread()
+        }
+    }
+
+    /// What a report holds for an `Interface/AddOns` that is there and could not be
+    /// listed, when the failure is one client's and the report goes on: no folder, no
+    /// count and nothing missing. It is not a directory that does not exist yet
+    /// (`addons_dir_missing`), which a first install would create.
+    pub fn unread() -> Self {
+        Self {
+            addons_dir_missing: false,
             folders: Vec::new(),
             missing: Vec::new(),
             counts: Counts::default(),
@@ -514,6 +561,83 @@ mod tests {
         assert_eq!(requires("littlewigs"), ["BigWigs", "Ace3"]);
         assert_eq!(requires("NoToc"), [] as [&str; 0]);
         assert_eq!(requires("Absent"), [] as [&str; 0]);
+    }
+
+    /// The inventory of the client in `client`, with no record.
+    fn read(client: &Path) -> Result<Inventory> {
+        let target = crate::engine::testing::target(client);
+        inventory(&target, None, &RulesTable::builtin(), Depth::Classes)
+    }
+
+    /// A link whose destination is gone is not a permission problem: the error names the
+    /// link and where it points, its fix is about that place, and nothing is made there.
+    #[test]
+    fn an_addons_link_that_leads_nowhere_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = dir.path().join("_retail_");
+        std::fs::create_dir_all(client.join("Interface")).unwrap();
+        let link = client.join("Interface/AddOns");
+        let nowhere = dir.path().join("unmounted/AddOns");
+        std::os::unix::fs::symlink(&nowhere, &link).unwrap();
+
+        let err = read(&client).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Io);
+        let (link_text, to) = (link.display().to_string(), nowhere.display().to_string());
+        assert_eq!(
+            err.message,
+            format!("{link_text} is a link that leads nowhere: {to} is not there")
+        );
+        assert_eq!(
+            err.fix,
+            Suggestion::text(format!(
+                "restore or mount {to}, or make {link_text} a real directory"
+            ))
+        );
+        assert_eq!(err.details, serde_json::json!({ "path": link_text }));
+        assert!(!nowhere.exists(), "nothing is created behind the link");
+
+        // Once what it points to is back, the same read lists it.
+        std::fs::create_dir_all(nowhere.join("Foo")).unwrap();
+        let inv = read(&client).unwrap();
+        assert_eq!(inv.folders.len(), 1);
+        assert!(!inv.addons_dir_missing);
+    }
+
+    /// Every other failure keeps the wording about permissions: a directory this user may
+    /// not list, and a link to one.
+    #[test]
+    fn an_addons_directory_that_cannot_be_listed_keeps_the_permission_wording() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("_retail_");
+        let held = own.join("Interface/AddOns");
+        std::fs::create_dir_all(&held).unwrap();
+        let linked = dir.path().join("_classic_");
+        std::fs::create_dir_all(linked.join("Interface")).unwrap();
+        std::os::unix::fs::symlink(&held, linked.join("Interface/AddOns")).unwrap();
+        let mode = |mode| std::fs::set_permissions(&held, std::fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        // Root lists it anyway: the case cannot be made.
+        if std::fs::read_dir(&held).is_ok() {
+            mode(0o755).unwrap();
+            return;
+        }
+
+        for client in [&own, &linked] {
+            let addons = client.join("Interface/AddOns").display().to_string();
+            let err = read(client).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Io);
+            assert!(
+                err.message.starts_with(&addons) && err.message.contains("Permission denied"),
+                "{}",
+                err.message
+            );
+            assert_eq!(
+                err.fix,
+                Suggestion::text(format!("check the permissions of {addons}"))
+            );
+        }
+        mode(0o755).unwrap();
     }
 
     #[test]

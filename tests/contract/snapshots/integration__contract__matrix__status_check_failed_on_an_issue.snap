@@ -69,6 +69,7 @@ expression: s.stable(&c.envelope)
           "degraded": 0,
           "total": 0
         },
+        "addons_unreadable": false,
         "adoptable": 0,
         "any_flavor_addons": [],
         "attention": [],
@@ -153,6 +154,7 @@ expression: s.stable(&c.envelope)
           "degraded": 0,
           "total": 0
         },
+        "addons_unreadable": false,
         "adoptable": 0,
         "any_flavor_addons": [],
         "attention": [],

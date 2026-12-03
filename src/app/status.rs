@@ -265,6 +265,14 @@ pub struct StatusTarget {
     pub running: Option<bool>,
     /// Registered, but its client dir is gone.
     pub missing: bool,
+    /// Its `Interface/AddOns` is there and cannot be read (`attention` holds
+    /// `addons_unreadable`, and a warning about this client carries the `io` error and
+    /// its fix): `folders` counts nothing, `drift` and `adoptable` are not checked, and
+    /// the rest of the row is what its record, the release memo and its backups say.
+    pub addons_unreadable: bool,
+    /// Why, and what to do about it: the warning's words, for `--check`.
+    #[serde(skip)]
+    pub unreadable: Option<(String, Suggestion)>,
     pub folders: Counts,
     pub addons: AddonCounts,
     /// Pending updates, from the release memo (no request).
@@ -361,6 +369,9 @@ pub enum Attention {
     AddonModified,
     /// A managed addon's folder is gone (or replaced by a symlink).
     AddonFolderMissing,
+    /// Its `Interface/AddOns` is there and cannot be read: a link that leads nowhere, or
+    /// a directory this user may not list. Nothing in it is counted or called missing.
+    AddonsUnreadable,
 }
 
 /// Unfinished transactions.
@@ -420,6 +431,11 @@ impl Outcome for StatusOutcome {
         &self.commands
     }
 
+    /// A client whose addons could not be read is a failed item of a run that answered.
+    fn partial(&self) -> bool {
+        self.data.targets.iter().any(|t| t.addons_unreadable)
+    }
+
     fn assertion_failure(&self) -> Option<Error> {
         if !(self.check && self.data.needs_attention) {
             return None;
@@ -460,7 +476,11 @@ impl Outcome for StatusOutcome {
                     .is_some_and(|b| b.confidence == crate::errors::attribute::Confidence::High)
             })
         });
-        writeln!(w, "{}", summary_line(&self.data.summary, after_update))?;
+        writeln!(
+            w,
+            "{}",
+            first_line(&self.data.summary, &self.data.targets, after_update)
+        )?;
         let rows: Vec<Vec<String>> = self
             .data
             .targets
@@ -474,12 +494,20 @@ impl Outcome for StatusOutcome {
                 };
                 let f = &t.folders;
                 // Addons and folders both named: a folder count alone reads as addons.
-                let mut counts = format!(
-                    "{} · {} unmanaged · {}",
-                    crate::output::addons_in_folders(t.addons.total, f.managed),
-                    f.unmanaged,
-                    crate::output::count(f.protected as usize, "protected folder")
-                );
+                let mut counts = if t.addons_unreadable {
+                    // No folder was counted: what its record holds, and why no more.
+                    format!(
+                        "{} recorded · AddOns cannot be read",
+                        crate::output::count(t.addons.total, "addon")
+                    )
+                } else {
+                    format!(
+                        "{} · {} unmanaged · {}",
+                        crate::output::addons_in_folders(t.addons.total, f.managed),
+                        f.unmanaged,
+                        crate::output::count(f.protected as usize, "protected folder")
+                    )
+                };
                 if f.shared > 0 {
                     counts.push_str(&format!(" · {} shared", f.shared));
                 }
@@ -635,9 +663,34 @@ fn summary_line(s: &Summary, after_update: bool) -> String {
         parts.push(format!("{} running", s.running.join(", ")));
     }
     if parts.is_empty() {
-        "Nothing needs doing".to_owned()
+        NOTHING.to_owned()
     } else {
         parts.join(" · ")
+    }
+}
+
+/// [`summary_line`] when no part of it applies.
+const NOTHING: &str = "Nothing needs doing";
+
+/// The first line of the report: [`summary_line`], led by the clients whose addons could
+/// not be read (`AddOns of era cannot be read · 1 update on 1 client`). Such a run is
+/// never "Nothing needs doing": the client's row and the warning say what is known of it
+/// and why no more.
+fn first_line(summary: &Summary, targets: &[StatusTarget], after_update: bool) -> String {
+    let line = summary_line(summary, after_update);
+    let unreadable: Vec<&str> = targets
+        .iter()
+        .filter(|t| t.addons_unreadable)
+        .map(|t| t.id.as_str())
+        .collect();
+    if unreadable.is_empty() {
+        return line;
+    }
+    let lead = format!("AddOns of {} cannot be read", unreadable.join(", "));
+    if line == NOTHING {
+        lead
+    } else {
+        format!("{lead} · {line}")
     }
 }
 
@@ -890,13 +943,27 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
         } else {
             Depth::Full
         };
-        let inv = inventory_shared(
+        let siblings = world.sibling_records(t)?;
+        // An `Interface/AddOns` that is there and cannot be read (a link that leads
+        // nowhere, a directory this user may not list) is this client's failure, never
+        // the run's: the other clients are reported as they are, and this one keeps the
+        // row its record gives it, with nothing counted and nothing called missing.
+        let (inv, unreadable) = match inventory_shared(
             t,
             record.as_ref().map(|l| &l.value),
-            &world.sibling_records(t)?,
+            &siblings,
             &world.table,
             depth,
-        )?;
+        ) {
+            Ok(inv) => (inv, None),
+            // The failed item of a partial success: its error mirrored as a warning
+            // about this client, with the error's own code, words and fix.
+            Err(err) => {
+                warnings.push(Warning::item(&err).about([t.id.clone()]));
+                let message = format!("{}'s addons cannot be read: {}", t.id, err.message);
+                (Inventory::unread(), Some((message, err.fix.clone())))
+            }
+        };
         let addons = record
             .as_ref()
             .map_or_else(AddonCounts::default, |l| counts(&l.value));
@@ -908,11 +975,18 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
         {
             attention.push(Attention::StateVersionNewer);
         }
+        if unreadable.is_some() {
+            attention.push(Attention::AddonsUnreadable);
+        }
         if addons.degraded > 0 {
             attention.push(Attention::AddonDegraded);
         }
+        // No drift is checked in a directory that cannot be read: every folder would
+        // read as gone. The doctor's own drift rows pass over the client the same way
+        // (`DoctorView::drift`).
         let report = record
             .as_ref()
+            .filter(|_| unreadable.is_none())
             .map(|l| super::drift::report(&world.paths, t, &l.value, drift_mode));
         let drifted: Vec<&AddonDrift> = report
             .iter()
@@ -980,6 +1054,9 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             now: errors_now,
         };
         let errors = match &live_errors {
+            // Whether it captures errors cannot be told, and a client loads no addon
+            // from a directory that cannot be read.
+            _ if unreadable.is_some() => TargetErrors::uncaptured(CoverageState::Complete),
             Some(tz) => {
                 let owner = |folder: &str| {
                     super::errors::owner_of(record.as_ref().map(|l| &l.value), folder)
@@ -1074,6 +1151,8 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
                 .is_none()
                 .then(|| running.clients.contains_key(&t.client_dir)),
             missing: false,
+            addons_unreadable: unreadable.is_some(),
+            unreadable,
             folders: inv.counts,
             addons,
             updates,
@@ -1137,6 +1216,8 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             label: None,
             running: Some(false),
             missing: true,
+            addons_unreadable: false,
+            unreadable: None,
             folders: Counts::default(),
             addons: counts(&record),
             // A missing client's fix is `targets rm`, not an update or a reinstall.
@@ -1861,6 +1942,16 @@ fn attention_fixes(targets: &[StatusTarget]) -> (Vec<CommandHint>, Option<(Strin
                         Some(hint),
                     )
                 }
+                // The warning's own words and fix: what to do depends on the cause.
+                Attention::AddonsUnreadable => {
+                    let (message, fix) = t.unreadable.clone().unwrap_or_else(|| {
+                        (
+                            format!("{}'s addons cannot be read", t.id),
+                            Suggestion::command(["omaddons", "status", "-t", t.id.as_str()]),
+                        )
+                    });
+                    (message, fix, None)
+                }
                 // Their `reinstall` hints come first among the recommendations.
                 Attention::AddonModified | Attention::AddonFolderMissing => {
                     let (state, what) = if matches!(a, Attention::AddonModified) {
@@ -1956,6 +2047,8 @@ pub(crate) fn test_target(
         label: None,
         running: Some(false),
         missing: attention.contains(&Attention::TargetMissing),
+        addons_unreadable: attention.contains(&Attention::AddonsUnreadable),
+        unreadable: None,
         folders: Counts {
             unmanaged,
             ..Counts::default()
@@ -2074,6 +2167,53 @@ mod tests {
         let s = summary(&[classic], &[], &[], false);
         assert_eq!((s.errors.new, s.state), (0, SummaryState::Idle));
         assert_eq!(summary_line(&s, false), "Nothing needs doing");
+    }
+
+    /// A client whose addons could not be read leads the first line, which then never
+    /// says that nothing needs doing; the row flag follows the attention item.
+    #[test]
+    fn an_unreadable_client_leads_the_first_line() {
+        let era = target("era", 0, &[Attention::AddonsUnreadable], 0);
+        assert!(era.addons_unreadable);
+        let fine = target("classic", 0, &[], 0);
+        let rows = [fine.clone(), era.clone()];
+        let s = summary(&rows, &[], &[], false);
+        assert_eq!(first_line(&s, &rows, false), "AddOns of era cannot be read");
+        assert!(needs_attention(&rows, &[], false));
+
+        let rows = [target("retail", 2, &[], 0), era];
+        let s = summary(&rows, &[], &[], false);
+        assert_eq!(
+            first_line(&s, &rows, false),
+            "AddOns of era cannot be read · 2 updates on 1 client"
+        );
+        let rows = [fine];
+        let s = summary(&rows, &[], &[], false);
+        assert_eq!(first_line(&s, &rows, false), "Nothing needs doing");
+        assert!(!needs_attention(&rows, &[], false));
+    }
+
+    /// `--check` fails with the unreadable client's own cause and fix, and a row built
+    /// without one (a test's) still names the client.
+    #[test]
+    fn the_check_fix_of_an_unreadable_client_is_its_cause() {
+        let mut era = target("era", 0, &[Attention::AddonsUnreadable], 0);
+        let (_, first) = attention_fixes(std::slice::from_ref(&era));
+        assert_eq!(
+            first,
+            Some((
+                "era's addons cannot be read".to_owned(),
+                Suggestion::command(["omaddons", "status", "-t", "era"])
+            ))
+        );
+        let cause = (
+            "era's addons cannot be read: AddOns is a link that leads nowhere".to_owned(),
+            Suggestion::text("restore or mount the drive"),
+        );
+        era.unreadable = Some(cause.clone());
+        let (commands, first) = attention_fixes(&[era]);
+        assert_eq!(first, Some(cause));
+        assert!(commands.is_empty());
     }
 
     #[test]

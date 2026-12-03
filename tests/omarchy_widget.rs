@@ -3258,6 +3258,44 @@ fn clients_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     write_fixture(dir, "list-clients", &home.exec(&fill(t, "list", &[])), 0);
 }
 
+/// Retail, Mists Classic and Classic Era, Foo one release behind on Retail and Era, and
+/// Era's `Interface/AddOns` a link whose destination is gone (omad-mvq1w): `status` and
+/// `list` as the panel reads them still answer, with Retail and Classic as they are and
+/// Era by its record alone.
+#[cfg(test)]
+fn unreadable_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    let mut home = Home::new(&["wow", "wow_classic", "wow_classic_era"]);
+    let (old, new) = (Rel::new("Foo", "v1"), Rel::new("Foo", "v2"));
+    home.installed_behind(
+        support::FOO,
+        ("v1", &old.assets()),
+        ("v2", &new.assets()),
+        &["retail", "era"],
+    );
+    home.exec(&fill(t, "check", &[])).expect(0);
+    let addons = home.addons("_classic_era_");
+    fs::rename(&addons, addons.with_file_name("AddOns.kept")).unwrap();
+    std::os::unix::fs::symlink(home.env.root().join("unmounted/AddOns"), &addons).unwrap();
+    let status = write_fixture(
+        dir,
+        "status-unreadable",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let list = write_fixture(dir, "list-unreadable", &home.exec(&fill(t, "list", &[])), 0);
+    for envelope in [&status, &list] {
+        assert_eq!(envelope["partial"], true, "{envelope}");
+        let unreadable: Vec<&str> = envelope["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["addons_unreadable"] == true)
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(unreadable, ["era"], "{envelope}");
+    }
+}
+
 /// WeakAuras updated to 5.20.0 and a session played. `backup list` (plain and `-v`), an
 /// `--addon` and a whole dry run, a stale token, a running client, and an ambiguous
 /// addon after WeakAurasOptions moved to another addon.
@@ -4602,6 +4640,7 @@ fn write_widget_fixtures() {
     plans_fixtures(&dir, &t);
     repair_fixtures(&dir, &t);
     clients_fixtures(&dir, &t);
+    unreadable_fixtures(&dir, &t);
     first_run_fixtures(&dir, &t);
     adopt_fixtures(&dir, &t);
     settings_fixtures(&dir, &t);

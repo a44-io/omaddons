@@ -98,6 +98,7 @@ expression: s.stable(&checked.envelope)
           "degraded": 0,
           "total": 0
         },
+        "addons_unreadable": false,
         "adoptable": 0,
         "any_flavor_addons": [],
         "attention": [],
@@ -185,6 +186,7 @@ expression: s.stable(&checked.envelope)
           "degraded": 0,
           "total": 4
         },
+        "addons_unreadable": false,
         "adoptable": 1,
         "any_flavor_addons": [],
         "attention": [],
