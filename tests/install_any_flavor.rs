@@ -12,7 +12,7 @@ use common::addons::toc;
 use common::home::Home;
 use common::http::gh_release;
 use serde_json::{Value, json};
-use support::{FOO, addon, codes, listed, release};
+use support::{FOO, addon, codes, listed, pinned_at, release};
 
 #[cfg(test)]
 mod support {
@@ -60,6 +60,16 @@ mod support {
     pub fn listed(home: &Home, id: &str) -> Value {
         let list = home.run(&["list", "-t", id]).expect(0);
         list["data"]["targets"][0]["addons"][0].clone()
+    }
+
+    /// Mists Classic's first addon as `(pinned, version, any_flavor)`.
+    pub fn pinned_at(home: &Home) -> (Value, Value, Value) {
+        let a = listed(home, "classic");
+        (
+            a["pinned"].clone(),
+            a["version"].clone(),
+            a["any_flavor"].clone(),
+        )
     }
 }
 
@@ -474,6 +484,238 @@ fn sync_with_the_setting_installs_the_folders_it_admits_too() {
             &listed(&home, "classic")["any_flavor"],
         ),
         (true, &json!(true)),
+        "{}",
+        r.context()
+    );
+}
+
+/// omad-plsm0: a pinned addon is no exception. The setting asked for on it judges the
+/// release it is pinned at again, so the folder that release left out for its interfaces
+/// comes in with the setting. The pin and the release stay, with a newer release
+/// published, and one undo takes the folder and the setting back.
+#[test]
+fn the_setting_on_a_pinned_addon_installs_the_folders_its_release_admits() {
+    let home = Home::new(&["wow_classic"]);
+    let mut files = addon("Foo", "50504", &[]);
+    files.extend(addon("Foo_Extra", "120105", &[]));
+    release(&home.http, FOO, "v1", &[], &files);
+    let pin = ["install", "gh:o/foo", "--version", "v1", "-t", "classic"];
+    home.run(&pin).expect(0);
+    // A newer release, which the pin keeps the addon from.
+    release(&home.http, FOO, "v2", &[], &files);
+    let extra = home.addons("_classic_").join("Foo_Extra");
+    assert_eq!(pinned_at(&home), (json!(true), json!("v1"), json!(false)));
+    assert!(!extra.exists());
+    let downloads = || common::netlog::net_log(&home).count_purpose("asset");
+    let before = downloads();
+
+    let r = home.run(&["install", "gh:o/foo", "-t", "classic", "--any-flavor"]);
+    let envelope = r.expect(0);
+    let item = &envelope["data"]["items"][0];
+    assert_eq!(
+        (
+            &item["status"],
+            &item["folders"]["added"],
+            codes(&envelope).contains(&"any_flavor".to_owned()),
+            extra.is_dir(),
+            pinned_at(&home),
+            // The archive it was installed from is still in the download cache.
+            downloads() - before,
+        ),
+        (
+            &json!("updated"),
+            &json!(["Foo_Extra"]),
+            true,
+            true,
+            (json!(true), json!("v1"), json!(true)),
+            0,
+        ),
+        "{}",
+        r.context()
+    );
+
+    // Asked again, it is installed as the setting has it: nothing changes.
+    let again = home.run(&["install", "gh:o/foo", "-t", "classic", "--any-flavor"]);
+    assert_eq!(
+        again.expect(0)["data"]["items"][0]["status"],
+        "unchanged",
+        "{}",
+        again.context()
+    );
+
+    home.run(&["undo"]).expect(0);
+    assert_eq!(
+        (extra.exists(), pinned_at(&home)),
+        (false, (json!(true), json!("v1"), json!(false)))
+    );
+}
+
+/// The other side of omad-plsm0: a pinned addon whose left-out folders the client itself
+/// refuses stays the change of records it was. Its release is not judged again (its
+/// archive, gone from the cache here, is not downloaded) and no folder is touched.
+#[test]
+fn the_setting_on_a_pinned_addon_that_admits_nothing_more_only_records_it() {
+    let home = Home::new(&["wow_classic"]);
+    let mut files = addon("Foo", "50504", &[]);
+    files.extend(addon(
+        "Foo_Retail",
+        "120105",
+        &["## AllowLoadGameType: standard"],
+    ));
+    release(&home.http, FOO, "v1", &[], &files);
+    let pin = ["install", "gh:o/foo", "--version", "v1", "-t", "classic"];
+    home.run(&pin).expect(0);
+    release(&home.http, FOO, "v2", &[], &files);
+    for entry in fs::read_dir(home.env.cache().join("omaddons/blobs")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().len() == 64 {
+            fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    let downloads = || common::netlog::net_log(&home).count_purpose("asset");
+    let before = downloads();
+
+    let r = home.run(&["install", "gh:o/foo", "-t", "classic", "--any-flavor"]);
+    let envelope = r.expect(0);
+    let item = &envelope["data"]["items"][0];
+    assert_eq!(
+        (
+            &item["status"],
+            &item["fields"],
+            home.addons("_classic_").join("Foo_Retail").exists(),
+            downloads() - before,
+            pinned_at(&home),
+        ),
+        (
+            &json!("edited"),
+            &json!(["any_flavor"]),
+            false,
+            0,
+            (json!(true), json!("v1"), json!(true)),
+        ),
+        "{}",
+        r.context()
+    );
+}
+
+/// `sync` comes out as `install` does (omad-plsm0): a file that pins an addon and sets
+/// the setting at once installs the folder its release left out and the setting admits,
+/// at the release it is installed at.
+#[test]
+fn sync_that_pins_and_sets_the_setting_at_once_installs_the_folders_it_admits() {
+    let home = Home::new(&["wow_classic"]);
+    let mut files = addon("Foo", "50504", &[]);
+    files.extend(addon("Foo_Extra", "120105", &[]));
+    release(&home.http, FOO, "v1", &[], &files);
+    home.run(&["install", "gh:o/foo", "-t", "classic"])
+        .expect(0);
+    assert_eq!(pinned_at(&home), (json!(false), json!("v1"), json!(false)));
+    let exported = home.run(&["export"]).expect(0);
+    let content = exported["data"]["content"].as_str().unwrap();
+    let both = content.replace(
+        "ref = \"gh:o/foo\"",
+        "ref = \"gh:o/foo\"\npinned = true\nany_flavor = true",
+    );
+    assert_ne!(both, content, "{content}");
+    let file = home.env.root().join("desired.toml");
+    fs::write(&file, &both).unwrap();
+    release(&home.http, FOO, "v2", &[], &files);
+
+    let r = home.run(&["sync", file.to_str().unwrap()]);
+    r.expect(0);
+    assert_eq!(
+        (
+            home.addons("_classic_").join("Foo_Extra").is_dir(),
+            pinned_at(&home),
+        ),
+        (true, (json!(true), json!("v1"), json!(true))),
+        "{}",
+        r.context()
+    );
+}
+
+/// The two other files that reach a pinned addon (omad-plsm0). One keeps it pinned,
+/// names no version and sets the setting; one unpins it and sets the setting at once.
+/// Both install the folder its release left out, at that release, with a newer one
+/// published: neither names another release, so neither moves the addon.
+#[test]
+fn sync_with_the_setting_on_a_pinned_addon_keeps_its_release() {
+    for unpin in [false, true] {
+        let home = Home::new(&["wow_classic"]);
+        let mut files = addon("Foo", "50504", &[]);
+        files.extend(addon("Foo_Extra", "120105", &[]));
+        release(&home.http, FOO, "v1", &[], &files);
+        let pin = ["install", "gh:o/foo", "--version", "v1", "-t", "classic"];
+        home.run(&pin).expect(0);
+        let exported = home.run(&["export"]).expect(0);
+        let content = exported["data"]["content"].as_str().unwrap();
+        assert!(content.contains("pinned = true"), "{content}");
+        // The entry without its version, with the setting, pinned or not.
+        let desired: Vec<String> = content
+            .lines()
+            .filter(|line| !line.starts_with("version = "))
+            .filter(|line| !(unpin && line.starts_with("pinned = ")))
+            .map(|line| {
+                if line.starts_with("ref = ") {
+                    format!("{line}\nany_flavor = true")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        assert!(
+            desired.len() < content.lines().count()
+                && desired.iter().any(|l| l.ends_with("any_flavor = true")),
+            "{content}"
+        );
+        let desired = desired.join("\n");
+        let file = home.env.root().join("desired.toml");
+        fs::write(&file, &desired).unwrap();
+        release(&home.http, FOO, "v2", &[], &files);
+
+        let r = home.run(&["sync", file.to_str().unwrap()]);
+        r.expect(0);
+        assert_eq!(
+            (
+                home.addons("_classic_").join("Foo_Extra").is_dir(),
+                pinned_at(&home),
+            ),
+            (true, (json!(!unpin), json!("v1"), json!(true))),
+            "unpin {unpin}: {desired}\n{}",
+            r.context()
+        );
+    }
+}
+
+/// A pinned release whose archive the download cache no longer holds is fetched again
+/// for it, as its version is asked for: one download, and the folder is installed.
+#[test]
+fn the_setting_on_a_pinned_addon_fetches_its_release_when_the_cache_lost_it() {
+    let home = Home::new(&["wow_classic"]);
+    let mut files = addon("Foo", "50504", &[]);
+    files.extend(addon("Foo_Extra", "120105", &[]));
+    release(&home.http, FOO, "v1", &[], &files);
+    let pin = ["install", "gh:o/foo", "--version", "v1", "-t", "classic"];
+    home.run(&pin).expect(0);
+    release(&home.http, FOO, "v2", &[], &files);
+    for entry in fs::read_dir(home.env.cache().join("omaddons/blobs")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().len() == 64 {
+            fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    let downloads = || common::netlog::net_log(&home).count_purpose("asset");
+    let before = downloads();
+
+    let r = home.run(&["install", "gh:o/foo", "-t", "classic", "--any-flavor"]);
+    r.expect(0);
+    assert_eq!(
+        (
+            home.addons("_classic_").join("Foo_Extra").is_dir(),
+            downloads() - before,
+            pinned_at(&home),
+        ),
+        (true, 1, (json!(true), json!("v1"), json!(true))),
         "{}",
         r.context()
     );
