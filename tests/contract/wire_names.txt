@@ -8939,6 +8939,7 @@ output info data.changelog.truncated boolean!
 output info data.changelog_unavailable string?
 output info data.installed array!
 output info data.installed[] object
+output info data.installed[].addons_unreadable boolean!
 output info data.installed[].any_flavor boolean!
 output info data.installed[].channel string!
 output info data.installed[].drift object!

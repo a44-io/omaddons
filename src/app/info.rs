@@ -10,6 +10,12 @@
 //! age, with `stale_check`, or with `latest: null` when nothing is remembered; it never
 //! makes a request. A failed fetch for an addon known locally is a partial success; for
 //! one known nowhere, the command's error.
+//!
+//! A client whose `Interface/AddOns` is there and cannot be read keeps the entry its
+//! record gives it (`addons_unreadable`, with no drift checked and `toc` `null`):
+//! nothing there was compared, so no folder is called missing. One warning about the
+//! client mirrors the `io` error and its fix, and the answer is partial, as in `status`
+//! (omad-gs0pr).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -361,7 +367,14 @@ pub struct InstalledInfo {
     /// The releases `update` passes over here (its skip marks), oldest first; empty when
     /// none is skipped.
     pub skipped_releases: Vec<SkippedRelease>,
+    /// The client's `Interface/AddOns` is there and cannot be read (a link that leads
+    /// nowhere, a directory this user may not list): the entry is its record's own,
+    /// `drift` reports nothing because nothing was compared, `toc` is `null`, and a
+    /// warning about the client carries the `io` error and its fix, as in `status`.
+    pub addons_unreadable: bool,
     /// Whether its files changed on disk (stat-first, local), with paths under `-v`.
+    /// Not checked when `addons_unreadable`: it then reports no change (`clean`, no
+    /// files), which says nothing about the folders, and no folder is called missing.
     pub drift: DriftSummary,
     /// The TOC its own folder loads here; `null` when that folder is missing, is a
     /// symlink or cannot be read, or holds no TOC this client loads.
@@ -477,7 +490,7 @@ impl Outcome for InfoOutcome {
     }
 
     fn partial(&self) -> bool {
-        self.partial
+        self.partial || self.data.installed.iter().any(|i| i.addons_unreadable)
     }
 
     fn render_human(&self, w: &mut dyn Write, style: &Style) -> std::io::Result<()> {
@@ -543,6 +556,8 @@ impl Outcome for InfoOutcome {
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_default();
             let drift = match i.drift.state {
+                // Nothing was compared: no folder is called missing, and none clean.
+                _ if i.addons_unreadable => " · AddOns cannot be read".to_owned(),
                 DriftState::Modified => {
                     let files = if i.drift.files == 1 { "file" } else { "files" };
                     format!(" · {} {files} changed on disk", i.drift.files)
@@ -723,6 +738,11 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
         };
         let Some(key) = d.target.key else { continue };
         let mut report = None;
+        // Asked once, of a client that records the addon: an `Interface/AddOns` that
+        // cannot be listed leaves its entries the record's own, with no drift checked
+        // and so no folder called missing, and one warning about the client that
+        // mirrors the `io` error, as `status` and `list` report it (omad-gs0pr).
+        let mut unreadable = None;
         for a in record.addons.values().filter(|a| refs.contains(&a.r#ref)) {
             // The changelog is the shown build's: another build's release is no `since`.
             if let Some(release_id) = a.release_id.as_ref().filter(|_| a.r#ref == r) {
@@ -732,21 +752,34 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
                     installed_at: a.installed_at,
                 });
             }
-            let report = report.get_or_insert_with(|| {
-                super::drift::report(&world.paths, &d.target, record, DriftMode::Stat)
-            });
-            let drift = report
-                .addons
-                .iter()
-                .find(|r| r.addon.eq_ignore_ascii_case(&a.name))
-                .map_or(
-                    DriftSummary {
-                        state: DriftState::Clean,
-                        files: 0,
-                        folders: None,
-                    },
-                    |r| DriftSummary::of(r, verbose),
-                );
+            let addons_unreadable =
+                *unreadable.get_or_insert_with(|| match crate::inventory::listable(&d.target) {
+                    Ok(()) => false,
+                    Err(cause) => {
+                        let about = [d.target.id.clone()];
+                        warnings.push(Warning::item(&cause.error()).about(about));
+                        true
+                    }
+                });
+            // Nothing to report: also what an unreadable client's entry carries, where
+            // nothing was compared (`drift` is never `null` in the 1.x contract).
+            let unreported = DriftSummary {
+                state: DriftState::Clean,
+                files: 0,
+                folders: None,
+            };
+            let drift = if addons_unreadable {
+                unreported
+            } else {
+                let report = report.get_or_insert_with(|| {
+                    super::drift::report(&world.paths, &d.target, record, DriftMode::Stat)
+                });
+                report
+                    .addons
+                    .iter()
+                    .find(|r| r.addon.eq_ignore_ascii_case(&a.name))
+                    .map_or(unreported, |r| DriftSummary::of(r, verbose))
+            };
             installed.push(InstalledInfo {
                 target: TargetRef {
                     id: d.target.id.clone(),
@@ -764,8 +797,11 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
                 folders: a.folders.clone(),
                 left_out: a.left_out.clone(),
                 skipped_releases: a.skipped_releases.clone(),
+                addons_unreadable,
                 drift,
-                toc: installed_toc(&d.target, &a.name, &a.folders),
+                toc: (!addons_unreadable)
+                    .then(|| installed_toc(&d.target, &a.name, &a.folders))
+                    .flatten(),
                 installed_at: a.installed_at,
                 tx: a.tx_id,
                 record_path: verbose.then(|| world.paths.target_record(&key)),

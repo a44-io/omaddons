@@ -40,6 +40,7 @@ expression: s.stable(&checked.envelope)
     },
     "installed": [
       {
+        "addons_unreadable": false,
         "any_flavor": false,
         "channel": "stable",
         "drift": {

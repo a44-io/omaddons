@@ -553,3 +553,116 @@ fn a_change_on_the_unreadable_client_is_refused_alike_in_preview_and_run() {
             .is_symlink()
     );
 }
+
+/// `info` follows the same rule (omad-gs0pr). The unreadable client's entry is kept from
+/// its record and says so (`addons_unreadable`), with no drift checked, so no folder of
+/// it is called missing; the other clients' entries are as they are; one warning about
+/// the client carries the `io` error and the fix its cause needs, and the answer is a
+/// partial success.
+#[test]
+fn info_keeps_the_unreadable_clients_entry_and_calls_no_folder_missing() {
+    let home = home();
+    let status = home.run(&["status"]).expect(0);
+    let era_id = row(&status, ERA)["id"].as_str().unwrap().to_owned();
+    let info = ["info", "gh:o/foo", "--offline"];
+    let entries = |envelope: &Value| envelope["data"]["installed"].as_array().unwrap().clone();
+    let healthy = home.run(&info).expect(0);
+    assert_eq!(healthy["partial"], false, "{healthy}");
+    assert_eq!(entries(&healthy).len(), 3, "{healthy}");
+    for entry in entries(&healthy) {
+        assert_eq!(entry["addons_unreadable"], false, "{entry}");
+        assert_eq!(entry["drift"]["state"], "clean", "{entry}");
+    }
+
+    let nowhere = dangle(&home);
+    let envelope = home.run(&info).expect(0);
+    assert_eq!(
+        (&envelope["ok"], &envelope["partial"]),
+        (&Value::Bool(true), &Value::Bool(true)),
+        "{envelope}"
+    );
+    let installed = entries(&envelope);
+    assert_eq!(installed.len(), 3, "{envelope}");
+    for entry in &installed {
+        let unreadable = entry["target"]["id"] == era_id.as_str();
+        assert_eq!(entry["addons_unreadable"], unreadable, "{entry}");
+        // The record's own word is kept either way.
+        assert_eq!(entry["folders"], serde_json::json!(["Foo"]), "{entry}");
+        assert_eq!(entry["state"], "ok", "{entry}");
+        // No drift is checked on the unreadable client, so its entry reports none: the
+        // field is never `null` in the 1.x contract, and `addons_unreadable` says why.
+        assert_eq!(
+            entry["drift"],
+            serde_json::json!({"state": "clean", "files": 0}),
+            "{entry}"
+        );
+        assert_eq!(entry["toc"].is_object(), !unreadable, "{entry}");
+    }
+    let warning = warning(&envelope);
+    assert_eq!(warning["targets"], serde_json::json!([era_id]), "{warning}");
+    let message = warning["message"].as_str().unwrap();
+    assert!(
+        message.contains("leads nowhere") && message.contains(&nowhere.display().to_string()),
+        "{message}"
+    );
+    let fix = warning["fix"].as_str().unwrap();
+    assert!(
+        fix.contains("restore or mount") && !fix.contains("permissions"),
+        "{fix}"
+    );
+
+    // The human report: the client's line says why nothing more is known, once.
+    let argv: Vec<String> = info.iter().map(|a| (*a).to_owned()).collect();
+    let run = home.exec(&argv);
+    assert_eq!(run.code, 0, "{}", run.context());
+    assert!(!run.stdout.contains("missing"), "{}", run.context());
+    let line = run
+        .stdout
+        .lines()
+        .find(|line| line.trim_start().starts_with(&format!("{era_id}:")))
+        .unwrap_or_else(|| panic!("no line for {era_id}: {}", run.context()));
+    assert!(
+        line.ends_with(" · AddOns cannot be read"),
+        "{}",
+        run.context()
+    );
+    let said =
+        run.stdout.matches("leads nowhere").count() + run.stderr.matches("leads nowhere").count();
+    assert_eq!(said, 1, "the cause, once: {}", run.context());
+}
+
+/// A directory that cannot be listed is the same answer from `info`, with the fix about
+/// its permissions.
+#[test]
+fn info_says_the_same_for_a_directory_that_cannot_be_listed() {
+    let home = home();
+    let status = home.run(&["status"]).expect(0);
+    let era_id = row(&status, ERA)["id"].as_str().unwrap().to_owned();
+    let Some(_unlistable) = Unlistable::new(&home) else {
+        return;
+    };
+    let envelope = home.run(&["info", "gh:o/foo", "--offline"]).expect(0);
+    assert_eq!(envelope["partial"], true, "{envelope}");
+    let installed = envelope["data"]["installed"].as_array().unwrap();
+    let unreadable: Vec<&Value> = installed
+        .iter()
+        .filter(|entry| entry["addons_unreadable"] == true)
+        .collect();
+    assert_eq!(unreadable.len(), 1, "{envelope}");
+    assert_eq!(unreadable[0]["target"]["id"], era_id.as_str(), "{envelope}");
+    assert_eq!(
+        unreadable[0]["drift"],
+        serde_json::json!({"state": "clean", "files": 0}),
+        "{envelope}"
+    );
+    assert_eq!(unreadable[0]["toc"], Value::Null, "{envelope}");
+    assert_eq!(
+        unreadable[0]["folders"],
+        serde_json::json!(["Foo"]),
+        "{envelope}"
+    );
+    let warning = warning(&envelope);
+    assert_eq!(warning["targets"], serde_json::json!([era_id]), "{warning}");
+    let fix = warning["fix"].as_str().unwrap();
+    assert!(fix.contains("check the permissions of"), "{fix}");
+}

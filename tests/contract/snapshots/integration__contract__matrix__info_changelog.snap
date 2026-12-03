@@ -52,6 +52,7 @@ expression: s.stable(&c.envelope)
     },
     "installed": [
       {
+        "addons_unreadable": false,
         "any_flavor": false,
         "channel": "stable",
         "drift": {
@@ -92,6 +93,7 @@ expression: s.stable(&c.envelope)
         "version_confidence": "release"
       },
       {
+        "addons_unreadable": false,
         "any_flavor": false,
         "channel": "stable",
         "drift": {

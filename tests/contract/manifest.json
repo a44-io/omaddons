@@ -9427,6 +9427,7 @@
     "output info data.changelog_unavailable": {"enum":["fetch_failed","no_releases","not_supported","offline"],"kind":"output_position","nullable":true,"required":false,"types":["string"]},
     "output info data.installed": {"kind":"output_position","nullable":false,"required":true,"types":["array"]},
     "output info data.installed[]": {"kind":"output_position","nullable":false,"types":["object"]},
+    "output info data.installed[].addons_unreadable": {"kind":"output_position","nullable":false,"required":true,"types":["boolean"]},
     "output info data.installed[].any_flavor": {"kind":"output_position","nullable":false,"required":true,"types":["boolean"]},
     "output info data.installed[].channel": {"enum":["alpha","beta","stable"],"kind":"output_position","nullable":false,"required":true,"types":["string"]},
     "output info data.installed[].drift": {"kind":"output_position","nullable":false,"required":true,"types":["object"]},
