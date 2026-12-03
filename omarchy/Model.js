@@ -217,6 +217,7 @@ var searchRows = View.searchRows
 var catalogRows = View.catalogRows
 var catalogRequest = View.catalogRequest
 var SEARCH_SOURCES = View.SEARCH_SOURCES
+var rawFailed = View.rawFailed
 var rawLines = View.rawLines
 var popularityText = View.popularityText
 // Backups, a backup's page and the restore chooser
@@ -4427,30 +4428,22 @@ var TOAST_GLYPH = String.fromCodePoint(0xF0297)
 // One toast of a kind at most this often (1n2p.33): what rises meanwhile waits for it.
 var TOAST_MIN_GAP_MS = 10 * 60 * 1000
 
-// One word of a command line a shell will run (never `shellWord`, which quotes for
-// display): as it is when it holds only characters no shell reads, else in single
-// quotes, inside which a shell expands nothing ('' for the empty word).
-function shellQuoted(text) {
-  var s = String(text)
-  return /^[A-Za-z0-9_.\/:=@%+-]+$/.test(s) ? s : "'" + s.split("'").join("'\\''") + "'"
-}
-
-// The command a click on a toast runs: the panel of `pluginId` opened at `view` through
-// its IPC (`show`, which opens, never toggles; "" opens it where it would open anyway).
-// `omarchy-notification-send --exec` takes the command as one string, which the Omarchy
-// shell runs when the card is clicked; it holds the plugin's own id and a view's name
-// only, each one shell word.
+// The command a click on a toast runs, as the words of its argv: the panel of
+// `pluginId` opened at `view` through its IPC (`show`, which opens, never toggles, and
+// takes exactly one argument; "" opens it where it would open anyway, so the empty view
+// is an empty word, never a missing one). No shell ever reads these words: the Omarchy
+// shell runs them as an argv when the card is clicked.
 function toastClickCommand(pluginId, view) {
-  return ["omarchy-shell", shellQuoted(pluginId), "show", shellQuoted(view || "")].join(" ")
+  return ["omarchy-shell", String(pluginId), "show", String(view || "")]
 }
 
 // A toast as an argv for `omarchy-notification-send`, under the widget's own app name
-// (never one that passes Do Not Disturb), its click command the one argument after
-// `--exec`: the tool reads every word after that as an option of `notify-send`, which
-// refuses the toast, so the command is never spread over several.
+// (never one that passes Do Not Disturb), its click command last: `--exec` takes every
+// word after it as the command's argv, and refuses a whole command passed as one
+// string (exit 1, no toast: omad-xyip6.11), so each word is its own argument.
 function toastArgv(title, body, urgency, pluginId, view) {
   return ["omarchy-notification-send", "--app-name", "omaddons", "-g", TOAST_GLYPH, "-u", urgency, title, body,
-    "--exec", toastClickCommand(pluginId, view)]
+    "--exec"].concat(toastClickCommand(pluginId, view))
 }
 
 // The errors part of a toast: "DBM 3 · WeakAuras 1".
@@ -6174,6 +6167,7 @@ if (typeof module !== "undefined") {
     SEARCH_DEBOUNCE_MS: SEARCH_DEBOUNCE_MS,
     SEARCH_MIN_CHARS: SEARCH_MIN_CHARS,
     boundStaleText: boundStaleText,
+    rawFailed: rawFailed,
     rawLines: rawLines,
     popularityText: popularityText,
     sinceText: sinceText,

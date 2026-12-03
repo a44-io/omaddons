@@ -2266,6 +2266,14 @@ function catalogRequest(filter) {
 // A search hit's own source, as a word (a catalog hit takes its ref's).
 var SEARCH_SOURCES = { "wowi": "source.wowi", "tukui": "source.tukui", "github": "source.github" }
 
+// Whether the read of `row`'s raw details failed (`{selection, data: null, failed}`):
+// its page then says so, never "Reading…" (omad-xyip6.13).
+function rawFailed(rawErrors, row) {
+  if (!rawErrors || !rawErrors.selection || !row) return false
+  if (rawErrors.selection.target !== row.target || rawErrors.selection.addon !== row.addon) return false
+  return typeof rawErrors.failed === "string"
+}
+
 // `s`: the raw details of `row`'s errors, from the service's view-bound read (`{selection,
 // data}`): null until the answer for this row arrives. Each error's raw message, then
 // its raw stack.

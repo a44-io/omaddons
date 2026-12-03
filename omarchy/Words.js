@@ -709,6 +709,7 @@ var COPY = {
   "errors.raw.hide": "Hide raw details",
   "errors.raw.warning": "Raw details may contain other players' names and your own code.",
   "errors.raw.reading": "Reading the raw details…",
+  "errors.raw.failed": "Couldn't read the raw details.",
   "errors.report.head": "{addon} {version} on {client}{client_version}",
   "errors.report.where": "at {location} · {times}",
 

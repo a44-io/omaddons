@@ -2980,6 +2980,10 @@ describe("the Issues and Search views", () => {
     expect(lines.join("\n")).toContain("FakeChar")
     expect(M.rawLines(raw, { target: "retail", addon: "Bar" })).toBeNull()
     expect(M.rawLines(null, row)).toBeNull()
+    // A read that failed is said for the row that asked, with no lines (omad-xyip6.13).
+    const failed = { selection: { target: "retail", addon: "Foo" }, data: null, failed: "Raw details: timeout" }
+    expect([M.rawFailed(failed, row), M.rawLines(failed, row)]).toEqual([true, []])
+    expect([M.rawFailed(failed, { target: "retail", addon: "Bar" }), M.rawFailed(raw, row), M.rawFailed(null, row)]).toEqual([false, false, false])
     expect([M.popularityText({ downloads: 2100000 }), M.popularityText({ downloads: null, stars: 412 }), M.popularityText({})])
       .toEqual(["2.1M downloads", "412 stars", ""])
   })
@@ -3495,9 +3499,10 @@ describe("the service's desktop triggers", () => {
     expect(argv.slice(0, 7)).toEqual(["omarchy-notification-send", "--app-name", "omaddons", "-g", "\u{F0297}", "-u", "normal"])
     expect(argv.slice(7, 9)).toEqual(["Lua errors in your last session on " + retail, "Foo 2"])
     // A click opens the panel at Errors, through the widget's own IPC (1n2p.33): the
-    // command is the one argument after --exec, as omarchy-notification-send takes it.
-    expect(argv.slice(-2)).toEqual(["--exec", "omarchy-shell a44.omaddons-fixture show errors"])
-    expect(argv.length).toBe(11)
+    // command's words follow --exec one argument each, as omarchy-notification-send
+    // takes them; it refuses a whole command in one argument (omad-xyip6.11).
+    expect(argv.slice(-5)).toEqual(["--exec", "omarchy-shell", "a44.omaddons-fixture", "show", "errors"])
+    expect(argv.length).toBe(14)
     // Whatever the errors held, none of it reaches the toast.
     const texts = []
     for (const t of fixture("errors-raw").data.targets) for (const a of t.addons) for (const e of a.errors) {
@@ -3518,12 +3523,12 @@ describe("the service's desktop triggers", () => {
     expect(facts).toEqual({ count: 3, targets: ["Classic Era", "Retail"] })
     const update = M.updateToastArgv(facts, "id")
     expect(update.slice(5, 9)).toEqual(["-u", "low", "Addon updates", "3 updates on Classic Era and Retail"])
-    expect(update.slice(-2)).toEqual(["--exec", "omarchy-shell id show updates"])
+    expect(update.slice(-5)).toEqual(["--exec", "omarchy-shell", "id", "show", "updates"])
     expect(M.updateToastArgv({ count: 1, targets: ["Retail"] }, "id")[8]).toBe("1 update on Retail")
     const done = M.resultToastArgv("Updated 3 addons", true, "id")
     expect(done.slice(5, 9)).toEqual(["-u", "low", "omaddons", "Updated 3 addons"])
-    // No view: the empty word, quoted so the shell passes it.
-    expect(done.slice(-2)).toEqual(["--exec", "omarchy-shell id show ''"])
+    // No view: the empty word, its own argument (`show` takes exactly one).
+    expect(done.slice(-5)).toEqual(["--exec", "omarchy-shell", "id", "show", ""])
     // A change the player asked for that failed is worth more than a low toast.
     expect(M.resultToastArgv("Couldn't update DBM", false, "id")[6]).toBe("normal")
     // Nothing is ever critical: a game is never more urgent than Do Not Disturb.
@@ -3537,11 +3542,11 @@ describe("the service's desktop triggers", () => {
     const facts = { names: ["DBM", "WeakAuras"], counts: [2, 1], targets: ["Retail"], message: "secret" }
     const both = M.digestToastArgv(facts, { count: 2, targets: ["Retail"] }, { errors: true, updates: true }, "id")
     expect(both.slice(5, 9)).toEqual(["-u", "normal", "After your session", "3 new Lua errors in DBM and WeakAuras · 2 updates"])
-    expect(both.slice(-2)).toEqual(["--exec", "omarchy-shell id show errors"])
+    expect(both.slice(-5)).toEqual(["--exec", "omarchy-shell", "id", "show", "errors"])
     expect(both.join(" ")).not.toContain("secret")
     const updates = M.digestToastArgv(facts, { count: 1, targets: ["Retail"] }, { errors: false, updates: true, session: true }, "id")
     expect(updates.slice(5, 9)).toEqual(["-u", "low", "After your session", "1 update"])
-    expect(updates.slice(-2)).toEqual(["--exec", "omarchy-shell id show updates"])
+    expect(updates.slice(-5)).toEqual(["--exec", "omarchy-shell", "id", "show", "updates"])
     // Both kinds at once with no session behind them: one toast, not titled for a session.
     const now = M.digestToastArgv(facts, { count: 2 }, { errors: true, updates: true, session: false }, "id")
     expect(now[7]).toBe("Lua errors and addon updates")
@@ -4818,25 +4823,31 @@ describe("plans from the binary", () => {
     const facts = M.autoUpdateFacts(fixture("plan-update-all-apply"), targets)
     expect(facts).toEqual({ count: 3, targets: [name("era"), name("retail")] })
     expect(M.autoUpdateFacts(fixture("failure"), targets)).toEqual({ count: 0, targets: [] })
-    // "-u", urgency, title, body, then the click: this widget's panel at a view, as the
-    // one command string --exec takes.
-    const tail = (argv) => argv.slice(-6)
+    // "-u", urgency, title, body, then the click: this widget's panel at a view, the
+    // command's words one argument each after --exec.
+    const tail = (argv) => argv.slice(-9)
+    const click = (view) => ["--exec", "omarchy-shell", "x.id", "show", view]
     table([
       ["several on two clients", { count: 3, targets: ["Classic Era", "Retail"] },
-        ["-u", "low", "Addons updated", "Updated 3 addons on Classic Era and Retail · Undo is in History", "--exec", "omarchy-shell x.id show history"]],
+        ["-u", "low", "Addons updated", "Updated 3 addons on Classic Era and Retail · Undo is in History", ...click("history")]],
       ["one", { count: 1, targets: ["Retail"] },
-        ["-u", "low", "Addons updated", "Updated 1 addon on Retail · Undo is in History", "--exec", "omarchy-shell x.id show history"]],
+        ["-u", "low", "Addons updated", "Updated 1 addon on Retail · Undo is in History", ...click("history")]],
       ["no client named", { count: 2, targets: [] },
-        ["-u", "low", "Addons updated", "Updated 2 addons · Undo is in History", "--exec", "omarchy-shell x.id show history"]],
+        ["-u", "low", "Addons updated", "Updated 2 addons · Undo is in History", ...click("history")]],
     ], (f) => tail(M.autoUpdateToastArgv(f, "x.id")))
     table([
       ["where it failed", { count: 2, targets: ["Retail"], message: "a secret" },
-        ["-u", "normal", "Automatic updates are off", "An automatic update on Retail failed. Turn them on again in Settings.", "--exec", "omarchy-shell x.id show ''"]],
+        ["-u", "normal", "Automatic updates are off", "An automatic update on Retail failed. Turn them on again in Settings.", ...click("")]],
       ["nowhere named", {},
-        ["-u", "normal", "Automatic updates are off", "An automatic update failed. Turn them on again in Settings.", "--exec", "omarchy-shell x.id show ''"]],
+        ["-u", "normal", "Automatic updates are off", "An automatic update failed. Turn them on again in Settings.", ...click("")]],
     ], (f) => tail(M.autoUpdateStoppedToastArgv(f, "x.id")))
-    // The click command is run by a shell: a word a shell would read is one quoted word.
-    expect(M.resultToastArgv("x", true, "it's; echo $HOME").slice(-1)).toEqual(["omarchy-shell 'it'\\''s; echo $HOME' show ''"])
+    // No shell reads the click command: a word a shell would read stays one argument, as
+    // it is, and the tool's own check (one argument with a space is a whole command
+    // passed by mistake) never meets it, since the command is always four words.
+    expect(M.resultToastArgv("x", true, "it's; echo $HOME").slice(-4)).toEqual(["omarchy-shell", "it's; echo $HOME", "show", ""])
+    for (const argv of [M.resultToastArgv("x", true, "id"), M.errorToastArgv({ names: ["A"], counts: [1], targets: [] }, "id")]) {
+      expect(argv.slice(argv.indexOf("--exec") + 1).length).toBe(4)
+    }
   })
 })
 

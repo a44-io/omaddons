@@ -37,6 +37,7 @@ Item {
   readonly property bool typing: false
   property bool rawShown: false
   readonly property var raw: rawShown && row ? Model.rawLines(svc ? svc.rawErrors : null, row) : null
+  readonly property bool rawFailed: rawShown && !!row && Model.rawFailed(svc ? svc.rawErrors : null, row)
 
   readonly property color foreground: frame ? frame.foreground : Commons.Color.foreground
   readonly property color dim: frame ? frame.dim : Qt.darker(foreground, 1.55)
@@ -406,13 +407,15 @@ Item {
         }
       }
 
+      // Waiting for the read, or told it failed: hiding and showing the details asks again.
       PlainLabel {
-        visible: root.rawShown && root.raw === null
+        objectName: "rawState"
+        visible: root.rawShown && (root.raw === null || root.rawFailed)
         width: parent.width
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
-        text: Model.copy("errors.raw.reading")
+        text: Model.copy(root.rawFailed ? "errors.raw.failed" : "errors.raw.reading")
       }
     }
   }

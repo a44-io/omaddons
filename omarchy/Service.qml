@@ -1312,6 +1312,8 @@ Item {
         if (r.resource === "addon_info") addonInfo = { "selection": r.selection, "data": null, "failed": lastError.message }
         if (r.resource === "addon_releases") addonReleases = { "selection": r.selection, "data": null, "failed": lastError.message }
         if (r.resource === "explain") explanation = { "selection": r.selection, "lines": null, "failed": lastError.message }
+        // An error's page waiting for its raw details says so too (omad-xyip6.13).
+        if (r.resource === "errors_raw") rawErrors = { "selection": r.selection, "data": null, "failed": lastError.message }
         // A backup's page waiting for its addons says they could not be read.
         if (r.resource === "backups_detail") backupsDetail = { "selection": r.selection, "data": null, "failed": lastError.message }
         // The settings sheet's omaddons section says so too.
@@ -1694,6 +1696,18 @@ Item {
       "context": root.context, "targets": targets }, env)
     var act = Model.autoUpdatePreviewAct(outcome, env, decision)
     if (act === "run") {
+      // The preview may have asked the sources and taken minutes. What autoUpdate()
+      // asked before it is asked again before anything changes: a client that started,
+      // a sheet or a change of the player's own, or the panel gone puts the update back
+      // for a later status; the setting turned off drops it (omad-xyip6.12).
+      var still = Model.autoUpdateDue({ "pending": true, "settings": root.settings, "held": autoUpdateHeld, "stage": "",
+        "canAct": canAct, "playing": Model.playing(targets), "interrupted": !!interrupted,
+        "busy": queues.mutation.length > 0 || confirm !== null, "ready": 1, "waiting": 0 })
+      if (!still.run) {
+        autoUpdateStage = ""
+        autoUpdatePending = !still.drop
+        return
+      }
       autoUpdateStage = "plan"
       runPlan(decision.plan, r.spec, r.contextGeneration)
       return

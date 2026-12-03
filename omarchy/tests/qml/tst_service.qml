@@ -1618,6 +1618,22 @@ TestCase {
     compare(service.rawErrors, null)
   }
 
+  // omad-xyip6.13: a raw read that failed is told to the row that asked, so its page
+  // says the details could not be read and never waits on them for good.
+  function test_a_failed_raw_details_read_is_said_for_its_row() {
+    ready(0)
+    service.readRawErrors("retail", "Foo")
+    var raw = lastRun("errors")
+    raw.process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "errors",
+      "exit_code": 1, "warnings": [], "commands": [], "error": { "code": "io_error", "message": "could not read the database",
+        "fix": "omaddons doctor", "fix_argv": ["omaddons", "doctor"], "retryable": false, "details": {}, "alternatives": [] } }))
+    verify(service.rawErrors !== null, "the row is told")
+    compare([service.rawErrors.selection.target, service.rawErrors.selection.addon, service.rawErrors.data], ["retail", "Foo", null])
+    compare(service.rawErrors.failed, service.lastError.message)
+    var row = { "target": "retail", "addon": "Foo" }
+    compare([Model.rawFailed(service.rawErrors, row), Model.rawLines(service.rawErrors, row).length], [true, 0])
+  }
+
   // A newer search stops the one still running for another query or client (1n2p.25),
   // and an answer that still comes from it is dropped: it never replaces the newer one's.
   function test_a_newer_search_stops_the_older_and_its_late_answer_is_dropped() {

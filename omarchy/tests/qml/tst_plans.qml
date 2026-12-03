@@ -466,8 +466,8 @@ TestCase {
     // One notification: counts and clients, a click opening History.
     var names = Model.sheetClient(service.targets, "era", "") + " and " + Model.sheetClient(service.targets, "retail", "")
     compare(toasts().length, 1, JSON.stringify(Quickshell.detachedCommands))
-    compare(toasts()[0].slice(-6), ["-u", "low", "Addons updated", "Updated 3 addons on " + names + " · Undo is in History",
-      "--exec", "omarchy-shell " + Model.PLUGIN_ID + " show history"])
+    compare(toasts()[0].slice(-9), ["-u", "low", "Addons updated", "Updated 3 addons on " + names + " · Undo is in History",
+      "--exec", "omarchy-shell", Model.PLUGIN_ID, "show", "history"])
     compare([service.autoUpdateStage, service.autoUpdatePending, service.confirm], ["", false, null])
     compare(runs("apply").length, 1, "applied once")
   }
@@ -538,6 +538,42 @@ TestCase {
     verify(lastRun("apply") !== null, "applied: " + launchLog())
   }
 
+  // omad-xyip6.12: the preview may take minutes. A client that started meanwhile puts the
+  // update back (nothing is applied while it runs, and the setting stays On); once it
+  // stops, the update starts over. The setting turned off meanwhile drops it.
+  function test_an_automatic_update_previewed_while_a_client_started_is_put_back() {
+    service.applySettings({ "autoUpdate": "On" })
+    Quickshell.resetDetachedCommands()
+    backgroundCheck(false, "plan-list-after")
+    var preview = lastRun("update")
+    verify(preview !== null && preview.process.running, "previewed: " + launchLog())
+    // Retail starts while the preview asks the sources.
+    service.refresh()
+    answerReads(true, "plan-list-after")
+    verify(Model.playing(service.targets), "a client runs now")
+    answer(preview, "plan-update-all")
+    compare([runs("apply").length, service.autoUpdateStage, service.autoUpdatePending, service.autoUpdateStopped],
+      [0, "", true, false], "put back, never applied under a running client: " + launchLog())
+    compare(toasts().length, 0)
+    // It stops: previewed again, and applied.
+    var before = runs("update").length
+    service.refresh()
+    answerReads(false, "plan-list-after")
+    compare(runs("update").length, before + 1, "previewed again: " + launchLog())
+    answer(lastRun("update"), "plan-update-all")
+    compare(runs("apply").length, 1, "applied once no client runs: " + launchLog())
+  }
+
+  function test_an_automatic_update_turned_off_during_its_preview_is_dropped() {
+    service.applySettings({ "autoUpdate": "On" })
+    backgroundCheck(false, "plan-list-after")
+    var preview = lastRun("update")
+    verify(preview !== null && preview.process.running, "previewed: " + launchLog())
+    service.applySettings({ "autoUpdate": "Off" })
+    answer(preview, "plan-update-all")
+    compare([runs("apply").length, service.autoUpdateStage, service.autoUpdatePending], [0, "", false], launchLog())
+  }
+
   // A plan the rows do not show exactly, or one that needs a sheet: left for the player,
   // with no sheet opened and nothing applied.
   function test_an_automatic_update_leaves_a_plan_that_needs_the_player() {
@@ -572,7 +608,7 @@ TestCase {
     compare([spy.signalArguments[0][0], spy.signalArguments[0][1]], ["autoUpdate", "Off"])
     compare([service.autoUpdateHeld, service.autoUpdateStopped, service.lastError.message], [true, true, failed.error.message])
     compare(toasts().length, 1, JSON.stringify(Quickshell.detachedCommands))
-    compare(toasts()[0].slice(-6, -2), ["-u", "normal", "Automatic updates are off",
+    compare(toasts()[0].slice(-9, -5), ["-u", "normal", "Automatic updates are off",
       "An automatic update on " + updateClients() + " failed. Turn them on again in Settings."])
     // Still On here (no bar saved it): held off all the same.
     var previews = runs("update").length

@@ -1742,6 +1742,12 @@ TestCase {
       env.data.targets[1].addons[0].errors[1].raw = { "message": "[Foo/boss.lua]:3: FakeChar pulled", "stack": [], "locals": null, "chunks": [] }
       return { "selection": { "target": "retail", "addon": addon }, "data": Model.reduceErrors(env) }
     }
+    var state = findChild(page, "rawState")
+    compare([state.visible, state.text], [true, "Reading the raw details…"])
+    // A read that failed says so, never "Reading…" for good (omad-xyip6.13).
+    svc.rawErrors = { "selection": { "target": "retail", "addon": "Foo" }, "data": null, "failed": "Raw details: timeout" }
+    compare([state.visible, state.text], [true, "Couldn't read the raw details."])
+    svc.rawErrors = null
     svc.rawErrors = raw("Bar")
     compare(findChild(page, "rawLines").count, 0, "a late read for another addon is not shown")
     svc.rawErrors = raw("Foo")
