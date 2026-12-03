@@ -1163,6 +1163,8 @@ var COPY = {
   "toast.digest.title.now": "Lua errors and addon updates",
   "toast.digest.errors": { "one": "1 new Lua error in {addons}", "other": "{n} new Lua errors in {addons}" },
   "toast.result.title": "omaddons",
+  // A change whose plan sheet opened with every panel closed (omad-26vbb): its label.
+  "toast.waiting": "{label} is waiting for your answer",
   "auto_update.label": "Automatic update",
   "toast.auto_update.title": "Addons updated",
   "toast.auto_update": { "one": "Updated 1 addon · Undo is in History", "other": "Updated {n} addons · Undo is in History" },

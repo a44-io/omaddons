@@ -987,6 +987,23 @@ Item {
     }
   }
 
+  // A preview the player asked for that answered while no panel was open (omad-26vbb).
+  // The sheet it opened waits where nobody looks, and holds automatic updates back until
+  // it is answered: one notification says that it waits. A preview that failed opened no
+  // sheet and ran nothing, so its failure card (`cardBefore` is the one from before it)
+  // is all there is: its title is said as a failed change's is. A click opens the panel.
+  // One client's step of an install on several does neither, so only the one sheet, or
+  // the failure that ends the install, speaks.
+  function previewUnseen(r, cardBefore) {
+    if (panelOpen || !canAct || r.kind !== "mutation" || r.priority === "background") return
+    if (confirm !== null) {
+      Quickshell.execDetached(Model.waitingToastArgv(r.label, Model.PLUGIN_ID))
+    } else if (lastError !== null && lastError !== cardBefore) {
+      var title = lastError.message
+      Quickshell.execDetached(Model.resultToastArgv(title, false, Model.PLUGIN_ID))
+    }
+  }
+
   // A mutating template by name: a `preview` template (and any destructive one) runs its
   // dry run first (M3-D9, M4-D28), silent ones run in the background. `shown` is what
   // the view showed of the change, for a `match` preview. `input` is a pasted addon list
@@ -1505,7 +1522,9 @@ Item {
       return
     }
     if (r.purpose === "preview") {
+      var cardBefore = lastError
       applyPreview(r, outcome, env)
+      previewUnseen(r, cardBefore)
       return
     }
     if (r.priority === "background" && outcome === "ok") {

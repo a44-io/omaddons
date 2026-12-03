@@ -185,7 +185,8 @@ function checkRendering(files) {
 const LITERAL_TOOLS = ["inotifywait", "omarchy-notification-send", "xdg-open", "omarchy-launch-browser"]
 const ARGV_BUILDERS = { "toastArgv": "omarchy-notification-send", "errorToastArgv": "omarchy-notification-send",
   "updateToastArgv": "omarchy-notification-send", "digestToastArgv": "omarchy-notification-send",
-  "resultToastArgv": "omarchy-notification-send", "autoUpdateToastArgv": "omarchy-notification-send",
+  "resultToastArgv": "omarchy-notification-send", "waitingToastArgv": "omarchy-notification-send",
+  "autoUpdateToastArgv": "omarchy-notification-send",
   "autoUpdateStoppedToastArgv": "omarchy-notification-send", "addonsDirArgv": "xdg-open",
   "copyArgv": "wl-copy", "pasteArgv": "wl-paste", "configEditorArgv": "omarchy-launch-config-editor" }
 // One argv outside the three sources, allowed exactly as written: `show()`'s fallback
@@ -841,7 +842,7 @@ function checkNotifications(files) {
     // from the same status top list as `names`.
     for (const field of read) if (!["names", "counts", "targets", "after"].includes(field)) out.push(violation("Model.js", fn.line, name + " reads facts." + field))
   }
-  for (const c of calls(files, /\bModel\.(errorToastArgv|digestToastArgv|updateToastArgv|resultToastArgv|autoUpdateToastArgv|autoUpdateStoppedToastArgv)\(/, qmlNames(files))) {
+  for (const c of calls(files, /\bModel\.(errorToastArgv|digestToastArgv|updateToastArgv|resultToastArgv|waitingToastArgv|autoUpdateToastArgv|autoUpdateStoppedToastArgv)\(/, qmlNames(files))) {
     for (const field of ERROR_FIELDS) {
       if (new RegExp("\\b" + field + "\\b").test(c.args)) out.push(violation(c.file, c.line, c.match[1] + " is passed " + field))
     }
@@ -880,7 +881,7 @@ function checkPluginId(files) {
     const target = (c.args.match(/^\s*target:\s*(.*)$/m) || [])[1]
     if (!target || target.trim() !== "Model.PLUGIN_ID") out.push(violation(c.file, c.line, "the IPC target is Model.PLUGIN_ID"))
   }
-  for (const c of calls(files, /\bModel\.(errorToastArgv|digestToastArgv|updateToastArgv|resultToastArgv|autoUpdateToastArgv|autoUpdateStoppedToastArgv)\(/, qmlNames(files))) {
+  for (const c of calls(files, /\bModel\.(errorToastArgv|digestToastArgv|updateToastArgv|resultToastArgv|waitingToastArgv|autoUpdateToastArgv|autoUpdateStoppedToastArgv)\(/, qmlNames(files))) {
     if (!/, Model\.PLUGIN_ID\)$/.test(c.args)) out.push(violation(c.file, c.line, c.match[1] + " summons Model.PLUGIN_ID"))
   }
   return out
@@ -1074,6 +1075,13 @@ const PLANTED = [
   ["7. notifications", checkNotifications, "an error's message passed to the toast",
     plant(REAL, "Service.qml", "  function afterStatus() {\n",
       '    Quickshell.execDetached(Model.errorToastArgv({ "names": [entry.message], "counts": [1], "targets": [] }, Model.PLUGIN_ID))\n'), /is passed message|Model\.errorFacts/],
+  // omad-26vbb: the notification of a change that waits for an answer carries its label.
+  ["7. notifications", checkNotifications, "an error's message passed as the waiting change's label",
+    plant(REAL, "Service.qml", "  function afterStatus() {\n",
+      "    Quickshell.execDetached(Model.waitingToastArgv(lastError.message, Model.PLUGIN_ID))\n"), /waitingToastArgv is passed message/],
+  ["8. the plugin id", checkPluginId, "the waiting change's notification summoning another plugin",
+    plant(REAL, "Service.qml", "  function afterStatus() {\n",
+      '    Quickshell.execDetached(Model.waitingToastArgv("Remove Bar", "other.plugin"))\n'), /waitingToastArgv summons Model\.PLUGIN_ID/],
   ["7. notifications", checkNotifications, "the builder reading a message",
     plant(REAL, "Model.js", "function errorToastArgv(facts, pluginId) {\n", "  var leak = facts.message\n"), /errorToastArgv reads message/],
   ["7. notifications", checkNotifications, "the digest reading a stack",

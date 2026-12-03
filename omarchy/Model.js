@@ -4523,6 +4523,14 @@ function resultToastArgv(line, ok, pluginId) {
   return toastArgv(copy("toast.result.title"), String(line), ok === false ? "normal" : "low", pluginId, "")
 }
 
+// "omaddons" · "Remove Bar is waiting for your answer": a change the player asked for
+// whose plan sheet opened while no panel was open (omad-26vbb). Until it is answered the
+// sheet holds automatic updates back, so it is worth `normal`. `label` is the request's
+// own (the panel's verb and an addon's name). A click opens the panel, where the sheet is.
+function waitingToastArgv(label, pluginId) {
+  return toastArgv(copy("toast.result.title"), copy("toast.waiting", { "label": String(label) }), "normal", pluginId, "")
+}
+
 // "Addons updated" · "Updated 4 addons on Retail and Classic Era · Undo is in History":
 // an automatic update's toast (1n2p.36), counts and client names only (`{count,
 // targets}`, Model.autoUpdateFacts'). A click opens History, where its run is first.
@@ -6220,6 +6228,7 @@ if (typeof module !== "undefined") {
     updateToastArgv: updateToastArgv,
     digestToastArgv: digestToastArgv,
     resultToastArgv: resultToastArgv,
+    waitingToastArgv: waitingToastArgv,
     autoUpdateToastArgv: autoUpdateToastArgv,
     autoUpdateStoppedToastArgv: autoUpdateStoppedToastArgv,
     TOAST_MIN_GAP_MS: TOAST_MIN_GAP_MS,

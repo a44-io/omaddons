@@ -3562,8 +3562,15 @@ describe("the service's desktop triggers", () => {
     expect(done.slice(-5)).toEqual(["--exec", "omarchy-shell", "id", "show", ""])
     // A change the player asked for that failed is worth more than a low toast.
     expect(M.resultToastArgv("Couldn't update DBM", false, "id")[6]).toBe("normal")
+    // A plan sheet that opened with no panel open (omad-26vbb): the request's label, and
+    // `normal`, since it holds automatic updates back until it is answered.
+    const waiting = M.waitingToastArgv("Remove Bar", "id")
+    expect(waiting.slice(5, 9)).toEqual(["-u", "normal", "omaddons", "Remove Bar is waiting for your answer"])
+    expect(waiting.slice(-5)).toEqual(["--exec", "omarchy-shell", "id", "show", ""])
+    // The label is one argument, whatever an addon's name holds.
+    expect(M.waitingToastArgv("Remove $(x); y", "id")[8]).toBe("Remove $(x); y is waiting for your answer")
     // Nothing is ever critical: a game is never more urgent than Do Not Disturb.
-    for (const argv of [update, done, M.errorToastArgv({ names: ["A"], counts: [1], targets: [] }, "id")]) {
+    for (const argv of [update, done, waiting, M.errorToastArgv({ names: ["A"], counts: [1], targets: [] }, "id")]) {
       expect(argv[6]).not.toBe("critical")
       expect(argv.slice(1, 3)).toEqual(["--app-name", "omaddons"])
     }

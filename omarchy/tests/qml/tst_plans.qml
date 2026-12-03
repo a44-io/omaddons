@@ -737,6 +737,8 @@ TestCase {
     compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
     answer(lastRun("remove"), "plan-remove")
     compare(service.confirmYes(), "")
+    // Its sheet said that it waited (omad-26vbb); the result's notification is the next.
+    Quickshell.resetDetachedCommands()
     answer(lastRun("apply"), "plan-remove-apply")
     return toasts()
   }
@@ -762,5 +764,103 @@ TestCase {
     var said = removeBarUnseen()
     compare(said.length, 1, "the later result is said: " + JSON.stringify(Quickshell.detachedCommands))
     compare(said[0].slice(7, 9), ["omaddons", "Removed 1 addon"])
+  }
+
+  // ---- a plan sheet, or a preview's failure, that nobody sees (omad-26vbb)
+
+  // The CLI's refusal of a preview, as its envelope.
+  function refusal(command, words) {
+    return JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+      "command": command, "exit_code": 1, "partial": false, "warnings": [], "commands": [],
+      "error": { "code": "conflict", "message": words, "fix": null } })
+  }
+
+  // A change asked in the panel whose preview answers after every panel closed: its sheet
+  // waits where nobody looks, and holds automatic updates back until it is answered. One
+  // notification says that it waits; a click opens the panel, where the sheet is.
+  function test_a_sheet_that_opens_with_every_panel_closed_says_that_it_waits() {
+    Quickshell.resetDetachedCommands()
+    compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
+    compare(toasts().length, 0, "nothing while its preview runs")
+    answer(lastRun("remove"), "plan-remove")
+    compare(sheet().title, "Remove Bar from retail?")
+    var said = toasts()
+    compare(said.length, 1, JSON.stringify(Quickshell.detachedCommands))
+    compare(said[0].slice(5, 9), ["-u", "normal", "omaddons", "Remove Bar is waiting for your answer"])
+    compare(said[0].slice(-5), ["--exec", "omarchy-shell", Model.PLUGIN_ID, "show", ""])
+    // Answered: the result's own notification, and nothing more about the sheet.
+    Quickshell.resetDetachedCommands()
+    compare(service.confirmYes(), "")
+    answer(lastRun("apply"), "plan-remove-apply")
+    compare(toasts().map(function(t) { return t[8] }), ["Removed 1 addon"])
+  }
+
+  // With a panel open the sheet is in front of the player: no notification.
+  function test_a_sheet_that_opens_in_an_open_panel_raises_no_notification() {
+    service.setPanelOpen("bar@DP-1", true)
+    Quickshell.resetDetachedCommands()
+    compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
+    answer(lastRun("remove"), "plan-remove")
+    compare(sheet().title, "Remove Bar from retail?")
+    compare(toasts().length, 0, JSON.stringify(Quickshell.detachedCommands))
+  }
+
+  // A preview the CLI refused after every panel closed: nothing ran and no sheet opened,
+  // so the failure card is all there is, and nobody sees it. Its title is said as a
+  // failed change's is; with a panel open the card alone says it.
+  function test_a_preview_that_fails_with_every_panel_closed_says_so() {
+    Quickshell.resetDetachedCommands()
+    compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
+    lastRun("remove").process.finish(1, refusal("remove", "Bar changed on retail since it was listed"))
+    compare(service.confirm, null)
+    compare(service.lastError.message, "Bar changed on retail since it was listed")
+    var said = toasts()
+    compare(said.length, 1, JSON.stringify(Quickshell.detachedCommands))
+    compare(said[0].slice(5, 9), ["-u", "normal", "omaddons", "Bar changed on retail since it was listed"])
+    compare(said[0].slice(-5), ["--exec", "omarchy-shell", Model.PLUGIN_ID, "show", ""])
+
+    service.setPanelOpen("bar@DP-1", true)
+    Quickshell.resetDetachedCommands()
+    compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
+    lastRun("remove").process.finish(1, refusal("remove", "Bar changed on retail since it was listed"))
+    compare(service.lastError.message, "Bar changed on retail since it was listed")
+    compare(toasts().length, 0, "the card says it: " + JSON.stringify(Quickshell.detachedCommands))
+  }
+
+  // An install on several clients previewed with every panel closed: one client's
+  // preview is a step and says nothing; the one sheet says once that it waits.
+  function test_an_install_on_several_previewed_unseen_says_once_that_it_waits() {
+    Quickshell.resetDetachedCommands()
+    compare(service.installEach("gh:o/qux", "Qux", ["retail", "era"]), "")
+    answer(lastRun("install"), "plan-install-two-retail")
+    compare(service.confirm, null)
+    compare(toasts().length, 0, "one client's preview is a step: " + JSON.stringify(Quickshell.detachedCommands))
+    answer(lastRun("install"), "plan-install-two-era")
+    verify(service.confirm !== null, "the one sheet: " + launchLog())
+    compare(toasts().map(function(t) { return t[8] }), ["Install Qux is waiting for your answer"])
+  }
+
+  // A client's preview of an install on several that fails ends the install: said once,
+  // as any failed preview is.
+  function test_an_install_on_several_whose_preview_fails_unseen_says_so() {
+    Quickshell.resetDetachedCommands()
+    compare(service.installEach("gh:o/qux", "Qux", ["retail", "era"]), "")
+    answer(lastRun("install"), "plan-install-two-retail")
+    lastRun("install").process.finish(1, refusal("install", "Qux has no release for era"))
+    compare(service.confirm, null)
+    compare(toasts().map(function(t) { return t[8] }), ["Qux has no release for era"])
+  }
+
+  // An automatic update never opens a sheet, so it never says that one waits: its own
+  // notification is all it raises.
+  function test_an_automatic_updates_preview_never_says_that_a_sheet_waits() {
+    service.applySettings({ "autoUpdate": "On" })
+    Quickshell.resetDetachedCommands()
+    backgroundCheck(false, "plan-list-after")
+    var preview = lastRun("update")
+    verify(preview !== null && preview.process.running, "the automatic update's preview runs: " + launchLog())
+    answer(preview, "plan-update-all")
+    compare(service.confirm, null)
+    compare(toasts().length, 0, JSON.stringify(Quickshell.detachedCommands))
   }
 }
