@@ -317,45 +317,59 @@ fn ran(before: Option<bool>, after: Option<bool>) -> Option<bool> {
     }
 }
 
-/// The database files of a client the light read looks at, with whether the walk that
-/// listed them was complete: those the errors memo lists, when it lists any, else each
-/// account's `!BugGrabber.lua` found by `locate`'s own walk (databases other addons
-/// embed are found by the first `errors` run). Each is `(where, relative to the client
-/// folder, provider)`.
-fn database_files(
-    target: &Target,
-    memo: Option<&TargetMemo>,
-) -> (Vec<(PathBuf, String, String)>, bool) {
-    if let Some(memo) = memo.filter(|m| !m.databases.is_empty()) {
-        let files = memo
-            .databases
-            .iter()
-            .map(|db| {
-                (
-                    target.client_dir.join(&db.path),
-                    db.path.clone(),
-                    db.provider.clone(),
-                )
-            })
-            .collect();
-        return (files, !memo.coverage.truncated);
-    }
-    let client = ClientPaths::new(&target.client_dir);
-    let located = locate::locate_in(&client, true, &[]);
-    let files = located
-        .files
-        .into_iter()
-        .map(|file| {
-            let rel = file
-                .path
-                .strip_prefix(&target.client_dir)
-                .unwrap_or(&file.path)
-                .to_string_lossy()
-                .into_owned();
-            (file.path, rel, file.folder)
+/// The database files of a client a light read looks at ([`database_files`]).
+#[derive(Debug)]
+struct DatabaseFiles {
+    /// Each `(where, relative to the client folder, provider)`.
+    files: Vec<(PathBuf, String, String)>,
+    /// No walk behind the list was cut by a bound: this one, and the one the errors
+    /// memo's list came from.
+    discovered: bool,
+    /// How many of them the errors memo, listing some, does not list.
+    unlisted: usize,
+}
+
+/// The database files of a client the light read looks at: those the errors memo
+/// lists, then each account's `!BugGrabber.lua` found by `locate`'s own walk that the
+/// memo does not list (an account created, or BugGrabber installed, since the last
+/// `errors` run: omad-1ztwb). Left out, such a database has no read from before its
+/// first error, and a look that leaves it out would still call the client seen whole.
+/// Databases other addons embed take an inventory to find: the first `errors` run
+/// finds those.
+fn database_files(target: &Target, memo: Option<&TargetMemo>) -> DatabaseFiles {
+    let listed = memo.map_or(&[][..], |m| m.databases.as_slice());
+    let mut files: Vec<(PathBuf, String, String)> = listed
+        .iter()
+        .map(|db| {
+            (
+                target.client_dir.join(&db.path),
+                db.path.clone(),
+                db.provider.clone(),
+            )
         })
         .collect();
-    (files, located.coverage == WalkCoverage::Complete)
+    let client = ClientPaths::new(&target.client_dir);
+    let located = locate::locate_in(&client, true, &[]);
+    let mut unlisted = 0;
+    for file in located.files {
+        let rel = file
+            .path
+            .strip_prefix(&target.client_dir)
+            .unwrap_or(&file.path)
+            .to_string_lossy()
+            .into_owned();
+        if listed.iter().any(|db| db.path == rel) {
+            continue;
+        }
+        unlisted += usize::from(!listed.is_empty());
+        files.push((file.path, rel, file.folder));
+    }
+    let memo_whole = memo.is_none_or(|m| m.databases.is_empty() || !m.coverage.truncated);
+    DatabaseFiles {
+        files,
+        discovered: memo_whole && located.coverage == WalkCoverage::Complete,
+        unlisted,
+    }
 }
 
 /// One database as the capture sees it, or `None` when there is no file to look at.
@@ -449,7 +463,20 @@ pub fn capture(
         .map(|target| {
             let filed_as = filed_as(target);
             let ledger = known.targets.get(&filed_as);
-            let (files, discovered) = database_files(target, memos.targets.get(&filed_as));
+            let DatabaseFiles {
+                files,
+                discovered,
+                unlisted,
+            } = database_files(target, memos.targets.get(&filed_as));
+            if unlisted > 0 {
+                trace::emit(|| {
+                    format!(
+                        "errors ledger: {}: {unlisted} of {} database files looked at are not in the errors memo",
+                        target.id,
+                        files.len()
+                    )
+                });
+            }
             let looked_at = crate::clock::now();
             // The change registers an unregistered client, and its sightings are filed
             // under the key it is given ([`registered`]), where no state of its files is
@@ -2602,17 +2629,34 @@ mod tests {
         assert!(client.ledger().clusters.is_empty());
     }
 
+    /// omad-1ztwb: the memo's list is no longer the whole list. A standard file it lacks
+    /// (BugGrabber installed, or an account created, since the last `errors` run) is
+    /// looked at too; a file of no database's name never is.
     #[test]
-    fn the_databases_the_errors_memo_lists_are_the_ones_looked_at() {
+    fn the_standard_files_the_errors_memo_lacks_are_looked_at_with_those_it_lists() {
+        const STANDARD: &str = "WTF/Account/ACCOUNT/SavedVariables/!BugGrabber.lua";
+        // An embedded database the standard walk would not find, listed by the memo.
+        const EMBEDDED: &str = "WTF/Account/ACCOUNT/SavedVariables/bdUI.lua";
+        // An account created since the memo was written, and a file there that is no
+        // database's.
+        const CREATED: &str = "WTF/Account/SECOND/SavedVariables/!BugGrabber.lua";
+        const OTHER: &str = "WTF/Account/SECOND/SavedVariables/Other.lua";
         let client = Client::new();
         client.save(5, &[OLD]);
-        // An embedded database the standard walk would not find, listed by the memo.
-        let embedded = client
-            .target
-            .client_dir
-            .join("WTF/Account/ACCOUNT/SavedVariables/bdUI.lua");
-        std::fs::copy(&client.file, &embedded).unwrap();
+        for rel in [EMBEDDED, CREATED, OTHER] {
+            let copy = client.target.client_dir.join(rel);
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::copy(&client.file, &copy).unwrap();
+        }
         std::thread::sleep(std::time::Duration::from_millis(30));
+        let rels = |listed: &DatabaseFiles| {
+            let mut rels: Vec<String> = listed.files.iter().map(|f| f.1.clone()).collect();
+            rels.sort_unstable();
+            rels
+        };
+        let unlisted = database_files(&client.target, None);
+        assert_eq!(rels(&unlisted), [STANDARD, CREATED], "no memo: the walk");
+        assert_eq!((unlisted.discovered, unlisted.unlisted), (true, 0));
         let memo = memo::ErrorsMemo {
             targets: std::collections::BTreeMap::from([(
                 KEY.to_owned(),
@@ -2626,7 +2670,7 @@ mod tests {
                     listings: Vec::new(),
                     received: 0,
                     databases: vec![memo::DbMemo {
-                        path: "WTF/Account/ACCOUNT/SavedVariables/bdUI.lua".to_owned(),
+                        path: EMBEDDED.to_owned(),
                         account: 1,
                         provider: "bdUI".to_owned(),
                         stamp: String::new(),
@@ -2646,14 +2690,43 @@ mod tests {
             )]),
         };
         assert!(memo::store(&client.paths, &memo, Actor::Human));
-        client.light_read(RunId::new());
+        let listed = database_files(&client.target, memo.targets.get(KEY));
         assert_eq!(
-            client.db().reads.len(),
-            1,
-            "the memo's database, and not the standard file"
+            rels(&listed),
+            [STANDARD, EMBEDDED, CREATED],
+            "the memo's database and the standard files it lacks"
         );
-        let key = db_key("WTF/Account/ACCOUNT/SavedVariables/bdUI.lua");
-        assert!(client.ledger().databases.contains_key(&key));
+        assert_eq!((listed.discovered, listed.unlisted), (true, 2));
+        let mut cut = memo.targets[KEY].clone();
+        cut.coverage.truncated = true;
+        assert!(
+            !database_files(&client.target, Some(&cut)).discovered,
+            "the memo's own list was cut short"
+        );
+
+        let run = RunId::new();
+        client.light_read(run);
+        let ledger = client.ledger();
+        let keys: BTreeSet<String> = ledger.databases.keys().cloned().collect();
+        assert_eq!(
+            keys,
+            [STANDARD, EMBEDDED, CREATED].map(db_key).into(),
+            "{ledger:?}"
+        );
+        for (key, db) in &ledger.databases {
+            assert_eq!(db.reads.len(), 1, "{key}: its first proved read");
+            assert!(db.marks.iter().any(|m| m.run == run), "{key}: marked");
+        }
+        // Each is in the ledger in its state now: the next look opens none of them.
+        let again = capture(&client.paths, &[&client.target], &|_| Some(false));
+        let parsed: Vec<&str> = again.clients[0]
+            .dbs
+            .iter()
+            .filter(|db| db.sighting.read.is_some())
+            .map(|db| db.sighting.key.as_str())
+            .collect();
+        assert_eq!(parsed, Vec::<&str>::new());
+        assert_eq!(again.clients[0].dbs.len(), 3);
     }
 
     #[test]

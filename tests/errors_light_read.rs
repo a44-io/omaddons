@@ -279,3 +279,103 @@ fn a_restore_ends_the_lifetime_of_the_databases_it_replaced() {
         &before.marks.len(),
     );
 }
+
+/// A second account's `!BugGrabber.lua` saved in `session`, with one error of Bar's
+/// when `with_error`, then past the timestamp slack.
+fn save_second(scene: &Scene, session: u32, with_error: bool) {
+    let mut db = BugDb::new(Writer::Modern, session);
+    if with_error {
+        let message = format!(
+            "{} attempt to call a nil value",
+            stack_era_c("Bar", "init.lua", 7)
+        );
+        db = db.entry(BugEntry::new(&message, session, (TimeKind::Unix, NOW)));
+    }
+    write_files(
+        &scene.home.client("_retail_").join("WTF"),
+        &[db.file_of("SECONDACCT")],
+    );
+    std::thread::sleep(Duration::from_millis(30));
+}
+
+/// omad-1ztwb: the errors memo lists the databases the last `errors` run found. An
+/// account created since is in no memo, and the light read looks at its standard file
+/// all the same: the change is its first read, so an error that appears there later was
+/// watched to appear, with the change's look as the read before it.
+#[test]
+fn a_database_the_errors_memo_does_not_list_is_looked_at_by_the_next_change() {
+    let log = common::tlog::tlog!();
+    let scene = scene();
+    log.env(&scene);
+
+    log.step("errors runs: its memo lists the one account's database");
+    log.cmd(&scene, &scene.args(&["errors"])).run().ok();
+    log.assert_eq(
+        "the ledger's databases",
+        &retail(&scene).databases.len(),
+        &1,
+    );
+
+    log.step("a second account is created, then bar is installed");
+    save_second(&scene, 2, false);
+    let mut install = scene.install_args("gh:o/bar", "bar");
+    install.push("-vv".to_owned());
+    let ran = log.cmd(&scene, &install).run();
+    ran.ok();
+    let run = last_run(&scene);
+    assert!(
+        ran.stderr().contains(
+            "errors ledger: retail: 1 of 2 database files looked at are not in the errors memo"
+        ),
+        "{}",
+        ran.stderr()
+    );
+    let ledger = retail(&scene);
+    log.json("the ledger's retail", &ledger);
+    log.assert_eq(
+        "both databases, each marked by the install",
+        &ledger
+            .databases
+            .values()
+            .map(|db| db.marks.iter().any(|m| m.run.to_string() == run))
+            .collect::<Vec<_>>(),
+        &vec![true, true],
+    );
+
+    log.step("the second account's game saves an error of Bar's; errors reads it");
+    save_second(&scene, 3, true);
+    let ran = log.cmd(&scene, &scene.args(&["errors"])).run();
+    ran.ok();
+    let error = ran.data()["targets"][0]["addons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|a| a["errors"].as_array().unwrap().clone())
+        .find(|e| {
+            e["location"]
+                .as_str()
+                .is_some_and(|l| l.ends_with("Bar/init.lua:7"))
+        });
+    log.json("the error", &error);
+    let error = error.unwrap();
+    log.assert_eq(
+        "watched to appear, not a first read's baseline",
+        &error["first_seen"]["basis"],
+        &Value::from("observed"),
+    );
+    let ledger = retail(&scene);
+    let clusters: Vec<_> = ledger.clusters.values().collect();
+    assert_eq!(clusters.len(), 1, "{ledger:?}");
+    let appearance = &clusters[0].appearance;
+    let mark = ledger.databases[&appearance.database]
+        .marks
+        .iter()
+        .find(|m| m.run.to_string() == run)
+        .unwrap();
+    log.assert_eq(
+        "the read before it is the install's look, in the lifetime that look started",
+        &(&appearance.before.stamp, &appearance.generation),
+        &(&mark.stamp, &mark.generation),
+    );
+    assert!(clusters[0].judgment.is_some(), "judged: {:?}", clusters[0]);
+}
