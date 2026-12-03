@@ -13,7 +13,7 @@ use common::http::Asset;
 use serde_json::Value;
 use support::{
     Shared, argv_of, assert_owned_on, assert_owned_on_era, assert_undo_conflict, codes,
-    history_len, tx_of,
+    history_len, missing_dependencies, shared_with_a_dependency, statuses, tx_of,
 };
 
 #[cfg(test)]
@@ -22,6 +22,7 @@ mod support {
 
     use super::*;
     use common::addons::toc;
+    use common::graph::{Folder, Node, release_graph};
     use common::home::Home;
 
     /// Era and Anniversary in one Battle.net root, Anniversary's AddOns a symlink to
@@ -198,6 +199,79 @@ mod support {
         let fix = argv_of(&error["fix_argv"]);
         let t = fix.iter().position(|a| a == "-t").unwrap();
         assert_eq!(fix[t + 1], target, "{fix:?}");
+    }
+
+    /// [`Shared::new`] with two GitHub releases the catalog names: `gh:o/dep` (the
+    /// folder `Dep`) and `gh:o/req` (the folder `Req`, whose TOC requires `Dep`). Both
+    /// load on both clients.
+    pub fn shared_with_a_dependency() -> Shared {
+        let s = Shared::new();
+        let interface = "11509, 20506";
+        let dep = [Folder {
+            name: "Dep",
+            interface,
+            deps: &[],
+            optional: &[],
+        }];
+        let req = [Folder {
+            name: "Req",
+            interface,
+            deps: &["Dep"],
+            optional: &[],
+        }];
+        release_graph(
+            &s.home.http,
+            &[
+                Node {
+                    base: "https://github.com/o/dep",
+                    tag: "v1",
+                    folders: &dep,
+                },
+                Node {
+                    base: "https://github.com/o/req",
+                    tag: "v1",
+                    folders: &req,
+                },
+            ],
+        );
+        let dir = s.home.env.config().join("omaddons/catalog.d");
+        fs::create_dir_all(&dir).unwrap();
+        let entry = |name: &str, repo: &str| {
+            format!("\n[[addon]]\nname = {name:?}\nref = \"gh:o/{repo}\"\nfolders = [{name:?}]\n")
+        };
+        let text = format!(
+            "schema_version = \"1.0\"\n{}{}",
+            entry("Dep", "dep"),
+            entry("Req", "req")
+        );
+        fs::write(dir.join("50-deps.toml"), text).unwrap();
+        s
+    }
+
+    /// The `missing_dependency` warnings of a run.
+    pub fn missing_dependencies(envelope: &Value) -> Vec<Value> {
+        envelope["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["code"] == "missing_dependency")
+            .cloned()
+            .collect()
+    }
+
+    /// Each item of a one-client change as `(name, status)`.
+    pub fn statuses(envelope: &Value) -> Vec<(String, String)> {
+        envelope["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["name"].as_str().unwrap_or_default().to_owned(),
+                    i["status"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
     }
 }
 
@@ -945,4 +1019,101 @@ fn a_sibling_that_records_it_meanwhile_is_seen_under_the_lock() {
     );
     assert_eq!(s.listed("era"), ["Both"]);
     assert!(s.listed("anniversary").is_empty());
+}
+
+/// A required folder the other client records and that was deleted by hand is missing
+/// from that client's addon (omad-yjzag): nothing is installed for it here, where it
+/// could only be refused, and the fix reinstalls its owner where it is recorded. A dry
+/// run says the same. The fix brings the folder back, and nothing is missing after it.
+#[test]
+fn a_dependency_the_other_client_records_and_lost_is_missing_there() {
+    for dry_run in [true, false] {
+        let s = shared_with_a_dependency();
+        s.run(&["install", "gh:o/dep", "-t", "era"]).expect(0);
+        let dep = s.home.addons("_classic_era_").join("Dep");
+        fs::remove_dir_all(&dep).unwrap();
+
+        let mut argv = vec!["install", "gh:o/req", "-t", "anniversary"];
+        if dry_run {
+            argv.push("--dry-run");
+        }
+        let r = s.run(&argv);
+        let envelope = r.expect(0);
+        let missing = missing_dependencies(&envelope);
+        assert_eq!(missing.len(), 1, "dry run: {dry_run}\n{}", r.context());
+        let message = missing[0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("Req") && message.contains("missing from Dep's folders on era"),
+            "{message}"
+        );
+        let fix = argv_of(&missing[0]["fix_argv"]);
+        assert_eq!(
+            (fix.as_slice(), statuses(&envelope), &envelope["partial"],),
+            (
+                ["omaddons", "install", "Dep", "--reinstall", "-t", "era"]
+                    .map(String::from)
+                    .as_slice(),
+                vec![("Req".to_owned(), "installed".to_owned())],
+                &Value::from(false),
+            ),
+            "dry run: {dry_run}\n{}",
+            r.context()
+        );
+        // The item says it typed: the owner, and the client that records it.
+        assert_eq!(
+            envelope["data"]["items"][0]["unresolved"],
+            serde_json::json!([{
+                "folder": "Dep",
+                "reason": "managed_folder_missing",
+                "candidates": [],
+                "owner": "Dep",
+                "owner_target": "era",
+            }]),
+            "dry run: {dry_run}\n{}",
+            r.context()
+        );
+        if dry_run {
+            assert!(s.listed("anniversary").is_empty());
+            continue;
+        }
+        assert_eq!(
+            (s.listed("era"), s.listed("anniversary")),
+            (vec!["Dep".to_owned()], vec!["Req".to_owned()])
+        );
+
+        // The fix is the whole answer: the folder is back, and Req misses nothing.
+        let fix: Vec<&str> = fix[1..].iter().map(String::as_str).collect();
+        s.run(&fix).expect(0);
+        assert!(dep.is_dir());
+        // Asked again as it was, and with its release read again.
+        for more in [&[][..], &["--reinstall"][..]] {
+            let mut argv = vec!["install", "gh:o/req", "-t", "anniversary"];
+            argv.extend(more);
+            let again = s.run(&argv);
+            assert!(
+                missing_dependencies(&again.expect(0)).is_empty(),
+                "{}",
+                again.context()
+            );
+        }
+    }
+}
+
+/// The control: with the other client's folder on disk the requirement is met, so the
+/// install has one item and warns nothing.
+#[test]
+fn a_dependency_the_other_client_provides_installs_nothing() {
+    let s = shared_with_a_dependency();
+    s.run(&["install", "gh:o/dep", "-t", "era"]).expect(0);
+    let r = s.run(&["install", "gh:o/req", "-t", "anniversary"]);
+    let envelope = r.expect(0);
+    assert_eq!(
+        (statuses(&envelope), codes(&envelope)),
+        (
+            vec![("Req".to_owned(), "installed".to_owned())],
+            Vec::<String>::new()
+        ),
+        "{}",
+        r.context()
+    );
 }

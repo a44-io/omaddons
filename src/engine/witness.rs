@@ -2148,6 +2148,8 @@ mod tests {
                 folder: folder("LibC"),
                 reason: UnresolvedReason::NoSource,
                 candidates: Vec::new(),
+                owner: None,
+                owner_target: None,
             }],
             failed: vec![(folder("LibD"), "gh:o/libd".parse().unwrap())],
             ..DepReport::default()

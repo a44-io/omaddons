@@ -41,7 +41,9 @@ use super::swap::SwapOp;
 use super::witness::{self, ApprovalWitness, InputWitness, WitnessCtx, WitnessScope};
 use crate::error::{Error, ErrorBody, ErrorCode, Result, Suggestion, Warning, WarningCode};
 use crate::fsx::{ScopeTable, TreeDigest, WriteSession, Writer, ensure_dir_all, failpoint};
-use crate::inventory::{Depth, FolderClass, Inventory, inventory_shared, sibling_records};
+use crate::inventory::{
+    Depth, FolderClass, Inventory, MissingFolder, OwnedOn, inventory_shared, sibling_records,
+};
 use crate::limits::{DEPENDENCY_MAX_ADDONS, DEPENDENCY_MAX_DEPTH};
 use crate::model::{
     Actor, AddonReason, AddonRecord, AddonState, AssetLocation, Candidate, Channel, ExpectedHash,
@@ -950,6 +952,15 @@ pub struct Unresolved {
     pub folder: FolderName,
     pub reason: UnresolvedReason,
     pub candidates: Vec<Ref>,
+    /// The addon whose record lists the folder, which its reinstall brings back;
+    /// present only when `reason` is `managed_folder_missing`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// The id of the client that records `owner`, where the folder is reinstalled and
+    /// never here; present only when that is another client sharing this AddOns
+    /// directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_target: Option<String>,
 }
 
 /// Why a required folder was not installed.
@@ -2524,8 +2535,8 @@ const MAX_DEPTH: &str = "DEPENDENCY_MAX_DEPTH";
 const MAX_ADDONS: &str = "DEPENDENCY_MAX_ADDONS";
 
 /// `missing_dependency`: `requester` needs `folder`, and nothing was installed for it.
-/// `detail` is the owner for `managed_folder_missing` and the limit's name for
-/// `limit_reached`. `committing` is the requester's ref when the run commits: what
+/// `detail` is the sources that could not be consulted for `no_source` and the limit's
+/// name for `limit_reached`. `committing` is the requester's ref when the run commits: what
 /// `--no-deps` left out is then asked for by installing the requester again.
 fn missing_dependency(
     target: &Target,
@@ -2566,19 +2577,36 @@ fn missing_dependency(
             },
             Suggestion::command(["omaddons", "search", folder]),
         ),
-        UnresolvedReason::ManagedFolderMissing => (
-            format!(
-                "it is missing from {}'s folders",
-                detail.unwrap_or("an installed addon")
-            ),
-            // Reinstalling its owner brings it back, at the recorded release.
-            detail.map_or_else(
-                || Suggestion::command(["omaddons", "list", "-t", id, "-v"]),
-                |owner| {
-                    Suggestion::command(["omaddons", "install", owner, "--reinstall", "-t", id])
+        UnresolvedReason::ManagedFolderMissing => {
+            let owner = unresolved.owner.as_deref();
+            // The client whose record lists it: this one, or one sharing this AddOns
+            // directory, where the folder is that addon's and only it brings it back
+            // (omad-yjzag).
+            let on = unresolved.owner_target.as_deref();
+            (
+                match (owner, on) {
+                    (Some(owner), Some(on)) => {
+                        format!("it is missing from {owner}'s folders on {on}")
+                    }
+                    (Some(owner), None) => format!("it is missing from {owner}'s folders"),
+                    (None, _) => "it is missing from an installed addon's folders".to_owned(),
                 },
-            ),
-        ),
+                // Reinstalling its owner brings it back, at the recorded release.
+                owner.map_or_else(
+                    || Suggestion::command(["omaddons", "list", "-t", id, "-v"]),
+                    |owner| {
+                        Suggestion::command([
+                            "omaddons",
+                            "install",
+                            owner,
+                            "--reinstall",
+                            "-t",
+                            on.unwrap_or(id),
+                        ])
+                    },
+                ),
+            )
+        }
         UnresolvedReason::SeveralCatalogEntries | UnresolvedReason::WowiAmbiguous => (
             format!("several projects ship it ({})", listed.join(", ")),
             top.map_or_else(search, install_top),
@@ -2755,10 +2783,12 @@ impl TargetPlanner<'_> {
             ctx: self.ctx,
         });
         let released = |f: &FolderName| self.view.borrow().released_by(f).is_some();
+        let lost_on_shared = |f: &FolderName| self.lost_on_shared(f);
         let mut rounds = Rounds {
             lookups: DepLookups {
                 managed: self.record,
                 released: &released,
+                lost_on_shared: &lost_on_shared,
                 catalog: self.ctx.catalog,
                 tukui: indexes.as_ref().map(|l| l as &dyn TukuiDirs),
                 wowi: indexes.as_ref().map(|l| l as &dyn WowiDirs),
@@ -2864,6 +2894,8 @@ impl TargetPlanner<'_> {
                         folder: dep,
                         reason: UnresolvedReason::UnknownCondition,
                         candidates: Vec::new(),
+                        owner: None,
+                        owner_target: None,
                     };
                     self.unresolved(tp, &requester, u, None);
                 }
@@ -2893,6 +2925,8 @@ impl TargetPlanner<'_> {
             folder: dep.clone(),
             reason,
             candidates,
+            owner: None,
+            owner_target: None,
         };
         match satisfied {
             Some(Satisfier::Managed(owner) | Satisfier::Planned(owner)) => {
@@ -2929,6 +2963,8 @@ impl TargetPlanner<'_> {
             folder: dep.clone(),
             reason,
             candidates,
+            owner: None,
+            owner_target: None,
         };
         let resolution = resolve(&dep, self.target, &rounds.lookups);
         // An index read from what is stored says so (`stale_check`), once per command.
@@ -3016,11 +3052,19 @@ impl TargetPlanner<'_> {
                 let u = unresolved(reason.into(), top);
                 self.unresolved(tp, requester, u, None);
             }
-            DepResolution::Missing { reason, owner } => {
+            DepResolution::Missing {
+                reason,
+                owner,
+                owner_target,
+            } => {
                 // No source has it: say which could not be consulted.
                 let skipped = self.ctx.indexes.and_then(DepIndexes::skipped_note);
-                let u = unresolved(reason.into(), Vec::new());
-                self.unresolved(tp, requester, u, owner.as_deref().or(skipped.as_deref()));
+                let u = Unresolved {
+                    owner,
+                    owner_target,
+                    ..unresolved(reason.into(), Vec::new())
+                };
+                self.unresolved(tp, requester, u, skipped.as_deref());
             }
         }
     }
@@ -3095,6 +3139,8 @@ impl TargetPlanner<'_> {
                                     folder: folder.clone(),
                                     reason: UnresolvedReason::NotShipped,
                                     candidates: vec![dep.r#ref.clone()],
+                                    owner: None,
+                                    owner_target: None,
                                 };
                                 self.unresolved(tp, requester, u, None);
                             }
@@ -3219,6 +3265,8 @@ impl TargetPlanner<'_> {
                     folder: folder.clone(),
                     reason,
                     candidates: vec![dep.r#ref.clone()],
+                    owner: None,
+                    owner_target: None,
                 };
                 self.unresolved(tp, requester, unresolved, detail);
             }
@@ -3303,9 +3351,11 @@ impl TargetPlanner<'_> {
                 ctx: self.ctx,
             });
             let released = |f: &FolderName| self.view.borrow().released_by(f).is_some();
+            let lost_on_shared = |f: &FolderName| self.lost_on_shared(f);
             let lookups = DepLookups {
                 managed: self.record,
                 released: &released,
+                lost_on_shared: &lost_on_shared,
                 catalog: self.ctx.catalog,
                 tukui: indexes.as_ref().map(|l| l as &dyn TukuiDirs),
                 wowi: indexes.as_ref().map(|l| l as &dyn WowiDirs),
@@ -3384,6 +3434,17 @@ impl TargetPlanner<'_> {
         for (owner, requester) in edges {
             self.require(tp, failures, &owner, &requester);
         }
+    }
+
+    /// The addon of another client sharing this AddOns directory whose record lists
+    /// `folder` while it is gone from disk: that client's to bring back (omad-yjzag).
+    /// Several such records name the first, as the ownership refusal does.
+    fn lost_on_shared(&self, folder: &FolderName) -> Option<OwnedOn> {
+        self.live
+            .missing
+            .iter()
+            .filter(|m| m.folder.eq_ignore_ascii_case(folder.as_str()))
+            .find_map(MissingFolder::owned_on)
     }
 
     /// What the folders this transaction takes from records that stay cost the addons

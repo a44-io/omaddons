@@ -4241,6 +4241,8 @@ output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].candidates array!
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].candidates[] string
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].folder string!
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].owner string?
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].owner_target string?
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].reason string!
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].kind string?!
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].left_unmanaged array?
@@ -4708,6 +4710,8 @@ output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_e
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].kind string?!
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].left_unmanaged array?
@@ -4945,6 +4949,8 @@ output apply data<applied.command=copy>.result.targets[].items[].unresolved[] ob
 output apply data<applied.command=copy>.result.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=copy>.result.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=copy>.result.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=copy>.result.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=copy>.result.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=copy>.result.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=copy>.result.targets[].kind string?!
 output apply data<applied.command=copy>.result.targets[].left_unmanaged array?
@@ -5122,6 +5128,8 @@ output apply data<applied.command=install>.result.items[].unresolved[] object
 output apply data<applied.command=install>.result.items[].unresolved[].candidates array!
 output apply data<applied.command=install>.result.items[].unresolved[].candidates[] string
 output apply data<applied.command=install>.result.items[].unresolved[].folder string!
+output apply data<applied.command=install>.result.items[].unresolved[].owner string?
+output apply data<applied.command=install>.result.items[].unresolved[].owner_target string?
 output apply data<applied.command=install>.result.items[].unresolved[].reason string!
 output apply data<applied.command=install>.result.items[].version_confidence string?!
 output apply data<applied.command=install>.result.kind string?!
@@ -5295,6 +5303,8 @@ output apply data<applied.command=pin>.result.targets[].items[].unresolved[] obj
 output apply data<applied.command=pin>.result.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=pin>.result.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=pin>.result.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=pin>.result.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=pin>.result.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=pin>.result.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=pin>.result.targets[].kind string?!
 output apply data<applied.command=pin>.result.targets[].left_unmanaged array?
@@ -5590,6 +5600,8 @@ output apply data<applied.command=skip>.result.targets[].items[].unresolved[] ob
 output apply data<applied.command=skip>.result.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=skip>.result.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=skip>.result.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=skip>.result.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=skip>.result.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=skip>.result.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=skip>.result.targets[].kind string?!
 output apply data<applied.command=skip>.result.targets[].left_unmanaged array?
@@ -5782,6 +5794,8 @@ output apply data<applied.command=sync>.result.targets[].items[].unresolved[] ob
 output apply data<applied.command=sync>.result.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=sync>.result.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=sync>.result.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=sync>.result.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=sync>.result.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=sync>.result.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=sync>.result.targets[].kind string?!
 output apply data<applied.command=sync>.result.targets[].left_unmanaged array?
@@ -6131,6 +6145,8 @@ output apply data<applied.command=unpin>.result.targets[].items[].unresolved[] o
 output apply data<applied.command=unpin>.result.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=unpin>.result.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=unpin>.result.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=unpin>.result.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=unpin>.result.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=unpin>.result.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=unpin>.result.targets[].kind string?!
 output apply data<applied.command=unpin>.result.targets[].left_unmanaged array?
@@ -6323,6 +6339,8 @@ output apply data<applied.command=unskip>.result.targets[].items[].unresolved[] 
 output apply data<applied.command=unskip>.result.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=unskip>.result.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=unskip>.result.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=unskip>.result.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=unskip>.result.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=unskip>.result.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=unskip>.result.targets[].kind string?!
 output apply data<applied.command=unskip>.result.targets[].left_unmanaged array?
@@ -6515,6 +6533,8 @@ output apply data<applied.command=update>.result.targets[].items[].unresolved[] 
 output apply data<applied.command=update>.result.targets[].items[].unresolved[].candidates array!
 output apply data<applied.command=update>.result.targets[].items[].unresolved[].candidates[] string
 output apply data<applied.command=update>.result.targets[].items[].unresolved[].folder string!
+output apply data<applied.command=update>.result.targets[].items[].unresolved[].owner string?
+output apply data<applied.command=update>.result.targets[].items[].unresolved[].owner_target string?
 output apply data<applied.command=update>.result.targets[].items[].unresolved[].reason string!
 output apply data<applied.command=update>.result.targets[].kind string?!
 output apply data<applied.command=update>.result.targets[].left_unmanaged array?
@@ -7244,6 +7264,8 @@ output copy data.targets[].items[].unresolved[] object
 output copy data.targets[].items[].unresolved[].candidates array!
 output copy data.targets[].items[].unresolved[].candidates[] string
 output copy data.targets[].items[].unresolved[].folder string!
+output copy data.targets[].items[].unresolved[].owner string?
+output copy data.targets[].items[].unresolved[].owner_target string?
 output copy data.targets[].items[].unresolved[].reason string!
 output copy data.targets[].kind string?!
 output copy data.targets[].left_unmanaged array?
@@ -9104,6 +9126,8 @@ output install data.items[].unresolved[] object
 output install data.items[].unresolved[].candidates array!
 output install data.items[].unresolved[].candidates[] string
 output install data.items[].unresolved[].folder string!
+output install data.items[].unresolved[].owner string?
+output install data.items[].unresolved[].owner_target string?
 output install data.items[].unresolved[].reason string!
 output install data.items[].version_confidence string?!
 output install data.kind string?!
@@ -9555,6 +9579,8 @@ output pin data.targets[].items[].unresolved[] object
 output pin data.targets[].items[].unresolved[].candidates array!
 output pin data.targets[].items[].unresolved[].candidates[] string
 output pin data.targets[].items[].unresolved[].folder string!
+output pin data.targets[].items[].unresolved[].owner string?
+output pin data.targets[].items[].unresolved[].owner_target string?
 output pin data.targets[].items[].unresolved[].reason string!
 output pin data.targets[].kind string?!
 output pin data.targets[].left_unmanaged array?
@@ -9878,6 +9904,8 @@ output skip data.targets[].items[].unresolved[] object
 output skip data.targets[].items[].unresolved[].candidates array!
 output skip data.targets[].items[].unresolved[].candidates[] string
 output skip data.targets[].items[].unresolved[].folder string!
+output skip data.targets[].items[].unresolved[].owner string?
+output skip data.targets[].items[].unresolved[].owner_target string?
 output skip data.targets[].items[].unresolved[].reason string!
 output skip data.targets[].kind string?!
 output skip data.targets[].left_unmanaged array?
@@ -10233,6 +10261,8 @@ output sync data.targets[].items[].unresolved[] object
 output sync data.targets[].items[].unresolved[].candidates array!
 output sync data.targets[].items[].unresolved[].candidates[] string
 output sync data.targets[].items[].unresolved[].folder string!
+output sync data.targets[].items[].unresolved[].owner string?
+output sync data.targets[].items[].unresolved[].owner_target string?
 output sync data.targets[].items[].unresolved[].reason string!
 output sync data.targets[].kind string?!
 output sync data.targets[].left_unmanaged array?
@@ -10590,6 +10620,8 @@ output unpin data.targets[].items[].unresolved[] object
 output unpin data.targets[].items[].unresolved[].candidates array!
 output unpin data.targets[].items[].unresolved[].candidates[] string
 output unpin data.targets[].items[].unresolved[].folder string!
+output unpin data.targets[].items[].unresolved[].owner string?
+output unpin data.targets[].items[].unresolved[].owner_target string?
 output unpin data.targets[].items[].unresolved[].reason string!
 output unpin data.targets[].kind string?!
 output unpin data.targets[].left_unmanaged array?
@@ -10738,6 +10770,8 @@ output unskip data.targets[].items[].unresolved[] object
 output unskip data.targets[].items[].unresolved[].candidates array!
 output unskip data.targets[].items[].unresolved[].candidates[] string
 output unskip data.targets[].items[].unresolved[].folder string!
+output unskip data.targets[].items[].unresolved[].owner string?
+output unskip data.targets[].items[].unresolved[].owner_target string?
 output unskip data.targets[].items[].unresolved[].reason string!
 output unskip data.targets[].kind string?!
 output unskip data.targets[].left_unmanaged array?
@@ -10886,6 +10920,8 @@ output update data.targets[].items[].unresolved[] object
 output update data.targets[].items[].unresolved[].candidates array!
 output update data.targets[].items[].unresolved[].candidates[] string
 output update data.targets[].items[].unresolved[].folder string!
+output update data.targets[].items[].unresolved[].owner string?
+output update data.targets[].items[].unresolved[].owner_target string?
 output update data.targets[].items[].unresolved[].reason string!
 output update data.targets[].kind string?!
 output update data.targets[].left_unmanaged array?

@@ -440,6 +440,18 @@ fn a_managed_dependency_folder_gone_from_disk_is_fixed_by_reinstalling_its_owner
             "retail"
         ]
     );
+    // The requester's item says the same, typed: the owner, on this client.
+    assert_eq!(
+        items(&envelope)[0]["unresolved"],
+        json!([{
+            "folder": "BigWigs",
+            "reason": "managed_folder_missing",
+            "candidates": [],
+            "owner": "BigWigs",
+        }]),
+        "{}",
+        r.context()
+    );
     let args: Vec<&str> = fix[1..].iter().map(String::as_str).collect();
     home.run(&args).expect(0);
     assert!(bigwigs.join("BigWigs.toc").is_file(), "its folder is back");
@@ -3118,33 +3130,7 @@ fn an_owner_that_still_provides_a_required_folder_keeps_its_requester() {
 /// the new provider lists that addon, the old owner stops, and nothing is missing.
 #[test]
 fn a_folder_its_owner_drops_is_installed_from_the_source_that_ships_it() {
-    let home = Home::new(&["wow"]);
-    release_graph(
-        &home.http,
-        &[
-            node(
-                "https://github.com/o/littlewigs",
-                &[folder("LittleWigs", &["BigWigs_Core"])],
-            ),
-            node(
-                "https://github.com/o/bigwigs",
-                &[folder("BigWigs", &[]), folder("BigWigs_Core", &[])],
-            ),
-            node("https://github.com/o/core", &[folder("BigWigs_Core", &[])]),
-        ],
-    );
-    // The catalog knows the folder under its own project only.
-    catalog(
-        &home,
-        &[
-            ("LittleWigs", "littlewigs", &["LittleWigs"]),
-            ("BigWigs", "bigwigs", &["BigWigs"]),
-            ("BigWigs_Core", "core", &["BigWigs_Core"]),
-        ],
-    );
-    home.run(&["install", "bigwigs"]).expect(0);
-    home.run(&["install", "littlewigs"]).expect(0);
-    assert_eq!(bigwigs_required_by(&home), littlewigs());
+    let home = bigwigs_core_has_a_project_of_its_own();
     bigwigs_drops_its_core(&home);
 
     let r = home.run(&["update", "--refresh"]);
@@ -3180,5 +3166,106 @@ fn a_folder_its_owner_drops_is_installed_from_the_source_that_ships_it() {
             record_of(&home, "BigWigs").map(|b| b.folders.len()),
         ),
         (true, littlewigs(), Some(2))
+    );
+}
+
+/// `update --no-deps` installs nothing for it, though a source ships it: the folder
+/// goes, the edge with it, and the warning says what the addon is left without.
+#[test]
+fn an_update_with_no_deps_only_says_what_a_dropped_folder_leaves_unmet() {
+    let home = bigwigs_core_has_a_project_of_its_own();
+    bigwigs_drops_its_core(&home);
+
+    let r = home.run(&["update", "--refresh", "--no-deps"]);
+    let envelope = r.expect(0);
+    assert_eq!(
+        (
+            record_of(&home, "BigWigs_Core").is_none(),
+            home.addons("_retail_").join("BigWigs_Core").exists(),
+            bigwigs_required_by(&home),
+            core_missed(&envelope),
+        ),
+        (true, false, Some(Vec::new()), 1),
+        "{}",
+        r.context()
+    );
+}
+
+/// LittleWigs, which requires the folder `BigWigs_Core`, installed after BigWigs, which
+/// ships it beside its own; a third project ships that folder alone, and the catalog
+/// knows the folder under that project only.
+fn bigwigs_core_has_a_project_of_its_own() -> Home {
+    let home = Home::new(&["wow"]);
+    release_graph(
+        &home.http,
+        &[
+            node(
+                "https://github.com/o/littlewigs",
+                &[folder("LittleWigs", &["BigWigs_Core"])],
+            ),
+            node(
+                "https://github.com/o/bigwigs",
+                &[folder("BigWigs", &[]), folder("BigWigs_Core", &[])],
+            ),
+            node("https://github.com/o/core", &[folder("BigWigs_Core", &[])]),
+        ],
+    );
+    // The catalog knows the folder under its own project only.
+    catalog(
+        &home,
+        &[
+            ("LittleWigs", "littlewigs", &["LittleWigs"]),
+            ("BigWigs", "bigwigs", &["BigWigs"]),
+            ("BigWigs_Core", "core", &["BigWigs_Core"]),
+        ],
+    );
+    home.run(&["install", "bigwigs"]).expect(0);
+    home.run(&["install", "littlewigs"]).expect(0);
+    assert_eq!(bigwigs_required_by(&home), littlewigs());
+    home
+}
+
+/// A dependency that is refused says why as its refusal would (omad-yjzag): the failed
+/// item keeps the refusal's details (the folder in its way and the reason) beside who
+/// requires it, so the cause is read without parsing the message.
+#[test]
+fn a_refused_dependency_keeps_the_details_of_its_refusal() {
+    let home = graph(&[
+        node(
+            "https://github.com/o/littlewigs",
+            &[folder("LittleWigs", &["BigWigs"])],
+        ),
+        node(
+            "https://github.com/o/bigwigs",
+            &[folder("BigWigs", &[]), folder("BigWigsExtra", &[])],
+        ),
+    ]);
+    addon_folder(
+        &home.addons("_retail_"),
+        "BigWigsExtra",
+        &[("BigWigsExtra.toc", &toc(RETAIL, &["## Title: Mine"]))],
+        &[("Mine.lua", b"-- by hand")],
+    );
+    let r = home.run(&["install", "littlewigs"]);
+    let envelope = r.expect(0);
+    let failed: Vec<&Value> = items(&envelope)
+        .iter()
+        .filter(|i| i["status"] == "failed")
+        .collect();
+    assert_eq!(failed.len(), 1, "{}", r.context());
+    let details = &failed[0]["error"]["details"];
+    assert_eq!(
+        (
+            &details["required_by"],
+            &details["folders"][0]["folder"],
+            &details["folders"][0]["reason"],
+        ),
+        (
+            &json!(["LittleWigs"]),
+            &json!("BigWigsExtra"),
+            &json!("unmanaged"),
+        ),
+        "{}",
+        r.context()
     );
 }

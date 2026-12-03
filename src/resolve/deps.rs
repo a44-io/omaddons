@@ -21,7 +21,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::engine::inspect::FolderVerdict;
-use crate::inventory::FolderClass;
+use crate::inventory::{FolderClass, OwnedOn};
 use crate::limits::DEPENDENCY_SOURCE_MAX_AGE;
 use crate::model::{FolderName, Ref, Target};
 use crate::resolve::catalog::{Catalog, Entry};
@@ -382,6 +382,9 @@ pub struct DepLookups<'a> {
     /// Whether its owner's work in this transaction stops shipping a folder: not lost,
     /// so it resolves like any other.
     pub released: &'a dyn Fn(&FolderName) -> bool,
+    /// Who records a folder that is gone from disk on another client sharing this AddOns
+    /// directory: that addon's to bring back there, never installed here (omad-yjzag).
+    pub lost_on_shared: &'a dyn Fn(&FolderName) -> Option<OwnedOn>,
     pub catalog: &'a dyn CatalogLookup,
     pub tukui: Option<&'a dyn TukuiDirs>,
     pub wowi: Option<&'a dyn WowiDirs>,
@@ -450,6 +453,9 @@ pub enum DepResolution {
         reason: MissingReason,
         /// `managed_folder_missing`: the addon whose record lists the folder.
         owner: Option<String>,
+        /// The id of the client that records it, when that is another client sharing
+        /// this AddOns directory.
+        owner_target: Option<String>,
     },
 }
 
@@ -467,6 +473,16 @@ pub fn resolve(missing: &FolderName, target: &Target, lookups: &DepLookups<'_>) 
         return DepResolution::Missing {
             reason: MissingReason::ManagedFolderMissing,
             owner: Some(owner.name.clone()),
+            owner_target: None,
+        };
+    }
+    // The same of a client sharing this AddOns directory: the folder is its addon's
+    // while its record says so, so a source's copy could only be refused here.
+    if let Some(owned) = (lookups.lost_on_shared)(missing) {
+        return DepResolution::Missing {
+            reason: MissingReason::ManagedFolderMissing,
+            owner: Some(owned.addon),
+            owner_target: Some(owned.target),
         };
     }
     // 2. The catalog's entries declaring this family.
@@ -518,6 +534,7 @@ pub fn resolve(missing: &FolderName, target: &Target, lookups: &DepLookups<'_>) 
         .unwrap_or(DepResolution::Missing {
             reason: MissingReason::NoSource,
             owner: None,
+            owner_target: None,
         })
 }
 
@@ -1126,6 +1143,7 @@ mod tests {
         let lookups = DepLookups {
             managed,
             released: &|_| false,
+            lost_on_shared: &|_| None,
             catalog,
             tukui: tukui.map(|t| t as &dyn TukuiDirs),
             wowi: wowi.map(|w| w as &dyn WowiDirs),
@@ -1143,12 +1161,14 @@ mod tests {
             DepResolution::Missing {
                 reason: MissingReason::ManagedFolderMissing,
                 owner: Some("BigWigs".into()),
+                owner_target: None,
             }
         );
         // An update that stops shipping it lost nothing: it resolves like any folder.
         let lookups = DepLookups {
             managed: &managed,
             released: &|f| f.as_str() == "BigWigs_Core",
+            lost_on_shared: &|_| None,
             catalog: &catalog,
             tukui: None,
             wowi: None,
@@ -1161,6 +1181,60 @@ mod tests {
                 via: DepVia::Catalog,
                 name: Some("BigWigs".into()),
                 undeclared: false,
+            }
+        );
+    }
+
+    /// A folder only a client sharing the AddOns directory records, gone from disk, is
+    /// that client's addon's to bring back: never resolved from a source here, whose
+    /// copy that record refuses. A folder no record lists resolves as before.
+    #[test]
+    fn a_folder_a_sharing_client_lost_is_reported_with_its_owner_and_client() {
+        let none = TargetRecord::empty(TargetKey::new());
+        let catalog = Entries(vec![
+            entry("Dep", "gh:o/dep", &["Dep"], &[]),
+            entry("Other", "gh:o/other", &["Other"], &[]),
+        ]);
+        let lost = |folder: &FolderName| {
+            (folder.as_str() == "Dep").then(|| OwnedOn {
+                target: "era".into(),
+                addon: "Dep".into(),
+            })
+        };
+        let lookups = DepLookups {
+            managed: &none,
+            released: &|_| false,
+            lost_on_shared: &lost,
+            catalog: &catalog,
+            tukui: None,
+            wowi: None,
+            now: now(),
+        };
+        assert_eq!(
+            resolve(&f("Dep"), &vanilla(), &lookups),
+            DepResolution::Missing {
+                reason: MissingReason::ManagedFolderMissing,
+                owner: Some("Dep".into()),
+                owner_target: Some("era".into()),
+            }
+        );
+        assert!(matches!(
+            resolve(&f("Other"), &vanilla(), &lookups),
+            DepResolution::Resolved { .. }
+        ));
+        // Recorded here too (records doubled before that was refused): this client's
+        // own addon lost it, and its reinstall here is the fix.
+        let doubled = record("Dep", &["Dep"]);
+        let lookups = DepLookups {
+            managed: &doubled,
+            ..lookups
+        };
+        assert_eq!(
+            resolve(&f("Dep"), &vanilla(), &lookups),
+            DepResolution::Missing {
+                reason: MissingReason::ManagedFolderMissing,
+                owner: Some("Dep".into()),
+                owner_target: None,
             }
         );
     }
@@ -1318,6 +1392,7 @@ mod tests {
         let lookups = DepLookups {
             managed: &none,
             released: &|_| false,
+            lost_on_shared: &|_| None,
             catalog: &catalog,
             tukui: None,
             wowi: None,
@@ -1423,6 +1498,7 @@ mod tests {
             DepResolution::Missing {
                 reason: MissingReason::NoSource,
                 owner: None,
+                owner_target: None,
             }
         );
     }

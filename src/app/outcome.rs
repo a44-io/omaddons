@@ -214,7 +214,8 @@ pub struct ItemError {
     /// Only for a conflict between two works of one transaction
     /// (`within_transaction: true`, with each folder and its claimant), an `adopt` item
     /// refused before the engine (`folder`, and `owner`, `class` or `refs`), a rate
-    /// limit (`reset_at`), a dependency that failed (`required_by`), a client that runs
+    /// limit (`reset_at`), a dependency that failed (`required_by`, beside everything
+    /// its own refusal carries, such as `folders` with each one's reason), a client that runs
     /// (`game_running`: its `reason`, and `running: "unknown"` when `/proc` could not be
     /// read), a stuck journal's fence (`journal_pending`, `reason`, `target`, `tx`,
     /// `resource`), and an archive other than the one a `sync --locked` entry records
@@ -233,8 +234,9 @@ pub struct ItemError {
 /// The details an item error with `code` carries: a within-transaction conflict's, a
 /// `desired_state_invalid`'s (`{path, line, key, reason}`: a `sync` entry listed twice),
 /// a stuck journal's fence's (`{journal_pending, reason, target, tx, resource}`, E14), a
-/// rate limit's `reset_at`, a dependency's `required_by`, a running client's `reason`
-/// and `running`, a locked archive's mismatch (`{reason, expected, actual}`); else none.
+/// rate limit's `reset_at`, a failed dependency's whole refusal with `required_by`, a
+/// running client's `reason` and `running`, a locked archive's mismatch
+/// (`{reason, expected, actual}`); else none.
 fn item_details(code: ErrorCode, details: &serde_json::Value) -> Option<serde_json::Value> {
     if details["within_transaction"] == true
         || (code == ErrorCode::DesiredStateInvalid && details.is_object())
@@ -260,13 +262,19 @@ fn item_details(code: ErrorCode, details: &serde_json::Value) -> Option<serde_js
                 .collect();
         return Some(serde_json::Value::Object(kept));
     }
+    // A dependency that failed: what its own refusal says (the folders in its way, each
+    // with its reason and owner) beside who requires it. The item is the only place the
+    // refusal shows, since the run goes on without it (omad-yjzag).
+    if details.get("required_by").is_some() {
+        return Some(details.clone());
+    }
     let running: &[&str] = if matches!(code, ErrorCode::GameRunning) {
         &["reason", "running"]
     } else {
         &[]
     };
     let mut kept = serde_json::Map::new();
-    for key in ["reset_at", "required_by"].iter().chain(running) {
+    for key in ["reset_at"].iter().chain(running) {
         if let Some(value) = details.get(*key) {
             kept.insert((*key).to_owned(), value.clone());
         }
@@ -1556,6 +1564,22 @@ mod tests {
         // Without a resource, an error of that code keeps nothing, as before.
         let corrupt = serde_json::json!({"reason": "journal_unreadable", "tx": tx});
         assert_eq!(item_details(ErrorCode::StateCorrupt, &corrupt), None);
+    }
+
+    #[test]
+    fn item_details_keep_a_failed_dependencys_whole_refusal() {
+        let folders = serde_json::json!([
+            {"folder": "Dep", "code": "ownership_conflict", "reason": "unmanaged"}
+        ]);
+        let refusal = serde_json::json!({ "folders": folders, "required_by": ["Req"] });
+        assert_eq!(
+            item_details(ErrorCode::OwnershipConflict, &refusal),
+            Some(refusal.clone())
+        );
+        // The same refusal of an addon the user named keeps nothing: the command's own
+        // error carries it when every item failed.
+        let requested = serde_json::json!({ "folders": folders });
+        assert_eq!(item_details(ErrorCode::OwnershipConflict, &requested), None);
     }
 
     fn change(addon: &str, kind: ChangeKind, from: Option<&str>, to: Option<&str>) -> Change {
