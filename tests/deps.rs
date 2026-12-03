@@ -2866,3 +2866,110 @@ fn an_owner_only_optionally_wanted_gains_no_edge_and_touches_no_other_record() {
         r.context()
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// A dependency the transaction cannot take in (omad-yu7nd)
+
+/// LittleWigs requires `BigWigs_Core`, which `o/bigwigs` ships beside `BigWigs`. With
+/// `chain`, Top requires Mid, which requires `BigWigs_Core` as well. `o/bigwigsng` is
+/// another project whose one folder is `BigWigs`: installed by the same command it is
+/// the addon BigWigs, so the dependency, BigWigs again from `o/bigwigs`, would change
+/// that addon twice and cannot join the transaction.
+fn two_projects_named_bigwigs(chain: bool) -> Home {
+    let little = [folder("LittleWigs", &["BigWigs_Core"])];
+    let bigwigs = [folder("BigWigs", &[]), folder("BigWigs_Core", &[])];
+    let top = [folder("Top", &["Mid"])];
+    let mid = [folder("Mid", &["BigWigs_Core"])];
+    let mut nodes = vec![
+        node("https://github.com/o/littlewigs", &little),
+        node("https://github.com/o/bigwigs", &bigwigs),
+    ];
+    if chain {
+        nodes.push(node("https://github.com/o/top", &top));
+        nodes.push(node("https://github.com/o/mid", &mid));
+    }
+    let home = graph(&nodes);
+    release_graph(
+        &home.http,
+        &[node(
+            "https://github.com/o/bigwigsng",
+            &[folder("BigWigs", &[])],
+        )],
+    );
+    home
+}
+
+/// What a run left of the dependency that could not join it.
+#[derive(Debug, PartialEq)]
+struct LeftOfIt {
+    partial: Value,
+    /// Each failed item's `(request, required_by)`.
+    failed: Vec<(Value, Value)>,
+    /// BigWigs's `required_by`.
+    required_by: Option<Vec<String>>,
+    /// Whether `BigWigs_Core` is in AddOns.
+    core_on_disk: bool,
+}
+
+impl LeftOfIt {
+    fn of(home: &Home, envelope: &Value) -> Self {
+        Self {
+            partial: envelope["partial"].clone(),
+            failed: items(envelope)
+                .iter()
+                .filter(|i| i["status"] == "failed")
+                .map(|i| (i["request"].clone(), i["required_by"].clone()))
+                .collect(),
+            required_by: record_of(home, "BigWigs").map(|r| r.required_by),
+            core_on_disk: home.addons("_retail_").join("BigWigs_Core").exists(),
+        }
+    }
+
+    /// One failed item, for `BigWigs_Core`, naming `requesters`; nothing else left.
+    fn failed_for(requesters: &[&str]) -> Self {
+        Self {
+            partial: json!(true),
+            failed: vec![(json!("BigWigs_Core"), json!(requesters))],
+            required_by: Some(Vec::new()),
+            core_on_disk: false,
+        }
+    }
+}
+
+/// A dependency that plans cleanly and is then refused by the transaction (its addon is
+/// already changed there) is one that failed. Nothing of it stays behind for the rest of
+/// the plan: a later round that needs one of its folders finds no owner to record, and
+/// its requester is named on the same failed item.
+#[test]
+fn a_dependency_the_transaction_cannot_take_in_is_one_that_failed() {
+    let home = two_projects_named_bigwigs(false);
+    let r = home.run(&["install", "gh:o/bigwigsng", "littlewigs", "-t", "retail"]);
+    assert_eq!(
+        LeftOfIt::of(&home, &r.expect(0)),
+        LeftOfIt::failed_for(&["LittleWigs"]),
+        "{}",
+        r.context()
+    );
+
+    let home = two_projects_named_bigwigs(true);
+    let r = home.run(&[
+        "install",
+        "gh:o/bigwigsng",
+        "littlewigs",
+        "top",
+        "-t",
+        "retail",
+    ]);
+    assert_eq!(
+        LeftOfIt::of(&home, &r.expect(0)),
+        LeftOfIt::failed_for(&["LittleWigs", "Mid"]),
+        "{}",
+        r.context()
+    );
+    // Mid itself installed as Top's dependency, and says what it could not get.
+    let mid = record_of(&home, "Mid").unwrap();
+    assert_eq!(
+        (mid.reason, names(&mid.required_by)),
+        (AddonReason::Dependency, vec!["Top"])
+    );
+}

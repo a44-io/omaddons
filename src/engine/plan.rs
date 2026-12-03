@@ -2891,7 +2891,7 @@ impl TargetPlanner<'_> {
                 let u = unresolved(UnresolvedReason::NotRequested, Vec::new());
                 self.unresolved(tp, requester, u, None);
             }
-            None => self.resolved(tp, rounds, requester, dep),
+            None => self.resolved(tp, failures, rounds, requester, dep),
         }
     }
 
@@ -2899,6 +2899,7 @@ impl TargetPlanner<'_> {
     fn resolved(
         &self,
         tp: &mut TargetPlan,
+        failures: &mut [PlanFailure],
         rounds: &mut Rounds<'_>,
         requester: &str,
         dep: FolderName,
@@ -2950,6 +2951,7 @@ impl TargetPlanner<'_> {
                         self.unresolved(tp, requester, u, *detail);
                     }
                     Some(Settled::Failed) => {
+                        name_requester(failures, &r#ref, &self.target.id, requester);
                         let report = tp.dependencies.entry(requester.to_owned()).or_default();
                         report.failed.push((dep, r#ref));
                     }
@@ -3014,21 +3016,35 @@ impl TargetPlanner<'_> {
             let set = answers.get(&w).map(|f| f.set.clone());
             match self.plan_dependency(&dep, &w, set) {
                 Ok(Ok(planned)) => {
-                    claim_work(&mut self.view.borrow_mut(), &planned.work);
+                    let addon = planned.work.addon.clone();
+                    let shipped: Vec<FolderName> = planned
+                        .work
+                        .inspected()
+                        .map(|i| i.folders.iter().map(|f| f.name.clone()).collect())
+                        .unwrap_or_default();
+                    // Merged before anything is said of it (omad-yu7nd): a dependency
+                    // the transaction cannot take in (its addon is already changed
+                    // there) is one that failed, and leaves no claim, count or
+                    // `installs` entry for the rest of the plan to read.
+                    if let Err(error) = Planned::Change(planned).merge_into(tp, &self.target.id) {
+                        rounds.settled.insert(id, Settled::Failed);
+                        self.dependency_failed(tp, failures, &dep, error);
+                        continue;
+                    }
+                    let key = TargetRecord::addon_key(&addon);
+                    if let Some(work) = tp
+                        .work
+                        .iter()
+                        .find(|w| TargetRecord::addon_key(&w.addon) == key)
+                    {
+                        claim_work(&mut self.view.borrow_mut(), work);
+                    }
                     rounds.installed += 1;
-                    let ships = |folder: &FolderName| {
-                        planned
-                            .work
-                            .inspected()
-                            .is_some_and(|i| i.folders.iter().any(|f| f.name == *folder))
-                    };
                     for (folder, requesters) in dep.needs() {
                         for requester in requesters {
-                            if ships(folder) {
+                            if shipped.contains(folder) {
                                 let report = tp.dependencies.entry(requester.clone()).or_default();
-                                report
-                                    .installs
-                                    .push((folder.clone(), planned.work.addon.clone()));
+                                report.installs.push((folder.clone(), addon.clone()));
                             } else {
                                 // The release the first folder chose does not ship this
                                 // one here.
@@ -3042,9 +3058,6 @@ impl TargetPlanner<'_> {
                         }
                     }
                     rounds.settled.insert(id, Settled::Planned);
-                    if let Err(error) = Planned::Change(planned).merge_into(tp, &self.target.id) {
-                        self.dependency_failed(tp, failures, &dep, error);
-                    }
                 }
                 Ok(Err(reason)) => {
                     rounds.settled.insert(id, Settled::Skipped(reason, None));
@@ -3479,6 +3492,36 @@ impl TargetPlanner<'_> {
             }
         }
         failures.push(failure(Some(dep.r#ref.clone()), None, self.target, error));
+    }
+}
+
+/// Names `requester` on the failure of the dependency `r#ref` on `target`, the one
+/// [`Planner::dependency_failed`] made: an addon that comes to a failed dependency in a
+/// later round requires it like the first ones, and the failed item and its warning list
+/// who does. A requested ref's own failure names no requester and stays as it is.
+fn name_requester(failures: &mut [PlanFailure], r#ref: &Ref, target: &str, requester: &str) {
+    let id = r#ref.identity();
+    let add = |details: &mut Value| {
+        let Some(listed) = details.get_mut("required_by") else {
+            return;
+        };
+        let mut names: BTreeSet<String> = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.as_str().map(str::to_owned))
+            .collect();
+        names.insert(requester.to_owned());
+        *listed = json!(names);
+    };
+    for failure in failures
+        .iter_mut()
+        .filter(|f| f.target == target && f.r#ref.as_ref().is_some_and(|r| r.identity() == id))
+    {
+        add(&mut failure.error.details);
+        if let Some(cause) = &mut failure.cause {
+            add(&mut cause.details);
+        }
     }
 }
 
