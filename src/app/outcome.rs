@@ -404,7 +404,11 @@ pub struct TargetResult {
     /// `null` when no swap happened.
     pub atomic_swap: Option<bool>,
     pub creates_addons_dir: bool,
-    /// Nothing of this target committed (its items say `failed` with this error).
+    /// Why nothing of this target committed; `null` when nothing failed here. Each item
+    /// that had a change to make says `failed` with this error, and an item the command
+    /// decided without the engine (skipped as `pinned` or `static`, or `unchanged`) keeps
+    /// its status. A run with nothing to change that could not read the client's marker
+    /// sets it with every item as it was judged, so none is `failed`.
     pub error: Option<ErrorBody>,
     /// `adopt` only: how sure adoption is of each addon it adopts here (or, in a dry
     /// run, would adopt), in item order (omad-kbtn). Omitted on every other command.
