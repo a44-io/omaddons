@@ -1297,7 +1297,7 @@ Every network request and git subprocess omaddons made, with a summary by host a
 
 The bar widget for [Omarchy](https://omarchy.org)'s desktop. A gamepad button on every monitor's bar says what needs you, and its panel, by keys or mouse, updates, installs, repairs, backs up, restores and undoes. Everything it does is an omaddons command line, recorded with `--actor widget`, so its changes can be undone. The [screenshots at the top](#omaddons) show it.
 
-The widget is its own repository, [a44-io/omaddons-omarchy](https://github.com/a44-io/omaddons-omarchy), and an ordinary Omarchy plugin (id `a44.omaddons`). Its source lives in this repository under `omarchy/` and is published to that repository with release 0.3.0. Until then, a development build installs it from a local export named by `OMADDONS_WIDGET_REPO`.
+The widget is its own repository, [a44-io/omaddons-omarchy](https://github.com/a44-io/omaddons-omarchy), and an ordinary Omarchy plugin (id `a44.omaddons`). Its source lives in this repository under `omarchy/`, and each release, from the release candidate 0.3.0-rc.1 on, publishes it to that repository with `argc widget-publish`. A development build can install it from a local export named by `OMADDONS_WIDGET_REPO`.
 
 ```bash
 omaddons omarchy install                       # right section; then says how to move it and bind a key
