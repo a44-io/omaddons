@@ -287,6 +287,9 @@ TestCase {
     settle(answers)
     verify(onboardingCard().visible)
     compare(onboardingCard().title, "Take over the addons already on Retail?")
+    // Nothing managed, nothing running: the footer has nothing to say, no client count
+    // and no "never checked" (omad-8c50i.9).
+    compare(child("freshness").text, "")
     // The addons the take-over adopts, as Issues and the plan sheet count them, then the
     // folders it leaves, in the plan sheet's words (omad-8c50i.8, .13).
     compare(onboardingCard().body, "2 addons there came by hand or from another addon manager. omaddons can manage them "

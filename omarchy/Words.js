@@ -546,7 +546,7 @@ var COPY = {
   "state.what.backups": "your backups",
   "state.age.unknown": "earlier",
   "state.action.retry": "Try again",
-  "state.action.check": "Check now",
+  "state.action.check": "Check for updates",
   "state.action.search": "Search",
   "state.action.take_over": "Take over…",
   "state.action.backup": "Back up now",
@@ -745,8 +745,17 @@ var COPY = {
   "bar.problems": { "one": "1 problem", "other": "{n} problems" },
   "bar.client": "{client} · {facts}",
   "bar.running_unknown": "Can't tell if the game is running",
-  "bar.checked": "Checked {age}",
+  "bar.checked": "Updates checked {age}",
   "bar.unchecked": "Not checked for updates yet",
+  // The check (⟳, c, the bar's right click): it asks the addon sources for newer
+  // releases, so it names updates, never "refresh" (omad-8c50i.9).
+  "check.action": "Check for updates",
+  "check.running": "Checking for updates…",
+  // The panel's footer says only what is unusual (omad-8c50i.9): when updates were last
+  // checked, while a client in scope manages an addon, and which client runs.
+  "footer.checked": "Updates checked {age}",
+  "footer.running": "{clients} running",
+  "footer.running.scope": "running",
   "bar.no_addons": "No addons yet",
   "bar.hints": "Left: open · Middle: {view} · Right: check for updates",
   "bar.hints.broken": "Left: open to see what to do",

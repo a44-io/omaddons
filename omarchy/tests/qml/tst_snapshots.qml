@@ -136,7 +136,7 @@ TestCase {
         ProgressBar { width: parent.width }
         EmptyState {
           width: parent.width; glyph: String.fromCodePoint(0xF05E0); sentence: "All up to date. Checked 25 min ago."
-          actionText: "Check now"; actionKey: "c"
+          actionText: "Check for updates"; actionKey: "c"
         }
         NoticeCard {
           width: parent.width; kind: "failure"; title: "Couldn't reach GitHub"; body: "Check the connection."
@@ -759,8 +759,8 @@ TestCase {
   // A read whose child the watchdog let go (1n2p.34): the failure card, with Copy details.
   function test_failure_stuck() {
     open(everyday(), "updates")
-    service.lastError = { "message": Model.failureWords("Check now", "stuck"), "code": "stuck", "fixes": [], "fixText": "",
-      "details": Model.failureDetails({ "label": "Check now", "outcome": "stuck", "argv": ["omaddons", "outdated"], "tail": [] }, {}, "0.1.0") }
+    service.lastError = { "message": Model.failureWords(Model.copy("check.action"), "stuck"), "code": "stuck", "fixes": [], "fixText": "",
+      "details": Model.failureDetails({ "label": Model.copy("check.action"), "outcome": "stuck", "argv": ["omaddons", "outdated"], "tail": [] }, {}, "0.1.0") }
     shoot("failure-stuck")
   }
 

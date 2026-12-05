@@ -601,7 +601,7 @@ TestCase {
   }
 
   function test_every_button_with_a_key_says_it_from_the_key_map() {
-    compare(child("checkButton").tooltipText, "Check now (" + Model.keyHint("check") + ")")
+    compare(child("checkButton").tooltipText, "Check for updates (" + Model.keyHint("check") + ")")
     compare(child("undoButton").tooltipText, "Undo update on era (" + Model.keyHint("undo") + ")")
     compare(child("openButton").tooltipText, "Open AddOns (" + Model.keyHint("open") + ")")
     verify(child("undoButton").tooltipText.endsWith("(Ctrl+Z)"))
@@ -931,7 +931,7 @@ TestCase {
   }
 
   function checkActivity() {
-    return Model.activityStart({ "id": 2, "resource": "check", "kind": "data", "lane": "network", "label": "Check now" }, Date.now(), null)
+    return Model.activityStart({ "id": 2, "resource": "check", "kind": "data", "lane": "network", "label": "Check for updates" }, Date.now(), null)
   }
 
   function test_the_footer_shows_progress_the_result_and_the_fix() {
@@ -1174,12 +1174,12 @@ TestCase {
   // ------------------------------------------------------------- the frame (design doc §2.1)
 
   // The hero says "omaddons" on every screen with nothing under it (omad-224l): the
-  // scope is the Dropdown's, the counts the tabs', who runs and how many clients the
-  // footer's. Its glyph still says what needs you.
+  // scope is the Dropdown's, the counts the tabs', when updates were checked and who runs
+  // the footer's. Its glyph still says what needs you.
   function test_the_hero_says_omaddons_alone_and_its_glyph_what_needs_you() {
     var hero = child("hero")
     compare([hero.title, hero.meta, hero.detail], ["omaddons", "", ""])
-    compare(child("freshness").text, "2 clients · checked just now · retail running")
+    compare(child("freshness").text, "Updates checked just now · retail running")
     keyClick("t")
     compare(view.filter, "era")
     compare([hero.title, hero.meta, hero.detail], ["omaddons", "", ""])
@@ -1253,8 +1253,8 @@ TestCase {
     compare(scope.currentLabel(), "Burning Crusade Anniversary")
     keyClick("t")
     compare(view.filter, "")
-    // The footer's "N clients" counts the clients on this computer.
-    verify(child("freshness").text.indexOf("3 clients") === 0, child("freshness").text)
+    // The footer counts no clients: the open Dropdown names them (omad-8c50i.9).
+    verify(child("freshness").text.indexOf("client") === -1, child("freshness").text)
   }
 
   // §2.2: a panel opens on the one running client; else on the scope a panel showed
@@ -1374,7 +1374,7 @@ TestCase {
     verify(card.visible)
     var cardY = card.mapToItem(view, 0, 0).y
     verify(cardY >= 0 && cardY + card.height <= view.height, "the failure card is inside the panel at " + cardY)
-    compare(child("freshness").text, "2 clients · checked just now · retail running")
+    compare(child("freshness").text, "Updates checked just now · retail running")
   }
 
   function test_esc_backs_out_one_layer_at_a_time_dialog_page_filter_panel() {
@@ -1498,10 +1498,11 @@ TestCase {
   function test_check_now_spins_while_a_check_runs() {
     var button = child("checkButton")
     verify(!button.spinning)
-    compare(button.tooltipText, "Check now (c)")
+    // It names what it checks: updates, never "refresh" (omad-8c50i.9).
+    compare(button.tooltipText, "Check for updates (c)")
     svc.checking = true
     verify(button.spinning)
-    compare(button.tooltipText, "Checking… (c)")
+    compare(button.tooltipText, "Checking for updates… (c)")
     tryVerify(function() { return button.rotation !== 0 })
     svc.checking = false
     tryCompare(button, "rotation", 0)
@@ -1511,7 +1512,7 @@ TestCase {
     try {
       svc.checking = true
       verify(button.spinning)
-      compare(button.tooltipText, "Checking… (c)")
+      compare(button.tooltipText, "Checking for updates… (c)")
       wait(150)
       compare(button.rotation, 0)
     } finally {

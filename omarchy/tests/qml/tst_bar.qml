@@ -141,9 +141,9 @@ TestCase {
     compare(look(widget), ["gamepad", false, false, false, false, "", false, 0, false])
     compare(part(widget, "button").tooltipText, "All good")
     // Updates: the accent badge counts them.
-    svc.bar = barModel({ "state": "updates", "badge": 4, "tooltip": ["4 updates", "Checked 3 min ago"] })
+    svc.bar = barModel({ "state": "updates", "badge": 4, "tooltip": ["4 updates", "Updates checked 3 min ago"] })
     compare(look(widget), ["gamepad", false, false, false, true, "4", false, 0, false])
-    compare(part(widget, "button").tooltipText, "4 updates\nChecked 3 min ago")
+    compare(part(widget, "button").tooltipText, "4 updates\nUpdates checked 3 min ago")
     svc.bar = barModel({ "state": "updates", "badge": 120 })
     compare(part(widget, "badgeCount").text, "99+")
     // Attention, with or without updates: the urgent glyph, the urgent badge counting

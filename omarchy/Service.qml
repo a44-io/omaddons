@@ -415,8 +415,9 @@ Item {
   }
 
   // Whether the check was taken: false when the network lane's queue is full (UX-42).
+  // Its label is what the activity bar and a failure card say it was (omad-8c50i.9).
   function check() {
-    return request({ "resource": "check", "template": "check", "lane": "network", "label": "Check now" })
+    return request({ "resource": "check", "template": "check", "lane": "network", "label": Model.copy("check.action") })
   }
 
   // The activity bar's Cancel: the read it shows stops (SIGTERM, then SIGKILL after the

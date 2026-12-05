@@ -349,7 +349,7 @@ TestCase {
 
   function test_an_empty_state_says_its_sentence_and_offers_one_action() {
     var empty = make(emptyComponent, { "glyph": String.fromCodePoint(0xF05E0), "sentence": "All up to date. Checked 25 min ago.",
-      "actionText": "Check now", "actionKey": "c" })
+      "actionText": "Check for updates", "actionKey": "c" })
     compare(child(empty, "emptySentence").text, "All up to date. Checked 25 min ago.")
     var fired = 0
     empty.action.connect(function() { fired++ })

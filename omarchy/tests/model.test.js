@@ -1598,13 +1598,13 @@ describe("the bar button", () => {
   test("idle: nothing to do, no badge, no mark", () => {
     const b = bar(status("status-idle"))
     expect(view(b)).toEqual(["idle", 0, false, false, false, false, ""])
-    expect(b.tooltip).toEqual(["All good", "Checked 25 min ago", "Left: open · Middle: Updates · Right: check for updates"])
+    expect(b.tooltip).toEqual(["All good", "Updates checked 25 min ago", "Left: open · Middle: Updates · Right: check for updates"])
   })
 
   test("updates: the accent badge counts them, one line per client", () => {
     const b = bar(status("status-updates"))
     expect(view(b)).toEqual(["updates", 4, false, false, false, false, ""])
-    expect(b.tooltip).toEqual(["4 updates", "Classic Era · 2 updates", "Retail · 2 updates", "Checked 25 min ago",
+    expect(b.tooltip).toEqual(["4 updates", "Classic Era · 2 updates", "Retail · 2 updates", "Updates checked 25 min ago",
       "Left: open · Middle: Updates · Right: check for updates"])
   })
 
@@ -2072,15 +2072,29 @@ describe("the panel frame", () => {
     expect(M.heroState(model.summary, erroring, "era", [], false)).toBe("quiet")
   })
 
-  test("the freshness footer says how many clients, when checked, and who runs", () => {
+  // omad-8c50i.9: only what is unusual. When updates were checked, while a client in
+  // scope manages an addon; who runs. Never a client count, never "never checked".
+  test("the freshness footer says only when updates were checked and who runs", () => {
     const running = fixture("status-running")
     const at = Date.parse(running.data.targets[0].updates.checked_at) + 25 * 60000
     const r = M.reduceStatus(running, at)
-    expect(M.footerText(r.summary, r.targets, "", at)).toBe("2 clients · checked 25 min ago · Retail running")
-    expect(M.footerText(r.summary, r.targets, "retail", at)).toMatch(/^checked (just now|\d+ min ago) · running$/)
-    expect(M.footerText(r.summary, r.targets, "era", at)).toBe("checked 25 min ago")
-    const never = r.targets.map((t) => Object.assign({}, t, { "updates": null, "running": false }))
-    expect(M.footerText(r.summary, never, "", at)).toBe("2 clients · never checked")
+    const footer = (targets, filter) => M.footerText(r.summary, targets, filter, at)
+    const as = (changes) => r.targets.map((t) => Object.assign({}, t, changes))
+    // Managed and checked: the scope's oldest check, then who runs.
+    expect(footer(r.targets, "")).toBe("Updates checked 25 min ago · Retail running")
+    expect(footer(r.targets, "retail")).toMatch(/^Updates checked (just now|\d+ min ago) · running$/)
+    expect(footer(r.targets, "era")).toBe("Updates checked 25 min ago")
+    // Nothing managed: no check to speak of, only who runs ("Running" alone under one).
+    const none = as({ "addons": 0 })
+    expect(M.managesNone(none, "")).toBe(true)
+    expect(footer(none, "")).toBe("Retail running")
+    expect(footer(none, "retail")).toBe("Running")
+    expect(footer(none, "era")).toBe("")
+    // Managed and never checked: nothing (the Updates view says "Not checked for updates yet.").
+    expect(footer(as({ "updates": null, "running": false }), "")).toBe("")
+    // A client whose counts are unknown may manage some: its check still shows.
+    expect(footer(as({ "addons": null, "running": false }), "")).toBe("Updates checked 25 min ago")
+    for (const filter of ["", "retail", "era"]) expect(footer(r.targets, filter)).not.toMatch(/client|never/)
     expect(M.footerText(null, r.targets, "", at)).toBe("")
   })
 
@@ -2171,7 +2185,8 @@ describe("the panel frame", () => {
     test("the clients counted are the ones on this computer", () => {
       const r = M.reduceStatus(fixture("status-clients"), NOW)
       expect(M.liveTargets(r.targets).length).toBe(5)
-      expect(M.footerText(r.summary, r.targets, "", NOW)).toMatch(/^5 clients · /)
+      // The footer counts none of them (omad-8c50i.9): the open Dropdown names them.
+      expect(M.footerText(r.summary, r.targets, "", NOW)).not.toMatch(/client/)
       expect(M.liveTargets(null)).toEqual([])
     })
 

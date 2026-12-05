@@ -99,12 +99,6 @@ function sinceText(iso, nowMs) {
   return plural(Math.floor(hours / 24), "day") + " ago"
 }
 
-// "checked 25 min ago".
-function ageText(iso, nowMs) {
-  var since = sinceText(iso, nowMs)
-  return since ? "checked " + since : ""
-}
-
 // ------------------------------------------------------------ from activity (1n2p.18)
 
 function isSafeHost(host) {

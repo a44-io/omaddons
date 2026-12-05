@@ -57,7 +57,6 @@ var stringList = View.stringList
 var INSTANT_PATTERN = View.INSTANT_PATTERN
 var instantMs = View.instantMs
 var sinceText = View.sinceText
-var ageText = View.ageText
 var isSafeHost = View.isSafeHost
 var isSafeUrl = View.isSafeUrl
 var dateText = View.dateText
@@ -132,6 +131,7 @@ var clientGroup = View.clientGroup
 var scopeFacts = View.scopeFacts
 var heroTitle = View.heroTitle
 var heroState = View.heroState
+var managesNone = View.managesNone
 var footerText = View.footerText
 var scopeOptions = View.scopeOptions
 var viewCounts = View.viewCounts
@@ -2589,14 +2589,6 @@ function keyHintLine(pluginId) {
 // A client that has a status line for its Lua errors and records none (no BugGrabber).
 function capturesNothing(t) {
   return !!t && !!t.errors && t.errors.capture === "none"
-}
-
-// Whether no client in `filter`'s scope manages an addon: every live client there
-// reports `addons` 0 (omad-8c50i.4). A client whose counts are unknown (null) may manage
-// some, so it is never called empty; no live client in scope is not "none" either.
-function managesNone(targets, filter) {
-  var live = liveTargets(scopeTargets(targets, filter))
-  return live.length > 0 && live.every(function(t) { return t.addons === 0 })
 }
 
 // The client a take-over offers next: the first live client in `filter`'s scope, in
@@ -6146,7 +6138,6 @@ if (typeof module !== "undefined") {
     reduceSearch: reduceSearch,
     reduceErrors: reduceErrors,
     reduceBackups: reduceBackups,
-    ageText: ageText,
     progressLine: progressLine,
     ACTIVITY_STALL_MS: ACTIVITY_STALL_MS,
     ACTIVITY_ELAPSED_MS: ACTIVITY_ELAPSED_MS,

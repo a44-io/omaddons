@@ -1306,7 +1306,7 @@ TestCase {
     compare(findChild(row("issueRow", 3), "issueButton_fix").text, "Back up Retail")
     findChild(row("issueRow", 3), "issueButton_fix").clicked()
     compare(json(svc.runs[0]), json(["backup_target", { "target": "retail" }, "Back up Retail"]))
-    // Check for updates: Check now.
+    // Not checked for updates lately: the check runs.
     keyClick("g")
     keyClick("j")
     keyClick(Qt.Key_Return)

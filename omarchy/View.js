@@ -38,7 +38,6 @@ var stringList = Shared.stringList
 var INSTANT_PATTERN = Shared.INSTANT_PATTERN
 var instantMs = Shared.instantMs
 var sinceText = Shared.sinceText
-var ageText = Shared.ageText
 var isSafeHost = Shared.isSafeHost
 var isSafeUrl = Shared.isSafeUrl
 var dateText = Shared.dateText
@@ -813,22 +812,37 @@ function heroState(summary, targets, filter, machineIssues, busy) {
   return busy ? "busy" : "quiet"
 }
 
-// The freshness footer (§2.1, §6.4): "6 clients · checked 25 min ago · Retail
-// running"; under one client "checked 25 min ago · running". The check is the scope's
-// oldest; "never checked" when none was. A missing client is not counted.
+// Whether no client in `filter`'s scope manages an addon: every live client there
+// reports `addons` 0 (omad-8c50i.4). A client whose counts are unknown (null) may manage
+// some, so it is never called empty; no live client in scope is not "none" either.
+function managesNone(targets, filter) {
+  var live = liveTargets(scopeTargets(targets, filter))
+  return live.length > 0 && live.every(function(t) { return t.addons === 0 })
+}
+
+// The freshness footer (§2.1, §6.4), which says only what is unusual (omad-8c50i.9):
+// when updates were last checked, the scope's oldest check, while a client in scope
+// manages an addon; and who runs. "Updates checked 25 min ago · Retail running"; under
+// one client "Updates checked 25 min ago · running"; "" when neither is to say. No
+// client count: the open Dropdown names them.
 function footerText(summary, targets, filter, nowMs) {
   if (!summary) return ""
   var scoped = scopeTargets(targets, filter)
-  var parts = filter ? [] : [plural(liveTargets(scoped).length, "client")]
+  var parts = []
   var oldest = null
   for (var i = 0; i < scoped.length; i++) {
     var checked = scoped[i].updates ? scoped[i].updates.checkedAt : null
     if (checked && (!oldest || instantMs(checked) < instantMs(oldest))) oldest = checked
   }
-  if (scoped.length > 0) parts.push(oldest ? ageText(oldest, nowMs) : "never checked")
+  var since = oldest && !managesNone(targets, filter) ? sinceText(oldest, nowMs) : ""
+  if (since) parts.push(copy("footer.checked", { "age": since }))
   var facts = scopeFacts(targets, filter, [])
-  if (facts.running.length > 0) parts.push(filter ? "running" : joinNames(facts.running) + " running")
-  return parts.join(" · ")
+  if (facts.running.length > 0) {
+    parts.push(filter ? copy("footer.running.scope") : copy("footer.running", { "clients": joinNames(facts.running) }))
+  }
+  var text = parts.join(" · ")
+  // A line's first word starts with a capital: "Running" alone under one client.
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 // The scope Dropdown's options (§2.1, §2.2): "All clients · 3 updates · 2 new errors"

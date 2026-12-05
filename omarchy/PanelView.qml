@@ -969,7 +969,8 @@ Item {
                 objectName: "checkButton"
                 // U+F04E6 nf-md-sync: it spins while a check runs (UX-01).
                 iconText: String.fromCodePoint(0xF04E6)
-                tooltipText: Model.withKey(spinning ? "Checking…" : "Check now", "check")
+                // It names what it checks: updates, never "refresh" (omad-8c50i.9).
+                tooltipText: Model.withKey(Model.copy(spinning ? "check.running" : "check.action"), "check")
                 Accessible.role: Accessible.Button
                 Accessible.name: tooltipText
                 readonly property bool spinning: !!root.svc && root.svc.checking === true

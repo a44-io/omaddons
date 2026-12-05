@@ -652,7 +652,7 @@ TestCase {
     busyNetworkLane()
     askBackgroundCheck()
     verify(service.check(), "Check now is taken")
-    compare(queuedChecks(), JSON.stringify([["check", "user", "Check now"]]), "one check, the player's")
+    compare(queuedChecks(), JSON.stringify([["check", "user", "Check for updates"]]), "one check, the player's")
     endSearch()
     var check = lastRun("outdated")
     verify(check !== null && check.process.running, "the check runs: " + launchLog())
@@ -670,11 +670,11 @@ TestCase {
     busyNetworkLane()
     verify(service.check(), "Check now is taken")
     askBackgroundCheck()
-    compare(queuedChecks(), JSON.stringify([["check", "user", "Check now"]]), "one check, the player's")
+    compare(queuedChecks(), JSON.stringify([["check", "user", "Check for updates"]]), "one check, the player's")
     endSearch()
     var check = lastRun("outdated")
     verify(check !== null && check.process.running, "the check runs: " + launchLog())
-    compare(service.activities.network.label, "Check now")
+    compare(service.activities.network.label, "Check for updates")
     check.process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
       "command": "outdated", "exit_code": 1, "partial": false, "warnings": [], "commands": [],
       "error": { "code": "network", "message": "could not reach the sources", "fix": null } }))
