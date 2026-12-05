@@ -157,6 +157,24 @@ pub enum Stale {
     OmaddonsOlder,
 }
 
+impl Stale {
+    /// What fixes it: `omarchy install`, which replaces a render; in words, Omarchy's
+    /// plugin update for a checkout older than this binary's contract, or an omaddons
+    /// upgrade for one that needs a later contract. `omarchy status`, `status` and the
+    /// install's own warning say it alike.
+    pub fn fix(self) -> Suggestion {
+        match self {
+            Self::Rendered => Suggestion::command(["omaddons", "omarchy", "install"]),
+            Self::WidgetOlder => Suggestion::text(
+                "update the widget through Omarchy: omarchy plugin update a44.omaddons",
+            ),
+            Self::OmaddonsOlder => Suggestion::text(
+                "upgrade omaddons to a build that speaks the contract the widget needs (with mise: mise upgrade github:a44-io/omaddons)",
+            ),
+        }
+    }
+}
+
 /// What a checkout's manifest says of this binary: its `omaddons.contract_min` against
 /// this binary's contract ([`crate::output::SCHEMA_VERSION`]). A manifest that names no
 /// minimum, or none that reads as `M.N`, is taken to read this contract.
@@ -231,6 +249,8 @@ pub struct Report {
     /// `OMADDONS_WIDGET_REPO`), which a dry run names: before the clone, no version is
     /// known. For the human output only, never in the envelope.
     pub repository: String,
+    /// `-v` notes: what Omarchy's add brought (its id, version and entry points).
+    pub notes: Vec<String>,
 }
 
 /// What the widget's folder holds.
@@ -325,16 +345,19 @@ pub fn install(ctx: &Context, opts: Options) -> Result<Report> {
         return Err(shell_unreachable());
     }
     if ctx.dry_run || (current && legacy.is_none() && (!opts.enable || placed.is_some())) {
+        let plugin = describe(&paths);
         return Ok(Report {
             installed,
             enabled: enabled_now(placed),
-            plugin: describe(&paths),
-            warnings: Vec::new(),
+            warnings: outdated_checkout(&plugin).into_iter().collect(),
+            plugin,
             repository: url,
+            notes: Vec::new(),
         });
     }
 
     let mut warnings = Vec::new();
+    let mut notes = Vec::new();
     let mut older = Vec::new();
     if state == Folder::Older {
         older.push(plugin_dir.clone());
@@ -347,6 +370,7 @@ pub fn install(ctx: &Context, opts: Options) -> Result<Report> {
             &older,
             (!current).then_some(url.as_str()),
             &mut warnings,
+            &mut notes,
         )?;
         crate::state::doorbell::ring(&paths, ctx.command, ctx.actor);
         if current {
@@ -373,13 +397,42 @@ pub fn install(ctx: &Context, opts: Options) -> Result<Report> {
         },
         other => other,
     };
+    let plugin = describe(&paths);
+    warnings.extend(outdated_checkout(&plugin));
     Ok(Report {
         installed,
         enabled,
-        plugin: describe(&paths),
+        plugin,
         warnings,
         repository: url,
+        notes,
     })
+}
+
+/// `widget_outdated` for the widget's checkout (or a developer's link) that this binary
+/// cannot serve as it is, its manifest's minimum contract another than this binary's: it
+/// stays installed, and the warning names the side to update, as `omarchy status` does.
+/// A render is replaced by the install itself, so it never gets one here.
+fn outdated_checkout(plugin: &PluginInfo) -> Option<Warning> {
+    let stale = plugin
+        .stale
+        .filter(|stale| matches!(stale, Stale::WidgetOlder | Stale::OmaddonsOlder))?;
+    let wanted = plugin.contract_min.as_deref().unwrap_or("?");
+    let speaks = crate::output::SCHEMA_VERSION;
+    let side = if stale == Stale::OmaddonsOlder {
+        "needs"
+    } else {
+        "reads"
+    };
+    Some(
+        Warning::new(
+            crate::error::WarningCode::WidgetOutdated,
+            format!(
+                "the widget is installed, but it {side} contract {wanted} and this omaddons speaks {speaks}, so it stays read-only"
+            ),
+        )
+        .with_fix(stale.fix()),
+    )
 }
 
 /// The repository to add: `OMADDONS_WIDGET_REPO` when set, else [`WIDGET_REPOSITORY`].
@@ -402,15 +455,18 @@ fn repository() -> Result<String> {
 
 /// Moves `older` out (one rename each under the global lock), then, when given, adds
 /// the repository at `add` through Omarchy and records a `widget` history line; if the
-/// add fails, the older widgets go back where they were and nothing is recorded. With
-/// nothing to add (the checkout is there; only a legacy folder went), the history line
-/// is recorded with the move.
+/// add fails, the older widgets go back where they were and nothing is recorded. An add
+/// that leaves no widget's checkout in its place fails too, whatever Omarchy's exit: what
+/// it put there is not the widget, and is taken back out first (omad-widget-plugin-3bcbh.16).
+/// With nothing to add (the checkout is there; only a legacy folder went), the history
+/// line is recorded with the move.
 fn replace(
     ctx: &Context,
     paths: &Paths,
     older: &[PathBuf],
     add: Option<&str>,
     warnings: &mut Vec<Warning>,
+    notes: &mut Vec<String>,
 ) -> Result<()> {
     let op = TxId::new();
     let inflight = InflightLock::create(paths, &op)?;
@@ -428,23 +484,51 @@ fn replace(
         let added = failpoint::hit(ADDING)
             .map_err(|err| err.to_string())
             .and_then(|()| shell::plugin_add(url));
-        // A tool that failed after moving the checkout into place (its rescan) added it.
+        // What stands in the widget's place now, this run's add put there: the place was
+        // empty, the older widgets moved out.
         let id = paths.omarchy_plugin_id();
-        let in_place = folder(&paths.omarchy_plugin_dir(), &id) == Folder::Checkout;
-        match added {
-            Err(said) if !in_place => {
-                let back = unpark(ctx, paths, &scopes, &parked);
-                release(&scopes, paths, parked.iter().map(|p| &p.lock));
-                prune_own(&scopes, &[], &inflight, paths, &op);
-                back?;
-                return Err(add_failed(url, &said));
-            }
-            Err(said) => warnings.push(Warning::new(
+        let dir = paths.omarchy_plugin_dir();
+        let landed = folder(&dir, &id);
+        let manifest = legacy::installed_manifest(&dir);
+        match (added, landed) {
+            // A tool that failed after moving the checkout into place (its rescan) added it.
+            (Err(said), Folder::Checkout) => warnings.push(Warning::new(
                 crate::error::WarningCode::OmarchyShellUnreachable,
                 format!("the widget was added, but Omarchy's plugin add then failed ({said})"),
             )),
-            Ok(()) => {}
+            // The widget's checkout, or a developer's link that appeared meanwhile (never
+            // touched).
+            (Ok(()), Folder::Checkout | Folder::Link) => {}
+            (added, landed) => {
+                // Not the widget: taken back out (a link aside), and the older widgets back.
+                let taken = matches!(landed, Folder::Older | Folder::Foreign)
+                    .then(|| take_out(ctx, paths, &scopes, &op));
+                let back = unpark(ctx, paths, &scopes, &parked);
+                // Omarchy's add rescanned with the older widgets moved out, and loaded what
+                // it added: the shell looks again.
+                if added.is_ok() || taken.is_some() {
+                    shell::rescan();
+                }
+                release(&scopes, paths, parked.iter().map(|p| &p.lock));
+                let leftovers: Vec<PathBuf> = taken
+                    .iter()
+                    .filter_map(|t| t.as_ref().ok())
+                    .cloned()
+                    .collect();
+                prune_own(&scopes, &leftovers, &inflight, paths, &op);
+                if let Some(Err(err)) = taken {
+                    return Err(err);
+                }
+                back?;
+                return Err(match (added, landed) {
+                    (Err(said), Folder::Absent | Folder::Link) => add_failed(url, &said),
+                    // Omarchy added it, but under another id: it is not the widget.
+                    (_, Folder::Absent) => not_widget(url, &id, None),
+                    _ => not_widget(url, &id, manifest.as_ref()),
+                });
+            }
         }
+        notes.push(brought(&dir, manifest.as_ref()));
         if let Err(err) = record(ctx, paths, &scopes, &op, warnings) {
             release(&scopes, paths, parked.iter().map(|p| &p.lock));
             prune_own(&scopes, &[], &inflight, paths, &op);
@@ -613,6 +697,91 @@ fn add_failed(url: &str, said: &str) -> Error {
         Suggestion::command(["omaddons", "omarchy", "install"]),
     )
     .details(json!({ "reason": "plugin_add_failed", "url": url, "said": said }))
+}
+
+/// Takes what this run's add put in the widget's place back out: one rename under the
+/// global lock to the run's own hidden name, which its in-flight lock keeps from another
+/// install's reclaim until [`prune_own`] prunes it.
+fn take_out(ctx: &Context, paths: &Paths, scopes: &ScopeTable, op: &TxId) -> Result<PathBuf> {
+    let guard = GlobalLock::acquire(paths, ctx.command)?;
+    let mut s = WriteSession::untracked(Writer::Omarchy, scopes, ctx.command);
+    let to = paths.omarchy_old(op);
+    let moved = rename_onto_absent(&mut s, &paths.omarchy_plugin_dir(), &to);
+    drop(s);
+    drop(guard);
+    moved.map(|()| to)
+}
+
+/// Omarchy's add put no widget's checkout in the widget's place, and exited 0: the
+/// repository holds a plugin of the widget's id that is not the widget (no service: the
+/// retired setup button, say), which was taken back out, or, with no `manifest`, a plugin
+/// of another id, which Omarchy added under that id, and which stays. Any older widget is
+/// back. `download_failed` as an add that fails, with what the manifest names.
+fn not_widget(url: &str, id: &str, manifest: Option<&Value>) -> Error {
+    let field = |key: &str| manifest.and_then(|m| m.get(key)).and_then(Value::as_str);
+    let mut details = serde_json::Map::new();
+    details.insert("reason".to_owned(), json!("plugin_not_widget"));
+    details.insert("url".to_owned(), json!(url));
+    if let Some(plugin) = field("id") {
+        details.insert("plugin".to_owned(), json!(plugin));
+    }
+    if let Some(version) = field("version") {
+        details.insert("version".to_owned(), json!(version));
+    }
+    let message = if let Some(manifest) = manifest {
+        let entry_points: Vec<&str> = manifest
+            .get("entryPoints")
+            .and_then(Value::as_object)
+            .map(|points| points.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        details.insert("entry_points".to_owned(), json!(entry_points));
+        let what = match (field("id"), field("version")) {
+            (Some(plugin), Some(version)) => format!("{plugin} {version}"),
+            (Some(plugin), None) => plugin.to_owned(),
+            _ => "a plugin".to_owned(),
+        };
+        format!(
+            "the repository at {url} holds {what}, which is not the omaddons widget (it has no service), so it was taken back out"
+        )
+    } else {
+        format!(
+            "Omarchy added the plugin at {url}, but not as {id}: that repository holds another plugin, which Omarchy keeps under its own id"
+        )
+    };
+    Error::new(
+        ErrorCode::DownloadFailed,
+        message,
+        Suggestion::text(format!(
+            "point {WIDGET_REPO_ENV} at a repository that holds the omaddons widget (its manifest has a service), then install again"
+        )),
+    )
+    .details(Value::Object(details))
+}
+
+/// The `-v` note of what Omarchy's add brought into `dir`.
+fn brought(dir: &Path, manifest: Option<&Value>) -> String {
+    let field = |key: &str| {
+        manifest
+            .and_then(|m| m.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+    };
+    let entry_points: Vec<&str> = manifest
+        .and_then(|m| m.get("entryPoints"))
+        .and_then(Value::as_object)
+        .map(|points| points.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    format!(
+        "Omarchy's add brought {} {} into {}, entry points: {}",
+        field("id"),
+        field("version"),
+        dir.display(),
+        if entry_points.is_empty() {
+            "none".to_owned()
+        } else {
+            entry_points.join(", ")
+        }
+    )
 }
 
 /// Omarchy's shell does not answer the ping, so its add and the bar's put would fail:

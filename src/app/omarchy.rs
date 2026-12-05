@@ -231,6 +231,14 @@ pub struct InstallOutcome {
     /// The repository the widget is added from, for a dry run's headline (not in `data`).
     repository: String,
     warnings: Vec<Warning>,
+    /// `-v` notes: what Omarchy's add brought.
+    notes: Vec<String>,
+}
+
+impl super::SideEvents for InstallOutcome {
+    fn notes(&self) -> &[String] {
+        &self.notes
+    }
 }
 
 /// `omarchy install`'s headline. A dry run's `plugin` is the folder as it is now, so any
@@ -239,7 +247,13 @@ pub struct InstallOutcome {
 /// a replacement names the widget it moves out as the older one.
 fn install_headline(d: &InstallData, repository: &str) -> String {
     let id = &d.plugin.id;
+    // A checkout this binary cannot serve as it is never reads as current (the warning
+    // names the side to update).
+    let outdated = d.plugin.outdated;
     match (d.dry_run, d.installed) {
+        (_, Installed::Unchanged) if outdated => {
+            format!("{} is installed, but outdated", widget(&d.plugin))
+        }
         (_, Installed::Unchanged) => format!("{} is installed and current", widget(&d.plugin)),
         (true, Installed::Fresh) => {
             format!("would add the omaddons widget ({id}) from {repository}")
@@ -252,6 +266,9 @@ fn install_headline(d: &InstallData, repository: &str) -> String {
             format!(
                 "would replace the older omaddons widget ({older}) with the one from {repository}"
             )
+        }
+        (false, Installed::Fresh | Installed::Replaced) if outdated => {
+            format!("installed {}, but it is outdated", widget(&d.plugin))
         }
         (false, Installed::Fresh | Installed::Replaced) => {
             format!("installed {}", widget(&d.plugin))
@@ -345,6 +362,7 @@ pub fn install(ctx: &Context, enable: bool, section: Section) -> Result<InstallO
         },
         repository: report.repository,
         warnings: report.warnings,
+        notes: report.notes,
     })
 }
 
@@ -520,6 +538,7 @@ mod tests {
                 },
                 repository: REPO.to_owned(),
                 warnings: Vec::new(),
+                notes: Vec::new(),
             };
             let mut out = Vec::new();
             outcome.render_human(&mut out, &Style::default()).unwrap();
@@ -606,6 +625,7 @@ mod tests {
                 },
                 repository: REPO.to_owned(),
                 warnings: Vec::new(),
+                notes: Vec::new(),
             };
             let mut out = Vec::new();
             outcome.render_human(&mut out, &Style::default()).unwrap();
@@ -613,6 +633,58 @@ mod tests {
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(lines.contains(&runs), has_runs, "{name}: {text}");
             assert_eq!(lines.contains(&updates), has_updates, "{name}: {text}");
+        }
+    }
+
+    /// A checkout this binary cannot serve as it is (another contract) is never called
+    /// current, after an add or when it was there already (omad-widget-plugin-3bcbh.16).
+    #[test]
+    fn the_install_headline_never_calls_an_outdated_checkout_current() {
+        let outdated = PluginInfo {
+            checkout: true,
+            outdated: true,
+            stale: Some(Stale::OmaddonsOlder),
+            contract_min: Some("9.0".to_owned()),
+            ..plugin(Some("0.3.0"))
+        };
+        // (name, dry run, installed, headline)
+        let cases: [(&str, bool, Installed, &str); 3] = [
+            (
+                "real, added",
+                false,
+                Installed::Fresh,
+                "installed the omaddons widget (a44.omaddons 0.3.0), but it is outdated",
+            ),
+            (
+                "real, there already",
+                false,
+                Installed::Unchanged,
+                "the omaddons widget (a44.omaddons 0.3.0) is installed, but outdated",
+            ),
+            (
+                "dry run, there already",
+                true,
+                Installed::Unchanged,
+                "the omaddons widget (a44.omaddons 0.3.0) is installed, but outdated",
+            ),
+        ];
+        for (name, dry_run, installed, expected) in cases {
+            let outcome = InstallOutcome {
+                data: InstallData {
+                    dry_run,
+                    installed,
+                    enabled: Enabled::Already,
+                    section: Section::Right,
+                    plugin: outdated.clone(),
+                },
+                repository: REPO.to_owned(),
+                warnings: Vec::new(),
+                notes: Vec::new(),
+            };
+            let mut out = Vec::new();
+            outcome.render_human(&mut out, &Style::default()).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert_eq!(text.lines().next(), Some(expected), "{name}: {text}");
         }
     }
 }

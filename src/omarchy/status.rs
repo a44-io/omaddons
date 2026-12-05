@@ -94,16 +94,7 @@ impl WidgetInfo {
     /// Omarchy's plugin update for a checkout older than this binary's contract, or an
     /// omaddons upgrade for one that needs a later contract.
     pub fn fix(&self) -> crate::error::Suggestion {
-        use crate::error::Suggestion;
-        match self.stale {
-            Some(install::Stale::WidgetOlder) => Suggestion::text(
-                "update the widget through Omarchy: omarchy plugin update a44.omaddons",
-            ),
-            Some(install::Stale::OmaddonsOlder) => Suggestion::text(
-                "upgrade omaddons to a build that speaks the contract the widget needs (with mise: mise upgrade github:a44-io/omaddons)",
-            ),
-            _ => Suggestion::command(["omaddons", "omarchy", "install"]),
-        }
+        self.stale.unwrap_or(install::Stale::Rendered).fix()
     }
 }
 

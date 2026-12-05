@@ -884,7 +884,7 @@ fn run_command(cli: &Cli, ctx: &Context, out: &Out<'_>) -> Exit {
             match &args.action {
                 None | Some(OmarchyAction::Status) => out.emit(omarchy::status()),
                 Some(OmarchyAction::Install { no_enable, section }) => {
-                    out.emit(omarchy::install(ctx, !no_enable, *section))
+                    out_logged(out, omarchy::install(ctx, !no_enable, *section))
                 }
                 Some(OmarchyAction::Remove) => out.emit(omarchy::remove(ctx)),
             }

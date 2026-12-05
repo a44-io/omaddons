@@ -1013,6 +1013,12 @@ expression: schemas
   },
   "download_failed": {
     "properties": {
+      "entry_points": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "items": {
         "items": {
           "properties": {
@@ -1075,9 +1081,13 @@ expression: schemas
       "journal_pending": {
         "type": "string"
       },
+      "plugin": {
+        "type": "string"
+      },
       "reason": {
         "enum": [
-          "plugin_add_failed"
+          "plugin_add_failed",
+          "plugin_not_widget"
         ]
       },
       "recovery_error": {
@@ -1105,6 +1115,9 @@ expression: schemas
         "type": "string"
       },
       "url": {
+        "type": "string"
+      },
+      "version": {
         "type": "string"
       }
     },

@@ -274,7 +274,7 @@ error_codes! {
     RateLimited         = "rate_limited",          Failed,      true,
         "A host exhausted its request budget or kept refusing requests beyond the allowed rate-limit retries.", specs::RATE_LIMITED;
     DownloadFailed      = "download_failed",       Failed,      false,
-        "The git subprocess could not clone or fetch the requested repository or revision, or Omarchy's plugin add could not add the bar widget's repository.", specs::DOWNLOAD_FAILED;
+        "The git subprocess could not clone or fetch the requested repository or revision, or Omarchy's plugin add could not add the bar widget's repository or added a plugin that is not the widget.", specs::DOWNLOAD_FAILED;
     /// Retryable for 5xx only; see [`Error::http_status`].
     HttpStatus          = "http_status",           Failed,      false,
         "A host answered with an unexpected HTTP status; an instance is retryable for a 5xx status only.", specs::HTTP_STATUS;

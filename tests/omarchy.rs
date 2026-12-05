@@ -879,6 +879,209 @@ fn the_setup_plugin_is_replaced_in_place() {
     assert_eq!(desk.inflight_locks(), 0);
 }
 
+/// A local repository holding the retired setup button (omad-zhiq): the widget's id and a
+/// bar widget only, no service, as a44-io/omaddons-omarchy's main held it until the first
+/// release candidate.
+fn setup_button_repo(desk: &Desk) -> PathBuf {
+    let repo = desk.root().join("setup-repo");
+    fs::create_dir_all(repo.join(".git/objects")).unwrap();
+    fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(
+        repo.join("manifest.json"),
+        format!(
+            r#"{{"schemaVersion": 1, "id": "{ID}", "name": "omaddons", "version": "0.1.0", "kinds": ["bar-widget"], "entryPoints": {{"barWidget": "BarWidget.qml"}}}}"#
+        ),
+    )
+    .unwrap();
+    fs::write(repo.join("BarWidget.qml"), "Item {}\n").unwrap();
+    repo
+}
+
+/// The add bringing what is not the widget (omad-widget-plugin-3bcbh.16): the setup
+/// button, from a repository that still holds it. Omarchy's add exits 0, but nothing the
+/// widget's place holds then serves omaddons: it is taken back out, nothing is placed or
+/// recorded, and the install fails with what the repository held, never "installed".
+#[test]
+fn an_add_that_brings_the_setup_button_is_taken_back_out() {
+    let log = tlog!();
+    let desk = Desk::new();
+    let repo = setup_button_repo(&desk);
+    let extra = [(common::omarchy::WIDGET_REPO_ENV, repo.to_str().unwrap())];
+    let d = desk.run_with(&["omarchy", "install"], &extra).expect(1);
+    log.step("a fresh install from the setup button's repository");
+    let error = &d["error"];
+    assert_eq!(error["code"], "download_failed", "{d}");
+    let details = &error["details"];
+    assert_eq!(details["reason"], "plugin_not_widget", "{d}");
+    assert_eq!(details["url"], repo.display().to_string());
+    assert_eq!(details["plugin"], ID);
+    assert_eq!(details["version"], "0.1.0");
+    assert_eq!(details["entry_points"], serde_json::json!(["barWidget"]));
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!(
+            "holds {ID} 0.1.0, which is not the omaddons widget"
+        )),
+        "{message}"
+    );
+    assert!(!desk.plugin().exists(), "taken back out");
+    assert!(!desk.config_omarchy().join("shell.json").exists());
+    assert_eq!(
+        desk.calls(),
+        [
+            "omarchy-shell shell ping".to_owned(),
+            format!("omarchy-plugin-add {} --yes", repo.display()),
+            "omarchy-shell -q shell rescanPlugins".to_owned(),
+        ],
+        "added, then the shell looks again; never placed"
+    );
+    assert_eq!(desk.widget_lines().len(), 0);
+    assert_eq!(desk.leftovers(), Vec::<String>::new());
+    assert_eq!(desk.inflight_locks(), 0);
+
+    // Over a widget an older omaddons rendered, on the bar where the owner put it: the
+    // render is moved out for the add, then back whole, still in its place.
+    desk.rendered();
+    desk.placed("left");
+    let before = tree(&desk.plugin());
+    let layout = fs::read(desk.config_omarchy().join("shell.json")).unwrap();
+    let d = desk.run_with(&["omarchy", "install"], &extra).expect(1);
+    log.step("the same over a rendered widget");
+    assert_eq!(d["error"]["details"]["reason"], "plugin_not_widget", "{d}");
+    assert_eq!(tree(&desk.plugin()), before, "the render is back whole");
+    assert_eq!(
+        fs::read(desk.config_omarchy().join("shell.json")).unwrap(),
+        layout
+    );
+    assert_eq!(desk.widget_lines().len(), 0);
+    assert_eq!(desk.leftovers(), Vec::<String>::new());
+    assert_eq!(desk.inflight_locks(), 0);
+
+    // The human output says what the repository held, never "installed".
+    let binary = Path::new(env!("CARGO_BIN_EXE_omaddons"));
+    fs::remove_dir_all(desk.plugin()).unwrap();
+    let out = desk
+        .command(binary, &["omarchy", "install"], &extra)
+        .output()
+        .unwrap();
+    log.step("the human output of a fresh one");
+    let (stdout, stderr) = (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    );
+    assert_private_all(&stdout, &stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(!stdout.contains("installed"), "{stdout}");
+    assert!(
+        stderr.contains("which is not the omaddons widget"),
+        "{stderr}"
+    );
+    assert!(!desk.plugin().exists());
+}
+
+/// A repository holding a plugin of another id: Omarchy adds it under that id, which is
+/// not the widget's place. The install fails as not the widget and leaves that plugin
+/// where Omarchy put it (it never takes away what it cannot tell is its own).
+#[test]
+fn an_add_of_another_plugin_is_not_the_widget() {
+    let log = tlog!();
+    let desk = Desk::new();
+    let repo = desk.root().join("other-repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(
+        repo.join("manifest.json"),
+        r#"{"schemaVersion": 1, "id": "someone.weather", "version": "2.0.0", "entryPoints": {"barWidget": "BarWidget.qml"}}"#,
+    )
+    .unwrap();
+    let extra = [(common::omarchy::WIDGET_REPO_ENV, repo.to_str().unwrap())];
+    let d = desk.run_with(&["omarchy", "install"], &extra).expect(1);
+    log.step("an install from another plugin's repository");
+    let details = &d["error"]["details"];
+    assert_eq!(details["reason"], "plugin_not_widget", "{d}");
+    assert_eq!(details["url"], repo.display().to_string());
+    for absent in ["plugin", "version", "entry_points"] {
+        assert!(details.get(absent).is_none(), "{absent}: {d}");
+    }
+    assert!(!desk.plugin().exists());
+    assert_eq!(desk.leftovers(), vec!["someone.weather".to_owned()]);
+    assert_eq!(desk.widget_lines().len(), 0);
+    assert_eq!(desk.inflight_locks(), 0);
+}
+
+/// The widget's checkout whose manifest needs a contract this binary does not speak
+/// (`omaddons.contract_min`) is the widget, so it stays installed, but the install warns
+/// with the side to update, as `omarchy status` does, and never calls it current: after
+/// the add, and when it is there already.
+#[test]
+fn a_widget_of_another_contract_installs_with_a_warning() {
+    let log = tlog!();
+    let desk = Desk::new();
+    let file = desk.repo().join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["omaddons"]["contract_min"] = Value::from("9.0");
+    fs::write(&file, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+
+    let d = desk.install();
+    log.step("a fresh install of a widget that needs contract 9.0");
+    assert_eq!(d["data"]["installed"], "fresh", "{d}");
+    assert_eq!(d["data"]["enabled"], "yes");
+    assert_eq!(d["data"]["plugin"]["outdated"], true);
+    assert_eq!(tree(&desk.plugin()), desk.checkout());
+    let warning = &d["warnings"][0];
+    assert_eq!(warning["code"], "widget_outdated", "{d}");
+    assert_eq!(warning["fix_argv"], Value::Null);
+    assert!(
+        warning["fix"]
+            .as_str()
+            .unwrap()
+            .contains("upgrade omaddons"),
+        "{warning}"
+    );
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains("needs contract 9.0"),
+        "{warning}"
+    );
+    assert_eq!(desk.widget_lines().len(), 1);
+
+    let d = desk.install();
+    log.step("a second install, the checkout there");
+    assert_eq!(d["data"]["installed"], "unchanged", "{d}");
+    assert_eq!(warning_codes(&d), ["widget_outdated"], "{d}");
+    let text = human(&desk, &["omarchy", "install"], &[]);
+    assert!(
+        text.starts_with(&format!(
+            "the omaddons widget ({ID} {}) is installed, but outdated\n",
+            repo_version()
+        )),
+        "{text}"
+    );
+}
+
+/// `-v` says what Omarchy's add brought: its id, version and entry points.
+#[test]
+fn verbose_says_what_the_add_brought() {
+    let desk = Desk::new();
+    let binary = Path::new(env!("CARGO_BIN_EXE_omaddons"));
+    let out = desk
+        .command(binary, &["omarchy", "install", "-v"], &[])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "Omarchy's add brought {ID} {} into {}, entry points: ",
+            repo_version(),
+            desk.plugin().display()
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("service"), "{stderr}");
+}
+
 /// A widget a build before omad-o8g4 left in `<plugins>/omaddons` claims the id, which
 /// Omarchy's add refuses: the install moves it out first, so exactly one is left. Beside
 /// the checkout, an install still moves it out (recorded), and leaves the checkout as it

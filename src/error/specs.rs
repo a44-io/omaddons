@@ -565,11 +565,20 @@ pub(crate) const NETWORK: DetailSpec = DetailSpec::EMPTY;
 pub(crate) const RATE_LIMITED: DetailSpec = DetailSpec::Object(&[Field::req("reset_at", &INSTANT)]);
 /// Git subprocess download failures carry no own details; `omarchy/install.rs::add_failed`,
 /// Omarchy's plugin add failing to clone the widget's repository, names it (`url`) and
-/// quotes what the tool said (`said`).
+/// quotes what the tool said (`said`); `omarchy/install.rs::not_widget`, the add bringing
+/// a plugin that is not the widget (omad-widget-plugin-3bcbh.16), names the repository
+/// (`url`) and, when that plugin's manifest names them, its id (`plugin`), `version` and
+/// entry points (`entry_points`, present only when a manifest was read).
 pub(crate) const DOWNLOAD_FAILED: DetailSpec = DetailSpec::Object(&[
-    Field::opt("reason", &DetailSpec::Enum(&["plugin_add_failed"])),
+    Field::opt("entry_points", &STRINGS),
+    Field::opt("plugin", &STR),
+    Field::opt(
+        "reason",
+        &DetailSpec::Enum(&["plugin_add_failed", "plugin_not_widget"]),
+    ),
     Field::opt("said", &STR),
     Field::opt("url", &STR),
+    Field::opt("version", &STR),
 ]);
 /// `Error::http_status`; item aggregation can discard status.
 pub(crate) const HTTP_STATUS: DetailSpec = DetailSpec::Object(&[Field::opt("status", &INT)]);
