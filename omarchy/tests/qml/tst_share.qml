@@ -8,9 +8,9 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 
 // Sharing an addon set (1n2p.37) over envelopes the real binary wrote (pipeline step 1's
-// share scenes): the Service on the mock Process. Copy addon list reads `export` and puts
-// its list on the clipboard through a fake wl-copy; Paste addon list reads the clipboard
-// through a fake wl-paste, checks it, and previews `sync -` with the list on the child's
+// share scenes): the Service on the mock Process. Copy list reads `export` and puts its
+// list on the clipboard through a fake wl-copy; Paste list reads the clipboard through a
+// fake wl-paste, checks it, and previews `sync -` with the list on the child's
 // standard input; the plan sheet groups that preview, and its Yes applies the stored
 // plan, which needs no standard input.
 TestCase {
@@ -135,7 +135,7 @@ TestCase {
     return Model.dialogText(service.confirm.sheet).split("\n")
   }
 
-  // ---- Copy addon list
+  // ---- Copy list
 
   function test_a_copy_reads_the_export_and_puts_its_list_on_the_clipboard() {
     var answers = []
@@ -188,7 +188,7 @@ TestCase {
     compare(service.phase, "ok")
   }
 
-  // ---- Paste addon list
+  // ---- Paste list
 
   function test_a_paste_previews_sync_with_the_list_on_standard_input_and_applies_its_plan() {
     var refusals = []
@@ -251,8 +251,8 @@ TestCase {
     var cases = [
       ["wl-paste found no text", "", 1, "Couldn't read the clipboard: wl-paste is missing, or it holds no text"],
       ["an empty clipboard", "", 0, "The clipboard is empty. Copy an addon list first, then paste it here."],
-      ["a link", "https://github.com/o/foo", 0, "The clipboard doesn't hold an addon list. Ask for one copied with Copy addon list."],
-      ["omaddons' settings", "running_policy = \"allow\"\n", 0, "The clipboard doesn't hold an addon list. Ask for one copied with Copy addon list."],
+      ["a link", "https://github.com/o/foo", 0, "The clipboard doesn't hold an addon list. Ask for one copied with Copy list."],
+      ["omaddons' settings", "running_policy = \"allow\"\n", 0, "The clipboard doesn't hold an addon list. Ask for one copied with Copy list."],
       ["control characters", list + "\u001b]52;c;x\u0007", 0, "The clipboard doesn't hold plain text"],
       ["more than a list holds", list + "#".repeat(Model.PASTE_MAX_BYTES), 0, "The clipboard holds more than an addon list can (64 KB at most)"]
     ]

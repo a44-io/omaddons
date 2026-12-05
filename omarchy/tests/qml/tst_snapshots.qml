@@ -972,6 +972,34 @@ TestCase {
     shoot("installed-long-name")
   }
 
+  // The share header zoomed (omad-8c50i.10): Paste list alone at the right above a fresh
+  // install's empty state, and both buttons above a short list at the narrowest panel and
+  // the largest text zoom, inside the panel either way.
+  function test_installed_empty_text_zoom() {
+    var scene = everyday()
+    scene.list = emptyList()
+    open(scene, "installed")
+    frame.uiScale = 1.3
+    settle(scene)
+    verify(!findChild(frame.currentView, "copyList").visible, "nothing to copy")
+    shoot("installed-empty-text-zoom")
+  }
+
+  function test_installed_short_at_400_text_zoom() {
+    panelWidth = 400
+    var scene = everyday()
+    scene.list = the("list-markers")
+    open(scene, "installed")
+    // At this zoom the first run's card would fill the panel: Not now, so the render
+    // shows the header.
+    frame.runOnboarding("not_now")
+    frame.uiScale = 2.0
+    settle(scene)
+    verify(!frame.onboarding)
+    verify(findChild(frame.currentView, "copyList").visible)
+    shoot("installed-short-400-text-zoom")
+  }
+
   // The rebuilt Addons view (1n2p.22) at the minimum width: a row keeps its first chip
   // and its cursored row one action (design doc §5.3).
   function test_installed_long_at_400() {

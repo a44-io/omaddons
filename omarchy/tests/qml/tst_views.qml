@@ -928,23 +928,35 @@ TestCase {
     compare(installed.rows[view.cursor].name, "Foo")
   }
 
-  // Sharing (1n2p.37): the Addons view's share line copies the scope's list (`y`) and
-  // pastes one (Ctrl+V); what went on the clipboard flashes, why nothing did is the
-  // panel's notice, and both keys and buttons ask the service for the scope's.
-  function test_the_share_line_copies_and_pastes_the_scopes_addon_list() {
+  // Sharing (1n2p.37): the Addons view's header copies the scope's list (`y`) and pastes
+  // one (Ctrl+V); what went on the clipboard flashes, why nothing did is the panel's
+  // notice, and both keys and buttons ask the service for the scope's. The header is at
+  // the top right, above the first client's header, with no caption (omad-8c50i.10).
+  function test_the_share_header_copies_and_pastes_the_scopes_addon_list() {
     keyClick("2")
-    var line = findChild(content(), "shareLine")
-    verify(line.visible)
-    compare(findChild(line, "shareText").text, "Share your addon list, or use one someone shared")
-    var copyButton = findChild(line, "copyList")
-    var pasteButton = findChild(line, "pasteList")
+    var header = findChild(content(), "shareHeader")
+    verify(header.visible)
+    compare(findChild(content(), "shareLine"), null, "no share line below the list")
+    compare(findChild(content(), "shareText"), null, "no caption")
+    var copyButton = findChild(header, "copyList")
+    var pasteButton = findChild(header, "pasteList")
     // The keys are the tooltips', never the labels' (omad-xdwy).
-    compare(copyButton.text, "Copy addon list")
-    compare(pasteButton.text, "Paste addon list…")
+    compare(copyButton.text, "Copy list")
+    compare(pasteButton.text, "Paste list")
     verify(/\(y\)$/.test(copyButton.tooltipText), copyButton.tooltipText)
     verify(/\(Ctrl\+V\)$/.test(pasteButton.tooltipText), pasteButton.tooltipText)
     compare(copyButton.Accessible.name, copyButton.text)
-    verify(copyButton.enabled && pasteButton.enabled)
+    verify(copyButton.visible && copyButton.enabled && pasteButton.enabled)
+    // Side by side at the right: Copy, then Paste at the header's right edge.
+    verify(!header.stacked)
+    compare(copyButton.y, pasteButton.y)
+    verify(copyButton.x + copyButton.width <= pasteButton.x, "Copy before Paste")
+    compare(pasteButton.x + pasteButton.width, header.width)
+    // Above the first client's header and its first row.
+    var first = row("installedRow", 0)
+    verify(header.mapToItem(content(), 0, header.height).y <= first.mapToItem(content(), 0, 0).y,
+      "the header sits above the first row")
+    verify(findChild(first, "clientHeader").visible, "under All the first row carries its client's header")
     // `y` under All: every client's list; the corner toast's flash says what went on
     // the clipboard (omad-92d5), and no view draws a flash of its own.
     keyClick("y")
@@ -965,9 +977,9 @@ TestCase {
     // Ctrl+V: the paste, its refusal the notice; a preview asked clears it.
     keyClick(Qt.Key_V, Qt.ControlModifier)
     compare(json(svc.sharePastes), json([""]))
-    svc.shareDone("The clipboard doesn't hold an addon list. Ask for one copied with Copy addon list.")
-    compare(view.notice, "The clipboard doesn't hold an addon list. Ask for one copied with Copy addon list.")
-    compare(findChild(view, "toastLine").text, "The clipboard doesn't hold an addon list. Ask for one copied with Copy addon list.")
+    svc.shareDone("The clipboard doesn't hold an addon list. Ask for one copied with Copy list.")
+    compare(view.notice, "The clipboard doesn't hold an addon list. Ask for one copied with Copy list.")
+    compare(findChild(view, "toastLine").text, "The clipboard doesn't hold an addon list. Ask for one copied with Copy list.")
     pasteButton.clicked()
     svc.shareDone("")
     compare(view.notice, "")
@@ -984,19 +996,117 @@ TestCase {
     compare(svc.sharePastes.length, 3)
   }
 
-  function test_the_share_line_pastes_with_no_addons_yet_and_copies_nothing() {
+  // With nothing managed, the header holds Paste list alone, at the right: Copy list is
+  // hidden, not dimmed, as Update all is without updates (omad-8c50i.10). `y` still asks,
+  // so the player hears why there is nothing to copy.
+  function test_the_share_header_pastes_with_no_addons_yet_and_hides_copy() {
     svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail",
       "counts": { "managed": 0, "unmanaged": 0 }, "addons": [] }]))
     keyClick("2")
-    var line = findChild(content(), "shareLine")
-    verify(line.visible, "a new computer starts from a shared list")
-    verify(!findChild(line, "copyList").enabled, "nothing to copy")
-    verify(findChild(line, "pasteList").enabled)
-    findChild(line, "pasteList").clicked()
+    var header = findChild(content(), "shareHeader")
+    verify(header.visible, "a new computer starts from a shared list")
+    var copyButton = findChild(header, "copyList")
+    var pasteButton = findChild(header, "pasteList")
+    verify(!copyButton.visible, "nothing to copy: no Copy list")
+    verify(pasteButton.visible && pasteButton.enabled)
+    verify(!header.stacked)
+    compare(pasteButton.x + pasteButton.width, header.width)
+    compare(header.height, pasteButton.height, "one line, Paste list's")
+    pasteButton.clicked()
     compare(json(svc.sharePastes), json([""]))
-    // Before the list is read, no share line.
+    keyClick("y")
+    compare(json(svc.shareCopies), json([""]), "y still asks, and the answer says why nothing was copied")
+    // One addon in the scope: both.
+    svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail",
+      "counts": { "managed": 1, "unmanaged": 0 }, "addons": [addon("DBM", "12.1.14", "12.1.14", "current")] }]))
+    verify(copyButton.visible && pasteButton.visible)
+    // Under a client with nothing managed, Copy hides again.
+    svc.lists = Model.reduceList(listing())
+    view.setFilter("era")
+    verify(copyButton.visible)
+    svc.lists = Model.reduceList(listEnvelope([
+      { "id": "era", "key": "k-era", "label": "era", "counts": { "managed": 0, "unmanaged": 0 }, "addons": [] },
+      { "id": "retail", "key": "k-retail", "label": "retail", "counts": { "managed": 1, "unmanaged": 0 },
+        "addons": [addon("DBM", "12.1.14", "12.1.14", "current")] }]))
+    verify(!copyButton.visible, "nothing managed on Classic Era")
+    // Before the list is read, no header, and it takes no room.
     svc.lists = null
-    verify(!findChild(content(), "shareLine").visible)
+    verify(!header.visible)
+    compare(header.height, 0)
+  }
+
+  // The share buttons are on screen when Addons opens, whatever the list's length: above
+  // the rows of a short list the frame scrolls (1 and 30 addons), and of a long one that
+  // scrolls itself (60), which still fills the room left and no more (omad-8c50i.10).
+  function test_the_share_buttons_are_on_screen_when_addons_opens_however_long_the_list() {
+    for (var count of [1, 30, 60]) {
+      var addons = []
+      for (var i = 0; i < count; i++) addons.push(addon("Addon" + (1000 + i), "v1", "v1", "current"))
+      svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail",
+        "counts": { "managed": count, "unmanaged": 0 }, "addons": addons }]))
+      keyClick("1")
+      keyClick("2")
+      var installed = content()
+      compare(installed.scrollsItself, count > Model.LONG_LIST_ROWS, count + " addons")
+      verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+      var flick = findChild(view, "contentFlick")
+      compare(flick.contentY, 0, count + " addons: the frame opens at the top")
+      for (var name of ["copyList", "pasteList"]) {
+        var button = findChild(installed, name)
+        verify(button.visible, count + " addons: " + name)
+        var top = button.mapToItem(flick, 0, 0).y
+        verify(top >= 0 && top + button.height <= flick.height,
+          count + " addons: " + name + " on screen (" + top + " in " + flick.height + ")")
+      }
+      if (installed.scrollsItself) {
+        verify(flick.contentHeight <= flick.height, "60 addons: the frame's content fits ("
+          + flick.contentHeight + " in " + flick.height + ")")
+        var list = findChild(installed, "rowList")
+        verify(list.mapToItem(flick, 0, list.height).y <= flick.height, "60 addons: the list ends inside the frame's view")
+      }
+    }
+  }
+
+  // When Copy list and Paste list do not fit side by side (a narrow panel at a large text
+  // zoom), Paste moves below Copy, both at the right, and neither runs past the edge.
+  function test_the_share_buttons_stack_at_the_right_when_they_do_not_fit() {
+    keyClick("2")
+    var installed = content()
+    var header = findChild(installed, "shareHeader")
+    var copyButton = findChild(header, "copyList")
+    var pasteButton = findChild(header, "pasteList")
+    var inside = function(button, what) {
+      var x = button.mapToItem(header, 0, 0).x
+      verify(x >= 0 && x + button.width <= header.width + 0.5,
+        what + ": " + button.objectName + " at " + x + ".." + (x + button.width) + " in 0.." + header.width)
+    }
+    // The narrowest panel the bar gives, at the largest text zoom.
+    view.width = 400
+    view.uiScale = 2.0
+    verify(waitForPolish(testCase.Window.window))
+    compare(header.stacked, header.natural > header.width)
+    inside(copyButton, "400 px at zoom 2")
+    inside(pasteButton, "400 px at zoom 2")
+    // Narrower than the two side by side: stacked. The frame's own margins around the
+    // view, in the zoomed canvas's pixels, are kept.
+    var margins = view.width / view.uiScale - header.width
+    view.width = Math.floor((header.natural - 1 + margins) * view.uiScale)
+    verify(waitForPolish(testCase.Window.window))
+    verify(header.width < header.natural, header.width + " < " + header.natural)
+    verify(header.stacked)
+    inside(copyButton, "stacked")
+    inside(pasteButton, "stacked")
+    verify(pasteButton.y >= copyButton.y + copyButton.height, "Paste below Copy")
+    compare(copyButton.x + copyButton.width, header.width)
+    compare(pasteButton.x + pasteButton.width, header.width)
+    compare(header.height, pasteButton.y + pasteButton.height, "the header holds both lines")
+    // Without Copy, Paste alone never stacks.
+    svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail",
+      "counts": { "managed": 0, "unmanaged": 0 }, "addons": [] }]))
+    verify(!copyButton.visible)
+    verify(!header.stacked)
+    compare(pasteButton.y, 0)
+    inside(pasteButton, "Paste alone")
   }
 
   // Folders omaddons does not manage are not Addons' to list (omad-3oru): Issues suggests

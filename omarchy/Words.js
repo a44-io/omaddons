@@ -594,9 +594,8 @@ var COPY = {
   "installed.take_over.label": "Take over the addons on {client}",
   // Sharing an addon set (1n2p.37): the Addons view's share line, the copy's and the
   // paste's labels and what each says, and the sheet of a pasted list.
-  "share.line": "Share your addon list, or use one someone shared",
-  "share.copy": "Copy addon list",
-  "share.paste": "Paste addon list…",
+  "share.copy": "Copy list",
+  "share.paste": "Paste list",
   "share.copy.label": "Copy every client's addon list",
   "share.copy.label.client": "Copy {owner} addon list",
   "share.copy.done": { "one": "Copied the addon list of every client: 1 addon", "other": "Copied the addon list of every client: {n} addons" },
@@ -611,7 +610,7 @@ var COPY = {
   "share.paste.empty": "The clipboard is empty. Copy an addon list first, then paste it here.",
   "share.paste.too_large": "The clipboard holds more than an addon list can ({kb} KB at most)",
   "share.paste.not_text": "The clipboard doesn't hold plain text",
-  "share.paste.not_a_list": "The clipboard doesn't hold an addon list. Ask for one copied with Copy addon list.",
+  "share.paste.not_a_list": "The clipboard doesn't hold an addon list. Ask for one copied with Copy list.",
   "share.paste.invalid": "The pasted addon list has a mistake on line {line}; nothing ran",
   "share.paste.invalid.nowhere": "The pasted addon list has a mistake; nothing ran",
   "share.paste.invalid.unknown_family": "The pasted addon list names a game omaddons doesn't know on line {line}; nothing ran",

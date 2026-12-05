@@ -20,11 +20,12 @@ import "../Model.js" as Model
 // settings (the restore chooser). The keys are Model.KEYMAP's installed and filter rows.
 // Folders omaddons does not manage are not listed here: Issues suggests taking over
 // those a take-over would adopt (omad-3oru).
-// Last, the share line (1n2p.37): Copy addon list (`y`) puts the chosen client's set, or
-// every client's, on the clipboard as `export` prints it; Paste addon list… (Ctrl+V)
-// previews a list someone shared as `sync -`, and the plan sheet says what it would
-// change before anything does. It shows with no addons yet too: a new computer starts
-// from a shared list.
+// Sharing (1n2p.37) is the view's header, at the top right as Updates' and Backups'
+// header actions are, so it is on screen however long the list (omad-8c50i.10): Copy list
+// (`y`) puts the chosen client's set, or every client's, on the clipboard as `export`
+// prints it; Paste list (Ctrl+V) previews a list someone shared as `sync -`, and the plan
+// sheet says what it would change before anything does. Paste shows with no addons yet
+// too: a new computer starts from a shared list. Copy shows only with an addon to copy.
 Item {
   id: root
 
@@ -50,7 +51,7 @@ Item {
   // The filter box has the keyboard: the frame's key catcher lets it type.
   readonly property bool typing: filterField.activeFocus
   readonly property bool filterShown: query !== "" || filterField.activeFocus
-  // The share line, once the list was read: a copy needs a managed addon in the scope.
+  // The share header, once the list was read: a copy needs a managed addon in the scope.
   readonly property bool canShare: !!svc && !!svc.lists
   readonly property bool hasAddons: canShare && Model.installedRows(svc.lists, filter).length > 0
 
@@ -192,6 +193,62 @@ Item {
     width: root.width
     spacing: Style.spacing.sm
 
+    // The header (omad-8c50i.10): Copy list and Paste list at the right, above the filter
+    // and the clients' rows, with their keys in the tooltips. Copy takes no room when
+    // there is nothing to copy, as Update all takes none without updates. When the two do
+    // not fit side by side (a narrow panel, a large text zoom), Paste moves below Copy,
+    // both still at the right and never past the panel's edge.
+    Item {
+      id: shareHeader
+      objectName: "shareHeader"
+      visible: root.canShare
+      readonly property real natural: (copyButton.visible ? copyButton.width + Style.spacing.sm : 0) + pasteButton.width
+      readonly property bool stacked: copyButton.visible && natural > width
+      width: parent.width
+      height: !visible ? 0 : (stacked ? copyButton.height + Style.spacing.sm + pasteButton.height
+        : Math.max(copyButton.visible ? copyButton.height : 0, pasteButton.height))
+
+      Button {
+        id: copyButton
+        objectName: "copyList"
+        visible: root.hasAddons
+        // Whole pixels: right-anchored at a fractional x, a right border rounds past the
+        // content's edge and is clipped (omad-kldz).
+        width: Math.min(Math.ceil(implicitWidth), shareHeader.width)
+        anchors.right: shareHeader.stacked ? parent.right : pasteButton.left
+        anchors.rightMargin: shareHeader.stacked ? 0 : Style.spacing.sm
+        // The key is the tooltip's, never the label's (omad-xdwy).
+        text: Model.copy("share.copy")
+        tooltipText: Model.keyTip("copy", "installed")
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        bordered: true
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.caption
+        onClicked: root.copyList()
+      }
+
+      Button {
+        id: pasteButton
+        objectName: "pasteList"
+        width: Math.min(Math.ceil(implicitWidth), shareHeader.width)
+        anchors.right: parent.right
+        y: shareHeader.stacked ? copyButton.height + Style.spacing.sm : 0
+        text: Model.copy("share.paste")
+        tooltipText: Model.keyTip("paste", "installed")
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        enabled: root.canChange
+        opacity: enabled ? 1.0 : 0.4
+        bordered: true
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.caption
+        onClicked: root.pasteList()
+      }
+    }
+
     // `/`: the filter, "2 of 42" beside it (urgent at none), and the order when it is
     // not by name.
     Item {
@@ -264,80 +321,20 @@ Item {
     }
 
     // Long lists: only the rows in view, in a list that fills the room left and scrolls
-    // itself (the frame's content then fits, 1n2p.38).
+    // itself (the frame's content then fits, 1n2p.38). Its `y` counts the header above
+    // it, and nothing follows it.
     VirtualList {
       id: rowList
       objectName: "rowList"
       visible: root.scrollsItself
       width: column.width
       height: root.scrollsItself
-        ? Math.max(Style.space(200), (root.frame ? root.frame.contentRoom - root.frame.viewTop : Style.space(480))
-          - y - shareLine.height - column.spacing * 2)
+        ? Math.max(Style.space(200), (root.frame ? root.frame.contentRoom - root.frame.viewTop : Style.space(480)) - y - column.spacing)
         : 0
       spacing: column.spacing
       model: root.scrollsItself ? root.rows : []
       delegate: rowDelegate
       cursor: root.frame && root.frame.cursorActive ? root.frame.cursor : -1
-    }
-
-    // Sharing (1n2p.37): the line in words, its two buttons with their keys, and what the
-    // last copy put on the clipboard, for a moment.
-    Column {
-      id: shareLine
-      objectName: "shareLine"
-      visible: root.canShare
-      width: column.width
-      height: visible ? implicitHeight : 0
-      spacing: Style.spacing.xs
-
-      PlainLabel {
-        objectName: "shareText"
-        width: parent.width
-        wrapMode: Text.WordWrap
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        text: Model.copy("share.line")
-      }
-
-      // The buttons wrap at a narrow panel or a large text zoom, never past its edge.
-      Flow {
-        width: parent.width
-        spacing: Style.spacing.sm
-
-        Button {
-          objectName: "copyList"
-          width: Math.min(implicitWidth, shareLine.width)
-          // The key is the tooltip's, never the label's (omad-xdwy).
-          text: Model.copy("share.copy")
-          tooltipText: Model.keyTip("copy", "installed")
-          Accessible.role: Accessible.Button
-          Accessible.name: text
-          enabled: root.hasAddons
-          opacity: enabled ? 1.0 : 0.4
-          bordered: true
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          fontSize: Style.font.caption
-          onClicked: root.copyList()
-        }
-
-        Button {
-          objectName: "pasteList"
-          width: Math.min(implicitWidth, shareLine.width)
-          text: Model.copy("share.paste")
-          tooltipText: Model.keyTip("paste", "installed")
-          Accessible.role: Accessible.Button
-          Accessible.name: text
-          enabled: root.canChange
-          opacity: enabled ? 1.0 : 0.4
-          bordered: true
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          fontSize: Style.font.caption
-          onClicked: root.pasteList()
-        }
-      }
     }
   }
 

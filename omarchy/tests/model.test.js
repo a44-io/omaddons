@@ -5768,7 +5768,7 @@ describe("sharing an addon set", () => {
   const targets = () => status().targets
   const decide = (name) => M.previewDecision({ mode: "confirm", path: "sync", targets: targets() }, fixture(name))
 
-  test("an export is a pasted list: what Copy addon list puts on the clipboard, Paste takes", () => {
+  test("an export is a pasted list: what Copy list puts on the clipboard, Paste list takes", () => {
     const content = fixture("share-export-retail").data.content
     expect(M.pastedList(content)).toEqual({ ok: true, text: content, reason: "" })
     expect(M.pastedList(fixture("share-export-all").data.content).ok).toBe(true)
@@ -5825,13 +5825,13 @@ describe("sharing an addon set", () => {
     expect(M.pasteRefusal("empty")).toBe("The clipboard is empty. Copy an addon list first, then paste it here.")
     expect(M.pasteRefusal("too_large")).toBe("The clipboard holds more than an addon list can (64 KB at most)")
     expect(M.pasteRefusal("not_text")).toBe("The clipboard doesn't hold plain text")
-    expect(M.pasteRefusal("not_a_list")).toBe("The clipboard doesn't hold an addon list. Ask for one copied with Copy addon list.")
+    expect(M.pasteRefusal("not_a_list")).toBe("The clipboard doesn't hold an addon list. Ask for one copied with Copy list.")
     expect(M.pasteRefusal("unreadable")).toBe("Couldn't read the clipboard: wl-paste is missing, or it holds no text")
     expect(M.pasteRefusal("anything else")).toBe(M.pasteRefusal("not_a_list"))
     expect(M.pasteArgv()).toEqual(["wl-paste", "--no-newline", "--type", "text"])
   })
 
-  test("Copy addon list reads the scope's export; Paste previews sync - there, never with --prune", () => {
+  test("Copy list reads the scope's export; Paste list previews sync - there, never with --prune", () => {
     expect(M.exportRequest("", targets())).toEqual({ template: "export_all", slots: {}, label: "Copy every client's addon list" })
     expect(M.exportRequest("retail", targets())).toEqual({ template: "export_target", slots: { target: "retail" }, label: "Copy Retail's addon list" })
     expect(M.syncRequest("", targets())).toEqual({ template: "sync_all", slots: {}, label: "Use a pasted addon list" })
@@ -5942,9 +5942,13 @@ describe("sharing an addon set", () => {
     expect(M.panelKey("y", "installed")).toEqual({ action: "copy", step: 0 })
     expect(M.panelKey("Ctrl+V", "installed")).toEqual({ action: "paste", step: 0 })
     expect(M.panelKey("Ctrl+V", "updates")).toEqual({ action: null, note: "Addon lists paste in Addons (2)" })
-    // The share buttons' labels carry no key; their tooltips name it (omad-xdwy).
-    expect(M.copy("share.copy")).toBe("Copy addon list")
-    expect(M.copy("share.paste")).toBe("Paste addon list…")
+    // The share buttons' labels carry no key; their tooltips name it (omad-xdwy). In the
+    // Addons view "addon" goes without saying, and Paste list opens no dialog of its own
+    // before the plan sheet, so no "…" (omad-8c50i.10).
+    expect(M.copy("share.copy")).toBe("Copy list")
+    expect(M.copy("share.paste")).toBe("Paste list")
+    // The caption the share line had is gone.
+    expect(M.COPY["share.line"]).toBeUndefined()
     expect(M.keyTip("copy", "installed")).toMatch(/ \(y\)$/)
     expect(M.keyTip("paste", "installed")).toMatch(/ \(Ctrl\+V\)$/)
   })
