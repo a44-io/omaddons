@@ -1941,6 +1941,31 @@ TestCase {
     compare(ProcessRegistry.launches.slice(before).map(function(l) { return words(l.command) }), [["status", "--cached", "-v"]])
   }
 
+  // omad-8c50i.5: a fresh install's first cached status finds no discovery cache, lists
+  // no client and asks for `status`. The scan runs at once in the background, with the
+  // panel never opened, and only once: a full status never asks again.
+  function test_a_cached_status_that_asks_for_the_scan_gets_it_without_an_open() {
+    var hint = { "commands": [{ "action": "status", "argv": ["omaddons", "status"] }] }
+    var statuses = runs("status").length
+    answer(lastRun("status"), statusEnvelope(0, hint))
+    compare(service.phase, "ok")
+    verify(!service.panelOpen)
+    var full = lastRun("status")
+    compare(runs("status").length, statuses + 1, "one scan for the hint")
+    compare(words(full.command), ["status", "-v"])
+    verify(full.command.indexOf("Scan for clients (bar widget)") !== -1, JSON.stringify(full.command))
+    answer(full, statusEnvelope(0))
+    verify(service.lastFullScanAt > 0)
+    // The widget start's settings checkpoint, and the status after it: cached, no hint,
+    // so nothing more.
+    answer(lastRun("backup"), envelope("backup create", { "targets": [] }))
+    var after = lastRun("status")
+    compare(words(after.command), ["status", "--cached", "-v"])
+    answer(after, statusEnvelope(0))
+    wait(20)
+    compare(runs("status").length, statuses + 2, "no hint, no scan")
+  }
+
   // An open whose cached status waited behind a read, and which a refresh (the doorbell,
   // the poll) replaced in the queue: the first status that answers is still followed by
   // the open's quiet reads and its scan, once.

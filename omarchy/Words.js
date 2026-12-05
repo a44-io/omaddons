@@ -414,6 +414,10 @@ var COPY = {
   "state.empty.updates": "All up to date. Checked {age}.",
   "state.empty.updates.client": "{client} is up to date. Checked {age}.",
   "state.empty.updates.unchecked": "Not checked for updates yet.",
+  // No client in scope manages an addon (omad-8c50i.4): nothing to check yet.
+  "state.empty.updates.none": "No addons yet. Find some in Search.",
+  "state.empty.updates.none.client": "No addons on {client} yet. Find some in Search.",
+  "state.empty.updates.adopt": "No addons managed yet. Take over the ones already on {client}, or find more in Search.",
   "state.empty.installed": "No addons yet. Find some in Search.",
   "state.empty.installed.client": "No addons on {client} yet. Find some in Search.",
   "state.empty.search": "Type a name, or paste a link from GitHub, WoWInterface, Tukui or WowAce.",
@@ -544,6 +548,7 @@ var COPY = {
   "state.action.retry": "Try again",
   "state.action.check": "Check now",
   "state.action.search": "Search",
+  "state.action.take_over": "Take over…",
   "state.action.backup": "Back up now",
   "state.action.read_errors": "Read again",
   "state.action.refresh_backups": "Refresh",
@@ -743,6 +748,7 @@ var COPY = {
   "bar.running_unknown": "Can't tell if the game is running",
   "bar.checked": "Checked {age}",
   "bar.unchecked": "Not checked for updates yet",
+  "bar.no_addons": "No addons yet",
   "bar.hints": "Left: open · Middle: {view} · Right: check for updates",
   "bar.hints.broken": "Left: open to see what to do",
   // The bar button and its badge as a screen reader names them (1n2p.40).

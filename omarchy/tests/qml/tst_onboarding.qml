@@ -302,6 +302,46 @@ TestCase {
     compare(runningOf("apply"), null)
   }
 
+  // omad-8c50i.4: with nothing managed, Updates offers the take-over the card does, and
+  // still offers it after the card's Not now; nothing there says to check for updates.
+  function test_updates_with_nothing_managed_offers_the_take_over_after_not_now() {
+    var answers = scene("status-adoptable")
+    answers.list = the("list-adoptable")
+    settle(answers)
+    frame.showView("updates")
+    settle(answers)
+    pressCard(1)
+    verify(!onboardingCard().visible, "Not now hid the card")
+    compare(child("viewState", frame.currentView).viewState.sentence,
+      "No addons managed yet. Take over the ones already on Retail, or find more in Search.")
+    var button = child("emptyAction", frame.currentView)
+    compare(button.text, "Take over…")
+    button.clicked()
+    var preview = runningOf("adopt")
+    verify(preview !== null, "Take over… previews")
+    compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
+    verify(preview.command.indexOf("--dry-run") !== -1)
+  }
+
+  // With nothing to take over either, Updates leads to Search.
+  function test_updates_with_nothing_managed_or_to_take_over_leads_to_search() {
+    var env = JSON.parse(Fixtures.text("status-adoptable"))
+    for (var i = 0; i < env.data.targets.length; i++) env.data.targets[i].adoptable = 0
+    var answers = quiet()
+    answers.status = { "text": JSON.stringify(env), "code": 0 }
+    answers.status_full = answers.status
+    answers.list = the("list-adoptable")
+    settle(answers)
+    frame.showView("updates")
+    settle(answers)
+    verify(!onboardingCard().visible, "no take-over card: nothing to take over")
+    compare(child("viewState", frame.currentView).viewState.sentence, "No addons yet. Find some in Search.")
+    var button = child("emptyAction", frame.currentView)
+    compare(button.text, "Search")
+    button.clicked()
+    compare(frame.view, "search")
+  }
+
   function test_a_client_without_buggrabber_is_offered_its_own_build_as_a_preview() {
     var answers = scene("status-errors")
     answers.errors = the("errors")

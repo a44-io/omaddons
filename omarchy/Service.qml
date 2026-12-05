@@ -1498,6 +1498,13 @@ Item {
       // The first status that answers after an open, whichever asked it: a refresh may
       // have taken the open's place in the queue, or answered while it waited.
       if (openFollowUp) afterOpen(model.commands)
+      // A cached status that asks for the scan gets it now, open or not (omad-8c50i.5):
+      // a fresh install has no discovery cache, and the bar would say "No World of
+      // Warcraft here yet" until the first open. After afterOpen, so an open's own scan
+      // (queued there) is the one.
+      if (outcome === "ok" && Model.scanAsked(r.template, model.commands, [localLane.request], queues)) {
+        request({ "resource": "status", "template": "status_full", "label": "Scan for clients", "priority": "background" })
+      }
       return
     }
     // malformed, oversized, timeout, cancelled or stuck: no answer to show. The card says

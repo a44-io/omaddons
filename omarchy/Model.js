@@ -2150,7 +2150,26 @@ var FULL_SCAN_MAX_AGE_MS = 10 * 60 * 1000
 function fullScanDue(lastAtMs, nowMs, maxAgeMs, commands) {
   if (typeof lastAtMs !== "number" || lastAtMs <= 0) return true
   if (typeof nowMs === "number" && nowMs - lastAtMs > (typeof maxAgeMs === "number" ? maxAgeMs : FULL_SCAN_MAX_AGE_MS)) return true
+  return scanHinted(commands)
+}
+
+// Whether a status's commands ask for a full `status`: `status --cached` offers it when
+// no discovery cache exists yet, and a full one never does.
+function scanHinted(commands) {
   return (Array.isArray(commands) ? commands : []).some(function(c) { return c && c.action === "status" })
+}
+
+// Whether a status answer asks for the scan by itself, open or not (omad-8c50i.5): on a
+// fresh install the first `status --cached` finds no discovery cache, lists no client and
+// asks for `status`, so the bar would say "No World of Warcraft here yet" until the panel
+// was first opened. Never for a full status's own answer, and never while a full status
+// runs (`running`, the lanes' requests) or waits (`queues`): one hint, one scan. A scan
+// that fails leaves the cache missing, and the next cached status asks again.
+function scanAsked(template, commands, running, queues) {
+  if (template === "status_full" || !scanHinted(commands)) return false
+  var q = queues && typeof queues === "object" ? queues : {}
+  var pending = (Array.isArray(running) ? running : []).concat(Array.isArray(q.local) ? q.local : [])
+  return !pending.some(function(r) { return !!r && r.resource === "status" && r.template === "status_full" })
 }
 
 // --------------------------------------------------- window events (M3-D13, 1n2p.38)
@@ -2569,6 +2588,29 @@ function capturesNothing(t) {
   return !!t && !!t.errors && t.errors.capture === "none"
 }
 
+// Whether no client in `filter`'s scope manages an addon: every live client there
+// reports `addons` 0 (omad-8c50i.4). A client whose counts are unknown (null) may manage
+// some, so it is never called empty; no live client in scope is not "none" either.
+function managesNone(targets, filter) {
+  var live = liveTargets(scopeTargets(targets, filter))
+  return live.length > 0 && live.every(function(t) { return t.addons === 0 })
+}
+
+// The client a take-over offers next: the first live client in `filter`'s scope, in
+// order, that manages no addon and holds folders a take-over would adopt (`status`'s
+// `adoptable`, omad-3oru: an offer whose Take over… finds nothing is never made), and
+// that `skip` (optional) passes over; null for none. The first run's card and the
+// Updates view's empty state both ask it, so they never name different clients
+// (omad-8c50i.4).
+function takeOverTarget(targets, filter, skip) {
+  var live = liveTargets(scopeTargets(targets, filter))
+  for (var i = 0; i < live.length; i++) {
+    var t = live[i]
+    if (num(t.addons) === 0 && num(t.adoptable) > 0 && !(typeof skip === "function" && skip(t))) return t
+  }
+  return null
+}
+
 // The first run's cards above the views (1n2p.32, design doc §6.4), one at a time, in
 // order: take over the addons already on a client that manages none; record Lua errors
 // on a client without BugGrabber, when a build is known for it (the `errors` read's own
@@ -2587,15 +2629,11 @@ function onboardingCard(input) {
   var skipped = function(kind, id) { return Array.isArray(dismissed[kind]) && dismissed[kind].indexOf(id) !== -1 }
   var notNow = { "name": "not_now", "text": copy("onboard.not_now") }
   var name = function(t) { return t.displayName || t.id }
-  for (var a = 0; a < live.length; a++) {
-    var t = live[a]
-    // Only folders a take-over would adopt (`status`'s `adoptable`, omad-3oru): a card
-    // whose Take over… finds nothing is never shown.
-    if (num(t.addons) === 0 && num(t.adoptable) > 0 && !skipped("adopt", t.id)) {
-      return { "kind": "adopt", "target": t.id, "title": copy("onboard.adopt.title", { "client": name(t) }),
-        "sentence": copy("onboard.adopt.sentence", { "n": num(t.unmanaged) }), "line": "", "action": null,
-        "buttons": [{ "name": "take_over", "text": copy("installed.take_over") }, notNow] }
-    }
+  var t = takeOverTarget(live, "", function(x) { return skipped("adopt", x.id) })
+  if (t) {
+    return { "kind": "adopt", "target": t.id, "title": copy("onboard.adopt.title", { "client": name(t) }),
+      "sentence": copy("onboard.adopt.sentence", { "n": num(t.unmanaged) }), "line": "", "action": null,
+      "buttons": [{ "name": "take_over", "text": copy("installed.take_over") }, notNow] }
   }
   var read = i.errors && Array.isArray(i.errors.targets) ? i.errors.targets : []
   for (var b = 0; b < live.length; b++) {
@@ -2698,7 +2736,8 @@ function barTooltip(status, ctx) {
   var oldest = oldestCheck(live, "")
   var since = oldest ? sinceText(oldest, c.nowMs) : ""
   if (since) lines.push(copy("bar.checked", { "age": since }))
-  else if (!oldest) lines.push(copy("bar.unchecked"))
+  // With no addon managed anywhere there is nothing to check yet (omad-8c50i.4).
+  else if (!oldest) lines.push(copy(managesNone(live, "") ? "bar.no_addons" : "bar.unchecked"))
   lines.push(barHints(summary))
   return lines
 }
@@ -4046,6 +4085,15 @@ function viewState(view, input) {
   var filtered = filter !== "" && num(i.allRows) > 0
   if (view === "updates") {
     if (!filter && targets.length === 0) set("empty", "")
+    // Nothing managed in scope has nothing to check (omad-8c50i.4, design doc §2.1 "First
+    // run"): the addons already there to take over, else Search. The take-over names the
+    // client the first run's card does, and stays after its Not now.
+    else if (managesNone(targets, filter)) {
+      var adopt = takeOverTarget(targets, filter)
+      if (adopt) set("empty", copy("state.empty.updates.adopt", { "client": adopt.displayName || adopt.id }), stateAction("take_over"))
+      else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.none.client" : "state.empty.updates.none",
+        { "client": client }), stateAction("search"))
+    }
     else if (!oldestCheck(targets, filter)) set("empty", copy("state.empty.updates.unchecked"), stateAction("check"))
     else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.client" : "state.empty.updates",
       { "client": client, "age": sinceText(oldestCheck(targets, filter), nowMs) }), checkStale ? stateAction("check") : null)
@@ -6061,6 +6109,8 @@ if (typeof module !== "undefined") {
     KEY_HINT_KEY: KEY_HINT_KEY,
     keyHintLine: keyHintLine,
     onboardingCard: onboardingCard,
+    managesNone: managesNone,
+    takeOverTarget: takeOverTarget,
     needsCaptureRead: needsCaptureRead,
     PATH_MAX_BYTES: PATH_MAX_BYTES,
     badgeText: badgeText,
@@ -6315,6 +6365,8 @@ if (typeof module !== "undefined") {
     windowEventAction: windowEventAction,
     FULL_SCAN_MAX_AGE_MS: FULL_SCAN_MAX_AGE_MS,
     fullScanDue: fullScanDue,
+    scanHinted: scanHinted,
+    scanAsked: scanAsked,
     LONG_LIST_ROWS: LONG_LIST_ROWS
   }
 }

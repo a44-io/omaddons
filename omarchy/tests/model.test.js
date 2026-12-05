@@ -1317,6 +1317,28 @@ describe("first run", () => {
     expect(M.welcomeCard(added.summary, added.targets)).toBeNull()
   })
 
+  test("the card and Updates offer the same take-over, and Updates keeps it after Not now (omad-8c50i.4)", () => {
+    const adoptable = M.reduceStatus(fixture("status-adoptable"))
+    const input = { summary: adoptable.summary, targets: adoptable.targets, errors: null, dismissed: {}, keyHint: false,
+      openedByMouse: false, pluginId: "a44.fixture" }
+    const card = M.onboardingCard(input)
+    expect(M.takeOverTarget(adoptable.targets, "").id).toBe(card.target)
+    expect(M.takeOverTarget(adoptable.targets, card.target).id).toBe(card.target)
+    expect(M.takeOverTarget(adoptable.targets, "", (t) => t.id === card.target)).toBeNull() // ubs:ignore — client ids, not secrets
+    expect(M.takeOverTarget([], "")).toBeNull()
+    const service = { targets: adoptable.targets, lists: M.reduceList(fixture("list-adoptable")), reading: [], outcomes: {} }
+    const view = M.viewState("updates", { service, filter: "", rows: 0, allRows: 0, nowMs: NOW })
+    expect([view.state, view.sentence, view.action.name])
+      .toEqual(["empty", "No addons managed yet. Take over the ones already on Retail, or find more in Search.", "take_over"])
+    // Not now hides the card for the shell's lifetime; Updates offers it still.
+    expect(M.onboardingCard(Object.assign({}, input, { dismissed: { adopt: [card.target] } }))).toBeNull()
+    expect(M.managesNone(adoptable.targets, "")).toBe(true)
+    // Once an addon is managed there, nothing is offered and the usual states come back.
+    const adopted = M.reduceStatus(fixture("status-adopted"))
+    expect(M.managesNone(adopted.targets, "")).toBe(false)
+    expect(M.takeOverTarget(adopted.targets, "")).toBeNull()
+  })
+
   test("the first run's cards come one at a time: take over, then BugGrabber, then the key tip", () => {
     const adoptable = M.reduceStatus(fixture("status-adoptable"))
     const input = (status, extra) => Object.assign({ summary: status.summary, targets: status.targets, errors: null,
@@ -1648,6 +1670,21 @@ describe("the bar button", () => {
     const b = M.barState(machine, { phase: "ok", nowMs: NOW, answeredAtMs: NOW, staleAfterMs: STALE_AFTER })
     expect(b.tooltip).toEqual(["1 problem needs attention", "This computer · 1 problem needs attention",
       "Can't tell if the game is running", "Not checked for updates yet", "Left: open · Middle: Issues · Right: check for updates"])
+  })
+
+  test("with no addon managed anywhere, the tooltip says so instead of a check never made (omad-8c50i.4)", () => {
+    const none = withEdit("status-check-due", (env) => {
+      for (const t of env.data.targets) t.addons = Object.assign({}, t.addons, { total: 0 })
+    })
+    const tooltip = M.barState(none, { phase: "ok", nowMs: NOW, answeredAtMs: NOW, staleAfterMs: STALE_AFTER }).tooltip
+    expect(tooltip).toContain("No addons yet")
+    expect(tooltip).not.toContain("Not checked for updates yet")
+    // One managed addon on any client: the check never made is said again.
+    const one = withEdit("status-check-due", (env) => {
+      env.data.targets.forEach((t, i) => { t.addons = Object.assign({}, t.addons, { total: i === 0 ? 1 : 0 }) })
+    })
+    expect(M.barState(one, { phase: "ok", nowMs: NOW, answeredAtMs: NOW, staleAfterMs: STALE_AFTER }).tooltip)
+      .toContain("Not checked for updates yet")
   })
 
   test("no tooltip line holds a CLI word or a client id, and every one ends with the click hints", () => {
@@ -5427,6 +5464,22 @@ describe("the open", () => {
       ["other_recommendations", [now - 60_000, now, undefined, [{ action: "update" }]], false],
     ], ([last, nowMs, max, commands]) => M.fullScanDue(last, nowMs, max, commands))
   })
+
+  test("a status that asks for the scan gets it at once, open or not, and only once (omad-8c50i.5)", () => {
+    const hint = [{ action: "status" }]
+    const cached = { resource: "status", template: "status" }
+    const full = { resource: "status", template: "status_full" }
+    table([
+      ["fresh_install", ["status", hint, [cached], {}], true],
+      ["no_hint", ["status", [{ action: "update" }], [cached], {}], false],
+      ["no_commands", ["status", null, [cached], {}], false],
+      ["a_full_status_answered", ["status_full", hint, [full], {}], false],
+      ["a_scan_running", ["status", hint, [full], {}], false],
+      ["a_scan_queued", ["status", hint, [cached], { local: [full], network: [] }], false],
+      ["a_cached_status_queued", ["status", hint, [null], { local: [cached], network: [] }], true],
+      ["another_resource_running", ["status", hint, [{ resource: "list", template: "list" }], {}], true],
+    ], ([template, commands, running, queues]) => M.scanAsked(template, commands, running, queues))
+  })
 })
 
 // ---------------------------------------------- window events (M3-D13, 1n2p.38)
@@ -6536,6 +6589,39 @@ describe("viewState", () => {
       ["errors_rows_refreshing", state("errors", service({ errors: { targets: [] }, reading: ["errors"] }), { rows: 2, allRows: 2 }), ["rows", "", null, true, []]],
     ]
     for (const [name, got, expected] of cases) expect([name, got]).toEqual([name, expected])
+  })
+
+  test("Updates with nothing managed leads to Search, or to taking over the addons already there (omad-8c50i.4)", () => {
+    const ids = targets().map((t) => t.id)
+    const [first, second] = ids
+    const name = (id) => targets().find((t) => t.id === id).displayName
+    const none = targets().map((t) => Object.assign({}, t, { addons: 0, adoptable: 0 }))
+    const adoptableOn = (id) => none.map((t) => (t.id === id ? Object.assign({}, t, { adoptable: 3 }) : t))
+    const onlySecondEmpty = targets().map((t) => (t.id === second ? Object.assign({}, t, { addons: 0, adoptable: 0 }) : t))
+    const unknown = targets().map((t) => Object.assign({}, t, { addons: null }))
+    expect(ids.length).toBeGreaterThan(1)
+    const cases = [
+      ["nothing_managed", state("updates", service({ lists: lists(), targets: none })),
+        ["empty", "No addons yet. Find some in Search.", "search", false, []]],
+      ["nothing_managed_never_checked", state("updates", service({ lists: lists(),
+        targets: none.map((t) => Object.assign({}, t, { updates: Object.assign({}, t.updates, { checkedAt: null }) })) })),
+        ["empty", "No addons yet. Find some in Search.", "search", false, []]],
+      ["nothing_managed_on_a_client", state("updates", service({ lists: lists(), targets: onlySecondEmpty }), { filter: second, allRows: 2 }),
+        ["filteredEmpty", `No addons on ${name(second)} yet. Find some in Search.`, "search", false, []]],
+      ["take_over", state("updates", service({ lists: lists(), targets: adoptableOn(second) })),
+        ["empty", `No addons managed yet. Take over the ones already on ${name(second)}, or find more in Search.`, "take_over", false, []]],
+      // The scope's client only: another client's folders are not this one's to offer.
+      ["take_over_elsewhere", state("updates", service({ lists: lists(), targets: adoptableOn(second) }), { filter: first }),
+        ["empty", `No addons on ${name(first)} yet. Find some in Search.`, "search", false, []]],
+      // Another client manages addons: All keeps today's states.
+      ["another_client_manages", state("updates", service({ lists: lists(), targets: onlySecondEmpty })),
+        ["empty", "All up to date. Checked 25 min ago.", null, false, []]],
+      // Counts unknown (a row without them): never called empty.
+      ["counts_unknown", state("updates", service({ lists: lists(), targets: unknown })),
+        ["empty", "All up to date. Checked 25 min ago.", null, false, []]],
+    ]
+    for (const [label, got, expected] of cases) expect([label, got]).toEqual([label, expected])
+    expect(M.viewState("updates", { service: service({ lists: lists(), targets: adoptableOn(second) }) }).action.text).toBe("Take over…")
   })
 
   test("empty and filtered empty, each with its sentence and next action", () => {

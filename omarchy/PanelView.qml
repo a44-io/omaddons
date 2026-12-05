@@ -805,6 +805,12 @@ Item {
       return true
     }
     if (name === "backup") return backUp()
+    // Updates with nothing managed (omad-8c50i.4): take over the client the view names,
+    // which is the one the first run's card names, through the card's own plan sheet.
+    if (name === "take_over") {
+      var offer = Model.takeOverTarget(targets, filter)
+      return !!offer && takeOver(offer.id)
+    }
     // A missing client's card (§2.2): scan for the clients again, or forget this one
     // through the plain `targets rm` its own problem offers (the forget plan sheet).
     if (name === "rescan") return typeof svc.rescan === "function" && svc.rescan() !== false
