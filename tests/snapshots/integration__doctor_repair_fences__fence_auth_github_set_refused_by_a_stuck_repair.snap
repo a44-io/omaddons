@@ -32,7 +32,7 @@ expression: "stable(&f, refused.envelope(), &s.tx)"
   },
   "ok": false,
   "schema_version": "1.2",
-  "tool_version": "0.3.0-rc.2",
+  "tool_version": "0.3.0-rc.3",
   "warnings": [
     {
       "code": "journal_pending",
