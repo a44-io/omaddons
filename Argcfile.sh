@@ -39,16 +39,17 @@ widget-snapshots() {
     scripts/widget-test.sh --snapshots "$argc_out" ${argc_stub_kit:+--stub-kit} ${argc_theme:+--theme "$argc_theme"}
 }
 
-# @cmd Publish a pushed tag on GitHub: built from a clean clone, packed for mise, with checksums and notes from br changelog
-# @arg tag!  The tag, e.g. v0.2.0 (its commit carries the version bump and the contract release step)
+# @cmd Publish a pushed tag on GitHub: built from a clean clone, packed for mise, with checksums and notes from br changelog; a release candidate's tag is published as a pre-release, which mise's latest skips
+# @arg tag!  The tag: a release, e.g. v0.3.0 (its commit carries the version bump and the contract release step), or a release candidate, e.g. v0.3.0-rc.1 (the version bump only)
 # @option --notes  A file with a summary to put above the changelog
 # @flag --draft  Publish as a draft, which mise ignores
+# @flag --dry-run  Build, check and pack the tag and write its notes, keep them, and print the gh command instead of publishing
 # @meta require-tools cargo,git,gh,br
 release() {
-    scripts/release.sh "$argc_tag" ${argc_draft:+--draft} ${argc_notes:+--notes "$argc_notes"}
+    scripts/release.sh "$argc_tag" ${argc_draft:+--draft} ${argc_dry_run:+--dry-run} ${argc_notes:+--notes "$argc_notes"}
 }
 
-# @cmd Export the bar widget into a checkout of its plugin repository (a44-io/omaddons-omarchy) from a release tag, gated by Omarchy's plugin validator and the marketplace's own security baseline; commits there, never pushes
+# @cmd Export the bar widget into a checkout of its plugin repository (a44-io/omaddons-omarchy) from a release tag (vX.Y.Z or a release candidate's vX.Y.Z-rc.N), gated by Omarchy's plugin validator and the marketplace's own security baseline; commits there, never pushes
 # @arg checkout  The plugin repository's checkout (a real run needs it; with --dry-run, says what a commit there would change)
 # @flag --dry-run  Export HEAD as committed into a temporary directory (kept, printed on stdout) and run every gate; no checkout is touched
 # @flag --self-test  Plant each violation the gates refuse in a scratch copy, run a real export into a scratch checkout, and compare two exports

@@ -8,8 +8,9 @@
 #        scripts/widget-publish.sh --dry-run [<plugin checkout>]
 #        scripts/widget-publish.sh --self-test
 #
-# A real run starts from a clean tree whose HEAD carries one release tag (vX.Y.Z, the
-# version Cargo.toml declares there) and exports that commit, never the working tree:
+# A real run starts from a clean tree whose HEAD carries one release tag (vX.Y.Z, or a
+# release candidate's vX.Y.Z-rc.N with N from 1, the version Cargo.toml declares there)
+# and exports that commit, never the working tree:
 #   1. omarchy/ and LICENSE as the commit holds them, through `publish.js export`, which
 #      copies only the paths it lists and names the code folder by its content;
 #   2. the gates, all of them run and each reported: `publish.js gate` (layout, sizes,
@@ -74,6 +75,10 @@ fail() {
     exit 1
 }
 say() { echo "widget-publish: $*" >&2; }
+
+# A release's tag: vX.Y.Z, or a release candidate's vX.Y.Z-rc.N (N from 1), as
+# scripts/release.sh publishes them. Any other suffix is not a release.
+release_tag='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
 
 command -v bun >/dev/null || fail "bun is missing: it runs the export and the marketplace's baseline"
 
@@ -379,6 +384,38 @@ self_test() {
         bad "a second run of the same release commits nothing"
     fi
 
+    # 6. A release candidate's tag (vX.Y.Z-rc.N) is a release, and its export carries the
+    # candidate's version; any other suffix is not, and a run from it is refused as from
+    # an untagged commit. Scratch versions, whatever this repository's Cargo.toml says.
+    tag_src() {
+        reset_src || return 1
+        sed -i "0,/^version = \".*\"$/s//version = \"$1\"/" "$src/Cargo.toml"
+        commit_src "version $1"
+        git -C "$src" tag "v$1"
+    }
+    after=$(git -C "$plugin" rev-parse HEAD)
+    if tag_src 9.9.9-rc.2 && scratch "$plugin" >/dev/null &&
+        grep -q '"version": "9.9.9-rc.2"' "$plugin/manifest.json" &&
+        [[ $(git -C "$plugin" log -1 --format=%B) == *"v9.9.9-rc.2"* ]] &&
+        [[ $(git -C "$plugin" rev-parse HEAD~1) == "$after" ]]; then
+        ok "a release candidate's tag is a release: v9.9.9-rc.2 commits version 9.9.9-rc.2"
+    else
+        bad "a release candidate's tag is a release: v9.9.9-rc.2 commits version 9.9.9-rc.2"
+    fi
+    local shape
+    for shape in 9.9.9-beta.1 9.9.9-rc.0 9.9.9-rc; do
+        after=$(git -C "$plugin" rev-parse HEAD)
+        if ! tag_src "$shape"; then
+            bad "v$shape is not a release tag (could not tag the scratch source)"
+        elif scratch "$plugin" >/dev/null || ! grep -q "carries no release tag" "$log" ||
+            [[ $(git -C "$plugin" rev-parse HEAD) != "$after" ]]; then
+            bad "v$shape is not a release tag: a real run from it is refused"
+        else
+            ok "v$shape is not a release tag: a real run from it is refused"
+        fi
+    done
+    reset_src
+
     drop "$out1"
     if ((status)); then
         echo "widget-publish: self-test FAILED" >&2
@@ -399,7 +436,7 @@ commit=$(git rev-parse HEAD)
 declared=$(git show "$commit:Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n1)
 tags=()
 while IFS= read -r tag; do
-    if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then tags+=("$tag"); fi
+    if [[ $tag =~ $release_tag ]]; then tags+=("$tag"); fi
 done < <(git tag --points-at HEAD)
 ((${#tags[@]} <= 1)) || fail "HEAD carries several release tags: ${tags[*]}"
 tag=${tags[0]:-}
@@ -416,7 +453,7 @@ dirty=$(git status --porcelain)
 if ((dry_run)); then
     [[ -z $dirty ]] || say "uncommitted changes are not exported: the export is HEAD as committed"
 else
-    [[ -n $tag ]] || fail "HEAD (${commit:0:12}) carries no release tag (vX.Y.Z): a real run exports a release, and --dry-run any commit"
+    [[ -n $tag ]] || fail "HEAD (${commit:0:12}) carries no release tag (vX.Y.Z or vX.Y.Z-rc.N): a real run exports a release, and --dry-run any commit"
     [[ -z $dirty ]] || fail "the tree has uncommitted changes: a real run starts from a clean tree"
 fi
 
