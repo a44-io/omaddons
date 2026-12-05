@@ -114,6 +114,7 @@ var keyScopes = View.keyScopes
 var keyRows = View.keyRows
 var keyRow = View.keyRow
 var panelKey = View.panelKey
+var onboardingKey = View.onboardingKey
 var dialogKey = View.dialogKey
 var helpKey = View.helpKey
 var actionRow = View.actionRow
@@ -2630,7 +2631,7 @@ function takeOverCount(t) {
 // first and none of these shows. `input` is `{summary, targets, errors (reduceErrors),
 // dismissed ({kind: [client ids]}, "Not now" for the shell's lifetime), keyHint,
 // openedByMouse, pluginId}`. A card is `{kind, target, title, sentence, line, action,
-// buttons}`; null when none is due.
+// buttons: [{name, text, tooltip}]}`; null when none is due.
 function onboardingCard(input) {
   var i = input && typeof input === "object" ? input : {}
   if (!i.summary) return null
@@ -2638,7 +2639,11 @@ function onboardingCard(input) {
   if (live.length === 0) return null
   var dismissed = i.dismissed && typeof i.dismissed === "object" ? i.dismissed : {}
   var skipped = function(kind, id) { return Array.isArray(dismissed[kind]) && dismissed[kind].indexOf(id) !== -1 }
-  var notNow = { "name": "not_now", "text": copy("onboard.not_now") }
+  // A button with the key that presses it (omad-0f54m): Enter the first, n Not now.
+  var button = function(name, text) {
+    return { "name": name, "text": text, "tooltip": withKey(text, name === "not_now" ? "not_now" : "onboard", "onboarding") }
+  }
+  var notNow = button("not_now", copy("onboard.not_now"))
   var name = function(t) { return t.displayName || t.id }
   var t = takeOverTarget(live, "", function(x) { return skipped("adopt", x.id) })
   if (t) {
@@ -2649,7 +2654,7 @@ function onboardingCard(input) {
     if (others > 0) sentence += " " + copy("onboard.adopt.others", { "n": others })
     return { "kind": "adopt", "target": t.id, "title": copy("onboard.adopt.title", { "client": name(t) }),
       "sentence": sentence, "line": "", "action": null,
-      "buttons": [{ "name": "take_over", "text": copy("installed.take_over") }, notNow] }
+      "buttons": [button("take_over", copy("installed.take_over")), notNow] }
   }
   var read = i.errors && Array.isArray(i.errors.targets) ? i.errors.targets : []
   for (var b = 0; b < live.length; b++) {
@@ -2659,12 +2664,12 @@ function onboardingCard(input) {
     if (!e || !e.install || !e.install.runnable) continue
     return { "kind": "buggrabber", "target": c.id, "title": copy("onboard.buggrabber.title", { "client": name(c) }),
       "sentence": copy("onboard.buggrabber.sentence"), "line": "", "action": e.install,
-      "buttons": [{ "name": "install", "text": copy("errors.capture.install") }, notNow] }
+      "buttons": [button("install", copy("errors.capture.install")), notNow] }
   }
   if (i.keyHint === true && i.openedByMouse === true && !skipped("keyhint", "")) {
     return { "kind": "keyhint", "target": "", "title": copy("onboard.keyhint.title"), "sentence": copy("onboard.keyhint.sentence"),
       "line": keyHintLine(i.pluginId), "action": null,
-      "buttons": [{ "name": "copy", "text": copy("onboard.keyhint.copy") }, { "name": "not_now", "text": copy("onboard.keyhint.done") }] }
+      "buttons": [button("copy", copy("onboard.keyhint.copy")), button("not_now", copy("onboard.keyhint.done"))] }
   }
   return null
 }
@@ -6180,6 +6185,7 @@ if (typeof module !== "undefined") {
     keyScopes: keyScopes,
     keyRow: keyRow,
     panelKey: panelKey,
+    onboardingKey: onboardingKey,
     dialogKey: dialogKey,
     helpKey: helpKey,
     keyHint: keyHint,

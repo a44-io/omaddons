@@ -7,7 +7,7 @@ import "../Model.js" as Model
 
 // A notice (design doc §5.5): "failure" (urgent tint 0.10, border 0.35, the alert glyph),
 // "info" (a muted border, the information glyph) or "success" (an accent tint, the
-// check glyph). A title, a body, up to three buttons ({name, text}), and an optional
+// check glyph). A title, a body, up to three buttons ({name, text, tooltip?}), and an optional
 // dismiss. The kind always has its glyph, so it never says so by colour alone.
 BorderSurface {
   id: root
@@ -103,6 +103,8 @@ BorderSurface {
           required property int index
           objectName: "noticeButton_" + index
           text: String(modelData.text || "")
+          // A button a key presses names it (the first run's card, omad-0f54m).
+          tooltipText: String(modelData.tooltip || "")
           bordered: true
           foreground: root.foreground
           fontFamily: root.fontFamily

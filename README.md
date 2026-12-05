@@ -1354,6 +1354,8 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `o` | Every view | open the chosen client's AddOns folder (under All, the row's client) |
 | `b` | Every view | back up the chosen client's settings now, or every client's |
 | `d` | Every view | mark the new Lua errors shown as seen |
+| `Enter` `Space` | First-run card | the card's first button (Take over…, Install BugGrabber, Copy the line), while no row is highlighted |
+| `n` | First-run card | the card's Not now |
 | `Enter` `Space` | Updates | open the addon's page |
 | `u` | Updates | update this addon |
 | `p` | Updates | pin or unpin it |

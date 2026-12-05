@@ -458,6 +458,7 @@ var VIEW_GLYPHS = { "updates": 0xF0CE1, "installed": 0xF0431, "search": 0xF0349,
 var KEY_CONTEXTS = [
   { "id": "panel", "title": "Anywhere" },
   { "id": "view", "title": "Every view" },
+  { "id": "onboarding", "title": "First-run card" },
   { "id": "updates", "title": "Updates" },
   { "id": "installed", "title": "Addons" },
   { "id": "search", "title": "Search" },
@@ -504,6 +505,8 @@ var KEYMAP = [
   { "keys": ["o"], "context": "view", "action": "open", "label": "open the chosen client's AddOns folder (under All, the row's client)", "hint": "o" },
   { "keys": ["b"], "context": "view", "action": "backup", "label": "back up the chosen client's settings now, or every client's", "hint": "b" },
   { "keys": ["d"], "context": "view", "action": "dismiss", "label": "mark the new Lua errors shown as seen", "hint": "d" },
+  { "keys": ["Enter", "Space"], "context": "onboarding", "action": "onboard", "label": "the card's first button (Take over…, Install BugGrabber, Copy the line), while no row is highlighted", "hint": "Enter" },
+  { "keys": ["n"], "context": "onboarding", "action": "not_now", "label": "the card's Not now", "hint": "n" },
   { "keys": ["Enter", "Space"], "context": "updates", "action": "enter", "label": "open the addon's page", "hint": "Enter" },
   { "keys": ["u"], "context": "updates", "action": "update", "label": "update this addon", "hint": "u", "nothing": "Nothing to update here" },
   { "keys": ["p"], "context": "updates", "action": "pin", "label": "pin or unpin it", "hint": "p", "nothing": "Nothing to pin here" },
@@ -643,6 +646,17 @@ function panelKey(name, context) {
   return null
 }
 
+// What the key `name` does to the first run's card above the views while it `shows`
+// (omad-0f54m, design doc J5): "onboard", its first button, for Enter or Space while no
+// row is `highlighted`; "not_now" for n; "" for a key that stays the view's. The card
+// comes first, as it does on screen: a highlighted row keeps its Enter.
+function onboardingKey(name, shows, highlighted) {
+  if (shows !== true) return ""
+  var row = keyRow(name, "onboarding")
+  if (!row || (row.action === "onboard" && highlighted === true)) return ""
+  return row.action
+}
+
 // What a dialog does with the key `name` (KEYMAP's sheet rows): "cancel", "line",
 // "switch", "confirm", "press", or "inert" (every other key is the dialog's too, and
 // does nothing). A confirming key that is auto-repeat is inert: Yes needs a fresh press,
@@ -693,11 +707,13 @@ function contextTitle(id) {
 }
 
 // The key reference for `context` (a view's name, or "card"): its own rows first, then
-// the frame's, then a dialog's, each `{title, rows: [{hint, label}]}`.
-function helpSections(context) {
+// the frame's, then a dialog's, each `{title, rows: [{hint, label}]}`. While the first
+// run's card shows (`onboarding`), its keys come first, as the card does on screen.
+function helpSections(context, onboarding) {
   var ids = keyScopes(context).slice().reverse()
   // A view's box (Search's search box, Addons' filter box) right after its own keys.
   if (VIEW_BOXES.hasOwnProperty(context)) ids.splice(1, 0, VIEW_BOXES[context])
+  if (onboarding === true) ids.unshift("onboarding")
   ids = ids.concat(["sheet"])
   return ids.map(function(id) {
     return {

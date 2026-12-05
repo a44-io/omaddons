@@ -1387,6 +1387,8 @@ describe("first run", () => {
     const adopt = M.onboardingCard(input(adoptable))
     expect([adopt.kind, adopt.target, adopt.title, adopt.buttons.map((b) => b.name)])
       .toEqual(["adopt", "retail", "Take over the addons already on Retail?", ["take_over", "not_now"]])
+    // Each button names the key that presses it (omad-0f54m).
+    expect(adopt.buttons.map((b) => b.tooltip)).toEqual(["Take over… (Enter)", "Not now (n)"])
     // Foo and Bar, one folder each: 2 addons. Loose and Curse stay (omad-8c50i.8, .13).
     expect(adopt.sentence).toBe("2 addons there came by hand or from another addon manager. omaddons can manage them safely as they are " +
       "and nothing will be reinstalled or moved in the process. 2 other folders there stay as they are, unmanaged.")
@@ -1397,6 +1399,7 @@ describe("first run", () => {
     // Not now: the next card (here the key tip; no client records nothing).
     const keyhint = M.onboardingCard(input(adoptable, { dismissed: { adopt: ["retail"] } }))
     expect([keyhint.kind, keyhint.buttons.map((b) => b.text)]).toEqual(["keyhint", ["Copy the line", "Got it"]])
+    expect(keyhint.buttons.map((b) => b.tooltip)).toEqual(["Copy the line (Enter)", "Got it (n)"])
     expect(keyhint.line).toBe('o.bind("SUPER + ALT + W", "WoW addons", { panel = "a44.fixture" })')
     // The key tip only after a mouse open, only while its setting is On, once dismissed gone.
     const quiet = { dismissed: { adopt: ["retail"] } }
@@ -1863,6 +1866,28 @@ describe("the key map", () => {
     ], ([name, context]) => M.panelKey(name, context))
   })
 
+  // omad-0f54m (design J5): the first run's card is looked up before the view, while it
+  // shows: Enter presses its first button unless a row is highlighted, n its Not now.
+  test("the first run's card takes Enter with no row highlighted, and n for Not now", () => {
+    table([
+      ["enter_presses_its_first_button", ["Enter", true, false], "onboard"],
+      ["space_too", ["Space", true, false], "onboard"],
+      ["a_highlighted_row_keeps_enter", ["Enter", true, true], ""],
+      ["n_is_not_now", ["n", true, false], "not_now"],
+      ["n_with_a_row_highlighted_too", ["n", true, true], "not_now"],
+      ["no_card_no_enter", ["Enter", false, false], ""],
+      ["no_card_no_n", ["n", false, false], ""],
+      ["a_view_key_stays_the_views", ["u", true, false], ""],
+      ["nothing", ["", true, false], ""],
+    ], ([name, shows, highlighted]) => M.onboardingKey(name, shows, highlighted))
+    // n is no key of the frame or of any view, and the catcher never keeps it: the card
+    // hides none.
+    for (const v of M.VIEWS) expect([v, M.panelKey("n", v)]).toEqual([v, null])
+    expect(CATCHER).not.toContain("n")
+    expect(M.withKey("Take over…", "onboard", "onboarding")).toBe("Take over… (Enter)")
+    expect(M.withKey("Not now", "not_now", "onboarding")).toBe("Not now (n)")
+  })
+
   test("no key is bound twice where one lookup reads", () => {
     for (const scopes of LOOKUPS) {
       const seen = {}
@@ -2000,6 +2025,10 @@ describe("the key map", () => {
     expect(titles("search")).toEqual(["Search", "Search box", "Every view", "Anywhere", "Dialog"])
     expect(titles("installed")).toEqual(["Addons", "Filter box", "Every view", "Anywhere", "Dialog"])
     expect(titles("card")).toEqual(["Problem card", "Anywhere", "Dialog"])
+    // While the first run's card shows, its keys come first, as it does (omad-0f54m).
+    const carded = M.helpSections("updates", true)
+    expect(carded.map((s) => s.title)).toEqual(["First-run card", "Updates", "Every view", "Anywhere", "Dialog"])
+    expect(carded[0].rows.map((r) => r.hint)).toEqual(["Enter", "n"])
     const updates = M.helpSections("updates")[0]
     expect(updates.rows.map((r) => r.hint)).toEqual(["Enter", "u", "p", "e", "S", "/"])
     expect(updates.rows[0]).toEqual({ hint: "Enter", label: "open the addon's page" })

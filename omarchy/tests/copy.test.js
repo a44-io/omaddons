@@ -195,6 +195,9 @@ describe("each rule catches a planted violation", () => {
     // KEYMAP's words are a table of their own, wherever KEYMAP lives.
     const keymap = plant(REAL, "View.js", "var KEYMAP = [\n", '  { "keys": ["planted"], "label": "planted key words" },\n')
     expect(added(keymap)).toEqual([])
+    // So are its contexts' titles, README's Where column (omad-0f54m).
+    const contexts = plant(REAL, "View.js", "var KEY_CONTEXTS = [\n", '  { "id": "planted", "title": "Planted context title" },\n')
+    expect(added(contexts)).toEqual([])
   })
 
   test("unused-id: an id nothing names, used once a file names it", () => {

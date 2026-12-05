@@ -9,13 +9,14 @@
 //   points).
 // - model-literal: a string literal of two or more words in the model's files
 //   (MODEL_FILES: Model.js and the three it is split into, omad-widget-plugin-3bcbh.1)
-//   outside COPY, ERROR_WORDS, WARNING_WORDS, KEYMAP and comments. Not counted: a
-//   command path (a CLI_PATHS key), and the message of a `refuse(…)` or `Error(…)`, a
-//   diagnostic the widget keys by its code, as it keys the CLI's errors (§6.1). KEYMAP
-//   is a word table of its own (1n2p.37): its labels and notes are the key reference's
-//   and every tooltip's words, and tests/omarchy_widget.rs holds each row equal to
-//   README's key table, so they live in that one checked place, never split into COPY
-//   ids.
+//   outside COPY, ERROR_WORDS, WARNING_WORDS, KEYMAP, KEY_CONTEXTS and comments. Not
+//   counted: a command path (a CLI_PATHS key), and the message of a `refuse(…)` or
+//   `Error(…)`, a diagnostic the widget keys by its code, as it keys the CLI's errors
+//   (§6.1). KEYMAP is a word table of its own (1n2p.37): its labels and notes are the key
+//   reference's and every tooltip's words, and tests/omarchy_widget.rs holds each row
+//   equal to README's key table, so they live in that one checked place, never split
+//   into COPY ids. KEY_CONTEXTS, the titles of that table's Where column and the key
+//   reference's sections, is checked against README with it, and is one too (omad-0f54m).
 // - unused-id: a COPY id no runtime file names, as a literal or under a prefix the code
 //   builds ids from (`"card.action." + name`).
 // - code-without-words: an error or warning code of `omaddons robot-docs errors` with no
@@ -26,7 +27,7 @@
 
 const WORD_PROPERTIES = ["text", "tooltipText", "placeholderText", "heading", "Accessible\\.name", "Accessible\\.description"]
 const DIAGNOSTIC_CALLS = ["refuse", "Error"]
-const WORD_TABLES = ["COPY", "ERROR_WORDS", "WARNING_WORDS", "KEYMAP"]
+const WORD_TABLES = ["COPY", "ERROR_WORDS", "WARNING_WORDS", "KEYMAP", "KEY_CONTEXTS"]
 // The model's files, lowest first (Model.js's header), and the one that holds COPY.
 const MODEL_FILES = ["Words.js", "Shared.js", "View.js", "Model.js"]
 const COPY_HOME = "Words.js"

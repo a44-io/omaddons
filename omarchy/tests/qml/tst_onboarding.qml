@@ -307,6 +307,71 @@ TestCase {
     compare(runningOf("apply"), null)
   }
 
+  // omad-0f54m (design J5): the card takes keys. With no row highlighted, Enter presses
+  // its first button, the take-over's preview; n is Not now. The buttons and the key
+  // reference name them.
+  function test_enter_takes_over_and_n_is_not_now() {
+    var answers = scene("status-adoptable")
+    answers.list = the("list-adoptable")
+    settle(answers)
+    frame.showView("updates")
+    settle(answers)
+    verify(onboardingCard().visible)
+    compare([child("noticeButton_0", onboardingCard()).tooltipText, child("noticeButton_1", onboardingCard()).tooltipText],
+      ["Take over… (Enter)", "Not now (n)"])
+    frame.helpOpen = true
+    compare(child("helpSections").model[0].title, "First-run card")
+    frame.helpOpen = false
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000, "the panel has the keys")
+    verify(!frame.cursorActive, "no row is highlighted")
+    keyClick(Qt.Key_Return)
+    var preview = runningOf("adopt")
+    verify(preview !== null, "Enter previews the take-over")
+    compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
+    preview.process.finish(0, Fixtures.text("adopt-preview"), "streamFirst")
+    tryVerify(function() { return !!service.confirm && !!service.confirm.sheet }, 1000, "the plan sheet opens")
+    compare(service.confirm.sheet.title, "Take over 2 addons on Retail?")
+    service.confirmNo()
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000, "the keys come back to the panel")
+    verify(onboardingCard().visible, "Cancel leaves the card")
+    keyClick("n")
+    verify(!onboardingCard().visible, "n is Not now")
+    compare(JSON.stringify(service.onboardingDismissed), JSON.stringify({ "adopt": ["retail"] }))
+    compare(runningOf("apply"), null)
+  }
+
+  // A highlighted row keeps its Enter while the card shows; once the panel opens again,
+  // highlighting nothing, Enter is the card's (omad-0f54m). The BugGrabber card's first
+  // button is its install's preview.
+  function test_a_highlighted_row_keeps_its_enter_while_the_card_shows() {
+    var answers = scene("status-errors")
+    answers.errors = the("errors")
+    settle(answers)
+    compare(onboardingCard().title, "Record Lua errors on Classic Era?")
+    frame.showView("errors")
+    settle(answers)
+    verify(frame.rowCount > 0, "the errors are rows")
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
+    keyClick("j")
+    verify(frame.cursorActive)
+    keyClick(Qt.Key_Return)
+    verify(frame.topPage !== null, "Enter opens the highlighted row's page")
+    compare(runningOf("install"), null, "and presses nothing on the card")
+    verify(!onboardingCard().visible, "a page hides the card")
+    frame.pop()
+    frame.opened = false
+    frame.opened = true
+    settle(answers)
+    verify(onboardingCard().visible)
+    verify(!frame.cursorActive, "an opening panel highlights nothing")
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
+    keyClick(Qt.Key_Return)
+    var install = runningOf("install")
+    verify(install !== null, "Enter presses Install BugGrabber")
+    compare(words(install.command), ["install", "buggrabber", "-t", "era"])
+    verify(install.command.indexOf("--dry-run") !== -1, "its preview")
+  }
+
   // omad-8c50i.4: with nothing managed, Updates offers the take-over the card does, and
   // still offers it after the card's Not now; nothing there says to check for updates.
   function test_updates_with_nothing_managed_offers_the_take_over_after_not_now() {
