@@ -73,10 +73,10 @@ tar -C "$work/pack" --owner=0 --group=0 --numeric-owner -czf "$work/$name.tar.gz
     [[ -n $summary ]] && { cat "$summary"; echo; }
     echo "## Install"
     echo
-    echo "Linux x86_64, glibc 2.39 or newer (Arch, Omarchy). On Omarchy:"
+    echo "Linux x86_64, glibc 2.39 or newer (Arch, Omarchy), with mise (Omarchy ships it):"
     echo
     echo '```bash'
-    echo "omarchy-mise-install github:$repo omaddons"
+    echo "mise use -g github:$repo"
     echo '```'
     echo
     echo "Or download \`$name.tar.gz\`, check it with \`sha256sum -c checksums.txt\` and put \`omaddons\` on your \`PATH\`."

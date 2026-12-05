@@ -46,7 +46,7 @@ Next: omaddons adopt -t forever
 <h3>Install</h3>
 
 ```bash
-mise use -g github:a44-io/omaddons     # prebuilt Linux x86_64 (on Omarchy: omarchy-mise-install github:a44-io/omaddons omaddons)
+mise use -g github:a44-io/omaddons     # prebuilt Linux x86_64 (on Omarchy too: it ships mise)
 
 git clone https://github.com/a44-io/omaddons.git && cd omaddons
 cargo install --locked --path .        # or from source
@@ -201,14 +201,15 @@ Everything in this README describes code that exists and is tested, unless it is
 
 ### Prebuilt (Linux x86_64)
 
-Each [release](https://github.com/a44-io/omaddons/releases) has a stripped x86_64 binary (glibc 2.39+, as on Arch and Omarchy) and a `checksums.txt`. On Omarchy, install it as Omarchy installs CLI tools. The wrapper it writes in `~/.local/bin` installs the newest release and checks for newer ones.
+Each release has a stripped x86_64 binary (glibc 2.39+, as on Arch and Omarchy) and a `checksums.txt`. [mise](https://mise.jdx.dev) installs the newest one and puts `omaddons` on your `PATH`. Omarchy ships mise and sets it up, so the same command works there.
 
 ```bash
-omarchy-mise-install github:a44-io/omaddons omaddons   # or: mise use -g github:a44-io/omaddons
+mise use -g github:a44-io/omaddons       # the newest release
 omaddons --version
+mise upgrade github:a44-io/omaddons      # later, to a newer release
 ```
 
-Or download `omaddons-<version>-x86_64-unknown-linux-gnu.tar.gz`, check it with `sha256sum -c checksums.txt --ignore-missing`, and put `omaddons` on your `PATH`. There is no AUR package yet (M5).
+Or download `omaddons-<version>-x86_64-unknown-linux-gnu.tar.gz` from the [latest release](https://github.com/a44-io/omaddons/releases/latest), check it with `sha256sum -c checksums.txt --ignore-missing`, and put `omaddons` on your `PATH`. There is no AUR package yet (M5).
 
 ### From source
 
