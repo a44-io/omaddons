@@ -6622,6 +6622,21 @@ describe("viewState", () => {
     ]
     for (const [label, got, expected] of cases) expect([label, got]).toEqual([label, expected])
     expect(M.viewState("updates", { service: service({ lists: lists(), targets: adoptableOn(second) }) }).action.text).toBe("Take over…")
+    // No good news, so no check mark: the Addons view's glyph, whose sentence this is
+    // (omad-8c50i.7). Every other empty Updates keeps the check.
+    const shown = (view, ts, input) => M.viewState(view, Object.assign({ service: service({ lists: lists(), targets: ts }),
+      filter: "", rows: 0, allRows: 0, nowMs: age(25) }, input || {}))
+    const addons = shown("installed", none)
+    expect([addons.state, addons.sentence]).toEqual(["empty", "No addons yet. Find some in Search."])
+    const good = shown("updates", onlySecondEmpty)
+    expect([good.state, good.sentence]).toEqual(["empty", "All up to date. Checked 25 min ago."])
+    expect(addons.glyph).not.toBe(0)
+    expect(good.glyph).not.toBe(addons.glyph)
+    expect([shown("updates", none).glyph, shown("updates", adoptableOn(second)).glyph,
+      shown("updates", onlySecondEmpty, { filter: second, allRows: 2 }).glyph]).toEqual([addons.glyph, addons.glyph, addons.glyph])
+    expect(shown("updates", unknown).glyph).toBe(good.glyph)
+    const neverChecked = shown("updates", targets().map((t) => Object.assign({}, t, { updates: Object.assign({}, t.updates, { checkedAt: null }) })))
+    expect([neverChecked.sentence, neverChecked.glyph]).toEqual(["Not checked for updates yet.", good.glyph])
   })
 
   test("empty and filtered empty, each with its sentence and next action", () => {

@@ -3838,7 +3838,9 @@ var SOURCE_TROUBLE = ["network", "http_status", "rate_limited", "offline", "stal
 // A state's glyph (design doc §5.4): loading spins, a failure alerts, an empty view shows
 // its own (all good is a check), and so does one client's empty view while another
 // client has rows (`filteredEmpty`): its sentence is the same good news, naming the
-// client (omad-prpj).
+// client (omad-prpj). An Updates view with nothing managed in scope is no good news:
+// it says what the Addons view says empty, under the Addons view's glyph
+// (omad-8c50i.7).
 var STATE_GLYPHS = { "firstLoad": 0xF04E6, "failed": 0xF0028 }
 var EMPTY_GLYPHS = { "updates": 0xF05E0, "installed": 0xF0431, "search": 0xF0349, "errors": 0xF05E0, "issues": 0xF05E0, "backups": 0xF003C,
   "history": 0xF02DA }
@@ -4093,6 +4095,7 @@ function viewState(view, input) {
       if (adopt) set("empty", copy("state.empty.updates.adopt", { "client": adopt.displayName || adopt.id }), stateAction("take_over"))
       else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.none.client" : "state.empty.updates.none",
         { "client": client }), stateAction("search"))
+      out.glyph = EMPTY_GLYPHS.installed
     }
     else if (!oldestCheck(targets, filter)) set("empty", copy("state.empty.updates.unchecked"), stateAction("check"))
     else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.client" : "state.empty.updates",
