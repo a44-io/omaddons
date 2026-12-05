@@ -988,6 +988,8 @@ mod updates {
                 (&json!(2), &json!(3)),
                 "{envelope}"
             );
+            // Both are WeakAuras: one addon.
+            assert_eq!(retail["adoptable_addons"], 1, "{envelope}");
         }
     }
 
@@ -1041,6 +1043,102 @@ mod updates {
         assert!(
             !actions(&envelope).contains(&"adopt".to_owned()),
             "{envelope}"
+        );
+    }
+
+    /// omad-8c50i.8: `adoptable_addons` counts the addons a take-over makes of the
+    /// `adoptable` folders, as `adopt` groups them: DBM's eight built-in catalog folders
+    /// are one addon, WeakAuras' five another, two folders whose TOCs name one source a
+    /// third; a folder nothing identifies is none, and a managed addon's leftovers never
+    /// count. `adopt`'s own report groups the same addons; `--cached` agrees.
+    #[test]
+    fn adoptable_addons_counts_the_addons_those_folders_make() {
+        let home = behind();
+        let addons = home.addons("_retail_");
+        let dbm = [
+            "DBM-Core",
+            "DBM-GUI",
+            "DBM-StatusBarTimers",
+            "DBM-Brawlers",
+            "DBM-Lairs-Midnight",
+            "DBM-Midnight",
+            "DBM-Raids-Midnight",
+            "DBM-VPVEM",
+        ];
+        let weakauras = [
+            "WeakAuras",
+            "WeakAurasArchive",
+            "WeakAurasModelPaths",
+            "WeakAurasOptions",
+            "WeakAurasTemplates",
+        ];
+        for name in dbm.iter().chain(&weakauras) {
+            let file = format!("{name}.toc");
+            addon_folder(&addons, name, &[(&file, &toc("120105", &[]))], &[]);
+        }
+        for (name, line) in [
+            ("Baz", "## X-Website: https://github.com/o/baz"),
+            ("Baz_Config", "## X-Website: https://github.com/o/baz"),
+            ("MyMacros", "## Title: MyMacros"),
+        ] {
+            let file = format!("{name}.toc");
+            addon_folder(&addons, name, &[(&file, &toc("120105", &[line]))], &[]);
+        }
+        for envelope in [cached(&home), home.run(&["status", "--json"]).expect(0)] {
+            let retail = target(&envelope, "retail");
+            assert_eq!(
+                (
+                    &retail["adoptable_addons"],
+                    &retail["adoptable"],
+                    &retail["folders"]["unmanaged"]
+                ),
+                (&json!(3), &json!(15), &json!(16)),
+                "{envelope}"
+            );
+            assert_eq!(target(&envelope, "classic")["adoptable_addons"], 0);
+        }
+        // The take-over's report: the same three addons, MyMacros left as it is.
+        let report = home.run(&["adopt", "-t", "retail"]).expect(0);
+        let groups = report["data"]["targets"][0]["groups"].as_array().unwrap();
+        let mut adopted: Vec<&str> = groups
+            .iter()
+            .filter(|g| g["tier"] != "unknown")
+            .filter_map(|g| g["ref"].as_str())
+            .collect();
+        adopted.sort_unstable();
+        assert_eq!(
+            adopted,
+            [
+                "gh:DeadlyBossMods/DeadlyBossMods",
+                "gh:WeakAuras/WeakAuras2",
+                "gh:o/baz"
+            ],
+            "{report}"
+        );
+
+        // A managed addon's leftovers: Foo's catalog entry names Foo_Extra, and Foo is
+        // installed here. Only they left: nothing to take over.
+        for name in dbm.iter().chain(&weakauras).chain(&["Baz", "Baz_Config"]) {
+            fs::remove_dir_all(addons.join(name)).unwrap();
+        }
+        let catalog_d = home.env.config().join("omaddons/catalog.d");
+        fs::create_dir_all(&catalog_d).unwrap();
+        fs::write(
+            catalog_d.join("50-foo.toml"),
+            "schema_version = \"1.0\"\n\n[[addon]]\nname = \"Foo\"\nref = \"gh:o/foo\"\nfolders = [\"Foo\", \"Foo_Extra\"]\n",
+        )
+        .unwrap();
+        addon_folder(
+            &addons,
+            "Foo_Extra",
+            &[("Foo_Extra.toc", &toc("120105", &[]))],
+            &[],
+        );
+        let retail = target(&cached(&home), "retail").clone();
+        assert_eq!(
+            (&retail["adoptable_addons"], &retail["adoptable"]),
+            (&json!(0), &json!(0)),
+            "{retail}"
         );
     }
 

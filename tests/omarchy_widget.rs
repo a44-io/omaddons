@@ -2704,10 +2704,18 @@ fn adopt_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
     let retail = &status["data"]["targets"][0];
     assert_eq!(
-        (&retail["adoptable"], &retail["addons"]["total"]),
-        (&serde_json::json!(2), &serde_json::json!(0)),
-        "Foo and Bar name their repositories in their TOCs (omad-3oru), and nothing is \
-         managed yet: {status}"
+        (
+            &retail["adoptable"],
+            &retail["adoptable_addons"],
+            &retail["addons"]["total"]
+        ),
+        (
+            &serde_json::json!(2),
+            &serde_json::json!(2),
+            &serde_json::json!(0)
+        ),
+        "Foo and Bar name their repositories in their TOCs (omad-3oru), one folder each, \
+         and nothing is managed yet: {status}"
     );
     // The take-over is what `status` recommends for them, never the plain look.
     let actions: Vec<&str> = status["commands"]

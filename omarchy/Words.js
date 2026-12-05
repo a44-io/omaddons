@@ -832,8 +832,13 @@ var COPY = {
   "welcome.add": "Add a client folder…",
   "onboard.not_now": "Not now",
   "onboard.adopt.title": "Take over the addons already on {client}?",
-  "onboard.adopt.sentence": { "one": "1 folder there came by hand or from another addon manager. omaddons can keep track of it as it is: nothing is reinstalled or moved.",
-    "other": "{n} folders there came by hand or from another addon manager. omaddons can keep track of them as they are: nothing is reinstalled or moved." },
+  // What a take-over adopts, in addons (omad-8c50i.8), in the owner's words (omad-8c50i.13);
+  // in folders from a binary that does not count addons; then the folders it leaves.
+  "onboard.adopt.sentence": { "one": "1 addon there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.",
+    "other": "{n} addons there came by hand or from another addon manager. omaddons can manage them safely as they are and nothing will be reinstalled or moved in the process." },
+  "onboard.adopt.sentence.folders": { "one": "1 folder there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.",
+    "other": "{n} folders there came by hand or from another addon manager. omaddons can manage them safely as they are and nothing will be reinstalled or moved in the process." },
+  "onboard.adopt.others": { "one": "1 other folder there stays as it is, unmanaged.", "other": "{n} other folders there stay as they are, unmanaged." },
   "onboard.buggrabber.title": "Record Lua errors on {client}?",
   "onboard.buggrabber.sentence": "BugGrabber, one small addon, saves them as they happen, so omaddons can tell which addon throws them and whether an update may fix it.",
   "onboard.keyhint.title": "Open this panel with a key",
@@ -897,6 +902,11 @@ var COPY = {
   "issues.suggest.adopt": {
     "one": "1 addon on {client} was installed by hand or by another addon manager.",
     "other": "{n} addons on {client} were installed by hand or by another addon manager."
+  },
+  // From a binary that counts folders only (omad-8c50i.8).
+  "issues.suggest.adopt.folders": {
+    "one": "1 folder on {client} was installed by hand or by another addon manager.",
+    "other": "{n} folders on {client} were installed by hand or by another addon manager."
   },
   "issues.suggest.adopt.unknown": "Addons on {client} were installed by hand or by another addon manager.",
   "issues.suggest.check_errors": "Lua errors changed since they were last read.",

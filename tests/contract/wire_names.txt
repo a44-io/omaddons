@@ -10034,6 +10034,7 @@ output status data.targets[].addons.degraded integer! minimum=0
 output status data.targets[].addons.total integer! minimum=0
 output status data.targets[].addons_unreadable boolean!
 output status data.targets[].adoptable integer! minimum=0
+output status data.targets[].adoptable_addons integer! minimum=0
 output status data.targets[].any_flavor_addons array!
 output status data.targets[].any_flavor_addons[] string
 output status data.targets[].attention array!

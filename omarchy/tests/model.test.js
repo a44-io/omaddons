@@ -1339,6 +1339,46 @@ describe("first run", () => {
     expect(M.takeOverTarget(adopted.targets, "")).toBeNull()
   })
 
+  test("the take-over card and the Issues suggestion count the same addons, or folders from a binary that cannot (omad-8c50i.8)", () => {
+    // The QA scene: DBM's 8 folders and WeakAuras' 5 are 2 addons; 1 homemade folder stays.
+    const raw = (counts) => {
+      const env = JSON.parse(JSON.stringify(fixture("status-adoptable")))
+      const t = env.data.targets[0]
+      t.folders.unmanaged = counts.unmanaged
+      t.adoptable = counts.adoptable
+      if (counts.addons === undefined) delete t.adoptable_addons
+      else t.adoptable_addons = counts.addons
+      return M.reduceStatus(env)
+    }
+    const told = (status) => {
+      const card = M.onboardingCard({ summary: status.summary, targets: status.targets, errors: null, dismissed: {},
+        keyHint: false, openedByMouse: false, pluginId: "a44.fixture" })
+      const suggestion = M.suggestionText("adopt", M.argvParts(["omaddons", "adopt", "-t", "retail"]), status.targets)
+      return [card.sentence, suggestion]
+    }
+    const manage = "omaddons can manage them safely as they are and nothing will be reinstalled or moved in the process."
+    const qa = raw({ unmanaged: 14, adoptable: 13, addons: 2 })
+    expect(M.takeOverCount(M.targetById(qa.targets, "retail"))).toEqual({ n: 2, addons: true })
+    expect(told(qa)).toEqual([
+      "2 addons there came by hand or from another addon manager. " + manage + " 1 other folder there stays as it is, unmanaged.",
+      "2 addons on Retail were installed by hand or by another addon manager."])
+    // One addon, and nothing left over: the singular, and no line about other folders.
+    expect(told(raw({ unmanaged: 3, adoptable: 3, addons: 1 }))).toEqual([
+      "1 addon there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.",
+      "1 addon on Retail was installed by hand or by another addon manager."])
+    // A binary without `adoptable_addons`: the folders `adoptable` counts, never called addons.
+    const older = raw({ unmanaged: 14, adoptable: 13 })
+    expect(M.takeOverCount(M.targetById(older.targets, "retail"))).toEqual({ n: 13, addons: false })
+    expect(told(older)).toEqual([
+      "13 folders there came by hand or from another addon manager. " + manage + " 1 other folder there stays as it is, unmanaged.",
+      "13 folders on Retail were installed by hand or by another addon manager."])
+    expect(told(raw({ unmanaged: 1, adoptable: 1 }))[0])
+      .toBe("1 folder there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.")
+    // Neither sentence has a colon (omad-8c50i.13).
+    for (const text of told(qa).concat(told(older))) expect(text).not.toContain(":")
+    expect(M.takeOverCount(null)).toEqual({ n: 0, addons: false })
+  })
+
   test("the first run's cards come one at a time: take over, then BugGrabber, then the key tip", () => {
     const adoptable = M.reduceStatus(fixture("status-adoptable"))
     const input = (status, extra) => Object.assign({ summary: status.summary, targets: status.targets, errors: null,
@@ -1347,7 +1387,9 @@ describe("first run", () => {
     const adopt = M.onboardingCard(input(adoptable))
     expect([adopt.kind, adopt.target, adopt.title, adopt.buttons.map((b) => b.name)])
       .toEqual(["adopt", "retail", "Take over the addons already on Retail?", ["take_over", "not_now"]])
-    expect(adopt.sentence).toBe("4 folders there came by hand or from another addon manager. omaddons can keep track of them as they are: nothing is reinstalled or moved.")
+    // Foo and Bar, one folder each: 2 addons. Loose and Curse stay (omad-8c50i.8, .13).
+    expect(adopt.sentence).toBe("2 addons there came by hand or from another addon manager. omaddons can manage them safely as they are " +
+      "and nothing will be reinstalled or moved in the process. 2 other folders there stay as they are, unmanaged.")
     // Folders nothing identifies: no take-over card, whose Take over… would find nothing
     // (omad-3oru); the next card instead.
     const unidentified = Object.assign({}, adoptable, { targets: adoptable.targets.map((t) => Object.assign({}, t, { adoptable: 0 })) })

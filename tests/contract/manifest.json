@@ -10522,6 +10522,7 @@
     "output status data.targets[].addons.total": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
     "output status data.targets[].addons_unreadable": {"kind":"output_position","nullable":false,"required":true,"types":["boolean"]},
     "output status data.targets[].adoptable": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
+    "output status data.targets[].adoptable_addons": {"kind":"output_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
     "output status data.targets[].any_flavor_addons": {"kind":"output_position","nullable":false,"required":true,"types":["array"]},
     "output status data.targets[].any_flavor_addons[]": {"kind":"output_position","nullable":false,"types":["string"]},
     "output status data.targets[].attention": {"kind":"output_position","nullable":false,"required":true,"types":["array"]},

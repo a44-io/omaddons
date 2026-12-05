@@ -1,5 +1,6 @@
 ---
 source: tests/contract/matrix.rs
+assertion_line: 2633
 expression: s.stable(&c.envelope)
 ---
 {
@@ -74,6 +75,7 @@ expression: s.stable(&c.envelope)
         },
         "addons_unreadable": false,
         "adoptable": 0,
+        "adoptable_addons": 0,
         "any_flavor_addons": [],
         "attention": [],
         "backups": {

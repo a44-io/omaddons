@@ -1955,6 +1955,8 @@ function targetOf(target) {
     // identify, omad-3oru), and dependencies nothing needs: what the Issues view's
     // suggestions and the first run's card count (1n2p.28).
     "adoptable": num(target.adoptable),
+    // The addons those folders make (omad-8c50i.8); null from a binary without it.
+    "adoptableAddons": typeof target.adoptable_addons === "number" ? num(target.adoptable_addons) : null,
     "orphans": num(target.orphans),
     "updates": updates ? {
       "available": num(updates.available), "pinned": num(updates.pinned), "blocked": num(updates.blocked),
@@ -2611,6 +2613,15 @@ function takeOverTarget(targets, filter, skip) {
   return null
 }
 
+// What a take-over of `t` (a `targetOf` client) would adopt, as the first run's card and
+// the Issues view's suggestion both count it (omad-8c50i.8): `{n, addons}`, `status`'s
+// `adoptable_addons` in addons; from a binary without it, `adoptable`, which counts
+// folders, in folders, never called addons.
+function takeOverCount(t) {
+  if (t && typeof t.adoptableAddons === "number") return { "n": t.adoptableAddons, "addons": true }
+  return { "n": t ? num(t.adoptable) : 0, "addons": false }
+}
+
 // The first run's cards above the views (1n2p.32, design doc §6.4), one at a time, in
 // order: take over the addons already on a client that manages none; record Lua errors
 // on a client without BugGrabber, when a build is known for it (the `errors` read's own
@@ -2631,8 +2642,13 @@ function onboardingCard(input) {
   var name = function(t) { return t.displayName || t.id }
   var t = takeOverTarget(live, "", function(x) { return skipped("adopt", x.id) })
   if (t) {
+    // What the take-over adopts, then the folders it leaves, in the plan sheet's words.
+    var count = takeOverCount(t)
+    var others = num(t.unmanaged) - num(t.adoptable)
+    var sentence = copy(count.addons ? "onboard.adopt.sentence" : "onboard.adopt.sentence.folders", { "n": count.n })
+    if (others > 0) sentence += " " + copy("onboard.adopt.others", { "n": others })
     return { "kind": "adopt", "target": t.id, "title": copy("onboard.adopt.title", { "client": name(t) }),
-      "sentence": copy("onboard.adopt.sentence", { "n": num(t.unmanaged) }), "line": "", "action": null,
+      "sentence": sentence, "line": "", "action": null,
       "buttons": [{ "name": "take_over", "text": copy("installed.take_over") }, notNow] }
   }
   var read = i.errors && Array.isArray(i.errors.targets) ? i.errors.targets : []
@@ -4413,8 +4429,11 @@ function suggestionText(action, parts, targets) {
     return copy(target ? "issues.suggest.update" : "issues.suggest.update.clients", slots)
   }
   if (action === "adopt") {
-    slots.n = target ? target.adoptable : 0
-    return copy(slots.n > 0 ? "issues.suggest.adopt" : "issues.suggest.adopt.unknown", slots)
+    // The first run's card's count and unit (omad-8c50i.8).
+    var count = takeOverCount(target)
+    slots.n = count.n
+    if (slots.n === 0) return copy("issues.suggest.adopt.unknown", slots)
+    return copy(count.addons ? "issues.suggest.adopt" : "issues.suggest.adopt.folders", slots)
   }
   return COPY.hasOwnProperty("issues.suggest." + action) ? copy("issues.suggest." + action, slots) : copy("issues.suggest.other")
 }
@@ -6114,6 +6133,7 @@ if (typeof module !== "undefined") {
     onboardingCard: onboardingCard,
     managesNone: managesNone,
     takeOverTarget: takeOverTarget,
+    takeOverCount: takeOverCount,
     needsCaptureRead: needsCaptureRead,
     PATH_MAX_BYTES: PATH_MAX_BYTES,
     badgeText: badgeText,

@@ -1284,7 +1284,7 @@ TestCase {
     var reduced = Model.reduceStatus({ "ok": true, "schema_version": "1.1", "tool_version": "0.1.0", "command": "status", "exit_code": 0,
       "data": { "summary": { "state": "idle", "targets": 2, "running": [], "updates": { "available": 0, "targets": [] },
           "issues": { "p0": 0, "p1": 0, "p2": 0, "p3": 0 }, "errors": { "new": 0, "targets": [] }, "check_due": true, "widget_outdated": false },
-        "targets": [{ "id": "retail", "display_name": "Retail", "adoptable": 2, "issues": [] }, { "id": "era", "display_name": "Classic Era", "issues": [] }] },
+        "targets": [{ "id": "retail", "display_name": "Retail", "adoptable": 3, "adoptable_addons": 2, "issues": [] }, { "id": "era", "display_name": "Classic Era", "issues": [] }] },
       "commands": [{ "action": "adopt", "command": adopt.join(" "), "argv": adopt, "destructive": false },
         { "action": "check_updates", "command": check.join(" "), "argv": check, "destructive": false },
         { "action": "check_errors", "command": errors.join(" "), "argv": errors, "destructive": false },

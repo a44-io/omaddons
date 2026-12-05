@@ -1,5 +1,6 @@
 ---
 source: tests/contract/verbosity.rs
+assertion_line: 257
 expression: s.stable(&checked.envelope)
 ---
 {
@@ -100,6 +101,7 @@ expression: s.stable(&checked.envelope)
         },
         "addons_unreadable": false,
         "adoptable": 0,
+        "adoptable_addons": 0,
         "any_flavor_addons": [],
         "attention": [],
         "backups": {
@@ -189,6 +191,7 @@ expression: s.stable(&checked.envelope)
         },
         "addons_unreadable": false,
         "adoptable": 1,
+        "adoptable_addons": 1,
         "any_flavor_addons": [],
         "attention": [],
         "backups": {

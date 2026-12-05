@@ -287,6 +287,11 @@ TestCase {
     settle(answers)
     verify(onboardingCard().visible)
     compare(onboardingCard().title, "Take over the addons already on Retail?")
+    // The addons the take-over adopts, as Issues and the plan sheet count them, then the
+    // folders it leaves, in the plan sheet's words (omad-8c50i.8, .13).
+    compare(onboardingCard().body, "2 addons there came by hand or from another addon manager. omaddons can manage them "
+      + "safely as they are and nothing will be reinstalled or moved in the process. 2 other folders there stay as they "
+      + "are, unmanaged.")
     // Its action is the take-over's preview.
     pressCard(0)
     var preview = runningOf("adopt")

@@ -285,6 +285,11 @@ pub struct StatusTarget {
     /// (a Tukui id, an `X-Website` naming a source, a WoWInterface id) as an addon not
     /// installed here.
     pub adoptable: usize,
+    /// The addons those `adoptable` folders make, as `adopt` groups them (omad-8c50i.8):
+    /// a catalog entry's folders are one addon, and so are the folders their TOCs
+    /// identify as one ref. What a take-over promises, at least: `adopt`'s network
+    /// lookups may identify more.
+    pub adoptable_addons: usize,
     /// Addons installed as dependencies that nothing requires any more (from the
     /// record, `--cached` too). Reported and recommended, never removed by themselves.
     pub orphans: usize,
@@ -1038,7 +1043,7 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             });
             adoptable(&inv, t, record.as_ref().map(|l| &l.value), catalog)
         } else {
-            0
+            Adoptable::default()
         };
         let orphan_names = record
             .as_ref()
@@ -1184,7 +1189,8 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             addons,
             updates,
             drift,
-            adoptable,
+            adoptable: adoptable.folders,
+            adoptable_addons: adoptable.addons,
             orphans: orphan_names.len(),
             orphan_names,
             any_flavor_addons: record
@@ -1251,6 +1257,7 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             updates: UpdateCounts::default(),
             drift: Vec::new(),
             adoptable: 0,
+            adoptable_addons: 0,
             orphans: 0,
             orphan_names: Vec::new(),
             any_flavor_addons: any_flavor(&record),
@@ -1477,11 +1484,20 @@ pub(crate) fn adopt_hints(
             continue;
         }
         let catalog = catalog.get_or_insert_with(|| FolderRefs::load(&world.paths).0);
-        if adoptable(&inv, &d.target, record, catalog) > 0 {
+        if adoptable(&inv, &d.target, record, catalog).folders > 0 {
             hints.push(adopt_hint(&d.target.id));
         }
     }
     hints
+}
+
+/// What a take-over would adopt on a target, as far as is known offline ([`adoptable`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Adoptable {
+    /// The unmanaged folders it would take over.
+    pub folders: usize,
+    /// The addons they make: one per ref they are adopted as.
+    pub addons: usize,
 }
 
 /// The unmanaged folders of `inv` that `adopt --apply` would take over, as far as is
@@ -1491,12 +1507,17 @@ pub(crate) fn adopt_hints(
 /// (omad-3oru). A managed addon's leftovers never count. No network and no source list:
 /// a folder only the WoWInterface index or the Tukui list knows is not counted. The TOCs
 /// are read for the unmanaged folders alone, also at [`Depth::Classes`].
+///
+/// The addons are counted as `adopt` groups the folders (omad-8c50i.8): a catalog-named
+/// folder goes to the entry covering most of the target's named folders, as `identify`'s
+/// catalog round settles it, ties to the lowest ref; a folder no catalog entry names goes
+/// to its TOC group's ref; each distinct ref is one addon.
 pub(crate) fn adoptable(
     inv: &Inventory,
     target: &Target,
     record: Option<&TargetRecord>,
     catalog: &FolderRefs,
-) -> usize {
+) -> Adoptable {
     let installed = |r: &Ref| {
         record.is_some_and(|rec| {
             rec.addons
@@ -1504,15 +1525,37 @@ pub(crate) fn adoptable(
                 .any(|a| a.r#ref.identity() == r.identity())
         })
     };
-    let mut keys: BTreeSet<String> = inv
+    // Each unmanaged folder a catalog entry not installed here names, with those refs.
+    let named: Vec<(String, Vec<Ref>)> = inv
         .folders
         .iter()
         .filter(|e| e.class == FolderClass::Unmanaged)
-        .filter(|e| {
-            FolderName::try_from(e.name.clone())
-                .is_ok_and(|name| catalog.naming(&name).iter().any(|r| !installed(r)))
+        .filter_map(|e| {
+            let name = FolderName::try_from(e.name.clone()).ok()?;
+            let refs: Vec<Ref> = catalog
+                .naming(&name)
+                .into_iter()
+                .filter(|r| !installed(r))
+                .collect();
+            (!refs.is_empty()).then(|| (e.key.clone(), refs))
         })
-        .map(|e| e.key.clone())
+        .collect();
+    let mut coverage: BTreeMap<&Ref, usize> = BTreeMap::new();
+    for (_, refs) in &named {
+        for r in refs {
+            *coverage.entry(r).or_default() += 1;
+        }
+    }
+    // Each folder adopted, by key, with the ref it is adopted as.
+    let mut adopted: BTreeMap<String, Ref> = named
+        .iter()
+        .filter_map(|(key, refs)| {
+            let widest = refs.iter().min_by(|a, b| {
+                let (ca, cb) = (coverage.get(a), coverage.get(b));
+                cb.cmp(&ca).then_with(|| a.cmp(b))
+            })?;
+            Some((key.clone(), widest.clone()))
+        })
         .collect();
     let candidates: Vec<CandidateFolder> = inv
         .folders
@@ -1540,12 +1583,22 @@ pub(crate) fn adoptable(
         };
         for group in identify(&candidates, &lookups) {
             let claimed = group.claim.as_ref().and_then(|c| c.r#ref.as_ref());
-            if group.tier == AdoptTier::Identified && claimed.is_some_and(|r| !installed(r)) {
-                keys.extend(group.folders.iter().map(|f| f.key().to_owned()));
+            if group.tier == AdoptTier::Identified
+                && let Some(r) = claimed.filter(|r| !installed(r))
+            {
+                // A catalog-named folder stays its entry's: the catalog outranks a TOC.
+                for f in &group.folders {
+                    adopted
+                        .entry(f.key().to_owned())
+                        .or_insert_with(|| r.clone());
+                }
             }
         }
     }
-    keys.len()
+    Adoptable {
+        folders: adopted.len(),
+        addons: adopted.values().collect::<BTreeSet<_>>().len(),
+    }
 }
 
 /// Every target at a glance, from the targets, the machine's own issues and the
@@ -2090,6 +2143,7 @@ pub(crate) fn test_target(
         },
         drift: Vec::new(),
         adoptable: 0,
+        adoptable_addons: 0,
         orphans: 0,
         orphan_names: Vec::new(),
         any_flavor_addons: Vec::new(),
