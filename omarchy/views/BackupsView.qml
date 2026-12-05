@@ -9,10 +9,10 @@ import "../Model.js" as Model
 // The Backups view (1n2p.29, design doc §2.3): a card per client (Model.backupSections),
 // with its player name and whether it runs, its automatic backups and free space, how
 // many backups and the room they take, its undo data, Back up and, with undo data past
-// the cleanup rules, Clean up undo data… (to Issues, where its repair is); then its
+// the cleanup rules, Clean up undo data (to Issues, where its repair is); then its
 // backups as two-line rows: when and why, size
 // and what it proves, markers as chips ("in use", "damaged", "can't be restored"). Enter
-// opens the backup's page (what it holds, Restore…, Delete…); `r` opens the restore
+// opens the backup's page (what it holds, Restore settings, Delete); `r` opens the restore
 // chooser on it; `x` deletes it, previewed and bound (never one in use, M3-D48); `b`
 // (frame-wide) backs up. A backup is named by its date and kind, never its id (UX-29);
 // restores wait for the game to close (M3-D29). The keys are Model.KEYMAP's backups rows.

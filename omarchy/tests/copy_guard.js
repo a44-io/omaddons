@@ -1,6 +1,6 @@
 // The words guard's checks (design doc §6.2, omad-e49b), as pure functions over a map
 // of runtime file name to text, so tests/copy.test.js runs each over the real source and
-// over a copy holding one planted violation. Four rules:
+// over a copy holding one planted violation. Five rules:
 //
 // - qml-literal: a QML `text:`, `tooltipText:`, `placeholderText:` or `heading:` binding,
 //   or the `Accessible.name:` or `Accessible.description:` a screen reader says
@@ -21,6 +21,11 @@
 //   builds ids from (`"card.action." + name`).
 // - code-without-words: an error or warning code of `omaddons robot-docs errors` with no
 //   ERROR_WORDS or WARNING_WORDS entry ("not met" is an entry).
+// - ellipsis-label: a COPY string, or a string literal of a `.qml` file, that ends in "…"
+//   without saying something is in progress (omad-8c50i.11). Only progress text ends in
+//   "…", and its first word ends in "ing" ("Reading backups…", "Checking…"). On a button
+//   or menu item a trailing "…" reads as text cut short. The model's runtime truncation
+//   cuts with "…" too, but it is no label, and this rule does not look at it.
 //
 // A finding is `{rule, file, line, value}`; its key, `rule \t file \t JSON(value)`, is
 // what the allowlist (tests/copy_allowlist.txt) holds.
@@ -261,6 +266,29 @@ function unusedFindings(files) {
     .map((id) => ({ rule: "unused-id", file: COPY_HOME, line: src.slice(0, src.indexOf('"' + id + '"')).split("\n").length, value: id }))
 }
 
+// Whether `value` says something is in progress: its first word ends in "ing".
+function progressText(value) {
+  const first = String(value).trim().split(/\s+/)[0] || ""
+  return /ing$/.test(first.replace(/[^A-Za-z]/g, ""))
+}
+
+// Rule ellipsis-label over COPY and every `.qml` file of `files`.
+function ellipsisFindings(files) {
+  const out = []
+  const check = (name, literal) => {
+    if (literal.value.endsWith("…") && !progressText(literal.value)) {
+      out.push({ rule: "ellipsis-label", file: name, line: literal.line, value: literal.value })
+    }
+  }
+  const src = files[COPY_HOME] || ""
+  const spans = tableSpans(src, ["COPY"])
+  for (const literal of literals(src)) if (inside(spans, literal)) check(COPY_HOME, literal)
+  for (const name of Object.keys(files).filter((n) => n.endsWith(".qml")).sort()) {
+    for (const literal of literals(files[name])) check(name, literal)
+  }
+  return out
+}
+
 // Rule code-without-words: `catalog` is `robot-docs errors --json`'s envelope.
 function codeFindings(catalog, errorWords, warningWords) {
   const data = (catalog && catalog.data) || {}
@@ -299,6 +327,7 @@ module.exports = {
   copyIds,
   namesOutsideCopy,
   unusedFindings,
+  ellipsisFindings,
   codeFindings,
   key,
   parseAllowlist

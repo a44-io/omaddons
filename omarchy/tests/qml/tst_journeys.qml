@@ -723,7 +723,7 @@ TestCase {
     var card = welcome()
     verify(card !== null, "the welcome card")
     noCommandLine(card.detail)
-    press(card, "Add a client folder…", mouse)
+    press(card, "Add a client folder", mouse)
     var page = frame.current
     var field = child("pathField", page)
     tryVerify(function() { return field.activeFocus })

@@ -145,7 +145,7 @@ TestCase {
     verify(c.opened)
     tryVerify(function() { return findChild(c, "sheetKeys").activeFocus })
     compare([c.title, findChild(c, "chooserFrom").text], ["Restore on Retail", "From: " + when("2099-12-31T22:00:00Z") + " · made by you"])
-    compare(json(c.choiceTexts), json(["One addon's settings…", "All of Retail's settings…"]))
+    compare(json(c.choiceTexts), json(["One addon's settings", "All of Retail's settings"]))
     compare(findChild(findChild(c, "restoreChoice_1"), "choiceNote").text, "Keybindings, macros, chat and every addon's settings")
     // Behind the chooser the frame does nothing, and `y` chooses nothing.
     keyClick("b")
@@ -192,7 +192,7 @@ TestCase {
     verify(c.opened)
     compare([c.step, c.addon, c.origin, c.choice, c.title], ["scope", "WeakAuras", "addon", 1, "Restore WeakAuras' settings on Retail"])
     compare(json(svc.detailReads), json(["retail"]))
-    compare(json(c.choiceTexts), json(["From: " + when("2099-12-31T22:00:00Z") + " · made by you", "WeakAuras' settings", "All of Retail's settings…"]))
+    compare(json(c.choiceTexts), json(["From: " + when("2099-12-31T22:00:00Z") + " · made by you", "WeakAuras' settings", "All of Retail's settings"]))
     // A -v read for another client is not this chooser's.
     svc.backupsDetail = { "selection": { "target": "era" }, "data": listing(true) }
     compare(c.choiceTexts[1], "WeakAuras' settings")

@@ -1775,7 +1775,7 @@ Item {
     ChangePage {}
   }
 
-  // A backup's page (1n2p.29): what it holds, Restore… and Delete….
+  // A backup's page (1n2p.29): what it holds, Restore settings and Delete.
   Component {
     id: backupPageComponent
     BackupPage {}

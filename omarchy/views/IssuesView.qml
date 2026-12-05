@@ -115,7 +115,7 @@ Item {
   function go(where) {
     if (where.kind === "check") return frame.checkNow()
     if (where.kind === "refresh") return svc.refresh()
-    // Taking over folders is the first-run flow's, once it registers (as Addons' Take over…).
+    // Taking over folders is the first-run flow's, once it registers (as Addons' Take over).
     if (where.kind === "adopt" && frame.keyHandlers && typeof frame.keyHandlers["adopt"] === "function") {
       if (canChange) frame.keyHandlers["adopt"](frame, where.target)
       return true

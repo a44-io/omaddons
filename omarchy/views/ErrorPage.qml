@@ -10,7 +10,7 @@ import "../Model.js" as Model
 // the Errors view: who most likely threw them, how often and on which client, then
 // each distinct error with its message as the widget may show it (an addon's own
 // message only as its length, M3-D21), where, how often and when last, and its stack in
-// full, wrapped, the addon's own frames in bold. Show raw details… reads them on demand
+// full, wrapped, the addon's own frames in bold. Show raw details reads them on demand
 // under the line that says what they may hold. `u` updates the addon when a release
 // waits, `r` restores its settings, `y` copies a report (never raw details). Its rows
 // are read again from the service, so a doorbell refresh keeps the page open with what

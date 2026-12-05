@@ -2593,7 +2593,7 @@ function capturesNothing(t) {
 
 // The client a take-over offers next: the first live client in `filter`'s scope, in
 // order, that manages no addon and holds folders a take-over would adopt (`status`'s
-// `adoptable`, omad-3oru: an offer whose Take over… finds nothing is never made), and
+// `adoptable`, omad-3oru: an offer whose Take over finds nothing is never made), and
 // that `skip` (optional) passes over; null for none. The first run's card and the
 // Updates view's empty state both ask it, so they never name different clients
 // (omad-8c50i.4).

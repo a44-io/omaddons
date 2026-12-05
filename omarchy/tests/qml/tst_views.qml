@@ -1114,7 +1114,7 @@ TestCase {
   function test_unmanaged_folders_are_not_listed_and_an_empty_client_says_how_to_add() {
     keyClick("2")
     compare(findChild(content(), "unmanaged"), null, "no line for Retail's 2 unmanaged folders")
-    compare(findChild(content(), "takeOver"), null, "no Take over… in Addons")
+    compare(findChild(content(), "takeOver"), null, "no Take over in Addons")
     // No text in the view reads as a command line.
     var texts = []
     var collect = function(item) {
@@ -1318,7 +1318,7 @@ TestCase {
     compare(json(svc.readAgains), json(["errors"]))
     // Take over Retail's addons…: the take-over flow (1n2p.32), previewed through its template.
     keyClick("5")
-    compare(findChild(row("issueRow", 0), "issueButton_fix").text, "Take over Retail's addons…")
+    compare(findChild(row("issueRow", 0), "issueButton_fix").text, "Take over Retail's addons")
     keyClick(Qt.Key_Return)
     compare(json(svc.runs[svc.runs.length - 1]), json(["adopt_target", { "target": "retail" }, "Take over the addons on Retail"]))
     compare(view.view, "issues")
@@ -1387,7 +1387,7 @@ TestCase {
     compare(findChild(notice, "noticeButton_0").text, "Rescan clients")
     findChild(notice, "noticeButton_0").clicked()
     compare(svc.rescans, 1)
-    compare(findChild(notice, "noticeButton_1").text, "Forget Mists of Pandaria Classic…")
+    compare(findChild(notice, "noticeButton_1").text, "Forget Mists of Pandaria Classic")
     findChild(notice, "noticeButton_1").clicked()
     compare(json(svc.cliRuns[svc.cliRuns.length - 1]), json([["omaddons", "targets", "rm", "classic"], "Forget Mists of Pandaria Classic"]))
     // t leaves it for All, and the views read as before.
@@ -1411,7 +1411,7 @@ TestCase {
     compare(view.view, "issues")
     // The forget row: its named fix, nothing to copy; Enter runs it through the
     // classifier, which previews it first (targets rm is destructive).
-    compare(findChild(row("issueRow", 0), "issueButton_fix").text, "Forget classic…")
+    compare(findChild(row("issueRow", 0), "issueButton_fix").text, "Forget classic")
     compare(findChild(row("issueRow", 0), "issueButton_copy"), null)
     // The purge row: no fix, the command as text with what it deletes, and Copy command.
     var purgeRow = row("issueRow", 1)
@@ -1439,7 +1439,7 @@ TestCase {
     compare(svc.cliRuns.length, 0)
     keyClick("k")
     keyClick(Qt.Key_Return)
-    compare(json(svc.cliRuns), json([[["omaddons", "targets", "rm", "classic"], "Forget classic…"]]))
+    compare(json(svc.cliRuns), json([[["omaddons", "targets", "rm", "classic"], "Forget classic"]]))
   }
 
   // A row's fix button runs what Enter on that row runs (RG-65): the CLI's own argv (a
@@ -1459,17 +1459,17 @@ TestCase {
     keyClick("5")
     compare(view.view, "issues")
     compare(json(content().rows.map(function(r) { return [r.index, r.kind, r.fixLabel] })),
-      json([[0, "problem", "Forget classic…"], [1, "suggestion", "Remove LibA and LibB"]]))
+      json([[0, "problem", "Forget classic"], [1, "suggestion", "Remove LibA and LibB"]]))
     findChild(row("issueRow", 0), "issueButton_fix").clicked()
-    compare(json(svc.cliRuns), json([[forget, "Forget classic…"]]))
+    compare(json(svc.cliRuns), json([[forget, "Forget classic"]]))
     findChild(row("issueRow", 1), "issueButton_fix").clicked()
-    compare(json(svc.cliRuns), json([[forget, "Forget classic…"], [orphans, "Remove LibA and LibB"]]))
+    compare(json(svc.cliRuns), json([[forget, "Forget classic"], [orphans, "Remove LibA and LibB"]]))
     compare(view.cursor, 1, "the click put the cursor on its row")
     // Enter on the same rows runs the same.
     keyClick(Qt.Key_Return)
     keyClick("k")
     keyClick(Qt.Key_Return)
-    compare(json(svc.cliRuns.slice(2)), json([[orphans, "Remove LibA and LibB"], [forget, "Forget classic…"]]))
+    compare(json(svc.cliRuns.slice(2)), json([[orphans, "Remove LibA and LibB"], [forget, "Forget classic"]]))
   }
 
   // ---- the doctor's repairs (G2): Enter previews a repair through its bound template,
@@ -1843,7 +1843,7 @@ TestCase {
     keyClick(Qt.Key_Return)
     var page = findChild(view, "page").item
     var button = findChild(page, "rawButton")
-    compare(button.text, "Show raw details…")
+    compare(button.text, "Show raw details")
     verify(!findChild(page, "raw").visible)
     button.clicked()
     compare(json(svc.rawReads), json([["retail", "Foo"]]))

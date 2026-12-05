@@ -1258,7 +1258,7 @@ describe("first run", () => {
     const model = noClients()
     const card = M.welcomeCard(model.summary, model.targets)
     expect(card).toEqual({ kind: "welcome", title: "No World of Warcraft here yet", sentence: M.COPY["welcome.sentence"],
-      buttons: [{ name: "rescan", text: "Scan again" }, { name: "add", text: "Add a client folder…" }] })
+      buttons: [{ name: "rescan", text: "Scan again" }, { name: "add", text: "Add a client folder" }] })
     for (const view of M.VIEWS) {
       const s = M.viewState(view, { service: { summary: model.summary, targets: model.targets, phase: "ok" }, nowMs: NOW })
       expect([view, s.state, s.sentence, s.notices.map((n) => [n.kind, n.sentence, n.actions.map((a) => a.name)])])
@@ -1388,7 +1388,7 @@ describe("first run", () => {
     expect([adopt.kind, adopt.target, adopt.title, adopt.buttons.map((b) => b.name)])
       .toEqual(["adopt", "retail", "Take over the addons already on Retail?", ["take_over", "not_now"]])
     // Each button names the key that presses it (omad-0f54m).
-    expect(adopt.buttons.map((b) => b.tooltip)).toEqual(["Take over… (Enter)", "Not now (n)"])
+    expect(adopt.buttons.map((b) => b.tooltip)).toEqual(["Take over (Enter)", "Not now (n)"])
     // Foo and Bar, one folder each: 2 addons. Loose and Curse stay (omad-8c50i.8, .13).
     expect(adopt.sentence).toBe("2 addons there came by hand or from another addon manager. omaddons can manage them safely as they are " +
       "and nothing will be reinstalled or moved in the process. 2 other folders there stay as they are, unmanaged.")
@@ -1884,7 +1884,7 @@ describe("the key map", () => {
     // hides none.
     for (const v of M.VIEWS) expect([v, M.panelKey("n", v)]).toEqual([v, null])
     expect(CATCHER).not.toContain("n")
-    expect(M.withKey("Take over…", "onboard", "onboarding")).toBe("Take over… (Enter)")
+    expect(M.withKey("Take over", "onboard", "onboarding")).toBe("Take over (Enter)")
     expect(M.withKey("Not now", "not_now", "onboarding")).toBe("Not now (n)")
   })
 
@@ -2245,7 +2245,7 @@ describe("the panel frame", () => {
         expect([view, state.state, state.sentence]).toEqual([view, "missing", ""])
         expect(state.notices.map((n) => [n.sentence, n.body, n.actions.map((a) => [a.name, a.text])])).toEqual([[
           "Burning Crusade Anniversary isn't on this computer any more", "Its folder is gone, or the game was uninstalled.",
-          [["rescan", "Rescan clients"], ["forget", "Forget Burning Crusade Anniversary…"]]]])
+          [["rescan", "Rescan clients"], ["forget", "Forget Burning Crusade Anniversary"]]]])
       }
       // Without its problem's command, Rescan alone.
       const quiet = targets.map((t) => (t.id === "anniversary" ? Object.assign({}, t, { issues: [] }) : t))
@@ -3008,7 +3008,7 @@ describe("the Issues and Search views", () => {
     const due = M.reduceStatus(fixture("status-check-due"), NOW)
     const rows = M.issueRows(M.issueSections(due.targets, due.warnings, "", due.issues, due.commands))
     expect(rows.map((r) => [r.kind, r.title, r.buttons.map((b) => b.text), r.target])).toEqual([
-      ["suggestion", "1 addon on Retail was installed by hand or by another addon manager.", ["Take over Retail's addons…"], "retail"],
+      ["suggestion", "1 addon on Retail was installed by hand or by another addon manager.", ["Take over Retail's addons"], "retail"],
       ["suggestion", "Not checked for updates lately.", ["Check for updates"], ""],
       ["suggestion", "Retail has no recent backup of its settings.", ["Back up Retail"], "retail"],
     ])
@@ -3030,7 +3030,7 @@ describe("the Issues and Search views", () => {
     const listed = M.issueRows(M.issueSections(clients.targets, clients.warnings, "", clients.issues, clients.commands))
     expect(clients.commands.map((c) => c.action)).toEqual(["update", "forget_target"])
     expect(listed.map((r) => [r.kind, r.title, r.buttons.map((b) => b.text)])).toEqual([
-      ["problem", "The client is gone or no longer installed", ["Forget Burning Crusade Anniversary…", "Explain"]],
+      ["problem", "The client is gone or no longer installed", ["Forget Burning Crusade Anniversary", "Explain"]],
       ["suggestion", "2 updates are waiting on 2 clients.", ["Update all"]],
     ])
     expect([listed[0].action.argv, listed[0].action.destructive]).toEqual([["omaddons", "targets", "rm", "anniversary"], true])
@@ -3045,7 +3045,7 @@ describe("the Issues and Search views", () => {
     const look = M.issueSections(targets, [], "", [], [command("list_unmanaged", ["omaddons", "list", "-t", "retail", "--unmanaged"])])
     expect(look.map((s) => s.key)).toEqual([])
     const adopt = M.issueRows(M.issueSections(targets, [], "", [], [command("adopt", ["omaddons", "adopt", "-t", "retail"])]))
-    expect(adopt.map((r) => [r.kind, r.buttons.map((b) => b.text)])).toEqual([["suggestion", ["Take over Retail's addons…"]]])
+    expect(adopt.map((r) => [r.kind, r.buttons.map((b) => b.text)])).toEqual([["suggestion", ["Take over Retail's addons"]]])
   })
 
   test("every recommendation the CLI makes has its own words", () => {
@@ -3081,8 +3081,8 @@ describe("the Issues and Search views", () => {
       ["the_backups", ["omaddons", "backup", "list", "-t", "retail"], ["view:backups:retail", "Refresh backups"]],
       ["a_look", ["omaddons", "list", "-t", "retail", "-v"], ["view:installed:retail", "Show Retail's addons"]],
       ["unmanaged_folders", ["omaddons", "list", "-t", "retail", "--unmanaged"], ["view:installed:retail", "Show Retail's addons"]],
-      ["the_adopt_report", ["omaddons", "adopt", "-t", "retail"], ["adopt:installed:retail", "Take over Retail's addons…"]],
-      ["a_forget", ["omaddons", "targets", "rm", "retail"], ["omaddons targets rm retail", "Forget Retail…"]],
+      ["the_adopt_report", ["omaddons", "adopt", "-t", "retail"], ["adopt:installed:retail", "Take over Retail's addons"]],
+      ["a_forget", ["omaddons", "targets", "rm", "retail"], ["omaddons targets rm retail", "Forget Retail"]],
       ["a_removal", ["omaddons", "remove", "LibA", "-t", "retail"], ["omaddons remove LibA -t retail", "Remove LibA"]],
       // Any other shape runs as itself, through the classifier.
       ["an_install_with_more", ["omaddons", "install", "Plater", "-t", "retail", "--reinstall", "--channel", "beta"],
@@ -3446,7 +3446,7 @@ describe("the Backups view and the restore chooser", () => {
     expect(card.lines).toEqual(["Automatic backups: on · 68.7 GB free", "1 backup · 1.2 kB · newest 30 min ago"])
     const row = card.rows[0]
     expect([row.title, row.meta, row.chips, row.band]).toEqual(["30 min ago · made by you · “Fixture (bar widget)”", "5 files · 1.2 kB", [], ""])
-    expect(row.actions.map((a) => [a.name, a.tooltip])).toEqual([["restore", "Restore settings… (r)"], ["remove", "Delete… (x)"]])
+    expect(row.actions.map((a) => [a.name, a.tooltip])).toEqual([["restore", "Restore settings (r)"], ["remove", "Delete (x)"]])
     // Verified, taken while the game wrote, in use: its proof, the game writing, a chip,
     // and no delete (M3-D48).
     const other = JSON.parse(JSON.stringify(fixture("backups")))
@@ -3624,7 +3624,7 @@ describe("the Backups view and the restore chooser", () => {
     expect(scope.choices.map((c) => [c.key, c.text, c.note])).toEqual([
       ["from", "From: 30 min ago · made by you", ""],
       ["addon", "WeakAuras' settings (written by 5.19.2)", ""],
-      ["whole", "All of Retail's settings…", "Keybindings, macros, chat and every addon's settings"]])
+      ["whole", "All of Retail's settings", "Keybindings, macros, chat and every addon's settings"]])
     expect(scope.choices[1].run).toEqual({ template: "restore_addon", slots: { target: "retail", addon: "WeakAuras", backup: newer.id },
       label: "Restore WeakAuras' settings" })
     expect([scope.choices[0].next, scope.choices[2].run.template]).toEqual(["backup", "restore"])
@@ -3640,7 +3640,7 @@ describe("the Backups view and the restore chooser", () => {
     const fromBackup = M.restoreChooser({ origin: "backup", target: "retail", backup: older.id, backups, detail, statusTargets: targets, nowMs: at })
     expect([fromBackup.title, fromBackup.from, fromBackup.choices.map((c) => [c.text, c.next])]).toEqual(["Restore on Retail",
       "From: " + M.whenText(older.captured_at, at) + " · after play",
-      [["One addon's settings…", "addon"], ["All of Retail's settings…", ""]]])
+      [["One addon's settings", "addon"], ["All of Retail's settings", ""]]])
     const which = M.restoreChooser({ origin: "backup", step: "addon", target: "retail", backup: older.id, backups, detail, statusTargets: targets, nowMs: at })
     expect([which.title, which.choices.map((c) => [c.text, c.run.slots.addon])]).toEqual(["Whose settings, on Retail?", [["WeakAuras 5.18.0", "WeakAuras"]]])
     // While the game runs, or nobody can tell: nothing restores, the way is still shown.
@@ -6711,7 +6711,7 @@ describe("viewState", () => {
         ["empty", "All up to date. Checked 25 min ago.", null, false, []]],
     ]
     for (const [label, got, expected] of cases) expect([label, got]).toEqual([label, expected])
-    expect(M.viewState("updates", { service: service({ lists: lists(), targets: adoptableOn(second) }) }).action.text).toBe("Take over…")
+    expect(M.viewState("updates", { service: service({ lists: lists(), targets: adoptableOn(second) }) }).action.text).toBe("Take over")
     // No good news, so no check mark: the Addons view's glyph, whose sentence this is
     // (omad-8c50i.7). Every other empty Updates keeps the check.
     const shown = (view, ts, input) => M.viewState(view, Object.assign({ service: service({ lists: lists(), targets: ts }),

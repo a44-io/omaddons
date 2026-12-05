@@ -183,7 +183,7 @@ TestCase {
     settle(scene("status-none"))
     frame.showView("updates")
     wait(10)
-    press(welcome(), "Add a client folder…")
+    press(welcome(), "Add a client folder")
     verify(frame.topPage !== null, "the page opens")
     var page = frame.current
     var field = child("pathField", page)
@@ -235,10 +235,10 @@ TestCase {
     frame.showView("issues")
     settle(answers)
     var rows = frame.currentView.rows.filter(function(r) { return r.kind === "suggestion" })
-    var at = rows.findIndex(function(r) { return r.buttons.some(function(b) { return b.text === "Take over Retail's addons…" }) })
+    var at = rows.findIndex(function(r) { return r.buttons.some(function(b) { return b.text === "Take over Retail's addons" }) })
     verify(at >= 0, "Issues suggests the take-over: " + JSON.stringify(rows.map(function(r) { return r.title })))
     var button = child("issueButton_fix", child("issueRow_" + rows[at].index, frame.currentView))
-    compare(button.text, "Take over Retail's addons…")
+    compare(button.text, "Take over Retail's addons")
     button.clicked()
     var preview = runningOf("adopt")
     verify(preview !== null, "the take-over runs as its preview")
@@ -298,7 +298,7 @@ TestCase {
     // Its action is the take-over's preview.
     pressCard(0)
     var preview = runningOf("adopt")
-    verify(preview !== null, "Take over… previews")
+    verify(preview !== null, "Take over previews")
     compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
     preview.process.finish(0, Fixtures.text("adopt-preview"), "streamFirst")
     tryVerify(function() { return !!service.confirm }, 1000)
@@ -321,7 +321,7 @@ TestCase {
     settle(answers)
     verify(onboardingCard().visible)
     compare([child("noticeButton_0", onboardingCard()).tooltipText, child("noticeButton_1", onboardingCard()).tooltipText],
-      ["Take over… (Enter)", "Not now (n)"])
+      ["Take over (Enter)", "Not now (n)"])
     frame.helpOpen = true
     compare(child("helpSections").model[0].title, "First-run card")
     frame.helpOpen = false
@@ -388,10 +388,10 @@ TestCase {
     compare(child("viewState", frame.currentView).viewState.sentence,
       "No addons managed yet. Take over the ones already on Retail, or find more in Search.")
     var button = child("emptyAction", frame.currentView)
-    compare(button.text, "Take over…")
+    compare(button.text, "Take over")
     button.clicked()
     var preview = runningOf("adopt")
-    verify(preview !== null, "Take over… previews")
+    verify(preview !== null, "Take over previews")
     compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
     verify(preview.command.indexOf("--dry-run") !== -1)
   }
@@ -486,7 +486,7 @@ TestCase {
     settle(scene("status-none"))
     frame.showView("updates")
     wait(10)
-    press(welcome(), "Add a client folder…")
+    press(welcome(), "Add a client folder")
     var field = child("pathField", frame.current)
     tryVerify(function() { return field.activeFocus }, 1000)
     field.text = "/some/where"

@@ -1,6 +1,6 @@
 // The words guard (design doc §6.2, omad-e49b): every word a player reads lives in
 // Words.js's COPY, or ERROR_WORDS and WARNING_WORDS for a code's words, formatted by
-// copy(). The four rules are copy_guard.js's; this runs them over every runtime file
+// copy(). The five rules are copy_guard.js's; this runs them over every runtime file
 // under omarchy/ (tests/ and a generated Build.js aside) and over the binary's catalog of
 // codes (contract-errors.json, from step 1 of the pipeline), and holds what they find to
 // copy_allowlist.txt: what predates the guard, which only shrinks. Each rule also runs
@@ -58,12 +58,13 @@ function catalog() {
   return JSON.parse(fs.readFileSync(CATALOG, "utf8"))
 }
 
-// Every finding of the four rules over `files` and `codes`.
+// Every finding of the five rules over `files` and `codes`.
 function findings(files, codes, errorWords, warningWords) {
   return [
     ...G.qmlFindings(files),
     ...G.modelFindings(files, COMMAND_PATHS),
     ...G.unusedFindings(files),
+    ...G.ellipsisFindings(files),
     ...G.codeFindings(codes, errorWords, warningWords)
   ]
 }
@@ -207,6 +208,23 @@ describe("each rule catches a planted violation", () => {
     expect(added(used)).toEqual([])
     const pair = plant(REAL, "Words.js", "var COPY = {\n", '  "planted.pair": {\n    "one": "1 planted",\n    "other": "{n} planted"\n  },\n')
     expect(added(pair)).toEqual(['unused-id\tWords.js\t"planted.pair"'])
+  })
+
+  // omad-8c50i.11: "…" is for progress text alone, never a button or menu item.
+  test("ellipsis-label: a COPY string or QML literal ending in … that says no progress", () => {
+    const label = plant(REAL, "Words.js", "var COPY = {\n", '  "planted.label": "Delete…",\n')
+    expect(added(label).filter((k) => k.startsWith("ellipsis"))).toEqual(['ellipsis-label\tWords.js\t"Delete…"'])
+    const plural = plant(REAL, "Words.js", "var COPY = {\n", '  "planted.pair": { "one": "Forget 1 client…", "other": "Forget {n} clients…" },\n')
+    expect(added(plural).filter((k) => k.startsWith("ellipsis")).sort())
+      .toEqual(['ellipsis-label\tWords.js\t"Forget 1 client…"', 'ellipsis-label\tWords.js\t"Forget {n} clients…"'])
+    const progress = plant(REAL, "Words.js", "var COPY = {\n", '  "planted.reading": "Reading backups…",\n')
+    expect(added(progress).filter((k) => k.startsWith("ellipsis"))).toEqual([])
+    // Any literal of a .qml file, a word binding or not.
+    const qml = plant(REAL, "Service.qml", "\n", '  readonly property string planted: root.planted ? "Pick one…" : "Waiting…"\n')
+    expect(added(qml)).toEqual(['ellipsis-label\tService.qml\t"Pick one…"'])
+    // The model's runtime truncation is no label.
+    const cut = plant(REAL, "Model.js", "\n", 'var PLANTED_CUT = function(s) { return s.slice(0, 9) + "…" }\n')
+    expect(added(cut)).toEqual([])
   })
 
   test("code-without-words: a code of the catalog with no words", () => {
