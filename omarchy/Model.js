@@ -226,6 +226,7 @@ var bytesText = View.bytesText
 var dotted = View.dotted
 var backupKindText = View.backupKindText
 var backupProof = View.backupProof
+var autoState = View.autoState
 var autoSentence = View.autoSentence
 var BACKUP_GLYPH = View.BACKUP_GLYPH
 var RESTORE_GLYPH = View.RESTORE_GLYPH
@@ -233,6 +234,7 @@ var DELETE_GLYPH = View.DELETE_GLYPH
 var backupWhen = View.backupWhen
 var backupRow = View.backupRow
 var backupCardLines = View.backupCardLines
+var backupView = View.backupView
 var backupSections = View.backupSections
 var backupRequest = View.backupRequest
 var pruneRequest = View.pruneRequest
@@ -6286,8 +6288,10 @@ if (typeof module !== "undefined") {
     bytesText: bytesText,
     backupKindText: backupKindText,
     backupProof: backupProof,
+    autoState: autoState,
     autoSentence: autoSentence,
     backupRow: backupRow,
+    backupView: backupView,
     backupSections: backupSections,
     backupRequest: backupRequest,
     pruneRequest: pruneRequest,

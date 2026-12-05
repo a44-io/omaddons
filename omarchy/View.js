@@ -2389,17 +2389,33 @@ function backupProof(b) {
   return COPY.hasOwnProperty("backup.proof." + baseline) ? copy("backup.proof." + baseline) : copy("backup.proof.verified")
 }
 
-// A client's automatic backups in words (design doc §7, the Backups card): on, off, or
-// what keeps them from working; "" when nothing says.
-function autoSentence(auto) {
+// A client's automatic backups as one state: "off"; "space_low", "no_reflink" or
+// "failed", what keeps them from working; "on"; "" when nothing says.
+function autoState(auto) {
   if (!auto || !auto.mode) return ""
-  if (auto.mode === "off") return copy("backups.auto.off")
+  if (auto.mode === "off") return "off"
   var result = auto.last ? auto.last.result : ""
-  if (result === "space_low") return copy("backups.auto.space_low")
+  if (result === "space_low") return "space_low"
   // Only `daily` needs clones: `daily-copy` copies where the drive cannot clone.
-  if (auto.mode === "daily" && (auto.capability === "unsupported" || result === "no_reflink")) return copy("backups.auto.no_reflink")
-  if (result === "failed") return copy("backups.auto.failed")
-  return copy("backups.auto.on")
+  if (auto.mode === "daily" && (auto.capability === "unsupported" || result === "no_reflink")) return "no_reflink"
+  if (result === "failed") return "failed"
+  return "on"
+}
+
+// A client's automatic backups in a sentence (design doc §7, omad-8c50i.12): "Automatic
+// backups are on.", off, or what keeps them from working; "" when nothing says. The free
+// space (`freeBytes`) shows only here, when low space paused them: elsewhere the number
+// has nothing to be compared with.
+function autoSentence(auto, freeBytes) {
+  var state = autoState(auto)
+  if (state === "") return ""
+  if (state === "on") return copy("backups.auto.on")
+  if (state === "off") return copy("backups.auto.off")
+  if (state === "no_reflink") return copy("backups.auto.no_reflink")
+  if (state === "failed") return copy("backups.auto.failed")
+  // The widget is not told the floor below which they pause: it names the free space alone.
+  return typeof freeBytes === "number" ? copy("backups.auto.space_low", { "free": bytesText(freeBytes) })
+    : copy("backups.auto.space_low.unknown")
 }
 
 var BACKUP_GLYPH = 0xF003C
@@ -2438,19 +2454,21 @@ function backupRow(t, b, index, nowMs) {
   }
 }
 
-// A client card's lines (design doc §2.3, §7): its automatic backups and free space; how
-// many backups and the room they take, with the newest's age ("No backups of Retail
-// yet." with none); its undo data, when `status` measured it.
-function backupCardLines(t, status, client, nowMs) {
+// A client card's lines (design doc §2.3, §7), only what the view's header has not said
+// for every client in scope (omad-8c50i.12; `shared` is `{auto, none}`, null for a card
+// that says all of its own): its automatic backups; how many backups and the room they
+// take, with the newest's age, or "No backups yet." (its heading names the client); its
+// undo data, when `status` measured it.
+function backupCardLines(t, status, nowMs, shared) {
+  var said = shared || { "auto": "", "none": false }
   var lines = []
-  var free = typeof t.freeBytes === "number" ? copy("backups.free", { "size": bytesText(t.freeBytes) }) : ""
-  var first = dotted([autoSentence(t.auto), free])
-  if (first) lines.push(first)
+  var auto = autoSentence(t.auto, t.freeBytes)
+  if (auto && auto !== said.auto) lines.push(auto)
   if (t.unreadable) {
     // Its folder couldn't be listed: what it holds is unknown, never "none yet".
     lines.push(copy("backups.unreadable"))
   } else if (t.total === 0) {
-    lines.push(copy("state.empty.backups.client", { "client": client }))
+    if (!said.none) lines.push(copy("state.empty.backups"))
   } else {
     // A card from `status` alone (the list unread) shows none, so it says no "0 shown".
     lines.push(dotted([copy("backups.count", { "n": t.total }), typeof t.bytes === "number" ? bytesText(t.bytes) : "",
@@ -2466,14 +2484,20 @@ function backupCardLines(t, status, client, nowMs) {
   return lines
 }
 
-// The Backups view in the filter (design doc §2.3, 1n2p.29): a card per client (its
+// The Backups view in the filter (design doc §2.3, 1n2p.29, omad-8c50i.12): `header`,
+// the lines said once for every client in scope, and `sections`, a card per client (its
 // player name and whether it runs; backUp, the client's `b`; its lines; cleanUp, true
-// when retention would prune some of its undo data now), then its backups as rows,
+// when retention would prune some of its undo data now) with its backups as rows,
 // newest first as listed, walked by one cursor (`index`). The cleanup itself is the
 // client's retention problem in Issues, repaired there like any problem: the widget
 // lists problems generically and never matches one by its id (M4-D48), and composes no
 // deletion of its own.
-function backupSections(backups, filter, nowMs, statusTargets) {
+//
+// The header holds the automatic-backup sentence the live clients in scope all share
+// ("Automatic backups are on." with what a backup is), and "No backups yet." when none
+// of them has one; a card then says neither. A missing client's card says all of its
+// own and counts for neither.
+function backupView(backups, filter, nowMs, statusTargets) {
   var listed = backups && Array.isArray(backups.targets) ? backups.targets : []
   var known = Array.isArray(statusTargets) ? statusTargets : []
   // `backup list` names only clients with backups: every other client `status` knows
@@ -2489,22 +2513,39 @@ function backupSections(backups, filter, nowMs, statusTargets) {
       "unreadable": st.backups.unreadable === true })
   }
   targets = stableSort(targets, function(a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0 })
+  var scoped = targets.filter(function(t) { return !filter || t.id === filter })
+  var live = scoped.filter(function(t) {
+    var st = targetById(known, t.id)
+    return !(st && st.missing === true)
+  })
+  var autos = live.map(function(t) { return autoSentence(t.auto, t.freeBytes) })
+  var shared = {
+    "auto": autos.length > 0 && autos[0] !== "" && autos.every(function(a) { return a === autos[0] }) ? autos[0] : "",
+    "none": live.length > 0 && live.every(function(t) { return !t.unreadable && t.total === 0 })
+  }
+  var header = []
+  if (shared.auto) header.push(autoState(live[0].auto) === "on" ? shared.auto + " " + copy("backups.auto.on.what") : shared.auto)
+  if (shared.none) header.push(copy("state.empty.backups"))
   var sections = []
   var index = 0
-  for (var i = 0; i < targets.length; i++) {
-    var t = targets[i]
-    if (filter && t.id !== filter) continue
+  for (var i = 0; i < scoped.length; i++) {
+    var t = scoped[i]
     var status = targetById(known, t.id)
     var rows = []
     for (var j = 0; j < t.backups.length; j++) rows.push(backupRow(t, t.backups[j], index++, nowMs))
     // Titled with the client's player name, whether it runs (design doc §2.2).
     var group = clientGroup(known, t.id, "")
     sections.push({ "target": t.id, "title": group.title, "count": group.count,
-      "lines": backupCardLines(t, status, sheetClient(known, t.id, ""), nowMs),
+      "lines": backupCardLines(t, status, nowMs, live.indexOf(t) >= 0 ? shared : null),
       "backUp": backupRequest(t.id, known),
       "cleanUp": !!status && !!status.undoSnapshots && status.undoSnapshots.prunable > 0, "rows": rows })
   }
-  return sections
+  return { "header": header, "sections": sections }
+}
+
+// The Backups view's cards alone (backupView's `sections`).
+function backupSections(backups, filter, nowMs, statusTargets) {
+  return backupView(backups, filter, nowMs, statusTargets).sections
 }
 
 // `b`: the filtered client, or every client (no confirmation: creation is undoable and

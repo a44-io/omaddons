@@ -141,23 +141,28 @@ var COPY = {
   "backup.proof.verified": "checked",
 
   // The Backups view (1n2p.29, design doc §2.3, §6.3, §7).
-  "backups.auto.on": "Automatic backups: on",
-  "backups.auto.off": "Automatic backups: off",
-  "backups.auto.space_low": "Automatic backups: skipped: low disk space",
-  "backups.auto.no_reflink": "Automatic backups: on, but this drive can't make them for free: back up by hand",
-  "backups.auto.failed": "Automatic backups: on, but the last one failed",
-  "backups.free": "{size} free",
+  // Sentences, never "Label: value" (omad-8c50i.12: colons read as machine-written). The
+  // view says once what every client in scope shares, so "on" comes with what a backup
+  // is; the free space shows only where it is the reason.
+  "backups.auto.on": "Automatic backups are on.",
+  "backups.auto.on.what": "omaddons saves each client's addon settings before the day's first change and after you play.",
+  "backups.auto.off": "Automatic backups are off.",
+  "backups.auto.space_low": "Automatic backups are paused because only {free} is free.",
+  "backups.auto.space_low.unknown": "Automatic backups are paused because the drive is low on space.",
+  // Settings' "Daily, full copies where needed" (daily-copy) is the full copies.
+  "backups.auto.no_reflink": "This drive can't make free copies, so automatic backups are skipped. Back up by hand, or choose full copies in Settings.",
+  "backups.auto.failed": "The last automatic backup failed.",
   "backups.count": { "one": "1 backup", "other": "{n} backups" },
   "backups.newest": "newest {when}",
   "backups.shown": "{shown} of {total} shown",
-  "backups.unreadable": "Backups weren't read: the backups folder can't be read.",
-  "backups.undo": { "one": "Undo data: 1 change", "other": "Undo data: {n} changes" },
+  "backups.unreadable": "The backups folder can't be read, so its backups weren't listed.",
+  "backups.undo": { "one": "Undo data for 1 change", "other": "Undo data for {n} changes" },
   "backups.undo.size": "{size}",
   "backups.undo.at_least": "at least {size}",
   "backups.undo.due": { "one": "1 due for cleanup", "other": "{n} due for cleanup" },
   "backups.back_up": "Back up",
   "backups.clean_up": "Clean up undo data",
-  "backups.clean_up.tip": "Its repair is in Issues: it says what it deletes before it runs",
+  "backups.clean_up.tip": "Its repair is in Issues, and it says what it deletes before it runs",
   "backups.when.unknown": "date unknown",
   "backups.reason": "“{reason}”",
   "backups.writing": "taken while the game was writing",

@@ -1366,6 +1366,32 @@ TestCase {
     shoot("backups-empty")
   }
 
+  // omad-8c50i.12: a fresh install whose clients all back up automatically and have none
+  // yet. The header says it once, with what a backup is, and each card holds its name
+  // and Back up.
+  function test_backups_fresh_install() {
+    var scene = everyday()
+    var status = fixture("status-updates")
+    for (var i = 0; i < status.data.targets.length; i++) {
+      var b = status.data.targets[i].backups
+      if (b) {
+        b.auto = { "mode": "daily", "capability": "supported", "last": null }
+        b.count = 0
+      }
+    }
+    scene.status = { "text": text(status) }
+    var none = fixture("backups")
+    none.data.targets = []
+    scene.backups = { "text": text(none) }
+    open(scene, "backups")
+    compare(JSON.stringify(frame.currentView.header), JSON.stringify([
+      "Automatic backups are on. omaddons saves each client's addon settings before the day's first change and after you play.",
+      "No backups yet."]))
+    verify(frame.currentView.sections.length > 1, "a card per client")
+    verify(frame.currentView.sections.every(function(s) { return s.lines.length === 0 }), "each card holds a name and Back up")
+    shoot("backups-fresh")
+  }
+
   function test_backups_short() {
     open(everyday(), "backups")
     shoot("backups-short")

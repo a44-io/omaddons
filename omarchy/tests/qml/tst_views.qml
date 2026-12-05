@@ -2684,9 +2684,12 @@ TestCase {
     compare([busy.title, busy.meta, json(busy.chips)], [at("2099-12-30T00:00:00Z") + " · after play",
       "412 files · 15.9 MB · taken while the game was writing", json([{ "text": "in use", "urgent": false }])])
     compare(json(named(backups, "clientHeader").map(function(h) { return [h.title, h.count] })), json([["Classic Era", ""], ["Retail", "running"]]))
+    // Their automatic backups differ, so each card says its own and the header nothing;
+    // the free space shows nowhere (omad-8c50i.12).
+    compare(named(backups, "headerLine").length, 0)
     compare(json(named(backups, "cardLine").map(function(l) { return l.text })), json([
-      "Automatic backups: off · 1.1 GB free", "1 backup · 100 B · newest " + at("2099-12-31T23:00:00Z"),
-      "Automatic backups: on · 228 GB free", "2 backups · 31.9 MB · newest " + at("2099-12-31T22:00:00Z")]))
+      "Automatic backups are off.", "1 backup · 100 B · newest " + at("2099-12-31T23:00:00Z"),
+      "Automatic backups are on.", "2 backups · 31.9 MB · newest " + at("2099-12-31T22:00:00Z")]))
     // The cursored row shows its actions: restore and, for one not in use, delete.
     keyClick("j")
     keyClick("j")
@@ -2707,12 +2710,59 @@ TestCase {
     keyClick("6")
     compare(view.view, "backups")
     var lines = function() { return named(content(), "cardLine").map(function(l) { return l.text }) }
-    compare(json(lines()), json(["Automatic backups: on · 2.0 GB free", "5 backups · 31.9 MB"]))
+    compare(json(named(content(), "headerLine").map(function(l) { return l.text })), json([backupsOn]))
+    compare(json(lines()), json(["5 backups · 31.9 MB"]))
     svc.outcomes = { "backups": "failed" }
     var notices = findChild(findChild(content(), "viewState"), "stateNotices")
     compare(notices.count, 1)
     compare(notices.itemAt(0).title, "Couldn't read your backups.")
-    compare(json(lines()), json(["Automatic backups: on · 2.0 GB free", "5 backups · 31.9 MB"]), "the cards stay, still counted")
+    compare(json(lines()), json(["5 backups · 31.9 MB"]), "the cards stay, still counted")
+  }
+
+  // omad-8c50i.12: a fresh install, three clients, no backups. The header says once what
+  // every card would repeat, so each card holds a name and Back up; one client's scope
+  // follows the same rule. No colon, and no free space.
+  readonly property string backupsOn: "Automatic backups are on. omaddons saves each client's addon settings "
+    + "before the day's first change and after you play."
+
+  function test_backups_say_once_what_every_client_shares() {
+    var auto = { "mode": "daily", "capability": "supported", "last": null }
+    var client = function(id, name) {
+      return { "id": id, "displayName": name, "issues": [], "undoSnapshots": null,
+        "backups": { "count": 0, "stale": false, "latest": null, "auto": auto, "freeBytes": 39200000000, "bytes": null } }
+    }
+    svc.targets = [client("era", "Classic Era"), client("forever", "WoW: Forever"), client("retail", "Retail")]
+    var env = backupsEnvelope()
+    env.data.targets = []
+    svc.backups = Model.reduceBackups(env)
+    keyClick("6")
+    compare(view.view, "backups")
+    var texts = function(name) { return named(content(), name).map(function(l) { return l.text }) }
+    compare(json(texts("headerLine")), json([backupsOn, "No backups yet."]))
+    compare(json(texts("cardLine")), json([]))
+    compare(json(named(content(), "clientHeader").map(function(h) { return h.title })), json(["Classic Era", "WoW: Forever", "Retail"]))
+    compare(named(content(), "backUp").length, 3)
+    // The header sits above the first card.
+    var header = named(content(), "headerLine")[1]
+    var card = named(content(), "cardHead")[0]
+    verify(header.mapToItem(content(), 0, header.height).y <= card.mapToItem(content(), 0, 0).y, "the header comes first")
+    // One client: the same header, nothing said twice.
+    keyClick("t")
+    compare(view.filter, "era")
+    compare(json(texts("headerLine")), json([backupsOn, "No backups yet."]))
+    compare(json(texts("cardLine")), json([]))
+    keyClick("t")
+    keyClick("t")
+    keyClick("t")
+    compare(view.filter, "")
+    // Retail has some: the others say they have none, and the header says only what all share.
+    svc.targets = [svc.targets[0], svc.targets[1], Object.assign({}, svc.targets[2], {
+      "backups": Object.assign({}, svc.targets[2].backups, { "count": 5, "bytes": 31875072 }) })]
+    svc.backups = null
+    compare(json(texts("headerLine")), json([backupsOn]))
+    compare(json(texts("cardLine")), json(["No backups yet.", "No backups yet.", "5 backups · 31.9 MB"]))
+    var said = texts("headerLine").concat(texts("cardLine"))
+    compare(json(said.filter(function(s) { return s.indexOf(":") !== -1 || s.indexOf(" free") !== -1 })), json([]))
   }
 
   function test_b_backs_up_the_filtered_client_or_all_and_each_card_its_own() {
@@ -2880,7 +2930,7 @@ TestCase {
       "undoSnapshots": { "count": 30, "prunable": 12, "oldestAt": null, "bytes": 891000000, "truncated": false } })]
     backupsReady()
     var lines = named(content(), "cardLine").map(function(l) { return l.text })
-    compare(lines[lines.length - 1], "Undo data: 30 changes · 891 MB · 12 due for cleanup")
+    compare(lines[lines.length - 1], "Undo data for 30 changes · 891 MB · 12 due for cleanup")
     var cleanUps = named(content(), "cleanUp")
     compare([cleanUps[0].visible, cleanUps[1].visible], [false, true])
     cleanUps[1].clicked()

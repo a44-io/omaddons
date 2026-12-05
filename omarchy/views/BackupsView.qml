@@ -6,8 +6,9 @@ import ".."
 import "../ui"
 import "../Model.js" as Model
 
-// The Backups view (1n2p.29, design doc §2.3): a card per client (Model.backupSections),
-// with its player name and whether it runs, its automatic backups and free space, how
+// The Backups view (1n2p.29, design doc §2.3): a header that says once what every client
+// in scope shares, then a card per client (Model.backupView, omad-8c50i.12), with its
+// player name and whether it runs, its own automatic backups when they differ, how
 // many backups and the room they take, its undo data, Back up and, with undo data past
 // the cleanup rules, Clean up undo data (to Issues, where its repair is); then its
 // backups as two-line rows: when and why, size
@@ -24,7 +25,10 @@ Item {
   readonly property string filter: frame ? frame.filter : ""
   readonly property var statusTargets: svc && Array.isArray(svc.targets) ? svc.targets : []
   readonly property double nowMs: frame ? frame.nowMs : Date.now()
-  readonly property var sections: Model.backupSections(svc ? svc.backups : null, filter, nowMs, statusTargets)
+  // What every client in scope shares, said once (`header`), then the cards (omad-8c50i.12).
+  readonly property var backupView: Model.backupView(svc ? svc.backups : null, filter, nowMs, statusTargets)
+  readonly property var header: backupView.header
+  readonly property var sections: backupView.sections
   readonly property var rows: {
     var out = []
     for (var i = 0; i < sections.length; i++) out = out.concat(sections[i].rows)
@@ -111,6 +115,26 @@ Item {
       onAction: function(name) { if (root.frame) root.frame.stateAction(name) }
     }
 
+    // The view's header (omad-8c50i.12), under All clients and one client alike: the
+    // automatic-backup sentence the clients in scope share, with what a backup is, and
+    // "No backups yet." when none has one. A card says neither then.
+    Repeater {
+      objectName: "backupsHeader"
+      model: root.header
+
+      PlainLabel {
+        required property string modelData
+        objectName: "headerLine"
+        width: column.width
+        wrapMode: Text.WordWrap
+        elide: Text.ElideNone
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        text: modelData
+      }
+    }
+
     Repeater {
       objectName: "sections"
       model: root.sections
@@ -172,7 +196,7 @@ Item {
           }
         }
 
-        // Automatic backups and free space; the backups and their room; the undo data.
+        // Its own automatic backups; the backups and their room; the undo data.
         Repeater {
           objectName: "cardLines"
           model: section.modelData.lines

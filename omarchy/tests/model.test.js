@@ -3369,6 +3369,10 @@ describe("the way back from an error", () => {
 describe("the Backups view and the restore chooser", () => {
   const LISTED = () => M.reduceBackups(fixture("backups"))
   const DETAIL = () => M.reduceBackups(fixture("backups-detail"))
+  // The header's automatic-backup sentence when they are on, and a card's when its drive
+  // can't clone (omad-8c50i.12).
+  const ON = "Automatic backups are on. omaddons saves each client's addon settings before the day's first change and after you play."
+  const NO_REFLINK = "This drive can't make free copies, so automatic backups are skipped. Back up by hand, or choose full copies in Settings."
 
   test("times are local, as the bar's clock shows them", () => {
     const zone = process.env.TZ
@@ -3441,9 +3445,13 @@ describe("the Backups view and the restore chooser", () => {
       .toEqual(["retail", "daily", true, "metadata_only", "Fixture (bar widget)"])
     const at = Date.parse(retail.backups[0].capturedAt) + 30 * 60000
     const targets = [{ id: "retail", displayName: "Retail", running: true, runningUnknown: false, issues: [], backups: null, undoSnapshots: null }]
-    const [card] = M.backupSections(listed, "", at, targets)
+    const view = M.backupView(listed, "", at, targets)
+    const [card] = view.sections
     expect([card.title, card.count, card.backUp.label, card.cleanUp]).toEqual(["Retail", "running", "Back up Retail", false])
-    expect(card.lines).toEqual(["Automatic backups: on · 68.7 GB free", "1 backup · 1.2 kB · newest 30 min ago"])
+    // Its one client's automatic backups are the header's, said once (omad-8c50i.12),
+    // and the free space shows nowhere.
+    expect(view.header).toEqual([ON])
+    expect(card.lines).toEqual(["1 backup · 1.2 kB · newest 30 min ago"])
     const row = card.rows[0]
     expect([row.title, row.meta, row.chips, row.band]).toEqual(["30 min ago · made by you · “Fixture (bar widget)”", "5 files · 1.2 kB", [], ""])
     expect(row.actions.map((a) => [a.name, a.tooltip])).toEqual([["restore", "Restore settings (r)"], ["remove", "Delete (x)"]])
@@ -3468,8 +3476,10 @@ describe("the Backups view and the restore chooser", () => {
       undoSnapshots: { count: 30, prunable: 12, oldestAt: null, bytes: 891000000, truncated: false } }
     const withEra = M.backupSections(listed, "", at, [era])
     expect(withEra.map((s) => s.title)).toEqual(["Classic Era", "retail"])
-    expect(withEra[0].lines).toEqual(["Automatic backups: on, but this drive can't make them for free: back up by hand · 2.0 GB free",
-      "No backups of Classic Era yet.", "Undo data: 30 changes · 891 MB · 12 due for cleanup"])
+    // Its automatic backups differ from Retail's, so each card says its own.
+    expect(withEra[0].lines).toEqual([NO_REFLINK, "No backups yet.", "Undo data for 30 changes · 891 MB · 12 due for cleanup"])
+    expect(withEra[1].lines[0]).toBe("Automatic backups are on.")
+    expect(M.backupView(listed, "", at, [era]).header).toEqual([])
     expect([withEra[0].rows, withEra[0].cleanUp]).toEqual([[], true])
     // A card takes no cursor row: the first backup row is still row 0.
     expect(withEra[1].rows[0].index).toBe(0)
@@ -3488,13 +3498,12 @@ describe("the Backups view and the restore chooser", () => {
       backups: { count, stale: false, latest: null, auto, freeBytes: 2 * 10 ** 9, bytes: count ? 31875072 : null } })
     const targets = [client("retail", "Retail", 5), client("era", "Classic Era", 0)]
     const unread = M.backupSections(null, "", NOW, targets)
-    expect(unread.map((s) => [s.target, s.lines])).toEqual([
-      ["era", ["Automatic backups: on · 2.0 GB free", "No backups of Classic Era yet."]],
-      ["retail", ["Automatic backups: on · 2.0 GB free", "5 backups · 31.9 MB"]]])
+    expect(M.backupView(null, "", NOW, targets).header).toEqual([ON])
+    expect(unread.map((s) => [s.target, s.lines])).toEqual([["era", ["No backups yet."]], ["retail", ["5 backups · 31.9 MB"]]])
     expect(unread.every((s) => s.rows.length === 0)).toBe(true)
     // Read: the list names retail's, and era (which it omits) has none.
     const listed = LISTED()
-    expect(M.backupSections(listed, "", NOW, targets).find((s) => s.target === "era").lines).toContain("No backups of Classic Era yet.")
+    expect(M.backupSections(listed, "", NOW, targets).find((s) => s.target === "era").lines).toContain("No backups yet.")
 
     const state = (service) => M.viewState("backups", { service: Object.assign({ targets, reading: [], outcomes: {} }, service),
       filter: "", rows: unread.length, allRows: unread.length, nowMs: NOW })
@@ -3508,6 +3517,69 @@ describe("the Backups view and the restore chooser", () => {
     expect(again.notices[0].sentence).toBe("Couldn't read your backups again; showing what was read 10 min ago.")
   })
 
+  // omad-8c50i.12: the header says once what every live client in scope shares (their
+  // automatic backups, with what a backup is; "No backups yet." when none has one), and a
+  // card says only what is its own. No free space but low space's, and no colon.
+  test("the header says once what every client shares, and a card only its own", () => {
+    const on = { mode: "daily", capability: "supported", last: null }
+    const off = { mode: "off", capability: "supported", last: null }
+    const low = { mode: "daily", capability: "supported", last: { at: "", result: "space_low" } }
+    const client = (id, displayName, count, auto, more) => Object.assign({ id, displayName, issues: [], undoSnapshots: null,
+      backups: { count, stale: false, latest: null, auto: auto || on, freeBytes: 39.2 * 10 ** 9, bytes: count ? 31875072 : null } }, more)
+    const three = (counts, autos) => [client("era", "Classic Era", counts[0], autos && autos[0]),
+      client("forever", "WoW: Forever", counts[1], autos && autos[1]), client("retail", "Retail", counts[2], autos && autos[2])]
+    const view = (targets, filter) => {
+      const v = M.backupView(null, filter || "", NOW, targets)
+      return [v.header, v.sections.map((s) => [s.target, s.lines])]
+    }
+    const cases = [
+      // A fresh install: the header says it all, and the cards hold a name and Back up.
+      ["fresh", three([0, 0, 0]), "", [[ON, "No backups yet."], [["era", []], ["forever", []], ["retail", []]]]],
+      ["mixed", three([0, 0, 5]), "", [[ON], [["era", ["No backups yet."]], ["forever", ["No backups yet."]], ["retail", ["5 backups · 31.9 MB"]]]]],
+      ["all_backed_up", three([1, 2, 5]), "", [[ON], [["era", ["1 backup · 31.9 MB"]], ["forever", ["2 backups · 31.9 MB"]],
+        ["retail", ["5 backups · 31.9 MB"]]]]],
+      // One client's automatic backups differ: every card says its own, the header none.
+      ["differing", three([0, 0, 0], [on, off, on]), "", [["No backups yet."], [["era", ["Automatic backups are on."]],
+        ["forever", ["Automatic backups are off."]], ["retail", ["Automatic backups are on."]]]]],
+      ["differing_mixed", three([0, 0, 5], [on, on, off]), "", [[], [["era", ["Automatic backups are on.", "No backups yet."]],
+        ["forever", ["Automatic backups are on.", "No backups yet."]], ["retail", ["Automatic backups are off.", "5 backups · 31.9 MB"]]]]],
+      // Under one client: the same rule, nothing said twice.
+      ["one_client", three([0, 0, 5], [on, off, on]), "forever", [["Automatic backups are off.", "No backups yet."], [["forever", []]]]],
+      ["one_client_backed_up", three([0, 0, 5]), "retail", [[ON], [["retail", ["5 backups · 31.9 MB"]]]]],
+      // Low space on one drive for all: the free space, said once, and no "what" sentence.
+      ["low_everywhere", three([0, 0, 5], [low, low, low]), "",
+        [["Automatic backups are paused because only 39.2 GB is free."], [["era", ["No backups yet."]], ["forever", ["No backups yet."]],
+          ["retail", ["5 backups · 31.9 MB"]]]]]
+    ]
+    for (const [name, targets, filter, expected] of cases) expect([name, view(targets, filter)]).toEqual([name, expected])
+
+    // Low space on drives with different room: each card names its own.
+    const drives = three([0, 0, 0], [low, low, low])
+    drives[0].backups.freeBytes = 1.5 * 10 ** 9
+    expect(view(drives)).toEqual([["No backups yet."], [["era", ["Automatic backups are paused because only 1.5 GB is free."]],
+      ["forever", ["Automatic backups are paused because only 39.2 GB is free."]],
+      ["retail", ["Automatic backups are paused because only 39.2 GB is free."]]]])
+
+    // A missing client's card says all of its own, and counts for neither.
+    const gone = three([0, 0, 0]).concat([client("wotlk", "Wrath", 2, off, { missing: true })])
+    expect(view(gone)).toEqual([[ON, "No backups yet."], [["era", []], ["forever", []], ["retail", []],
+      ["wotlk", ["Automatic backups are off.", "2 backups · 31.9 MB"]]]])
+
+    // An unreadable folder is never "none": the header can't say "No backups yet.".
+    const unreadable = three([0, 0, 0])
+    unreadable[2].backups.unreadable = true
+    expect(view(unreadable)).toEqual([[ON], [["era", ["No backups yet."]], ["forever", ["No backups yet."]],
+      ["retail", ["The backups folder can't be read, so its backups weren't listed."]]]])
+
+    // No colon and no free space anywhere but low space's.
+    const said = cases.flatMap(([, targets, filter]) => {
+      const v = M.backupView(null, filter, NOW, targets)
+      return v.header.concat(v.sections.flatMap((s) => s.lines))
+    })
+    expect(said.filter((text) => text.includes(":"))).toEqual([])
+    expect(said.filter((text) => /free/.test(text) && !text.startsWith("Automatic backups are paused"))).toEqual([])
+  })
+
   // omad-ohnbz: Retail's backups folder can't be listed (a link to a drive that isn't
   // mounted). `backup list` and `status` still answer; the card says the folder can't be
   // read, never "No backups of Retail yet.", whichever of the two it was built from.
@@ -3518,7 +3590,7 @@ describe("the Backups view and the restore chooser", () => {
     expect(listed.targets.map((t) => [t.id, t.unreadable, t.total, t.backups.length])).toEqual([["retail", true, 0, 0]])
     const status = M.reduceStatus(fixture("status-backups-unreadable"), NOW)
     expect(status.targets.map((t) => [t.id, t.backups.unreadable])).toEqual([["retail", true]])
-    const line = "Backups weren't read: the backups folder can't be read."
+    const line = "The backups folder can't be read, so its backups weren't listed."
     for (const sections of [M.backupSections(listed, "", NOW, status.targets), M.backupSections(null, "", NOW, status.targets)]) {
       expect(sections.map((s) => [s.target, s.rows.length])).toEqual([["retail", 0]])
       expect(sections[0].lines).toContain(line)
@@ -3541,21 +3613,29 @@ describe("the Backups view and the restore chooser", () => {
     const changed = full.filter((t) => t.undoSnapshots && t.undoSnapshots.count > 0)
     expect(changed.length).toBeGreaterThan(0)
     expect(typeof changed[0].undoSnapshots.bytes).toBe("number")
-    const line = M.backupSections(null, changed[0].id, NOW, full)[0].lines.find((l) => l.startsWith("Undo data: "))
-    expect(line).toMatch(/^Undo data: \d+ changes? · [\d.]+ (B|kB|MB)$/)
+    const line = M.backupSections(null, changed[0].id, NOW, full)[0].lines.find((l) => l.startsWith("Undo data for "))
+    expect(line).toMatch(/^Undo data for \d+ changes? · [\d.]+ (B|kB|MB)$/)
     expect(M.reduceStatus(fixture("status-after-update"), NOW).targets.every((t) => t.undoSnapshots === null)).toBe(true)
   })
 
   test("automatic backups, kinds and proofs in words", () => {
-    expect(M.autoSentence({ mode: "off", capability: "supported", last: null })).toBe("Automatic backups: off")
-    expect(M.autoSentence({ mode: "daily", capability: "supported", last: { at: "2026-10-22T09:00:00Z", result: "created" } })).toBe("Automatic backups: on")
-    expect(M.autoSentence({ mode: "daily", capability: "unsupported", last: { at: "", result: "no_reflink" } }))
-      .toBe("Automatic backups: on, but this drive can't make them for free: back up by hand")
-    expect(M.autoSentence({ mode: "daily", capability: "supported", last: { at: "", result: "space_low" } })).toBe("Automatic backups: skipped: low disk space")
-    expect(M.autoSentence({ mode: "daily", capability: "supported", last: { at: "", result: "failed" } })).toBe("Automatic backups: on, but the last one failed")
-    // daily-copy copies where clones are not possible: it works there.
-    expect(M.autoSentence({ mode: "daily-copy", capability: "unsupported", last: { at: "", result: "created" } })).toBe("Automatic backups: on")
-    expect(M.autoSentence(null)).toBe("")
+    // Sentences, never "Label: value" (omad-8c50i.12), and the free space only where low
+    // space is the reason.
+    const auto = (mode, capability, result) => ({ mode, capability, last: result ? { at: "", result } : null })
+    const cases = [
+      [auto("off", "supported"), "off", "Automatic backups are off."],
+      [auto("daily", "supported", "created"), "on", "Automatic backups are on."],
+      [auto("daily", "unsupported", "no_reflink"), "no_reflink", NO_REFLINK],
+      [auto("daily", "unsupported"), "no_reflink", NO_REFLINK],
+      [auto("daily", "supported", "space_low"), "space_low", "Automatic backups are paused because only 1.2 GB is free."],
+      [auto("daily", "supported", "failed"), "failed", "The last automatic backup failed."],
+      // daily-copy copies where clones are not possible: it works there.
+      [auto("daily-copy", "unsupported", "created"), "on", "Automatic backups are on."]
+    ]
+    expect(cases.map(([a]) => [a, M.autoState(a), M.autoSentence(a, 1.2 * 10 ** 9)])).toEqual(cases)
+    // Low space with the free space unknown says so without a number.
+    expect(M.autoSentence(auto("daily", "supported", "space_low"), null)).toBe("Automatic backups are paused because the drive is low on space.")
+    expect([M.autoState(null), M.autoSentence(null)]).toEqual(["", ""])
     // Design doc §6.3.
     const b = (kind, trigger) => ({ kind, trigger: trigger || null })
     expect([b("manual"), b("auto", "pre_change"), b("auto", "post_session"), b("before_restore"), b("imported"), b("recovered")]
