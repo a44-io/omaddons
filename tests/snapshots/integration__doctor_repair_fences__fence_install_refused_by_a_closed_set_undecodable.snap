@@ -56,7 +56,7 @@ expression: "stable(&f, ran.envelope(), &tx)"
   },
   "ok": false,
   "schema_version": "1.2",
-  "tool_version": "0.3.0-rc.3",
+  "tool_version": "0.3.0-rc.4",
   "warnings": [
     {
       "code": "journal_pending",
