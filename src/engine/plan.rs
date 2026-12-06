@@ -2634,10 +2634,14 @@ fn missing_dependency(
             let on = unresolved.owner_target.as_deref();
             (
                 match (owner, on) {
-                    (Some(owner), Some(on)) => {
-                        format!("it is missing from {owner}'s folders on {on}")
-                    }
-                    (Some(owner), None) => format!("it is missing from {owner}'s folders"),
+                    (Some(owner), Some(on)) => format!(
+                        "it is missing from {} folders on {on}",
+                        crate::output::possessive(owner)
+                    ),
+                    (Some(owner), None) => format!(
+                        "it is missing from {} folders",
+                        crate::output::possessive(owner)
+                    ),
                     (None, _) => "it is missing from an installed addon's folders".to_owned(),
                 },
                 // Reinstalling its owner brings it back, at the recorded release.
@@ -7166,7 +7170,10 @@ impl TargetPlanner<'_> {
                 format!("{f} is gated to other game types (AllowLoadGameType, ExcludeLoadGameType)")
             }
             WrongFlavorReason::NoInterface => {
-                format!("{f}'s TOC has no Interface this client reads")
+                format!(
+                    "{} TOC has no Interface this client reads",
+                    crate::output::possessive(f)
+                )
             }
             WrongFlavorReason::InterfaceNotInFamily { interfaces, .. } => format!(
                 "{f} lists only {} ({})",

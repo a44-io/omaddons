@@ -924,8 +924,9 @@ fn plan(
             Warning::new(
                 WarningCode::SavedVariablesDeferred,
                 format!(
-                    "{}'s game client {is}, so {} SavedVariables files were left as they are",
-                    target.id, sv.counts.deferred
+                    "{} game client {is}, so {} SavedVariables files were left as they are",
+                    crate::output::possessive(&target.id),
+                    sv.counts.deferred
                 ),
             )
             .with_fix(sv_follow_up(&reverted.tx)),
@@ -1129,9 +1130,9 @@ fn shared_conflict(
     Error::new(
         ErrorCode::UndoConflict,
         format!(
-            "{} is {}'s on {} now, which shares this AddOns directory: {} later transaction(s) there changed it; the newest is {}",
+            "{} is {} on {} now, which shares this AddOns directory: {} later transaction(s) there changed it; the newest is {}",
             folder.as_str(),
-            owned.addon,
+            crate::output::possessive(&owned.addon),
             owned.target,
             conflicting.len(),
             newest.tx
@@ -2963,6 +2964,31 @@ mod tests {
             assert_eq!(err.code, ErrorCode::UndoConflict);
             err.fix.argv().unwrap()[2].parse().unwrap()
         })
+    }
+
+    /// omad-8c50i.43: a folder another client's addon owns now is that addon's, never
+    /// "WeakAuras's".
+    #[test]
+    fn a_shared_conflict_names_its_owner_by_the_possessive() {
+        let key = TargetKey::new();
+        let reverted = line(key, TxKind::Install, &[(FolderOp::Add, "WeakAurasOptions")]);
+        let newest = line(
+            TargetKey::new(),
+            TxKind::Adopt,
+            &[(FolderOp::Add, "WeakAurasOptions")],
+        );
+        let owned = crate::inventory::OwnedOn {
+            target: "retail@wine".to_owned(),
+            addon: "WeakAuras".to_owned(),
+        };
+        let folder = FolderName::new("WeakAurasOptions").unwrap();
+        let err = shared_conflict(&reverted, &folder, &owned, &newest, &[&newest]);
+        assert!(
+            err.message
+                .starts_with("WeakAurasOptions is WeakAuras' on retail@wine now"),
+            "{}",
+            err.message
+        );
     }
 
     /// M3-D28 rule 1: undoing a whole restore conflicts with every later write of

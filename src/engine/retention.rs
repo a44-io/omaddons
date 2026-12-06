@@ -643,7 +643,7 @@ pub fn sweep(
             Ok(pruned) => report.targets.push((key, pruned)),
             Err(error) => {
                 failed = true;
-                let what = format!("{}'s snapshots", target.id);
+                let what = format!("{} snapshots", crate::output::possessive(&target.id));
                 report
                     .warnings
                     .push(sweep_failed(&what, &error).about([target.id.as_str()]));

@@ -650,8 +650,8 @@ pub fn linked_out(target: &Target, known: &[Target], moves_folders: bool) -> Opt
     let error = Error::new(
         ErrorCode::ScopeDenied,
         format!(
-            "{}'s {name} is a link out of the client, to {}; omaddons never writes through one",
-            target.id,
+            "{} {name} is a link out of the client, to {}; omaddons never writes through one",
+            crate::output::possessive(&target.id),
             leads.display()
         ),
         Suggestion::text(format!(

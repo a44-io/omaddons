@@ -2441,7 +2441,11 @@ fn elsewhere(ctx: &Context, b: &BackupRef, selected: &str, owner: &str) -> Error
     let id = b.id.to_string();
     Error::new(
         ErrorCode::NotFound,
-        format!("backup {id} is {owner}'s, not {selected}'s"),
+        format!(
+            "backup {id} is {}, not {}",
+            crate::output::possessive(owner),
+            crate::output::possessive(selected)
+        ),
         Suggestion::command(crate::discover::registry::with_target(&ctx.argv, owner)),
     )
     .details(serde_json::json!({ "id": id, "target": selected, "owner": owner }))

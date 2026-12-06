@@ -251,7 +251,10 @@ pub fn evaluate(
         ReloadRequired::Restart => vec![
             Warning::new(
                 WarningCode::ReloadRequired,
-                format!("{target}'s game client is running: restart it to load the changes"),
+                format!(
+                    "{} game client is running: restart it to load the changes",
+                    crate::output::possessive(target)
+                ),
             )
             .with_fix(Suggestion::text("restart the game client")),
         ],

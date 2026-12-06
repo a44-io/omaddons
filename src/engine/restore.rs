@@ -815,8 +815,8 @@ impl Window<'_> {
                 PlanStaleSource::Replan,
                 &[part],
                 format!(
-                    "{}'s {what} changed since the restore was planned",
-                    target.id
+                    "{} {what} changed since the restore was planned",
+                    crate::output::possessive(&target.id)
                 ),
                 Suggestion::text("run the command again; it plans against the current state"),
             ),

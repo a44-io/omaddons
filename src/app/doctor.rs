@@ -926,8 +926,8 @@ fn pruned_line(p: &crate::doctor::report::PruneDone) -> String {
             p.target
         ),
         crate::doctor::report::PruneOutcome::Failed => format!(
-            "could not prune {}'s undo snapshots: {}",
-            p.target,
+            "could not prune {} undo snapshots: {}",
+            crate::output::possessive(&p.target),
             p.reason.as_deref().unwrap_or("unknown")
         ),
     }

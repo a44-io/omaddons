@@ -385,7 +385,8 @@ pub fn out_of_scope_warnings(target: &str, skipped: SvSkipped) -> Vec<Warning> {
                 Warning::new(
                     crate::error::WarningCode::SavedVariablesOutOfScope,
                     format!(
-                        "{files} SavedVariables files of {target}'s restored addons are {where_}, so the restore left them as they are"
+                        "{files} SavedVariables files of {} restored addons are {where_}, so the restore left them as they are",
+                        crate::output::possessive(target)
                     ),
                 )
                 .with_fix(Suggestion::text(
@@ -713,7 +714,10 @@ fn changed(target: &str) -> Error {
     Error::plan_stale(
         PlanStaleSource::Replan,
         &[StalePart::Observed],
-        format!("{target}'s SavedVariables changed since the restore was planned"),
+        format!(
+            "{} SavedVariables changed since the restore was planned",
+            crate::output::possessive(target)
+        ),
         Suggestion::text("run the command again; it plans against the current state"),
     )
 }
@@ -794,8 +798,8 @@ impl Window<'_> {
                     PlanStaleSource::Replan,
                     &[StalePart::Targets],
                     format!(
-                        "{}'s records changed since the restore was planned",
-                        target.id
+                        "{} records changed since the restore was planned",
+                        crate::output::possessive(&target.id)
                     ),
                     Suggestion::text("run the command again; it plans against the current state"),
                 ),

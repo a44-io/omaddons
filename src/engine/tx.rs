@@ -1689,8 +1689,8 @@ fn locked(
             ));
             for folder in &changes.folders {
                 notes.push(format!(
-                    "{}'s replaced files are kept in {}",
-                    work.addon,
+                    "{} replaced files are kept in {}",
+                    crate::output::possessive(&work.addon),
                     snapshots.join("AddOns").join(folder.as_str()).display()
                 ));
             }

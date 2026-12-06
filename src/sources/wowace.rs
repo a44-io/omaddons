@@ -166,7 +166,15 @@ fn tag_list(http: &dyn Http, slug: &str) -> Result<Vec<TagRev>> {
         .details(json!({ "ref": format!("wowace:{slug}") })));
     }
     let body = resp.error_for_status("the WowAce tag list")?.bytes()?;
-    parse_tag_revs(&body).map_err(|e| unreadable(&e, &format!("wowace:{slug}'s tag list")))
+    parse_tag_revs(&body).map_err(|e| {
+        unreadable(
+            &e,
+            &format!(
+                "{} tag list",
+                crate::output::possessive(&format!("wowace:{slug}"))
+            ),
+        )
+    })
 }
 
 /// The tag named `tag`, a leading `v` tolerated on either side when no tag is named

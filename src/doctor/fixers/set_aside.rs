@@ -150,7 +150,8 @@ fn refuse_running(
         Some(id) => Err(Refusal {
             reason: RefusalReason::ClientRunning,
             message: format!(
-                "{id}'s game is running, or may be; quit it before setting aside transaction {tx}"
+                "{} game is running, or may be; quit it before setting aside transaction {tx}",
+                crate::output::possessive(&id)
             ),
         }),
         None => Ok(()),

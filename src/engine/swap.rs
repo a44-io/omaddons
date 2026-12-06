@@ -1139,8 +1139,9 @@ pub(super) fn out_of_scope_warnings(
             Warning::new(
                 WarningCode::SavedVariablesOutOfScope,
                 format!(
-                    "{} SavedVariables files of {target}'s changed addons are in a WTF folder reached through a symlink outside the client directory, so {outcome}",
-                    skipped.symlinked
+                    "{} SavedVariables files of {} changed addons are in a WTF folder reached through a symlink outside the client directory, so {outcome}",
+                    skipped.symlinked,
+                    crate::output::possessive(target)
                 ),
             )
             .with_fix(Suggestion::text(
@@ -1153,8 +1154,9 @@ pub(super) fn out_of_scope_warnings(
             Warning::new(
                 WarningCode::SavedVariablesOutOfScope,
                 format!(
-                    "{} SavedVariables files of {target}'s changed addons are in a WTF, Account or SavedVariables folder spelled two ways, which the game reads only one of, so {outcome}",
-                    skipped.two_spellings
+                    "{} SavedVariables files of {} changed addons are in a WTF, Account or SavedVariables folder spelled two ways, which the game reads only one of, so {outcome}",
+                    skipped.two_spellings,
+                    crate::output::possessive(target)
                 ),
             )
             .with_fix(Suggestion::text(
