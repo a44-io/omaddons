@@ -1097,6 +1097,17 @@ mod updates {
             );
             assert_eq!(target(&envelope, "classic")["adoptable_addons"], 0);
         }
+        // omad-8c50i.25: the human line counts the same three addons, as the widget's Take
+        // over does, never the 15 folders.
+        for args in [vec!["status"], vec!["status", "--cached"]] {
+            let human = home.exec(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+            assert!(
+                human.stdout.contains(" · 3 adoptable addons"),
+                "{}",
+                human.stdout
+            );
+            assert!(!human.stdout.contains("15 adoptable"), "{}", human.stdout);
+        }
         // The take-over's report: the same three addons, MyMacros left as it is.
         let report = home.run(&["adopt", "-t", "retail"]).expect(0);
         let groups = report["data"]["targets"][0]["groups"].as_array().unwrap();

@@ -535,8 +535,11 @@ impl Outcome for StatusOutcome {
                 if t.updates.skipped > 0 {
                     counts.push_str(&format!(" · {} skipped", t.updates.skipped));
                 }
-                if t.adoptable > 0 {
-                    counts.push_str(&format!(" · {} adoptable", t.adoptable));
+                // In addons, as `adopt` groups them and the widget's Take over counts
+                // them, never folders (omad-8c50i.25).
+                if t.adoptable_addons > 0 {
+                    counts.push_str(" · ");
+                    counts.push_str(&crate::output::count(t.adoptable_addons, "adoptable addon"));
                 }
                 if t.orphans > 0 {
                     let n = t.orphans;
@@ -2735,6 +2738,30 @@ mod tests {
         ] {
             assert_eq!(status_tiers(&flags), tiers, "{case}: {flags:?}");
         }
+    }
+
+    /// omad-8c50i.25: the counts line says how many addons a take-over would adopt, as the
+    /// widget's Take over does, never the folders they span.
+    #[test]
+    fn the_counts_line_says_adoptable_addons_not_folders() {
+        let render = |adoptable: usize, addons: usize| {
+            let mut retail = target("retail", 0, &[], 14);
+            retail.adoptable = adoptable;
+            retail.adoptable_addons = addons;
+            let mut out = Vec::new();
+            outcome_for(vec![retail], Vec::new())
+                .render_human(&mut out, &Style::default())
+                .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let three = render(10, 3);
+        assert!(three.contains(" · 3 adoptable addons"), "{three}");
+        assert!(!three.contains("10 adoptable"), "{three}");
+        let one = render(8, 1);
+        assert!(one.contains(" · 1 adoptable addon"), "{one}");
+        assert!(!one.contains("1 adoptable addons"), "{one}");
+        let none = render(0, 0);
+        assert!(!none.contains("adoptable"), "{none}");
     }
 
     /// The machine's issues print after every client's block, the widget's not doubled
