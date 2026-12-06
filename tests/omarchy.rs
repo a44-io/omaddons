@@ -389,6 +389,93 @@ fn a_placed_widget_stays_where_the_owner_put_it() {
     assert!(!desk.calls().iter().any(|c| c.starts_with("omarchy-bar")));
 }
 
+/// Omarchy's bar has six sections, and a widget in any of them is on the bar
+/// (omad-8c50i.30). Before, one in `centerBegin`, `centerEnd` (where Omarchy says to put
+/// a widget beside the clock) or the tray's drawer read as on none: `status` called it
+/// off the bar, `omarchy status` recommended the install forever, the install claimed to
+/// add it to the right section, and remove left its layout entry behind.
+#[test]
+fn a_widget_in_any_section_of_the_bar_is_on_the_bar() {
+    let log = tlog!();
+    for (key, wire) in [
+        ("centerBegin", "center_begin"),
+        ("centerEnd", "center_end"),
+        ("tray", "tray"),
+    ] {
+        let desk = Desk::new();
+        log.step(&format!("the checkout, placed in {key}"));
+        // The bug's own home: the checkout, and a layout holding the widget in `key`
+        // among Omarchy's usual widgets.
+        desk.run(&["omarchy", "install", "--no-enable"]).expect(0);
+        fs::write(
+            desk.config_omarchy().join("shell.json"),
+            format!(
+                r#"{{"bar":{{"layout":{{"left":["workspaces"],"centerBegin":[],"center":["clock"],"centerEnd":[],"right":["tray","battery"],"{key}":["{ID}"]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let calls = desk.calls().len();
+
+        log.step("status: on the bar");
+        let d = desk.run(&["status"]).expect(0);
+        assert_eq!(d["data"]["widget"]["installed"], true, "{key}");
+        assert_eq!(d["data"]["widget"]["enabled"], true, "{key}");
+
+        log.step("omarchy status: placed, with its section, and nothing recommended");
+        let d = desk.run(&["omarchy", "status"]).expect(0);
+        assert_eq!(d["data"]["plugin"]["enabled"], true, "{key}");
+        assert_eq!(d["data"]["plugin"]["section"], wire, "{key}");
+        assert_eq!(actions(&d), Vec::<String>::new(), "{key}");
+        let text = human(&desk, &["omarchy", "status"], &[]);
+        assert!(
+            text.contains(&format!(": current, on the bar's {key} section\n")),
+            "{key}: {text}"
+        );
+        assert!(
+            !text.contains("→ omaddons omarchy install"),
+            "{key}: {text}"
+        );
+
+        log.step("omarchy install: already there, and Omarchy is asked for nothing");
+        let d = desk
+            .run(&["omarchy", "install", "--section", "left"])
+            .expect(0);
+        assert_eq!(d["data"]["installed"], "unchanged", "{key}");
+        assert_eq!(d["data"]["enabled"], "already", "{key}");
+        assert_eq!(d["data"]["section"], "left", "the section asked for");
+        assert_eq!(d["data"]["plugin"]["section"], wire, "{key}");
+        let text = human(&desk, &["omarchy", "install"], &[]);
+        assert!(
+            text.contains(&format!("\n  bar: already in the {key} section\n")),
+            "{key}: {text}"
+        );
+        assert!(
+            !desk.calls()[calls..]
+                .iter()
+                .any(|c| c.starts_with("omarchy-bar") || c.starts_with("omarchy-plugin")),
+            "{key}: {:?}",
+            &desk.calls()[calls..]
+        );
+
+        log.step("omarchy remove: Omarchy takes it off the bar");
+        let calls = desk.calls().len();
+        let d = desk.run(&["omarchy", "remove"]).expect(0);
+        assert_eq!(d["data"]["disabled"], true, "{key}");
+        assert_eq!(
+            desk.calls()[calls..],
+            [format!("omarchy-plugin-disable {ID}")],
+            "{key}"
+        );
+        let shell: Value =
+            serde_json::from_slice(&fs::read(desk.config_omarchy().join("shell.json")).unwrap())
+                .unwrap();
+        assert!(
+            !shell.to_string().contains(ID),
+            "{key}: the layout entry is gone: {shell}"
+        );
+    }
+}
+
 #[test]
 fn a_shell_still_rescanning_is_asked_again() {
     let desk = Desk::new();
@@ -1199,7 +1286,7 @@ fn the_human_output_names_the_widget_and_how_to_reinstall() {
         next,
         format!(
             "  find it: the gamepad in the bar's right section; a click opens its panel\n  \
-             move it: omarchy bar move {ID} --section <left|center|right>\n  \
+             move it: omarchy bar move {ID} --section <left|centerBegin|center|centerEnd|right>\n  \
              a key for it, in ~/.config/hypr/bindings.lua: o.bind(\"SUPER + ALT + W\", \"WoW addons\", {{ panel = \"{ID}\" }})\n"
         ),
         "{text}"

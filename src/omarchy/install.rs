@@ -57,22 +57,64 @@ pub const WIDGET_REPOSITORY: &str = "https://github.com/a44-io/omaddons-omarchy.
 /// name, as every variable is (the registry's scan).
 const WIDGET_REPO_ENV: &str = "OMADDONS_WIDGET_REPO";
 
-/// The bar sections a widget can be placed in.
+/// A section of Omarchy's bar layout (`bar.layout` in its `shell.json`), every one
+/// Omarchy's `omarchy-bar` accepts: `centerBegin` and `centerEnd` hang off the edges of
+/// the center box (where Omarchy says to put a widget beside the clock), and `tray` is
+/// the tray's drawer (omad-8c50i.30). On the wire in snake case (`center_begin`); in
+/// words, by Omarchy's own name ([`Section::layout_key`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    Left,
+    CenterBegin,
+    Center,
+    CenterEnd,
+    Tray,
+    Right,
+}
+
+impl Section {
+    /// Every section, in the order `omarchy-bar`'s `validate_section` names them.
+    pub const ALL: [Self; 6] = [
+        Self::Left,
+        Self::CenterBegin,
+        Self::Center,
+        Self::CenterEnd,
+        Self::Tray,
+        Self::Right,
+    ];
+
+    /// Its key in Omarchy's bar layout, which is also the name Omarchy's commands take
+    /// (`omarchy bar move <id> --section centerBegin`) and the one the human output says.
+    pub const fn layout_key(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::CenterBegin => "centerBegin",
+            Self::Center => "center",
+            Self::CenterEnd => "centerEnd",
+            Self::Tray => "tray",
+            Self::Right => "right",
+        }
+    }
+}
+
+/// Where `omarchy install --section` puts a widget on no section yet: the three it has
+/// always offered. Moving a placed widget, to any section, is `omarchy bar move`'s job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema, clap::ValueEnum, Default)]
 #[serde(rename_all = "lowercase")]
-pub enum Section {
+pub enum SectionChoice {
     Left,
     Center,
     #[default]
     Right,
 }
 
-impl Section {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Left => "left",
-            Self::Center => "center",
-            Self::Right => "right",
+impl From<SectionChoice> for Section {
+    fn from(choice: SectionChoice) -> Self {
+        match choice {
+            SectionChoice::Left => Self::Left,
+            SectionChoice::Center => Self::Center,
+            SectionChoice::Right => Self::Right,
         }
     }
 }
@@ -235,7 +277,7 @@ fn head_commit(dir: &Path) -> Option<String> {
 pub struct Options {
     /// Put the widget on the bar unless it is there already.
     pub enable: bool,
-    pub section: Section,
+    pub section: SectionChoice,
 }
 
 /// What happened.
@@ -380,7 +422,7 @@ pub fn install(ctx: &Context, opts: Options) -> Result<Report> {
     }
     let placed = placed_in(&paths, &id);
     let enabled = match enabled_now(placed) {
-        Enabled::Yes => match shell::put(&id, opts.section.as_str()) {
+        Enabled::Yes => match shell::put(&id, Section::from(opts.section).layout_key()) {
             shell::Placed::Yes => Enabled::Yes,
             shell::Placed::Unreachable(why) => {
                 warnings.push(
@@ -911,7 +953,8 @@ pub fn placed_in(paths: &Paths, id: &str) -> Option<Section> {
 }
 
 /// The widget's entry in Omarchy's bar layout (`{"id": …}` and its inline settings, or
-/// a bare id) and its section, as [`placed_in`] reads them.
+/// a bare id) and its section, as [`placed_in`] reads them. Every section Omarchy has is
+/// read ([`Section::ALL`]); a key it may add later reads as no section.
 pub fn layout_entry(paths: &Paths, id: &str) -> Option<(Section, Value)> {
     let file = std::fs::File::open(paths.omarchy_shell_json()).ok()?;
     let mut bytes = Vec::new();
@@ -923,18 +966,15 @@ pub fn layout_entry(paths: &Paths, id: &str) -> Option<(Section, Value)> {
     }
     let config: Value = serde_json::from_slice(&bytes).ok()?;
     let layout = config.get("bar")?.get("layout")?;
-    [Section::Left, Section::Center, Section::Right]
-        .into_iter()
-        .find_map(|section| {
-            let entries = layout.get(section.as_str())?.as_array()?;
-            entries
-                .iter()
-                .find(|entry| {
-                    entry.as_str() == Some(id)
-                        || entry.get("id").and_then(Value::as_str) == Some(id)
-                })
-                .map(|entry| (section, entry.clone()))
-        })
+    Section::ALL.into_iter().find_map(|section| {
+        let entries = layout.get(section.layout_key())?.as_array()?;
+        entries
+            .iter()
+            .find(|entry| {
+                entry.as_str() == Some(id) || entry.get("id").and_then(Value::as_str) == Some(id)
+            })
+            .map(|entry| (section, entry.clone()))
+    })
 }
 
 /// The installed widget as this run sees it. File reads only, all bounded, and no
@@ -1045,6 +1085,38 @@ mod tests {
             br#"{"bar":{"layout":{"right":["omarchy.clock","a44.omaddons"]}}}"#,
         );
         assert_eq!(placed_in(&p, id), Some(Section::Right));
+        // Every section Omarchy has counts, by its layout key, in both entry shapes, with
+        // other widgets around it (omad-8c50i.30: centerBegin, centerEnd and the tray's
+        // drawer were "not on the bar").
+        for section in Section::ALL {
+            let key = section.layout_key();
+            for entry in [
+                format!(r#""{id}""#),
+                format!(r#"{{"id":"{id}","binary":""}}"#),
+            ] {
+                shell_json(
+                    &p,
+                    format!(
+                        r#"{{"bar":{{"layout":{{"left":["omarchy.menu"],"center":["omarchy.clock"],"{key}":["omarchy.weather",{entry}]}}}}}}"#
+                    )
+                    .as_bytes(),
+                );
+                let found = layout_entry(&p, id);
+                assert_eq!(
+                    found.as_ref().map(|(s, _)| *s),
+                    Some(section),
+                    "{key} {entry}"
+                );
+                let expected: Value = serde_json::from_str(&entry).unwrap();
+                assert_eq!(found.map(|(_, e)| e), Some(expected), "{key} {entry}");
+            }
+        }
+        // A layout holding every section but not the widget, and a key Omarchy has not got.
+        shell_json(
+            &p,
+            br#"{"bar":{"layout":{"left":[],"centerBegin":["omarchy.weather"],"center":["omarchy.clock"],"centerEnd":[],"tray":["omarchy.bluetooth"],"right":["omarchy.tray"],"middle":["a44.omaddons"]}}}"#,
+        );
+        assert_eq!(layout_entry(&p, id), None);
         for refused in [
             &b"{not json"[..],
             br#"{"bar":{}}"#,

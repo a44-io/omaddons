@@ -280,6 +280,50 @@ mod tests {
         assert_eq!(actions(&current), ["\"enable_widget\""]);
     }
 
+    /// The widget's checkout in any section of Omarchy's bar, as `shell.json` holds it, is
+    /// on the bar, and nothing is recommended for it; only a layout without it asks for
+    /// the install that places it (omad-8c50i.30: centerBegin, centerEnd and the tray's
+    /// drawer read as "not on the bar", and `enable_widget` was recommended forever).
+    #[test]
+    fn a_checkout_in_any_section_of_the_bar_needs_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::with_roots(
+            root.path().join("home"),
+            root.path().join("config"),
+            root.path().join("state"),
+            root.path().join("cache"),
+        );
+        let dir = paths.omarchy_plugin_dir();
+        let id = paths.omarchy_plugin_id();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            format!(r#"{{"id":"{id}","entryPoints":{{"service":"Service.qml"}}}}"#),
+        )
+        .unwrap();
+        let layout = |section: &str| {
+            std::fs::write(
+                paths.omarchy_shell_json(),
+                format!(
+                    r#"{{"bar":{{"layout":{{"left":["omarchy.workspaces"],"center":["omarchy.clock"],"{section}":[{{"id":"{id}"}}]}}}}}}"#
+                ),
+            )
+            .unwrap();
+        };
+        for section in install::Section::ALL {
+            layout(section.layout_key());
+            let described = install::describe(&paths);
+            assert!(described.checkout, "{section:?}");
+            assert!(described.enabled, "{section:?}");
+            assert_eq!(described.section, Some(section));
+            assert_eq!(actions(&described), Vec::<String>::new(), "{section:?}");
+        }
+        layout("middle");
+        let described = install::describe(&paths);
+        assert_eq!(described.section, None);
+        assert_eq!(actions(&described), ["\"enable_widget\""]);
+    }
+
     fn widget(omarchy: bool, installed: bool, outdated: bool, context: Option<bool>) -> WidgetInfo {
         WidgetInfo {
             omarchy,

@@ -13,7 +13,9 @@ use serde::Serialize;
 
 use crate::cli::Context;
 use crate::error::{CommandHint, Result, Warning};
-use crate::omarchy::install::{self, Enabled, Installed, Options, PluginInfo, Section, Stale};
+use crate::omarchy::install::{
+    self, Enabled, Installed, Options, PluginInfo, Section, SectionChoice, Stale,
+};
 use crate::omarchy::remove;
 use crate::omarchy::status::{self, OmarchyInfo, Validation};
 use crate::output::{Outcome, Style};
@@ -43,8 +45,8 @@ pub enum OmarchyAction {
         /// Where on the bar a widget not there yet goes
         ///
         /// A widget already on the bar stays where it is.
-        #[arg(long, value_enum, default_value_t = Section::Right)]
-        section: Section,
+        #[arg(long, value_enum, default_value_t = SectionChoice::Right)]
+        section: SectionChoice,
     },
     /// Take the bar widget off the bar and delete it
     ///
@@ -119,7 +121,7 @@ impl Outcome for StatusOutcome {
             let foreign = p.context_known && !p.context_matches;
             let state = if p.outdated { "outdated" } else { "current" };
             let place = match p.section {
-                Some(section) => format!("on the bar's {} section", section.as_str()),
+                Some(section) => format!("on the bar's {} section", section.layout_key()),
                 None => "not on the bar".to_owned(),
             };
             writeln!(w, "{}: {state}, {place}", widget(p))?;
@@ -219,7 +221,7 @@ pub struct InstallData {
     pub installed: Installed,
     pub enabled: Enabled,
     /// The section asked for (`--section`).
-    pub section: Section,
+    pub section: SectionChoice,
     /// The widget as it is after the run (under `--dry-run`, as it is now).
     pub plugin: PluginInfo,
 }
@@ -297,7 +299,13 @@ impl Outcome for InstallOutcome {
         let d = &self.data;
         writeln!(w, "{}", install_headline(d, &self.repository))?;
         writeln!(w, "  path: {}", d.plugin.path.display())?;
-        let section = d.plugin.section.unwrap_or(d.section).as_str();
+        // Where it is, by Omarchy's own name for the section (`centerBegin`), else where
+        // it was asked to go.
+        let section = d
+            .plugin
+            .section
+            .unwrap_or(Section::from(d.section))
+            .layout_key();
         match d.enabled {
             Enabled::Yes if d.dry_run => {
                 writeln!(w, "  bar: would be added to the {section} section")?
@@ -333,7 +341,7 @@ impl Outcome for InstallOutcome {
             )?;
             writeln!(
                 w,
-                "  move it: omarchy bar move {id} --section <left|center|right>"
+                "  move it: omarchy bar move {id} --section <left|centerBegin|center|centerEnd|right>"
             )?;
             writeln!(
                 w,
@@ -350,7 +358,7 @@ impl Outcome for InstallOutcome {
 pub const KEY_HINT_KEY: &str = "SUPER + ALT + W";
 
 /// `omarchy install`.
-pub fn install(ctx: &Context, enable: bool, section: Section) -> Result<InstallOutcome> {
+pub fn install(ctx: &Context, enable: bool, section: SectionChoice) -> Result<InstallOutcome> {
     let report = install::install(ctx, Options { enable, section })?;
     Ok(InstallOutcome {
         data: InstallData {
@@ -533,7 +541,7 @@ mod tests {
                     dry_run,
                     installed,
                     enabled: Enabled::Yes,
-                    section: Section::Right,
+                    section: SectionChoice::Right,
                     plugin: plugin(version),
                 },
                 repository: REPO.to_owned(),
@@ -620,7 +628,7 @@ mod tests {
                     dry_run,
                     installed,
                     enabled: Enabled::Already,
-                    section: Section::Right,
+                    section: SectionChoice::Right,
                     plugin: plugin.clone(),
                 },
                 repository: REPO.to_owned(),
@@ -674,7 +682,7 @@ mod tests {
                     dry_run,
                     installed,
                     enabled: Enabled::Already,
-                    section: Section::Right,
+                    section: SectionChoice::Right,
                     plugin: outdated.clone(),
                 },
                 repository: REPO.to_owned(),
@@ -685,6 +693,82 @@ mod tests {
             outcome.render_human(&mut out, &Style::default()).unwrap();
             let text = String::from_utf8(out).unwrap();
             assert_eq!(text.lines().next(), Some(expected), "{name}: {text}");
+        }
+    }
+
+    /// A widget already in any section of the bar is said to be there by Omarchy's own
+    /// name for it (`centerBegin`, the one `omarchy bar move` takes), never by the
+    /// section `--section` asked for, in `omarchy install` and `omarchy status` alike
+    /// (omad-8c50i.30).
+    #[test]
+    fn a_placed_widget_is_named_in_its_section_by_omarchys_name() {
+        for section in Section::ALL {
+            let key = section.layout_key();
+            let placed = PluginInfo {
+                checkout: true,
+                enabled: true,
+                section: Some(section),
+                ..plugin(Some("0.3.0"))
+            };
+            let outcome = InstallOutcome {
+                data: InstallData {
+                    dry_run: false,
+                    installed: Installed::Unchanged,
+                    enabled: Enabled::Already,
+                    section: SectionChoice::Right,
+                    plugin: placed.clone(),
+                },
+                repository: REPO.to_owned(),
+                warnings: Vec::new(),
+                notes: Vec::new(),
+            };
+            let mut out = Vec::new();
+            outcome.render_human(&mut out, &Style::default()).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            assert!(
+                lines.contains(&format!("  bar: already in the {key} section").as_str()),
+                "{key}: {text}"
+            );
+            assert!(
+                lines.contains(
+                    &format!(
+                        "  find it: the gamepad in the bar's {key} section; a click opens its panel"
+                    )
+                    .as_str()
+                ),
+                "{key}: {text}"
+            );
+
+            let status = StatusOutcome {
+                data: StatusData {
+                    omarchy: OmarchyInfo {
+                        present: true,
+                        shell_running: true,
+                        validator: true,
+                    },
+                    plugin: placed,
+                    validation: None,
+                },
+                commands: Vec::new(),
+            };
+            let mut out = Vec::new();
+            status.render_human(&mut out, &Style::default()).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert_eq!(
+                text.lines().next(),
+                Some(
+                    format!(
+                        "the omaddons widget (a44.omaddons 0.3.0): current, on the bar's {key} section"
+                    )
+                    .as_str()
+                ),
+                "{key}: {text}"
+            );
+            assert!(
+                !text.contains("→ omaddons omarchy install"),
+                "{key}: {text}"
+            );
         }
     }
 }

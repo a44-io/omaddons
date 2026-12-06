@@ -1176,12 +1176,12 @@ enum list data.targets[].unmanaged[].class invalid,linked,managed,protected,shar
 enum list data.targets[].unmanaged[].verdict compatible,no_toc,out_of_date,wrong_flavor
 enum net-log data.entries[].via git,http
 enum omaddons data<untagged=commands,discovery,exit_codes,global_flags,name,usage,version>.commands[].group change,look,setup
-enum omarchy data.plugin.section center,left,right
+enum omarchy data.plugin.section center,center_begin,center_end,left,right,tray
 enum omarchy install data.enabled already,failed,skipped,yes
 enum omarchy install data.installed fresh,replaced,unchanged
-enum omarchy install data.plugin.section center,left,right
+enum omarchy install data.plugin.section center,center_begin,center_end,left,right,tray
 enum omarchy install data.section center,left,right
-enum omarchy status data.plugin.section center,left,right
+enum omarchy status data.plugin.section center,center_begin,center_end,left,right,tray
 enum outdated data.stale_answers[].channel alpha,beta,stable
 enum outdated data.stale_answers[].error_code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
 enum outdated data.targets[].items[].blocked_reason older_than_installed,verified_not_loading
