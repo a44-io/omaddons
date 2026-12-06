@@ -764,6 +764,59 @@ TestCase {
     shoot("failure-stuck")
   }
 
+  // A change the binary refused, in its code's words (omad-8c50i.18): `argv` run from the
+  // Updates view, its every request answered with `error` (exit `code`).
+  function refused(argv, error, code) {
+    var scene = everyday()
+    open(scene, "updates")
+    scene[argv[1]] = { "code": code, "text": text({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+      "command": argv[1], "exit_code": code, "partial": false, "data": null, "warnings": [], "commands": [],
+      "error": Object.assign({ "fix": null, "fix_argv": null, "alternatives": [], "retryable": false }, error) }) }
+    compare(service.runCliArgv(argv, "Update"), "")
+    settle(scene)
+    verify(service.lastError !== null && service.lastError.title !== "", "a failure card in words")
+  }
+
+  function gameRunning() {
+    refused(["omaddons", "update", "-t", "retail", "--", "Foo"], { "code": "game_running",
+      "message": "World of Warcraft is running and has loaded Foo (Interface/AddOns/Foo/Foo.toc); quit it first",
+      "details": { "target": "retail", "reason": "loaded_toc", "ops": [{ "op": "replace", "folder": "Foo" }] } }, 4)
+  }
+
+  function noCompatibleRelease() {
+    refused(["omaddons", "install", "-t", "era", "--", "gh:WeakAuras/WeakAuras2"], { "code": "no_compatible_release",
+      "message": "no release of gh:WeakAuras/WeakAuras2 has an asset for classic_era (tried WeakAuras-5.20.0.zip: built for mainline)",
+      "details": { "ref": "gh:WeakAuras/WeakAuras2", "target": "era",
+        "tried": [{ "asset": "WeakAuras-5.20.0.zip", "code": "wrong_flavor", "message": "built for mainline" }] } }, 3)
+  }
+
+  function test_failure_game_running() {
+    gameRunning()
+    compare(findChild(frame, "errorTitle").text, "Quit Retail first: Foo is loaded")
+    shoot("failure-game-running")
+  }
+
+  // At 400 px with Details open: the CLI's own message, wrapped under the buttons.
+  function test_failure_game_running_details_400() {
+    panelWidth = 400
+    gameRunning()
+    findChild(frame, "errorDetails").clicked()
+    verify(findChild(frame, "errorDetailsText").visible)
+    shoot("failure-game-running-details-400")
+  }
+
+  function test_failure_no_compatible_release() {
+    noCompatibleRelease()
+    compare(findChild(frame, "errorTitle").text, "WeakAuras2 has no version for Classic Era")
+    shoot("failure-no-compatible-release")
+  }
+
+  function test_failure_no_compatible_release_400() {
+    panelWidth = 400
+    noCompatibleRelease()
+    shoot("failure-no-compatible-release-400")
+  }
+
   function test_phase_no_clients() {
     var scene = { "status": statusFrom("status-idle", function(env) {
       env.data.targets = []

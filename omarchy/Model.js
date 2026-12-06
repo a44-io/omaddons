@@ -3429,10 +3429,11 @@ function isChange(item) {
 // any other command.
 // The result line of a command whose envelope reports no items: what it did. An undo
 // names the change it reverted and where; a dismissal counts the errors that stopped
-// being new. "" for any other command.
-function commandResultLine(command, data) {
+// being new. "" for any other command. `ctx` (`{targets, home}`) words a failure it
+// names (failureTitle).
+function commandResultLine(command, data, ctx) {
   // A pasted list applied (1n2p.37), in History's word for a sync.
-  if (command === "sync") return syncResultLine(data)
+  if (command === "sync") return syncResultLine(data, ctx)
   // The GitHub section's two changes (omad-r0to), in its words.
   if (command === "auth github") {
     return copy(data && data.configured === true ? "settings.github.result.stored" : "settings.github.result.cleared")
@@ -3478,7 +3479,7 @@ function commandResultLine(command, data) {
       var id = txs[i] && txs[i].target ? str(txs[i].target.id) : ""
       if (txs[i] && txs[i].status === "failed") {
         if (id && failedAt.indexOf(id) === -1) failedAt.push(id)
-        if (!why && txs[i].error) why = str(txs[i].error.message)
+        if (!why && txs[i].error) why = failureTitle(txs[i].error, { "targets": ctx && ctx.targets, "home": ctx && ctx.home, "target": id })
         continue
       }
       if (id && where.indexOf(id) === -1) where.push(id)
@@ -3501,10 +3502,10 @@ function commandResultLine(command, data) {
     return count === 0 ? "No new errors to dismiss"
       : "Dismissed " + plural(count, "new error") + " on " + joinNames(names)
   }
-  return backupResultLine(command, data)
+  return backupResultLine(command, data, ctx)
 }
 
-function backupResultLine(command, data) {
+function backupResultLine(command, data, ctx) {
   var targets = Array.isArray(data.targets) ? data.targets : [data]
   if (command === "backup restore") {
     var where = data.target && data.target.id ? " on " + data.target.id : ""
@@ -3519,7 +3520,9 @@ function backupResultLine(command, data) {
     // A client that failed is said, with its error: a partial run is not "backed up".
     var broke = targets.filter(function(t) { return t && t.error })
     var failure = broke.length
-      ? "; " + joinNames(broke.map(function(t) { return t.target && t.target.id ? t.target.id : "" })) + " failed: " + str(broke[0].error.message)
+      ? "; " + joinNames(broke.map(function(t) { return t.target && t.target.id ? t.target.id : "" })) + " failed: "
+        + failureTitle(broke[0].error, { "targets": ctx && ctx.targets, "home": ctx && ctx.home,
+          "target": broke[0].target && broke[0].target.id ? str(broke[0].target.id) : "" })
       : ""
     return (made.length ? "Backed up " + joinNames(made) : broke.length ? "No backup was made" : "No backup was needed") + failure
   }
@@ -3542,16 +3545,25 @@ function failedItems(env) {
       var item = items[j]
       if (!item || !(item.error || item.status === "failed")) continue
       var error = item.error && typeof item.error === "object" ? item.error : {}
-      out.push({ "name": str(item.name) || str(item.request), "error": error })
+      out.push({ "name": str(item.name) || str(item.request), "error": error,
+        "target": targets[i] && targets[i].target ? str(targets[i].target.id) : str(item.target) })
     }
   }
   return out
 }
 
+// A failed item as a result line says it (omad-8c50i.18): "{addon}: {title}" when its
+// code has words, else "{addon} failed: {message}".
+function failedItemText(failed, ctx) {
+  var c = ctx && typeof ctx === "object" ? ctx : {}
+  var words = errorWords(failed.error, { "targets": c.targets, "home": c.home, "target": failed.target, "addon": failed.name })
+  return words ? failed.name + ": " + words.title : failed.name + " failed: " + str(failed.error.message)
+}
+
 // A pasted list applied (1n2p.37): how many addons it changed, on how many clients; an
 // addon installed here from another source was kept as its sheet said (never a
-// failure); any other failure is named with its message, as every result's is.
-function syncResultLine(data) {
+// failure); any other failure is named in its code's words, as every result's is.
+function syncResultLine(data, ctx) {
   var targets = Array.isArray(data.targets) ? data.targets : []
   var changed = 0
   var touched = 0
@@ -3566,7 +3578,7 @@ function syncResultLine(data) {
       else if (item && item.status === "failed") {
         var error = item.error && typeof item.error === "object" ? item.error : {}
         if (error.code === "ownership_conflict") kept++
-        else failed.push({ "name": shareName(item), "error": error })
+        else failed.push({ "name": shareName(item), "error": error, "target": targets[i].target ? str(targets[i].target.id) : "" })
       }
     }
     if (changed > before) touched++
@@ -3575,7 +3587,8 @@ function syncResultLine(data) {
     : touched > 1 ? copy("share.result.clients", { "n": changed, "m": touched }) : copy("share.result", { "n": changed })
   if (kept > 0) line += " · " + copy("share.result.kept", { "n": kept })
   if (failed.length) {
-    line += " · " + copy("share.result.failed", { "addon": failed[0].name, "why": str(failed[0].error.message) })
+    line += " · " + copy("share.result.failed", { "addon": failed[0].name, "why": failureTitle(failed[0].error,
+      { "targets": ctx && ctx.targets, "home": ctx && ctx.home, "target": failed[0].target, "addon": failed[0].name }) })
     if (failed.length > 1) line += " " + copy("share.result.more", { "n": failed.length - 1 })
   }
   return line
@@ -3598,11 +3611,17 @@ function itemFixes(env) {
   return out
 }
 
-function resultLine(env, context, targets) {
+// `asked` is what the request named, for what a failure acted on (errorWords):
+// `{argv, target, addon, ref}`, as Model.askedOf gives it.
+function resultLine(env, context, targets, asked) {
   if (!envelopeOk(env)) return "omaddons did not answer"
   // A repair's report is an answer whatever its exit (a dry run that plans exits 1).
   if (doctorResult(env)) return doctorResultLine(env, context, targets)
-  if (!env.ok) return env.error && typeof env.error.message === "string" ? env.error.message : "omaddons failed"
+  // A failure in its code's words, never its message, when the code has words.
+  var a = asked && typeof asked === "object" ? asked : {}
+  var ctx = { "targets": targets, "home": context && typeof context === "object" ? str(context.HOME) : "",
+    "argv": a.argv, "target": a.target, "addon": a.addon, "ref": a.ref }
+  if (!env.ok) return env.error && typeof env.error === "object" ? failureTitle(env.error, ctx) || "omaddons failed" : "omaddons failed"
   var data = env.data && typeof env.data === "object" ? env.data : {}
   var targets = Array.isArray(data.targets) ? data.targets : [data]
   var changed = 0
@@ -3619,13 +3638,13 @@ function resultLine(env, context, targets) {
   }
   var verb = RESULT_VERBS[env.command] || "Done:"
   var failed = failedItems(env)
-  var own = commandResultLine(env.command, data)
+  var own = commandResultLine(env.command, data, ctx)
   var line = own ? own
     : !reportsItems && failed.length === 0 && !RESULT_VERBS[env.command] ? "Done"
     : changed === 0 && failed.length === 0 && env.command === "update" ? "Everything was up to date"
     : failed.length === 0 ? verb + " " + plural(changed, "addon") + (touched > 1 ? " on " + plural(touched, "client") : "")
     : (changed > 0 ? verb + " " + changed + " of " + (changed + failed.length) + "; " : "")
-      + failed[0].name + " failed: " + str(failed[0].error.message)
+      + failedItemText(failed[0], ctx)
       + (failed.length > 1 ? " (and " + (failed.length - 1) + " more)" : "")
   var reload = reloadOf(targets)
   if (reload === "reload") line += " · /reload in game"
@@ -3764,6 +3783,99 @@ function staleText(env, targets) {
   }
   if (stale.length) return copy("stale.banner.there", { "what": copy("stale.landed", { "clients": joinNames(stale) }) })
   return copy("stale.banner", { "what": known("stale.changed.") || copy("stale.changed.unknown") })
+}
+
+// ------------------------------------------------ a failure in words (omad-8c50i.18)
+
+// What a request's argv acted on, as the CLI templates write it: the client after `-t`,
+// and after `--` an addon by name or a ref (`gh:owner/repo`, `wowi:123`).
+function argvSubject(argv) {
+  var a = Array.isArray(argv) ? argv : []
+  var target = ""
+  var subject = ""
+  for (var i = 0; i < a.length; i++) {
+    if ((a[i] === "-t" || a[i] === "--target") && i + 1 < a.length) target = str(a[i + 1])
+    if (a[i] === "--") {
+      subject = str(a[i + 1])
+      break
+    }
+  }
+  var ref = /^[a-z]+:\S/.test(subject) ? subject : ""
+  return { "target": target, "addon": ref ? "" : subject, "ref": ref }
+}
+
+// What request `r` acted on, for its failure's words (errorWords): its argv, and the
+// slots its spec named. A planned change runs `omaddons apply <id>`, which names
+// nothing, so its words take what its preview named: the spec's argv, else its slots.
+function askedOf(r) {
+  var req = r && typeof r === "object" ? r : {}
+  var spec = req.spec && typeof req.spec === "object" ? req.spec : {}
+  var slots = spec.slots && typeof spec.slots === "object" ? spec.slots : {}
+  var argv = req.purpose === "planned" ? (Array.isArray(spec.cli) ? spec.cli : null) : (Array.isArray(req.argv) ? req.argv : null)
+  return { "argv": argv, "target": str(slots.target), "addon": str(slots.addon), "ref": str(slots.ref) }
+}
+
+// A ref's source as a player reads it (§6.3): "GitHub", "WoWInterface"…; "" for none,
+// or a prefix no source has.
+function refSource(ref) {
+  var match = /^([a-z]+):/.exec(str(ref))
+  return match && ["gh", "wowi", "tukui", "wowace", "git", "file"].indexOf(match[1]) !== -1 ? sourceWords(match[1]) : ""
+}
+
+// A path a failure names, as a player may read it: the home as "~", and an account's
+// name under WTF/Account never shown (M3-D21).
+function failurePath(path, home) {
+  var p = str(path).replace(/(\/WTF\/Account\/)[^\/]+/g, "$1…")
+  var h = str(home).replace(/\/+$/, "")
+  return h && (p === h || p.indexOf(h + "/") === 0) ? "~" + p.slice(h.length) : p
+}
+
+// The words of a failure (`error`: an envelope's or an item's), chosen from its code and
+// `details`, never its message (design doc §6.1, §6.5.2): `{title, sentence, buttons}`,
+// or null for a code with no words (a newer CLI's), whose message is all there is.
+// `ctx` is `{targets, argv, target, addon, ref, home}`: the clients, for their player
+// names; what the request it answered acted on (askedOf); the session's home, to
+// shorten a path. (failureWords is a request's that ended with no envelope.)
+function errorWords(error, ctx) {
+  var e = error && typeof error === "object" ? error : {}
+  var words = ERROR_WORDS.hasOwnProperty(str(e.code)) ? ERROR_WORDS[e.code] : null
+  if (typeof words !== "function") return null
+  var c = ctx && typeof ctx === "object" ? ctx : {}
+  var d = e.details && typeof e.details === "object" ? e.details : {}
+  var subject = argvSubject(c.argv)
+  var items = Array.isArray(d.items) ? d.items : []
+  var itemRef = ""
+  for (var i = 0; i < items.length && !itemRef; i++) if (items[i] && /^[a-z]+:\S/.test(str(items[i].request))) itemRef = str(items[i].request)
+  var ref = str(d.ref) || subject.ref || (/^[a-z]+:\S/.test(str(c.ref)) ? str(c.ref) : "") || itemRef
+  var source = refSource(ref)
+  var clientId = str(d.target) || str(d.selector) || subject.target || str(c.target)
+  var ops = Array.isArray(d.ops) ? d.ops : []
+  // A GitHub repository's name stands for its addon; a number from another source never.
+  var refName = /^gh:[^\/\s]+\/[^\/\s]+$/.test(ref) ? ref.replace(/.*\//, "") : ""
+  // A client by its player name only: an id no client read has stays unsaid (§6.3).
+  var named = function(id) {
+    var t = id ? targetById(c.targets, id) : null
+    return t ? str(t.displayName) || str(t.id) : ""
+  }
+  var said = words(d, {
+    "client": named(clientId),
+    "addon": str(c.addon) || subject.addon || (ops.length && ops[0] ? str(ops[0].folder) : "") || refName,
+    "source": source,
+    "github": /^gh:/.test(ref),
+    "time": clockText(d.reset_at),
+    "folder": str(d.folder),
+    "owner": str(d.owner),
+    "ownerClient": named(str(d.owner_target)),
+    "path": failurePath(d.path, c.home),
+    "retryable": e.retryable === true
+  })
+  return { "title": str(said.title), "sentence": str(said.sentence), "buttons": Array.isArray(said.buttons) ? said.buttons : [] }
+}
+
+// A failure's one line: its title when its code has words, else its message.
+function failureTitle(error, ctx) {
+  var words = errorWords(error, ctx)
+  return words ? words.title : str(error && error.message)
 }
 
 // A failure's fix as text, when it is no button: prose, or an argv the classifier
@@ -6191,6 +6303,11 @@ if (typeof module !== "undefined") {
     fixButtonsBesideSearch: fixButtonsBesideSearch,
     staleText: staleText,
     fixText: fixText,
+    argvSubject: argvSubject,
+    askedOf: askedOf,
+    failurePath: failurePath,
+    errorWords: errorWords,
+    failureTitle: failureTitle,
     VIEWS: VIEWS,
     VIEW_TITLES: VIEW_TITLES,
     KEY_CONTEXTS: KEY_CONTEXTS,

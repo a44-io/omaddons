@@ -760,7 +760,7 @@ Item {
     if (outcome !== "ok") {
       eachInstall = null
       failedPreview = r.spec
-      lastError = errorOf(env, r.label + " on " + client + ": " + outcome)
+      lastError = errorOf(env, r.label + " on " + client + ": " + outcome, r)
       return
     }
     var decision = Model.previewDecision({ "mode": "match", "shown": [], "again": false, "path": "install",
@@ -965,13 +965,13 @@ Item {
         changed()
       } else {
         failedPreview = r.spec
-        lastError = errorOf(env, r.label + ": " + (outcome === "ok" ? "no repair report" : outcome))
+        lastError = errorOf(env, r.label + ": " + (outcome === "ok" ? "no repair report" : outcome), r)
       }
       return
     }
     if (outcome !== "ok") {
       failedPreview = r.spec
-      lastError = errorOf(env, r.label + ": " + outcome)
+      lastError = errorOf(env, r.label + ": " + outcome, r)
       // A way back whose addon moved on (RG-61): the envelope's own words stand, and the
       // errors are read again so the stale button goes; nothing is tried again.
       if (r.cli && Model.classifyCliArgv(r.cli).path === "skip" && env && env.error && env.error.code === "plan_stale") readErrors()
@@ -1019,7 +1019,8 @@ Item {
     if (confirm !== null) {
       Quickshell.execDetached(Model.waitingToastArgv(r.label, Model.PLUGIN_ID))
     } else if (lastError !== null && lastError !== cardBefore) {
-      var title = lastError.message
+      // Its code's title when it has words, never the CLI's message (omad-8c50i.18).
+      var title = lastError.title || lastError.message
       Quickshell.execDetached(Model.resultToastArgv(title, false, Model.PLUGIN_ID))
     }
   }
@@ -1284,9 +1285,18 @@ Item {
     outcomes = next
   }
 
-  function errorOf(env, fallback) {
+  // The failure card of `env`'s error. `r`, the request it answered, gives the words
+  // what it acted on (Model.askedOf), and a change Try again can run again (`retry`).
+  function errorOf(env, fallback, r) {
     if (env && env.error) {
+      // Its code's words, when it has some: a title, a sentence and the card's own buttons;
+      // the message then shows only under Details (omad-8c50i.18, design doc §6.1).
+      var asked = Model.askedOf(r)
+      var words = Model.errorWords(env.error, { "targets": targets, "argv": asked.argv, "target": asked.target,
+        "addon": asked.addon, "ref": asked.ref, "home": context ? context.HOME : "" })
       return { "message": String(env.error.message || fallback), "code": String(env.error.code || ""),
+        "title": words ? words.title : "", "sentence": words ? words.sentence : "",
+        "buttons": words ? words.buttons : [], "retry": retrySpec(r),
         "fixes": Model.fixButtonsBesideSearch(env), "fixText": Model.searchFixOf(env) !== "" ? "" : Model.fixText(env),
         // A restore's ownership choices, and the backup's folder for a copy by hand.
         "choices": Model.ambiguityChoices(env), "folder": Model.backupFolderOf(env),
@@ -1294,6 +1304,32 @@ Item {
         "search": Model.searchFixOf(env) }
     }
     return { "message": fallback, "code": "", "fixes": [], "fixText": "", "choices": [], "folder": "", "search": "" }
+  }
+
+  // What a failure card's Try again runs again: the player's change `r` was, by its
+  // template or its argv, previewed first as every change is. null for a read, a
+  // background change, a bound one (its token is the view's) or one client's step of
+  // an install on several.
+  function retrySpec(r) {
+    if (!r || r.kind !== "mutation" || r.priority === "background" || r.purpose === "bind") return null
+    var spec = r.spec || r
+    if (spec.each === true || spec.auto === true) return null
+    if (Array.isArray(spec.cli)) return { "cli": spec.cli.slice(), "label": String(spec.label || r.label || "") }
+    if (typeof spec.template === "string" && spec.template !== "")
+      return { "template": spec.template, "slots": spec.slots || {}, "label": String(spec.label || r.label || ""),
+        "shown": Array.isArray(spec.shown) ? spec.shown : [] }
+    return null
+  }
+
+  // The failure card's Try again (omad-8c50i.18): the failed change run again from its
+  // preview, never its old plan. Returns "" or why it was refused.
+  function retryFailure() {
+    var spec = lastError && lastError.retry ? lastError.retry : null
+    if (!spec) return "nothing to try again"
+    var refusal = spec.cli ? runCliArgv(spec.cli, spec.label) : run(spec.template, spec.slots, spec.label, spec.shown)
+    // Taken, the card has its answer; the run says how it goes.
+    if (refusal === "") dismissError()
+    return refusal
   }
 
   // Called by a lane (directly, so the values stay JavaScript) when a request ends.
@@ -1404,7 +1440,7 @@ Item {
       // the read went.
       if (r.priority === "background") console.warn("omaddons:", r.label + ":", outcome)
       else {
-        lastError = env ? errorOf(env, r.label + ": " + outcome) : failureOf(r, outcome, tail)
+        lastError = env ? errorOf(env, r.label + ": " + outcome, r) : failureOf(r, outcome, tail)
         lastErrorResource = r.resource
         // A row waiting for its notes says they could not be read, never "Reading…".
         if (r.resource === "changelog") changelog = { "selection": r.selection, "data": null, "failed": lastError.message }
@@ -1496,7 +1532,7 @@ Item {
       // A failed status says why (a broken config.toml, a corrupt state file), never
       // "no clients found"; the next one that answers takes it away.
       if (outcome === "failed") {
-        lastError = errorOf(env, "omaddons status failed")
+        lastError = errorOf(env, "omaddons status failed", r)
         lastErrorResource = "status"
       } else if (lastErrorResource === "status") {
         lastError = null
@@ -1578,13 +1614,13 @@ Item {
         lastResult = { "ok": repair.exitCode === 0, "line": Model.resultLine(env, root.context, targets),
           "partial": repair.state === "DONE_PARTIAL", "commands": commandsOf, "fixes": [],
           "repair": repair.repaired, "statusSeen": false, "statusAfter": lastRequestId }
-        lastError = repair.error ? errorOf(env, r.label + " failed") : null
+        lastError = repair.error ? errorOf(env, r.label + " failed", r) : null
       } else {
         // A plan's apply reads as the command it ran ("Updated 1 addon").
         var view = r.purpose === "planned" ? (Model.applyResult(env) || env) : env
-        lastResult = { "ok": outcome === "ok", "line": Model.resultLine(view, root.context, targets), "partial": !!env && env.partial === true,
+        lastResult = { "ok": outcome === "ok", "line": Model.resultLine(view, root.context, targets, Model.askedOf(r)), "partial": !!env && env.partial === true,
           "commands": commandsOf, "fixes": Model.itemFixes(view) }
-        lastError = outcome === "ok" ? null : errorOf(env, r.label + " failed")
+        lastError = outcome === "ok" ? null : errorOf(env, r.label + " failed", r)
         // A client added by its folder (1n2p.32): the clients read with their scan, which
         // also puts the new client into the discovery cache the cached reads start from.
         if (r.template === "targets_add" && outcome === "ok") rescan()
@@ -1819,7 +1855,7 @@ Item {
       return
     }
     autoUpdateStage = ""
-    if (act === "stop") stopAutoUpdate(env ? errorOf(env, r.label + " failed") : null)
+    if (act === "stop") stopAutoUpdate(env ? errorOf(env, r.label + " failed", r) : null)
   }
 
   // The apply's answer (Model.autoUpdateApplyAct): a notification says what changed,
@@ -1829,7 +1865,7 @@ Item {
     autoUpdateStage = ""
     var act = Model.autoUpdateApplyAct(outcome, env)
     if (act === "done" && canAct) Quickshell.execDetached(Model.autoUpdateToastArgv(Model.autoUpdateFacts(env, targets), Model.PLUGIN_ID))
-    if (act === "stop") stopAutoUpdate(env ? errorOf(env, r.label + " failed") : failureOf(r, outcome, tail))
+    if (act === "stop") stopAutoUpdate(env ? errorOf(env, r.label + " failed", r) : failureOf(r, outcome, tail))
     changed()
   }
 

@@ -831,6 +831,9 @@ var COPY = {
   "card.action.retry": "Retry",
   "card.action.copy_command": "Copy command",
   "card.action.copy_details": "Copy details",
+  // A failure card's disclosure of the CLI's own message (omad-8c50i.18).
+  "card.action.details": "Details",
+  "card.action.hide_details": "Hide details",
   // A failure's fix that searches for a name nothing is known for (omad-z5il).
   "card.action.search_for": "Search for it",
   "card.copied": "Copied",
@@ -1236,7 +1239,114 @@ var COPY = {
 // sentence, buttons}`, or "not met" for a code the widget can never meet. The views add
 // theirs as they are rebuilt; the words guard (tests/copy.test.js) lists the codes still
 // without words in its allowlist.
-var ERROR_WORDS = {}
+//
+// An error's function also takes `s`, the slots Model.errorWords reads from `details`
+// and the request it answered (omad-8c50i.18): `client` (the player name, §6.3), `addon`,
+// `source` (GitHub, WoWInterface…, never a URL) and `github` (whether it is GitHub),
+// `time` (a reset as "18:02"), `folder`, `owner`, `ownerClient`, `path` and `retryable`.
+// A slot can be empty, and the words never show it blank. Its buttons are the card's own
+// (`retry` runs the failed change again, `rescan` scans for clients, `settings` opens the
+// settings sheet); a fix with an argv stays the failure's fix button.
+var ERROR_WORDS = {
+  "game_running": function (details, s) {
+    var client = s.client || "the game"
+    var reason = details.reason
+    var title = reason === "loaded_toc" ? "Quit " + client + " first: " + (s.addon || "an addon it changes") + " is loaded"
+      : reason === "legacy_client" ? (s.client || "This client") + " takes no changes while it runs"
+      : reason === "policy_refuse" ? "Your settings allow no changes while " + client + " runs"
+      : reason === "saved_variables" ? "Quit " + client + " first: settings can't be written while it runs"
+      : "Quit " + client + " first"
+    return {
+      "title": title,
+      "sentence": details.running === "unknown" ? "omaddons can't tell whether " + client + " is running, so it waits." : "",
+      "buttons": []
+    }
+  },
+  // The widget never tries a change again by itself, so the words promise no retry.
+  "locked": function (details, s) {
+    return { "title": "omaddons is busy", "sentence": "Another change is running. Try again in a moment.",
+      "buttons": [{ "name": "retry", "text": "Try again" }] }
+  },
+  "network": function (details, s) {
+    return { "title": s.source ? "Couldn't reach " + s.source : "Couldn't connect", "sentence": "Check the connection.",
+      "buttons": s.retryable ? [{ "name": "retry", "text": "Try again" }] : [] }
+  },
+  "rate_limited": function (details, s) {
+    var github = s.github || !s.source
+    return {
+      "title": (s.source || "A source") + " asked to wait",
+      "sentence": (s.time ? "Try again after " + s.time + "." : "Try again later.") + (github ? " A GitHub token raises GitHub's limit." : ""),
+      "buttons": github ? [{ "name": "settings", "text": "Add a GitHub token…" }] : []
+    }
+  },
+  "plan_stale": function (details, s) {
+    var changed = Array.isArray(details.changed) ? details.changed : []
+    var reasons = {
+      "already_applied": "It already ran.",
+      "expired": "That preview is more than a day old.",
+      "binary_changed": "omaddons was updated since.",
+      "input_missing": "The file it installs from is gone."
+    }
+    var sentence = reasons.hasOwnProperty(details.reason) ? reasons[details.reason]
+      : changed.indexOf("targets") !== -1 ? (s.client ? "Another change landed on " + s.client + "." : "Another change landed in the meantime.")
+      : changed.indexOf("selection") !== -1 ? "A newer version came out, or the change is different now."
+      : changed.indexOf("observed") !== -1 ? "Files it would change were changed since."
+      : "It is different now."
+    return { "title": "Changed since you looked", "sentence": sentence, "buttons": [] }
+  },
+  "no_compatible_release": function (details, s) {
+    var tried = Array.isArray(details.tried) && details.tried.length && details.tried[0] ? details.tried[0].code : ""
+    var why = {
+      "wrong_flavor": "Its newest version is built for other versions of the game.",
+      "older_than_installed": "Its newest version is older than the one installed.",
+      "packaging_unsupported": "Its download is packaged in a way omaddons can't install."
+    }
+    return {
+      "title": (s.addon || "This addon") + " has no version for " + (s.client || "this client"),
+      "sentence": why.hasOwnProperty(tried) ? why[tried] : "",
+      "buttons": []
+    }
+  },
+  "ownership_conflict": function (details, s) {
+    return {
+      "title": (s.folder || "A folder") + " belongs to " + (s.owner || "another addon"),
+      "sentence": details.reason === "owned_on_shared_target"
+        ? (s.ownerClient || "Another client") + " manages it in the AddOns folder the two share." : "",
+      "buttons": []
+    }
+  },
+  "unmanaged_folder": function (details, s) {
+    var folder = s.folder || "A folder"
+    return {
+      "title": folder + " is already there",
+      "sentence": details["class"] === "linked"
+        ? folder + " is a link to another folder (a development copy?). Remove or rename it yourself."
+        : "Installed by hand or by another addon manager.",
+      "buttons": []
+    }
+  },
+  // A client id the panel read and no longer finds; or, adding a client by its folder,
+  // a folder with no client in it.
+  "target_not_found": function (details, s) {
+    if (typeof details.path === "string" && details.path !== "") {
+      return { "title": "No game client in that folder",
+        "sentence": "Choose the folder the game is installed in: the one with Wow.exe and Interface beside it, or the Battle.net folder.",
+        "buttons": [] }
+    }
+    return {
+      "title": (s.client || "That client") + " isn't on this computer any more",
+      "sentence": "Its folder is gone, or the game was uninstalled.",
+      "buttons": [{ "name": "rescan", "text": "Rescan clients" }]
+    }
+  },
+  "offline": function (details, s) {
+    return { "title": "omaddons is set to stay offline", "sentence": "Nothing was downloaded.", "buttons": [] }
+  },
+  "io": function (details, s) {
+    return { "title": "Couldn't read or write a file", "sentence": s.path,
+      "buttons": s.retryable ? [{ "name": "retry", "text": "Try again" }] : [] }
+  }
+}
 var WARNING_WORDS = {
   // RG-31: a skipped version was passed over (an update the panel ran for one addon); the
   // CLI's fix offers that one version again.

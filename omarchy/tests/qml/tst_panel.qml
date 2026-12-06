@@ -98,6 +98,11 @@ TestCase {
       function cancelActivity() { cancels++; return true }
       function dismissError() { dismissals++; lastError = null }
       function refresh() { refreshes++ }
+      // A failure card's own buttons (omad-8c50i.18): Rescan clients and Try again.
+      property int rescans: 0
+      property int retries: 0
+      function rescan() { rescans++; return true }
+      function retryFailure() { retries++; return "" }
       // The card shown when omaddons cannot be used, and an interrupted change
       // (Model.phaseCard, Model.interruptedChange, 1n2p.34); what Copy put on the clipboard.
       property var phaseCard: null
@@ -797,6 +802,55 @@ TestCase {
     // A failure the CLI described has no details to copy.
     svc.lastError = { "message": "no target matches", "code": "target_not_found", "fixes": [], "fixText": "" }
     verify(!child("copyDetails").visible)
+  }
+
+  // A failure in its code's words (omad-8c50i.18, design doc §6.1): its title and
+  // sentence, its own buttons, and the CLI's message only under Details.
+  function test_the_failure_card_says_its_codes_words_and_keeps_the_message_under_details() {
+    svc.lastError = { "message": "lock held by omaddons update (pid 12345)", "code": "locked", "title": "omaddons is busy",
+      "sentence": "Another change is running. Try again in a moment.", "buttons": [{ "name": "retry", "text": "Try again" }],
+      "retry": { "template": "update_all", "slots": {}, "label": "Update all", "shown": [] }, "fixes": [], "fixText": "" }
+    verify(child("errorCard").visible)
+    compare(child("errorTitle").text, "omaddons is busy")
+    verify(child("errorTitle").font.bold)
+    compare(child("errorSentence").text, "Another change is running. Try again in a moment.")
+    verify(!child("errorMessage").visible, "the CLI's message is no card text")
+    verify(!child("errorDetailsText").visible, "Details starts closed")
+    compare(child("errorDetails").text, "Details")
+    child("errorDetails").clicked()
+    verify(child("errorDetailsText").visible)
+    compare(child("errorDetailsText").text, "lock held by omaddons update (pid 12345)")
+    compare(child("errorDetails").text, "Hide details")
+    compare(child("errorButton_retry").text, "Try again")
+    child("errorButton_retry").clicked()
+    compare(svc.retries, 1)
+    // A failure that kept no change to run again offers no Try again; a new failure's
+    // Details start closed.
+    svc.lastError = Object.assign({}, svc.lastError, { "retry": null })
+    wait(0)
+    compare(findChild(view, "errorButton_retry"), null)
+    verify(!child("errorDetailsText").visible)
+    // A client that is gone: Rescan clients scans, and the card's question is answered.
+    svc.lastError = { "message": "no target matches \"nosuch\"", "code": "target_not_found",
+      "title": "That client isn't on this computer any more", "sentence": "Its folder is gone, or the game was uninstalled.",
+      "buttons": [{ "name": "rescan", "text": "Rescan clients" }], "retry": null, "fixes": [], "fixText": "" }
+    child("errorButton_rescan").clicked()
+    compare([svc.rescans, svc.dismissals], [1, 1])
+    verify(!child("errorCard").visible)
+    // A source that asked to wait: Add a GitHub token… opens the settings sheet.
+    svc.lastError = { "message": "GitHub rate limit", "code": "rate_limited", "title": "GitHub asked to wait",
+      "sentence": "Try again after 18:02. A GitHub token raises GitHub's limit.",
+      "buttons": [{ "name": "settings", "text": "Add a GitHub token…" }], "retry": null, "fixes": [], "fixText": "" }
+    child("errorButton_settings").clicked()
+    verify(view.settingsOpen)
+    view.settingsOpen = false
+    // A code with no words (a newer CLI's): its message as it is, and no Details.
+    svc.lastError = { "message": "something only a newer omaddons says", "code": "a_newer_code", "fixes": [], "fixText": "" }
+    verify(child("errorMessage").visible)
+    compare(child("errorMessage").text, "something only a newer omaddons says")
+    verify(!child("errorTitle").visible)
+    verify(!child("errorSentence").visible)
+    verify(!child("errorDetails").visible)
   }
 
   // No client: no command line to type anywhere (1n2p.32). Every view's state is the

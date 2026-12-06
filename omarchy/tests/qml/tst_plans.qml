@@ -370,6 +370,52 @@ TestCase {
     compare(service.lastResult.line, "Removed 1 addon")
   }
 
+  // A refused `apply` of a change, as the binary writes one (exit 4 for game_running).
+  function applyRefused(code, message, details, retryable) {
+    return JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "apply",
+      "exit_code": 4, "partial": false, "data": null, "warnings": [], "commands": [],
+      "error": { "code": code, "message": message, "fix": null, "fix_argv": null, "alternatives": [],
+        "retryable": retryable === true, "details": details } })
+  }
+
+  // A confirmed change runs `omaddons apply <id>`, which names nothing: its failure says
+  // what its preview named, in its code's words, on the card, the result line and the
+  // closed panel's notification. Try again previews it again and never reruns the old
+  // plan (omad-8c50i.18).
+  function test_a_failed_apply_says_what_failed_in_words_and_try_again_previews_again() {
+    compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
+    answer(lastRun("remove"), "plan-remove")
+    compare(service.confirmYes(), "")
+    Quickshell.resetDetachedCommands()
+    lastRun("apply").process.finish(4, applyRefused("game_running",
+      "retail's game client is running: Bar_Core would remove or rename a TOC the client has loaded",
+      { "target": "retail", "reason": "loaded_toc", "ops": [{ "op": "remove", "folder": "Bar_Core" }] }))
+    compare([service.lastError.title, service.lastError.sentence, service.lastError.buttons.length],
+      ["Quit retail first: Bar is loaded", "", 0])
+    verify(service.lastError.message.indexOf("TOC") !== -1, "the CLI's message is kept, for Details")
+    compare(service.lastResult.line, "Quit retail first: Bar is loaded")
+    var said = toasts().map(function(c) { return c.join(" ") })
+    verify(said.length > 0 && said.every(function(t) { return t.indexOf("TOC") === -1 }), JSON.stringify(said))
+    verify(said.some(function(t) { return t.indexOf("Quit retail first: Bar is loaded") !== -1 }), JSON.stringify(said))
+    compare(service.lastError.retry.template, "remove")
+
+    // Try again: the preview again, then the dialog, as every change.
+    var previews = runs("remove").length
+    compare(service.retryFailure(), "")
+    compare(service.lastError, null, "the card has its answer")
+    compare(runs("remove").length, previews + 1, launchLog())
+    verify(lastRun("remove").command.indexOf("--dry-run") !== -1, "previewed again: " + launchLog())
+    compare(runs("apply").length, 1, "the old plan never runs again")
+    answer(lastRun("remove"), "plan-remove")
+    compare(service.confirmYes(), "")
+    lastRun("apply").process.finish(4, applyRefused("locked", "omaddons update (pid 12345) held the lock for more than 5000 ms",
+      { "holder": { "command": "omaddons update", "pid": 12345, "started_at": "2026-12-06T10:00:00Z" } }))
+    compare([service.lastError.title, service.lastError.buttons.map(function(b) { return b.name })], ["omaddons is busy", ["retry"]])
+    // Nothing to try again: said, and nothing runs.
+    service.dismissError()
+    compare(service.retryFailure(), "nothing to try again")
+  }
+
   function test_undo_last_confirms_through_apply() {
     var undo = JSON.parse(Fixtures.text("plan-undo-apply")).data.applied.display_argv
     compare(service.runCliArgv(undo, "Undo"), "")

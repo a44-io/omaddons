@@ -4057,7 +4057,9 @@ describe("the other reducers", () => {
     expect(lines[0]).toBe("download 1/4 · gh:o/bar@v2 on era")
     expect(M.progressLine({ event: "log", message: "x" })).toBe("")
     expect(M.resultLine(fixture("update"))).toBe("Updated 4 addons on 2 clients")
-    expect(M.resultLine(fixture("failure"))).toBe('no target matches "nosuch"')
+    // A failure in its code's words (omad-8c50i.18): no client reads as "nosuch", so none
+    // is named.
+    expect(M.resultLine(fixture("failure"))).toBe("That client isn't on this computer any more")
     const reload = JSON.parse(JSON.stringify(fixture("update")))
     reload.data.targets[1].reload_required = "reload"
     expect(M.resultLine(reload)).toBe("Updated 4 addons on 2 clients · /reload in game")
@@ -4108,6 +4110,175 @@ describe("the other reducers", () => {
     for (const item of partial.data.targets.flatMap((t) => t.items)) item.status = "failed"
     expect(M.resultLine(partial).startsWith("Plater failed: the download stopped")).toBe(true)
     expect(M.itemFixes(fixture("update"))).toEqual([])
+  })
+
+  // omad-8c50i.18: a failure in its code's words (design doc §6.1, §6.5.2), from its code
+  // and `details` and the request's argv, never its message.
+  describe("a failure in its code's words", () => {
+    const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+    const ctx = (argv) => ({ targets, argv: argv || [], home: "/home/player" })
+    const error = (code, details, extra) => Object.assign({ code, message: "the CLI's own message", fix: "", fix_argv: null, details }, extra || {})
+    const said = (e, argv) => {
+      const w = M.errorWords(e, ctx(argv))
+      return [w.title, w.sentence, w.buttons.map((b) => b.name)]
+    }
+    const update = ["omaddons", "update", "-t", "retail", "--dry-run", "--", "DBM"]
+    const install = ["omaddons", "install", "-t", "era", "--dry-run", "--", "gh:DeadlyBossMods/DBM-Retail"]
+    const restore = ["omaddons", "backup", "restore", "-t", "retail", "--dry-run", "--", "01M94ZA7CEY9WBM1X4BAGD8Y5P"]
+    const shown = []
+    const check = (label, got, expected) => {
+      shown.push(got)
+      expect([label, got]).toEqual([label, expected])
+    }
+
+    test("game_running says what to quit, by reason, with the binary's own refusal too", () => {
+      const running = (details) => error("game_running", Object.assign({ target: "retail" }, details))
+      check("loaded_toc", said(running({ reason: "loaded_toc", ops: [{ op: "remove", folder: "DBM-Core" }] }), update),
+        ["Quit Retail first: DBM is loaded", "", []])
+      check("loaded_toc_folder", said(running({ reason: "loaded_toc", ops: [{ op: "remove", folder: "DBM-Core" }] })),
+        ["Quit Retail first: DBM-Core is loaded", "", []])
+      check("legacy_client", said(running({ reason: "legacy_client" }), update), ["Retail takes no changes while it runs", "", []])
+      check("policy_refuse", said(running({ reason: "policy_refuse" }), update), ["Your settings allow no changes while Retail runs", "", []])
+      check("saved_variables", said(fixture("restore-running").error, restore),
+        ["Quit Retail first: settings can't be written while it runs", "", []])
+      check("running_unknown", said(running({ reason: "policy_refuse", running: "unknown" }), update),
+        ["Your settings allow no changes while Retail runs", "omaddons can't tell whether Retail is running, so it waits.", []])
+      check("repair", said(running({ reason: "repair" }), update), ["Quit Retail first", "", []])
+      check("no_client", said(error("game_running", { reason: "loaded_toc" })), ["Quit the game first: an addon it changes is loaded", "", []])
+    })
+
+    test("locked, network, rate_limited and offline: what to wait for, with Try again where a change can be run again", () => {
+      check("locked", said(error("locked", { holder: { command: "omaddons update", pid: 12345, started_at: "2026-12-06T10:00:00Z" } }), update),
+        ["omaddons is busy", "Another change is running. Try again in a moment.", ["retry"]])
+      check("network", said(error("network", {}, { retryable: true }), install), ["Couldn't reach GitHub", "Check the connection.", ["retry"]])
+      check("network_not_retryable", said(error("network", {}, { retryable: false }), install), ["Couldn't reach GitHub", "Check the connection.", []])
+      check("network_item_ref", said(error("network", { items: [{ request: "wowi:12345", target: "era", error: null }] }, { retryable: "conditional" })),
+        ["Couldn't reach WoWInterface", "Check the connection.", []])
+      check("network_no_source", said(error("network", {}, { retryable: true }), update), ["Couldn't connect", "Check the connection.", ["retry"]])
+      check("rate_limited_github", said(error("rate_limited", { reset_at: "2026-12-06T18:02:00Z" }), install),
+        ["GitHub asked to wait", "Try again after 18:02. A GitHub token raises GitHub's limit.", ["settings"]])
+      check("rate_limited_wowi", said(error("rate_limited", { reset_at: "2026-12-06T18:02:00Z" }), ["omaddons", "install", "-t", "era", "--", "wowi:12345"]),
+        ["WoWInterface asked to wait", "Try again after 18:02.", []])
+      check("rate_limited_unknown", said(error("rate_limited", { reset_at: "not a time" }), update),
+        ["A source asked to wait", "Try again later. A GitHub token raises GitHub's limit.", ["settings"]])
+      check("offline", said(error("offline", { reason: "not_cached", ref: "gh:o/Plater" }), update),
+        ["omaddons is set to stay offline", "Nothing was downloaded.", []])
+    })
+
+    test("plan_stale says what changed, from the binary's own refusals", () => {
+      check("expired", said(fixture("plan-apply-expired").error), ["Changed since you looked", "That preview is more than a day old.", []])
+      check("selection", said(fixture("plan-apply-stale").error), ["Changed since you looked", "A newer version came out, or the change is different now.", []])
+      check("targets_first", said(fixture("remove-stale").error, ["omaddons", "remove", "-t", "retail", "--", "Foo"]),
+        ["Changed since you looked", "Another change landed on Retail.", []])
+      check("targets_unnamed", said(fixture("restore-stale").error), ["Changed since you looked", "Another change landed in the meantime.", []])
+      check("observed", said(fixture("repair-stale").error), ["Changed since you looked", "Files it would change were changed since.", []])
+      check("command", said(error("plan_stale", { changed: ["command"] })), ["Changed since you looked", "It is different now.", []])
+      for (const [reason, sentence] of [["already_applied", "It already ran."], ["binary_changed", "omaddons was updated since."],
+        ["input_missing", "The file it installs from is gone."]]) {
+        check(reason, said(error("plan_stale", { changed: [], reason })), ["Changed since you looked", sentence, []])
+      }
+    })
+
+    test("no_compatible_release names the addon and the client, and why from its first refusal", () => {
+      const refused = (code, extra) => error("no_compatible_release", Object.assign({ ref: "gh:WeakAuras/WeakAuras2", target: "era",
+        tried: code ? [{ asset: "WeakAuras-5.20.0.zip", code, message: "the asset's own words" }] : [] }, extra || {}))
+      check("wrong_flavor", said(refused("wrong_flavor")), ["WeakAuras2 has no version for Classic Era", "Its newest version is built for other versions of the game.", []])
+      // The addon the request named; the client its details name.
+      check("older", said(refused("older_than_installed", { target: "retail" }), update),
+        ["DBM has no version for Retail", "Its newest version is older than the one installed.", []])
+      check("packaging", said(refused("packaging_unsupported")),
+        ["WeakAuras2 has no version for Classic Era", "Its download is packaged in a way omaddons can't install.", []])
+      check("none_tried", said(refused("", { ref: "wowi:12345", target: "" })), ["This addon has no version for this client", "", []])
+    })
+
+    test("ownership_conflict, unmanaged_folder, target_not_found and io", () => {
+      check("ownership", said(error("ownership_conflict", { folder: "DBM-Core", owner: "DBM", owner_target: "era", reason: "owned_on_shared_target" })),
+        ["DBM-Core belongs to DBM", "Classic Era manages it in the AddOns folder the two share.", []])
+      check("ownership_plain", said(error("ownership_conflict", { folder: "DBM-Core", owner: "DBM" })), ["DBM-Core belongs to DBM", "", []])
+      check("unmanaged", said(error("unmanaged_folder", { folder: "DBM-Core", class: "unmanaged" })),
+        ["DBM-Core is already there", "Installed by hand or by another addon manager.", []])
+      check("linked", said(error("unmanaged_folder", { folder: "DBM-Core", class: "linked" })),
+        ["DBM-Core is already there", "DBM-Core is a link to another folder (a development copy?). Remove or rename it yourself.", []])
+      check("gone", said(error("target_not_found", { selector: "retail" })),
+        ["Retail isn't on this computer any more", "Its folder is gone, or the game was uninstalled.", ["rescan"]])
+      check("unknown_id", said(fixture("failure").error), ["That client isn't on this computer any more", "Its folder is gone, or the game was uninstalled.", ["rescan"]])
+      check("no_client_there", said(fixture("targets-add-none").error, ["omaddons", "targets", "add", "--", "/srv/empty"]),
+        ["No game client in that folder",
+          "Choose the folder the game is installed in: the one with Wow.exe and Interface beside it, or the Battle.net folder.", []])
+      const io = M.errorWords(error("io", { path: "/home/player/Games/wow/_retail_/WTF/Account/SECRETNAME/SavedVariables/DBM.lua" }, { retryable: true }), ctx(update))
+      expect([io.title, io.sentence, io.buttons.map((b) => b.name)]).toEqual(["Couldn't read or write a file",
+        "~/Games/wow/_retail_/WTF/Account/…/SavedVariables/DBM.lua", ["retry"]])
+      expect(said(error("io", { path: null }))).toEqual(["Couldn't read or write a file", "", []])
+      expect(M.failurePath("/srv/WTF/Account/A/x", "")).toBe("/srv/WTF/Account/…/x")
+    })
+
+    test("what a request acted on: its argv, or a planned change's preview", () => {
+      expect(M.askedOf({ purpose: "action", argv: install })).toEqual({ argv: install, target: "", addon: "", ref: "" })
+      // A planned install from a pasted argv: the spec's argv, whose ref names the source.
+      const cli = ["omaddons", "install", "-t", "era", "--", "wowi:12345"]
+      const asked = M.askedOf({ purpose: "planned", argv: ["omaddons", "apply", "x"], spec: { cli } })
+      expect(asked.argv).toEqual(cli)
+      const network = error("network", {}, { retryable: true })
+      expect(M.errorWords(network, Object.assign(ctx(), asked)).title).toBe("Couldn't reach WoWInterface")
+      // A planned install from a template: its ref slot.
+      const slotted = M.askedOf({ purpose: "planned", spec: { template: "install", slots: { target: "era", ref: "tukui:elvui" } } })
+      expect(M.errorWords(network, Object.assign(ctx(), slotted)).title).toBe("Couldn't reach Tukui")
+      // Not a ref: no source.
+      expect(M.errorWords(network, Object.assign(ctx(), { ref: "DBM" })).title).toBe("Couldn't connect")
+      for (const r of [null, undefined, "x", {}]) expect(M.askedOf(r)).toEqual({ argv: null, target: "", addon: "", ref: "" })
+    })
+
+    test("no client id, ref or URL reaches the words, and every button has its words", () => {
+      for (const [title, sentence] of shown) {
+        for (const text of [title, sentence]) {
+          expect([text, /\b(retail|era)\b|gh:|wowi:|https?:/.test(text)]).toEqual([text, false])
+        }
+      }
+      for (const code of Object.keys(M.ERROR_WORDS)) {
+        const w = M.errorWords(error(code, {}, { retryable: true }), ctx(install))
+        for (const b of w.buttons) expect([code, b.name, typeof b.text === "string" && b.text !== ""]).toEqual([code, b.name, true])
+      }
+    })
+
+    test("a code with no words keeps its message; the other lines say the title", () => {
+      expect(M.errorWords(error("a_newer_code", {}), ctx())).toBeNull()
+      expect(M.failureTitle(error("a_newer_code", {}), ctx())).toBe("the CLI's own message")
+      expect(M.failureTitle({ message: "no code at all" }, ctx())).toBe("no code at all")
+      expect(M.failureTitle(error("locked", {}), ctx())).toBe("omaddons is busy")
+      // A failed result: the title, with the request's argv and the clients.
+      const failed = { schema_version: "1.0", tool_version: "0.1.0", ok: false, command: "update", exit_code: 4,
+        error: error("game_running", { reason: "policy_refuse", target: "retail" }) }
+      expect(M.resultLine(failed, { HOME: "/home/player" }, targets, { argv: update })).toBe("Your settings allow no changes while Retail runs")
+      // A planned change's `apply <id>` names nothing: what its preview named does.
+      const loaded = Object.assign({}, failed, { error: error("game_running", { reason: "loaded_toc", target: "retail", ops: [{ folder: "DBM-Core" }] }) })
+      const planned = M.askedOf({ purpose: "planned", argv: ["omaddons", "apply", "01M94ZA7CEY9WBM1X4BAGD8Y5P"],
+        spec: { template: "remove", slots: { target: "retail", addon: "DBM" } } })
+      expect(planned).toEqual({ argv: null, target: "retail", addon: "DBM", ref: "" })
+      expect(M.resultLine(loaded, null, targets, planned)).toBe("Quit Retail first: DBM is loaded")
+      expect(M.resultLine(loaded, null, targets, M.askedOf({ purpose: "planned", argv: ["omaddons", "apply", "x"] })))
+        .toBe("Quit Retail first: DBM-Core is loaded")
+      expect(M.resultLine(Object.assign({}, failed, { error: error("a_newer_code", {}) }), null, targets)).toBe("the CLI's own message")
+      // A partial result: "{addon}: {title}" for its first failed item.
+      const partial = JSON.parse(JSON.stringify(fixture("update")))
+      partial.partial = true
+      const item = partial.data.targets[0].items[0]
+      item.status = "failed"
+      item.name = "Plater"
+      item.error = error("game_running", { reason: "loaded_toc" })
+      const client = partial.data.targets[0].target.id
+      const name = targets.find((t) => t.id === client)
+      expect(M.resultLine(partial, null, targets)).toBe("Updated 3 of 4; Plater: Quit " + (name ? name.displayName : "the game") + " first: Plater is loaded")
+      // An undo's and a backup's partial lines too.
+      const shape = { schema_version: "1.0", tool_version: "0.1.0", ok: true, partial: true }
+      const undo = { ...shape, command: "undo", data: { reverted: { kind: "update" }, transactions: [
+        { target: { id: "era" }, status: "undone", error: null },
+        { target: { id: "retail" }, status: "failed", error: error("locked", {}) }] } }
+      expect(M.resultLine(undo, null, targets)).toBe("Undid update on era; not on retail: omaddons is busy")
+      const backup = { ...shape, command: "backup create", data: { targets: [
+        { target: { id: "era" }, backup: { id: "01M" }, error: null },
+        { target: { id: "retail" }, backup: null, error: error("io", { path: "/home/player/x" }) }] } }
+      expect(M.resultLine(backup, { HOME: "/home/player" }, targets)).toBe("Backed up era; retail failed: Couldn't read or write a file")
+    })
   })
 
   test("plan sheets and stale banners", () => {

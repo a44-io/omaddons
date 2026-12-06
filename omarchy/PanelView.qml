@@ -139,6 +139,15 @@ Item {
   // The last result shows until the next activity, for the service's hold (§2.1).
   readonly property bool resultFresh: !!lastResult && !activityShown && !!svc && svc.resultShown !== false
   readonly property var lastError: svc ? svc.lastError : null
+  // The failure in its code's words (omad-8c50i.18): a title and a sentence, and the CLI's
+  // message only under Details, closed until asked for. A code with no words (a newer
+  // CLI's) shows its message as it is.
+  readonly property bool errorWorded: !!lastError && typeof lastError.title === "string" && lastError.title !== ""
+  property bool errorDetailsOpen: false
+  onLastErrorChanged: errorDetailsOpen = false
+  // Its own buttons; Try again only when the failure kept a change to run again.
+  readonly property var errorButtons: errorWorded && Array.isArray(lastError.buttons)
+    ? lastError.buttons.filter(function(b) { return b.name !== "retry" || !!lastError.retry }) : []
   // What the corner toast shows (Model.toastView, omad-92d5): a passing note, else the
   // last result while it is held, never a failure the card already states.
   readonly property var toastView: Model.toastView(toastNote, lastResult, !!svc && svc.resultShown !== false,
@@ -752,6 +761,25 @@ Item {
     return true
   }
 
+  // A failure card's own button (omad-8c50i.18, Model.errorWords): Try again runs the
+  // failed change again from its preview, Rescan clients scans, Add a GitHub token… opens
+  // the settings sheet, whose GitHub section takes one.
+  function errorAction(name) {
+    if (!svc) return false
+    if (name === "retry") return typeof svc.retryFailure === "function" && report(svc.retryFailure())
+    // The scan answers the card's question: it goes, and the views show what was found.
+    if (name === "rescan") {
+      if (typeof svc.rescan !== "function" || svc.rescan() === false) return false
+      if (typeof svc.dismissError === "function") svc.dismissError()
+      return true
+    }
+    if (name === "settings") {
+      settingsOpen = true
+      return true
+    }
+    return false
+  }
+
   // The failure card's Copy details.
   function copyErrorDetails() {
     if (!svc || !lastError) return false
@@ -1337,7 +1365,35 @@ Item {
             spacing: Style.spacing.sm
 
             PlainLabel {
+              objectName: "errorTitle"
+              visible: root.errorWorded
+              width: parent.width
+              wrapMode: Text.WordWrap
+              elide: Text.ElideNone
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+              text: root.errorWorded ? String(root.lastError.title) : ""
+            }
+
+            PlainLabel {
+              objectName: "errorSentence"
+              visible: root.errorWorded && text !== ""
+              width: parent.width
+              wrapMode: Text.WordWrap
+              elide: Text.ElideNone
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              text: root.errorWorded ? String(root.lastError.sentence || "") : ""
+            }
+
+            // The CLI's own message: the card's text for a code with no words (a newer
+            // CLI's); a code with words keeps it under Details (design doc §6.1).
+            PlainLabel {
               objectName: "errorMessage"
+              visible: !root.errorWorded
               width: parent.width
               wrapMode: Text.WordWrap
               color: root.foreground
@@ -1369,6 +1425,27 @@ Item {
                 onClicked: root.searchFor(root.lastError.search)
               }
 
+              // The code's own buttons (omad-8c50i.18): Try again (a change kept to run
+              // again), Rescan clients, Add a GitHub token….
+              Repeater {
+                model: root.errorWorded ? root.errorButtons : []
+
+                Button {
+                  required property var modelData
+                  objectName: "errorButton_" + modelData.name
+                  enabled: modelData.name !== "retry" || (root.canAct && !root.busy)
+                  opacity: enabled ? 1.0 : 0.4
+                  text: String(modelData.text || "")
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text
+                  bordered: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.caption
+                  onClicked: root.errorAction(modelData.name)
+                }
+              }
+
               Repeater {
                 model: root.lastError && Array.isArray(root.lastError.fixes) ? root.lastError.fixes : []
 
@@ -1390,6 +1467,20 @@ Item {
                   // argv into a list the classifier refuses.
                   onClicked: root.runCli(root.lastError.fixes[index], isFix ? "Fix" : "Fix (alternative)")
                 }
+              }
+
+              // Details: the CLI's own message, for a code with words (omad-8c50i.18).
+              Button {
+                objectName: "errorDetails"
+                visible: root.errorWorded && !!root.lastError && String(root.lastError.message || "") !== ""
+                text: Model.copy(root.errorDetailsOpen ? "card.action.hide_details" : "card.action.details")
+                Accessible.role: Accessible.Button
+                Accessible.name: text
+                bordered: false
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.caption
+                onClicked: root.errorDetailsOpen = !root.errorDetailsOpen
               }
 
               // A request that ended with no envelope: what ran and how it ended, for a
@@ -1415,6 +1506,18 @@ Item {
                 font.pixelSize: Style.font.caption
                 text: root.cardNote
               }
+            }
+
+            // Details opened: the CLI's own message, plain, as it wrote it.
+            PlainLabel {
+              objectName: "errorDetailsText"
+              visible: root.errorWorded && root.errorDetailsOpen
+              width: parent.width
+              wrapMode: Text.WrapAnywhere
+              color: root.cardDim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              text: root.lastError ? String(root.lastError.message || "") : ""
             }
 
             // A prose fix, or one the classifier refused: text.
