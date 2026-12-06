@@ -1234,7 +1234,8 @@ Item {
     var now = Date.now()
     var status = { "failed": statusFailed, "summary": summary, "targets": targets, "issues": machineIssues }
     var next = Model.barState(status, { "phase": phase, "working": Model.barWorking(activities, queues),
-      "nowMs": now, "answeredAtMs": lastRefreshMs, "staleAfterMs": Model.barStaleAfterMs(root.settings) })
+      "nowMs": now, "answeredAtMs": lastRefreshMs, "staleAfterMs": Model.barStaleAfterMs(root.settings),
+      "incompatible": incompatible })
     if (!Model.jsonEqual(bar, next)) bar = next
     var card = Model.phaseCard(phase, { "binary": root.binary, "home": root.home,
       "outcome": statusFailure ? statusFailure.outcome : "", "failure": statusFailure,

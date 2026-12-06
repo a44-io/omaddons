@@ -811,7 +811,6 @@ var COPY = {
   // The bar button's tooltip (1n2p.16, design doc §2.5, §6.4).
   "bar.starting": "Asking omaddons…",
   "bar.missing": "Can't find omaddons",
-  "bar.incompatible": "The panel is from another omaddons version",
   "bar.failed": "omaddons ran into a problem",
   "bar.unreachable": "omaddons didn't answer",
   "bar.stale": "Last heard from omaddons {age}",

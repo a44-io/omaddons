@@ -2722,7 +2722,10 @@ function barTooltip(status, ctx) {
   var facts = barFacts(status, c)
   if (facts.state === "broken") {
     var phase = str(c.phase)
-    var head = phase === "missing" ? "bar.missing" : phase === "incompatible" ? "bar.incompatible"
+    // Another contract: the panel card's own title, which says which of the two is
+    // behind (`ctx.incompatible.kind`, too_new when unknown, as phaseCard; omad-8c50i.29).
+    var behind = c.incompatible && c.incompatible.kind === "too_old" ? "too_old" : "too_new"
+    var head = phase === "missing" ? "bar.missing" : phase === "incompatible" ? "card." + behind + ".title"
       : status && status.failed === true ? "bar.failed" : "bar.unreachable"
     return [copy(head), copy("bar.hints.broken")]
   }

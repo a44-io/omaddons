@@ -1737,16 +1737,21 @@ describe("the bar button", () => {
 
   test("broken: no binary, another build, a failed status or no answer ever; dimmed with a warning mark", () => {
     const model = status("status-errors")
+    // Another contract says which of the two is behind, in the panel card's own title
+    // (omad-8c50i.29); with no kind known, the panel, as phaseCard says.
     const cases = [
-      ["missing", model, "Can't find omaddons"],
-      ["incompatible", model, "The panel is from another omaddons version"],
-      ["unreachable", M.reduceStatus(null), "omaddons didn't answer"],
-      ["ok", status("failure"), "omaddons ran into a problem"],
+      ["missing", model, null, "Can't find omaddons"],
+      ["incompatible", model, { kind: "too_old" }, "omaddons is older than this panel needs"],
+      ["incompatible", model, { kind: "too_new" }, "This panel is older than omaddons"],
+      ["incompatible", model, null, "This panel is older than omaddons"],
+      ["unreachable", M.reduceStatus(null), null, "omaddons didn't answer"],
+      ["ok", status("failure"), null, "omaddons ran into a problem"],
     ]
-    for (const [phase, m, head] of cases) {
-      const b = M.barState(m, { phase, nowMs: NOW, answeredAtMs: NOW, staleAfterMs: STALE_AFTER })
+    for (const [phase, m, incompatible, head] of cases) {
+      const b = M.barState(m, { phase, nowMs: NOW, answeredAtMs: NOW, staleAfterMs: STALE_AFTER, incompatible })
       expect([phase, ...view(b)]).toEqual([phase, "broken", 0, false, false, true, false, "broken"])
       expect(b.tooltip).toEqual([head, "Left: open to see what to do"])
+      if (incompatible) expect(head).toBe(M.phaseCard(phase, { incompatible }).title)
     }
   })
 

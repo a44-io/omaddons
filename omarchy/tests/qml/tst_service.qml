@@ -575,6 +575,8 @@ TestCase {
     compare(service.queuedAction, "")
     // The bar turns broken: dimmed, the warning mark, no badge (1n2p.16).
     compare([service.bar.state, service.bar.dimmed, service.bar.mark, service.bar.badge], ["broken", true, "broken", 0])
+    // Its tooltip says which of the two is behind, in the card's words (omad-8c50i.29).
+    compare(service.bar.tooltip, ["omaddons is older than this panel needs", "Left: open to see what to do"])
     verify(service.run("update_all", {}, "Update all") !== "")
     verify(service.confirmYes() !== "")
     // Retry stays; the change already running finishes.
@@ -600,6 +602,7 @@ TestCase {
     compare(service.phase, "incompatible")
     compare([service.phaseCard.kind, service.phaseCard.command], ["too_new", "omarchy plugin update " + Model.PLUGIN_ID])
     compare(service.incompatibleText, "This panel is older than omaddons")
+    compare(service.bar.tooltip[0], "This panel is older than omaddons")
     var state = JSON.parse(service.stateJson())
     compare([state.toolVersion, state.contractVersion, state.contractMin], ["10.0.0", "2.0", "1.2"])
     compare(state.cards, ["too_new"])
