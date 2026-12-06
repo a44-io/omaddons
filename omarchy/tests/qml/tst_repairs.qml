@@ -250,7 +250,7 @@ TestCase {
     var apply = lastRun("apply")
     compare(words(apply.command), ["apply", fixture("repair-undo-preview").data.plan_id], "Yes applies the undo's plan")
     answer(apply, "repair-undo-apply")
-    compare(findChild(frame, "toastLine").text, "Undid repair (1 change)")
+    compare(findChild(frame, "toastLine").text, "Undid the repair (1 change)")
     // Across the whole scenario: one of each, and never the doctor's own undo.
     compare([repairs("--dry-run").length, repairs("--if-match").length, runs("undo").length, runs("apply").length], [1, 1, 1, 1], launchLog())
     compare(runs("doctor").filter(function(l) { return words(l.command)[1] === "undo" }).length, 0, launchLog())
@@ -304,7 +304,7 @@ TestCase {
     var apply = lastRun("apply")
     compare(words(apply.command), ["apply", fixture("repair-undo-preview").data.plan_id])
     answer(apply, "repair-undo-apply")
-    compare(findChild(frame, "toastLine").text, "Undid repair (1 change)")
+    compare(findChild(frame, "toastLine").text, "Undid the repair (1 change)")
     compare(runs("undo").length, 1, "the undo runs only through its plan")
   }
 

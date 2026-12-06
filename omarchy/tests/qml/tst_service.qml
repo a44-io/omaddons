@@ -1230,7 +1230,7 @@ TestCase {
     var apply = lastRun("apply")
     compare(words(apply.command), ["apply", planId], "Yes applies the undo's plan: " + launchLog())
     answer(apply, applyEnvelope("undo", merged(undone, { "dry_run": false })))
-    compare(service.lastResult.line, "Undid repair (1 change)")
+    compare(service.lastResult.line, "Undid the repair (1 change)")
     compare(runs("undo").length, 1, "the undo runs only through its plan")
   }
 

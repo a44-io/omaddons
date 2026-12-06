@@ -109,6 +109,13 @@ var COPY = {
   "sheet.change.undo": "undo",
   "sheet.change.restore": "restore",
   "sheet.change.repair": "repair",
+  // The other undoable kinds (omad-8c50i.22): a take-over, a pasted addon list applied
+  // (`sync`), pins and skipped releases. Shared.changeWord reads these for the undo
+  // sheet, History's "Undid the …" and the Undo button.
+  "sheet.change.adopt": "take-over",
+  "sheet.change.sync": "addon list",
+  "sheet.change.pin": "pin",
+  "sheet.change.skip": "skip",
   "sheet.change.other": "change",
   "sheet.item.undo.restored": "{folder} back as it was",
   "sheet.item.undo.removed": "{folder} removed",
@@ -417,6 +424,39 @@ var COPY = {
   "sheet.item.prune_snapshots": "Delete {snapshots} on {client}",
   "sheet.effect.prune_final": "Those changes can no longer be undone; omaddons would delete these snapshots after its next change anyway.",
   "result.snapshots_pruned": "Deleted {snapshots} on {client}",
+  // The Undo button's label and its run's (Model.lastChangeOf, omad-8c50i.22): the kind in
+  // the undo sheet's words (sheet.change.*), clients by player name. An undo's undo is a
+  // redo; its record doesn't say what it undid.
+  "undo.label": "Undo {change} on {clients}",
+  "undo.label.nowhere": "Undo {change}",
+  "redo.label": "Redo on {clients}",
+  "redo.label.nowhere": "Redo",
+  // With no last change, or one the panel doesn't run (View.undoAction): the command is
+  // for a terminal, never this text.
+  "undo.last": "Undo last",
+  "undo.why.nothing": "Nothing to undo",
+  "undo.why.refused": "The panel doesn't run this undo",
+  // Result lines (Model.commandResultLine, backupResultLine; omad-8c50i.22).
+  "result.undo": "Undid the {change} on {clients}",
+  "result.undo.nowhere": "Undid the {change}",
+  "result.undo.last_change": "last change",
+  "result.undo.none": "Undid nothing",
+  "result.undo.not_on": "not on {clients}: {why}",
+  "result.undo.not_on.bare": "not on {clients}",
+  "result.undo.repair": { "one": "Undid the repair on {clients} (1 change)", "other": "Undid the repair on {clients} ({n} changes)" },
+  "result.undo.repair.nowhere": { "one": "Undid the repair (1 change)", "other": "Undid the repair ({n} changes)" },
+  "result.redo.repair": { "one": "Redid the repair on {clients} (1 change)", "other": "Redid the repair on {clients} ({n} changes)" },
+  "result.redo.repair.nowhere": { "one": "Redid the repair (1 change)", "other": "Redid the repair ({n} changes)" },
+  "result.dismiss": { "one": "Marked 1 Lua error as seen on {clients}", "other": "Marked {n} Lua errors as seen on {clients}" },
+  "result.dismiss.none": "No new Lua errors to mark as seen",
+  "result.restore.whole": "Restored {owner} game settings",
+  "result.restore.whole.nowhere": "Restored the game settings",
+  "result.restore.addons": "Restored {owners} settings on {client}",
+  "result.restore.addons.nowhere": "Restored {owners} settings",
+  "result.backup": "Backed up {clients}",
+  "result.backup.none_made": "No backup was made",
+  "result.backup.not_needed": "No backup was needed",
+  "result.backup.failed": "{clients} failed: {why}",
   "sheet.effect.keeps_copy": "Keeps a copy of {size} first, for undo.",
   "sheet.effect.undo_last": "Undo last reverts it.",
 

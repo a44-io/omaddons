@@ -417,6 +417,9 @@ TestCase {
   }
 
   function test_undo_last_confirms_through_apply() {
+    // The binary's status, so the clients have their player names.
+    service.refresh()
+    answerReads(false, "plan-list-after")
     var undo = JSON.parse(Fixtures.text("plan-undo-apply")).data.applied.display_argv
     compare(service.runCliArgv(undo, "Undo"), "")
     var preview = lastRun("undo")
@@ -429,7 +432,8 @@ TestCase {
     var apply = lastRun("apply")
     compare(words(apply.command), ["apply", planIdOf("plan-undo")], launchLog())
     answer(apply, "plan-undo-apply")
-    verify(service.lastResult.line.indexOf("Undid update on") === 0, service.lastResult.line)
+    // The clients by player name, never their ids (omad-8c50i.22).
+    compare(service.lastResult.line.split(" · ")[0], "Undid the update on Classic Era and Retail")
   }
 
   // ---- automatic updates (1n2p.36): after a background check, with the setting On and

@@ -200,3 +200,16 @@ function sheetClient(targets, id, key) {
   for (var j = 0; id && j < list.length; j++) if (list[j] && list[j].id === id) return name(list[j])
   return str(id)
 }
+
+// Clients by the names a player knows them by, joined ("Retail and Classic Era"); the
+// ids are `status`' (omad-8c50i.22).
+function clientNames(targets, ids) {
+  return joinNames((Array.isArray(ids) ? ids : []).map(function(id) { return sheetClient(targets, str(id), "") }))
+}
+
+// A change's kind as the undo sheet, History and the Undo button say it (omad-8c50i.22):
+// "update", "removal", "take-over"…; "change" for a kind with no word of its own.
+function changeWord(kind) {
+  var id = "sheet.change." + str(kind)
+  return str(kind) !== "" && COPY.hasOwnProperty(id) ? copy(id) : copy("sheet.change.other")
+}

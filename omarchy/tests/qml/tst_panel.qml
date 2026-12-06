@@ -42,7 +42,7 @@ TestCase {
           "updates": { "available": 2, "checkedAt": "2100-01-01T00:00:00Z" }, "issues": [] }
       ]
       property var lastChange: ({
-        "unknown": false, "kind": "update", "label": "Undo update on era",
+        "unknown": false, "kind": "update", "label": "Undo update on Classic Era",
         "undo": { "command": "omaddons undo --run 01J", "argv": ["omaddons", "undo", "--run", "01J"], "destructive": true, "runnable": true }
       })
       property var action: null
@@ -394,7 +394,7 @@ TestCase {
     keyClick("z")
     verify(!view.zoomed)
     keyClick(Qt.Key_Z, Qt.ControlModifier)
-    compare(json(svc.cliRuns[0]), json([["omaddons", "undo", "--run", "01J"], "Undo update on era"]))
+    compare(json(svc.cliRuns[0]), json([["omaddons", "undo", "--run", "01J"], "Undo update on Classic Era"]))
     compare(svc.cliRuns.length, 1, "Ctrl+Z runs once, never as a typed z too")
     // o needs a client: nothing with All.
     keyClick("o")
@@ -607,7 +607,7 @@ TestCase {
 
   function test_every_button_with_a_key_says_it_from_the_key_map() {
     compare(child("checkButton").tooltipText, "Check for updates (" + Model.keyHint("check") + ")")
-    compare(child("undoButton").tooltipText, "Undo update on era (" + Model.keyHint("undo") + ")")
+    compare(child("undoButton").tooltipText, "Undo update on Classic Era (" + Model.keyHint("undo") + ")")
     compare(child("openButton").tooltipText, "Open AddOns (" + Model.keyHint("open") + ")")
     verify(child("undoButton").tooltipText.endsWith("(Ctrl+Z)"))
     // The reference says how it closes, from its own rows.
@@ -968,11 +968,23 @@ TestCase {
   }
 
   function test_an_undo_is_offered_as_redo() {
-    svc.lastChange = { "unknown": false, "kind": "undo", "label": "Redo update on era",
-      "undo": { "command": "omaddons undo --run 01K", "argv": ["omaddons", "undo", "--run", "01K"], "destructive": true, "runnable": true } }
-    compare(child("undoButton").tooltipText, "Redo update on era (Ctrl+Z)")
+    // The model's own label (omad-8c50i.22): the client by player name, and a redo says
+    // so, never "Redo undo".
+    svc.lastChange = Model.lastChangeOf({ "kind": "undo", "targets": ["era"],
+      "undo": { "command": "omaddons undo --run 01K", "argv": ["omaddons", "undo", "--run", "01K"] } }, "ok",
+      [{ "id": "era", "displayName": "Classic Era" }])
+    compare(child("undoButton").tooltipText, "Redo on Classic Era (Ctrl+Z)")
     keyClick(Qt.Key_Z, Qt.ControlModifier)
-    compare(json(svc.cliRuns[0]), json([["omaddons", "undo", "--run", "01K"], "Redo update on era"]))
+    compare(json(svc.cliRuns[0]), json([["omaddons", "undo", "--run", "01K"], "Redo on Classic Era"]))
+  }
+
+  function test_a_take_over_is_undone_in_words() {
+    svc.lastChange = Model.lastChangeOf({ "kind": "adopt", "targets": ["retail"],
+      "undo": { "command": "omaddons undo --run 01L", "argv": ["omaddons", "undo", "--run", "01L"] } }, "ok",
+      [{ "id": "retail", "displayName": "Retail" }])
+    compare(child("undoButton").tooltipText, "Undo take-over on Retail (Ctrl+Z)")
+    keyClick(Qt.Key_Z, Qt.ControlModifier)
+    compare(json(svc.cliRuns[0]), json([["omaddons", "undo", "--run", "01L"], "Undo take-over on Retail"]))
   }
 
   // ------------------------------------------------------------- the footer
@@ -1212,7 +1224,7 @@ TestCase {
     child("toastUndo").clicked()
     compare(json(svc.cliRuns[0]), json([["omaddons", "undo", "--run", run], "Undo"]))
     // Another change since: the result's Undo would not revert the repair.
-    svc.lastChange = { "unknown": false, "kind": "update", "label": "Undo update on era",
+    svc.lastChange = { "unknown": false, "kind": "update", "label": "Undo update on Classic Era",
       "undo": { "command": "omaddons undo --run 01J", "argv": ["omaddons", "undo", "--run", "01J"], "destructive": true, "runnable": true } }
     verify(!child("toastUndo").visible)
   }

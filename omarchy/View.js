@@ -51,6 +51,8 @@ var asciiLower = Shared.asciiLower
 var shownOf = Shared.shownOf
 var possessive = Shared.possessive
 var sheetClient = Shared.sheetClient
+var clientNames = Shared.clientNames
+var changeWord = Shared.changeWord
 
 // ------------------------------------------------------------------ History (1n2p.30)
 
@@ -164,8 +166,7 @@ function historyTitle(kind, items, revertedKind) {
   for (var i = 0; i < items.length; i++) if (items[i].addon && addons.indexOf(items[i].addon) === -1) addons.push(items[i].addon)
   var slots = { "n": addons.length, "addon": addons.length === 1 ? addons[0] : "", "owner": addons.length === 1 ? possessive(addons[0]) : "" }
   if (kind === "undo") {
-    return revertedKind ? copy("history.title.undo", { "change": COPY.hasOwnProperty("sheet.change." + revertedKind)
-      ? copy("sheet.change." + revertedKind) : copy("sheet.change.other") }) : copy("history.title.undo.unknown")
+    return revertedKind ? copy("history.title.undo", { "change": changeWord(revertedKind) }) : copy("history.title.undo.unknown")
   }
   if (kind === "restore") return addons.length ? copy("history.title.restore.addons", slots) : copy("history.title.restore")
   if (kind === "pin") {
@@ -945,11 +946,12 @@ function updateRequest(filter, rows, targets, auto) {
 // tell which change is last (M3-D37: never a guessed run), it opens History instead
 // (`history: true`), where every change is listed with its own undo (1n2p.30).
 function undoAction(lastChange) {
-  if (!lastChange) return { "label": "Undo last", "argv": null, "why": "nothing to undo" }
+  if (!lastChange) return { "label": copy("undo.last"), "argv": null, "why": copy("undo.why.nothing") }
   if (lastChange.unknown) return { "label": copy("history.undo_last.unknown"), "argv": null, "why": "", "history": true }
   var undo = lastChange.undo
-  if (!undo) return { "label": lastChange.label, "argv": null, "why": "nothing to undo" }
-  if (!undo.runnable) return { "label": lastChange.label, "argv": null, "why": "not a command the widget runs: " + undo.command }
+  if (!undo) return { "label": lastChange.label, "argv": null, "why": copy("undo.why.nothing") }
+  // Never the command line: that is for a terminal (omad-8c50i.22).
+  if (!undo.runnable) return { "label": lastChange.label, "argv": null, "why": copy("undo.why.refused") }
   return { "label": lastChange.label, "argv": undo.argv, "why": "" }
 }
 

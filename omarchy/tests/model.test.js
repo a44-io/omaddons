@@ -1242,11 +1242,33 @@ describe("reduceStatus", () => {
 
   test("the last change and its undo", () => {
     const model = M.reduceStatus(fixture("status-after-update"))
-    expect(model.lastChange.label).toBe("Undo update on era and retail")
+    // Clients by player name, never their ids (omad-8c50i.22).
+    expect(model.lastChange.label).toBe("Undo update on Classic Era and Retail")
     expect(model.lastChange.undo.argv[1]).toBe("undo")
     const redo = JSON.parse(JSON.stringify(fixture("status-after-update")))
     redo.data.last_change.kind = "undo"
-    expect(M.reduceStatus(redo).lastChange.label.startsWith("Redo")).toBe(true)
+    expect(M.reduceStatus(redo).lastChange.label).toBe("Redo on Classic Era and Retail")
+  })
+
+  // omad-8c50i.22: every undoable kind in the undo sheet's words, never a raw kind or an id.
+  test("the Undo button names each kind and the clients by player name", () => {
+    const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+    const label = (kind, ids, known) => M.lastChangeOf({ kind, targets: ids, undo: null }, "ok", known).label
+    const rows = [
+      ["install", "Undo install on Retail"], ["update", "Undo update on Retail"], ["remove", "Undo removal on Retail"],
+      ["adopt", "Undo take-over on Retail"], ["sync", "Undo addon list on Retail"], ["pin", "Undo pin on Retail"],
+      ["skip", "Undo skip on Retail"], ["restore", "Undo restore on Retail"], ["repair", "Undo repair on Retail"],
+      ["undo", "Redo on Retail"], ["somethingnew", "Undo change on Retail"]
+    ]
+    for (const [kind, words] of rows) expect([kind, label(kind, ["retail"], targets)]).toEqual([kind, words])
+    expect(label("update", ["era", "retail"], targets)).toBe("Undo update on Classic Era and Retail")
+    expect([label("repair", [], targets), label("undo", [], targets)]).toEqual(["Undo repair", "Redo"])
+    // A client status doesn't name keeps its id: the only name there is.
+    expect(label("update", ["nosuch"], targets)).toBe("Undo update on nosuch")
+    expect(label("update", ["era"], undefined)).toBe("Undo update on era")
+    // The undo sheet and History say the same kinds.
+    expect(M.changeWord("adopt")).toBe("take-over")
+    expect([M.changeWord(""), M.changeWord("hasOwnProperty")]).toEqual(["change", "change"])
   })
 
   test("an unknown last change is unknown, never nothing to undo", () => {
@@ -2299,18 +2321,19 @@ describe("the panel frame", () => {
   test("undo last: its label, its argv, or why not", () => {
     const after = M.reduceStatus(fixture("status-after-update"), NOW)
     const undo = M.undoAction(after.lastChange)
-    expect(undo.label).toBe("Undo update on era and retail")
+    expect(undo.label).toBe("Undo update on Classic Era and Retail")
     expect(undo.argv[1]).toBe("undo")
     expect(undo.why).toBe("")
     // A last change the cached status cannot tell (never a guessed run): Undo opens
     // History, where every change has its own (1n2p.30); "last change: unknown" is gone.
     expect(M.undoAction({ unknown: true })).toEqual({ label: "Undo: choose the change in History", argv: null, why: "", history: true })
     expect(JSON.stringify(M.COPY) + JSON.stringify(M.undoAction({ unknown: true }))).not.toContain("last change: unknown")
-    expect(M.undoAction(null).why).toBe("nothing to undo")
+    expect(M.undoAction(null)).toEqual({ label: "Undo last", argv: null, why: "Nothing to undo" })
     const refused = JSON.parse(JSON.stringify(after.lastChange))
     refused.undo = { command: "rm -rf /", argv: null, runnable: false, destructive: true }
     expect(M.undoAction(refused).argv).toBeNull()
-    expect(M.undoAction(refused).why).toContain("not a command the widget runs")
+    // Never the command line (omad-8c50i.22).
+    expect(M.undoAction(refused).why).toBe("The panel doesn't run this undo")
   })
 
   test("progress, the result's undo and a fix as text", () => {
@@ -3937,7 +3960,12 @@ describe("the Backups view and the restore chooser", () => {
     expect(M.dialogText(M.confirmSheet("restore", verified))).toContain("Checked against the backup's checksums.")
     const prune = M.confirmSheet("prune_backup", fixture("prune-preview"), CONTEXT, targets)
     expect([prune.title, prune.confirmLabel, prune.items.map((i) => i.text)]).toEqual(["Delete a backup on Retail?", "Delete", ["made by you, 1.2 kB"]])
-    expect(M.resultLine(Object.assign({}, fixture("restore-addon-preview")))).toBe("Restored WeakAuras's settings on retail")
+    // An owner as possessive() writes it, the client by player name (omad-8c50i.22); no
+    // status, its id.
+    expect(M.resultLine(Object.assign({}, fixture("restore-addon-preview")), null, targets)).toBe("Restored WeakAuras' settings on Retail")
+    expect(M.resultLine(Object.assign({}, fixture("restore-addon-preview")))).toBe("Restored WeakAuras' settings on retail")
+    // A whole restore says what WTF/ holds, never WTF/.
+    expect(M.resultLine(Object.assign({}, fixture("restore-preview")), null, targets)).toBe("Restored Retail's game settings · restart the game")
   })
 
   test("an ambiguous addon offers its folders; refusals keep their prose fix and folder", () => {
@@ -4195,28 +4223,55 @@ describe("the other reducers", () => {
   })
 
   test("an undo and a dismissal say what they did, never \"0 addons\"", () => {
+    // Clients by player name from status' targets (omad-8c50i.22); the kind in the undo
+    // sheet's words.
+    const targets = [{ id: "era", displayName: "Classic Era" }, { id: "retail", displayName: "Retail" },
+      { id: "classic", displayName: "Cataclysm Classic" }]
     const undo = fixture("undo")
-    const first = undo.data.transactions[0].target.id
-    expect(M.resultLine(undo).startsWith(`Undid ${undo.data.reverted.kind} on ${first}`)).toBe(true)
+    const first = targets.find((t) => t.id === undo.data.transactions[0].target.id).displayName
+    expect(M.resultLine(undo, null, targets).startsWith(`Undid the ${M.changeWord(undo.data.reverted.kind)} on ${first}`)).toBe(true)
     // A partial undo says where it failed, never that it undid there.
     const shape = { schema_version: "1.0", tool_version: "0.1.0" }
     const partialUndo = { ...shape, ok: true, partial: true, command: "undo", data: { reverted: { kind: "update" }, transactions: [
       { target: { id: "era" }, status: "undone", error: null },
       { target: { id: "retail" }, status: "failed", error: { message: "a later change conflicts" } },
     ] } }
-    expect(M.resultLine(partialUndo)).toBe("Undid update on era; not on retail: a later change conflicts")
+    expect(M.resultLine(partialUndo, null, targets)).toBe("Undid the update on Classic Era; not on Retail: a later change conflicts")
+    // Without status, the ids are all there is.
+    expect(M.resultLine(partialUndo)).toBe("Undid the update on era; not on retail: a later change conflicts")
+    // Every transaction failed: nothing undone, and the reason when there is one.
+    const noneUndone = JSON.parse(JSON.stringify(partialUndo))
+    noneUndone.data.transactions[0] = { target: { id: "era" }, status: "failed", error: null }
+    noneUndone.data.transactions[1].error = null
+    expect(M.resultLine(noneUndone, null, targets)).toBe("Undid nothing; not on Classic Era and Retail")
+    // A take-over undone says take-over; a kind the CLI didn't name, the last change.
+    const adopt = JSON.parse(JSON.stringify(partialUndo))
+    adopt.data.reverted.kind = "adopt"
+    adopt.data.transactions[1].status = "undone"
+    expect(M.resultLine(adopt, null, targets)).toBe("Undid the take-over on Classic Era and Retail")
+    const unnamed = { ...shape, ok: true, command: "undo", data: { reverted: {}, transactions: [] } }
+    expect(M.resultLine(unnamed, null, targets)).toBe("Undid the last change")
     // So does a partial backup.
     const partialBackup = { ...shape, ok: true, partial: true, command: "backup create", data: { targets: [
       { target: { id: "classic" }, backup: { id: "01M" }, error: null },
       { target: { id: "retail" }, backup: null, error: { message: "an I/O error" } },
     ] } }
-    expect(M.resultLine(partialBackup)).toBe("Backed up classic; retail failed: an I/O error")
+    expect(M.resultLine(partialBackup, null, targets)).toBe("Backed up Cataclysm Classic; Retail failed: an I/O error")
+    const noBackup = JSON.parse(JSON.stringify(partialBackup))
+    noBackup.data.targets[0].backup = null
+    expect(M.resultLine(noBackup, null, targets)).toBe("No backup was made; Retail failed: an I/O error")
+    noBackup.data.targets.pop()
+    expect(M.resultLine(noBackup, null, targets)).toBe("No backup was needed")
+    // Mark as seen says it in the button's words.
     const dismissed = fixture("dismiss")
     const n = dismissed.data.targets[0].errors
-    expect(M.resultLine(dismissed)).toBe(`Dismissed ${n} new error${n === 1 ? "" : "s"} on retail`)
+    expect(M.resultLine(dismissed, null, targets)).toBe(`Marked ${n} Lua error${n === 1 ? "" : "s"} as seen on Retail`)
+    const one = JSON.parse(JSON.stringify(dismissed))
+    one.data.targets[0].errors = 1
+    expect(M.resultLine(one, null, targets)).toBe("Marked 1 Lua error as seen on Retail")
     const nothing = JSON.parse(JSON.stringify(dismissed))
     nothing.data.targets[0].errors = 0
-    expect(M.resultLine(nothing)).toBe("No new errors to dismiss")
+    expect(M.resultLine(nothing, null, targets)).toBe("No new Lua errors to mark as seen")
   })
 
   test("a partial result names what failed, with its fix as a button", () => {
@@ -4399,11 +4454,11 @@ describe("the other reducers", () => {
       const undo = { ...shape, command: "undo", data: { reverted: { kind: "update" }, transactions: [
         { target: { id: "era" }, status: "undone", error: null },
         { target: { id: "retail" }, status: "failed", error: error("locked", {}) }] } }
-      expect(M.resultLine(undo, null, targets)).toBe("Undid update on era; not on retail: omaddons is busy")
+      expect(M.resultLine(undo, null, targets)).toBe("Undid the update on Classic Era; not on Retail: omaddons is busy")
       const backup = { ...shape, command: "backup create", data: { targets: [
         { target: { id: "era" }, backup: { id: "01M" }, error: null },
         { target: { id: "retail" }, backup: null, error: error("io", { path: "/home/player/x" }) }] } }
-      expect(M.resultLine(backup, { HOME: "/home/player" }, targets)).toBe("Backed up era; retail failed: Couldn't read or write a file")
+      expect(M.resultLine(backup, { HOME: "/home/player" }, targets)).toBe("Backed up Classic Era; Retail failed: Couldn't read or write a file")
     })
   })
 
@@ -5373,7 +5428,7 @@ describe("plans from the binary", () => {
       undo.sheet.items.map((i) => i.text), undo.sheet.destructive, undo.plan.destructive])
       .toEqual(["plan-undo", "dialog", true, "Undo", ["Bar back as it was", "Foo back as it was"], true, true])
     expect(["plan-remove-apply", M.resultLine(M.applyResult(fixture("plan-remove-apply")))]).toEqual(["plan-remove-apply", "Removed 1 addon"])
-    expect(["plan-undo-apply", M.resultLine(M.applyResult(fixture("plan-undo-apply"))).indexOf("Undid update on") === 0])
+    expect(["plan-undo-apply", M.resultLine(M.applyResult(fixture("plan-undo-apply"))).indexOf("Undid the update on") === 0])
       .toEqual(["plan-undo-apply", true])
   })
 
@@ -5609,7 +5664,7 @@ describe("repairs from the binary", () => {
   })
 
   test("the undo's apply reads as an undo", () => {
-    expect(M.resultLine(M.applyResult(fixture("repair-undo-apply")))).toBe("Undid repair (1 change)")
+    expect(M.resultLine(M.applyResult(fixture("repair-undo-apply")))).toBe("Undid the repair (1 change)")
     expect(M.needsPreviewAgain(fixture("repair-undo-apply"))).toBe(false)
   })
 
@@ -6914,14 +6969,17 @@ describe("repair undo texts", () => {
   test("the table", () => {
     table([
       ["label_home_side", M.lastChangeOf({ kind: "repair", targets: [], undo: null }).label, "Undo repair"],
-      ["label_on_a_client", M.lastChangeOf({ kind: "repair", targets: ["retail"], undo: null }).label, "Undo repair on retail"],
+      ["label_on_a_client", M.lastChangeOf({ kind: "repair", targets: ["retail"], undo: null }, "ok", [{ id: "retail", displayName: "Retail" }]).label,
+        "Undo repair on Retail"],
       ["undo_sheet", M.dialogText(M.confirmSheet("undo", undoEnv("repair", []), CONTEXT, [])),
         "Undo the repair from an earlier time?\nchmod 0644 <config>/credentials/github (readable by other users again)"],
       ["redo_sheet", (() => {
         const sheet = M.confirmSheet("undo", undoEnv("undo", [{ id: "retail", key: "k" }]), CONTEXT, [{ id: "retail", key: "k", displayName: "Retail" }])
         return [sheet.title, sheet.confirmLabel]
       })(), ["Undo the undo on Retail from an earlier time?", "Redo"]],
-      ["result", M.resultLine(Object.assign(undoEnv("repair", []), { data: Object.assign(undoEnv("repair", []).data, { dry_run: false }) })), "Undid repair (1 change)"],
+      ["result", M.resultLine(Object.assign(undoEnv("repair", []), { data: Object.assign(undoEnv("repair", []).data, { dry_run: false }) })), "Undid the repair (1 change)"],
+      ["redo_result", M.resultLine(Object.assign(undoEnv("undo", [{ id: "retail" }]), { data: Object.assign(undoEnv("undo", [{ id: "retail" }]).data, { dry_run: false }) }),
+        null, [{ id: "retail", displayName: "Retail" }]), "Redid the repair on Retail (1 change)"],
       ["a_folder_undo", M.dialogText(M.confirmSheet("undo", { ok: true, schema_version: "1.1", tool_version: "0.1.0", command: "undo", exit_code: 0,
         data: { kind: "folders", reverted: { kind: "update" }, transactions: [{ target: { id: "retail" } }], folders: { restored: ["A"], removed: ["B"] } } })),
         "Undo the update on retail from an earlier time?\nA back as it was\nB removed"],

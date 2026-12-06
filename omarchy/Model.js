@@ -70,6 +70,8 @@ var asciiLower = View.asciiLower
 var shownOf = View.shownOf
 var possessive = View.possessive
 var sheetClient = View.sheetClient
+var clientNames = View.clientNames
+var changeWord = View.changeWord
 // History
 var HISTORY_LIMIT = View.HISTORY_LIMIT
 var HISTORY_FIXED = View.HISTORY_FIXED
@@ -2036,17 +2038,19 @@ function targetOf(target) {
   }
 }
 
-var KIND_WORDS = { "install": "install", "update": "update", "remove": "removal", "undo": "undo", "restore": "restore",
-  "repair": "repair" }
-
 // The last change, or `{unknown: true}` when the history projection could not tell
-// (never "nothing to undo"); null when there is none.
-function lastChangeOf(change, state) {
+// (never "nothing to undo"); null when there is none. Its `label` (the Undo button's,
+// and its run's) names the kind in the undo sheet's words and the clients by player
+// name from `targets` (reduced status targets; omad-8c50i.22). An undo's undo is a redo.
+function lastChangeOf(change, state, targets) {
   if (state === "unknown") return { "unknown": true }
   if (!change || typeof change !== "object") return null
   var kind = str(change.kind)
-  var targets = stringList(change.targets)
+  var ids = stringList(change.targets)
   var undo = change.undo && typeof change.undo === "object" ? cliAction(change.undo.command, change.undo.argv, true) : null
+  var words = { "change": changeWord(kind), "clients": clientNames(targets, ids) }
+  var label = kind === "undo" ? (ids.length ? copy("redo.label", words) : copy("redo.label.nowhere"))
+    : (ids.length ? copy("undo.label", words) : copy("undo.label.nowhere", words))
   return {
     "unknown": false,
     "run": str(change.run),
@@ -2054,10 +2058,10 @@ function lastChangeOf(change, state) {
     "at": str(change.at),
     "actor": str(change.actor),
     "reason": strOrNull(change.reason),
-    "targets": targets,
+    "targets": ids,
     "changes": change.changes && typeof change.changes === "object" ? change.changes : {},
     "redo": kind === "undo",
-    "label": (kind === "undo" ? "Redo " : "Undo ") + (KIND_WORDS[kind] || kind) + (targets.length ? " on " + joinNames(targets) : ""),
+    "label": label,
     "undo": undo
   }
 }
@@ -2093,7 +2097,7 @@ function reduceStatus(env) {
     "targets": targets,
     "journal": journal ? { "pending": num(journal.pending), "inProgress": journal.in_progress === true } : null,
     "summary": summary,
-    "lastChange": lastChangeOf(data.last_change, data.last_change_state),
+    "lastChange": lastChangeOf(data.last_change, data.last_change_state, targets),
     // Absent until the binary reports it.
     "widget": data.widget && typeof data.widget === "object" ? data.widget : null,
     // The GitHub token's state (the settings sheet's GitHub section, omad-r0to): never
@@ -3466,12 +3470,15 @@ function commandResultLine(command, data, ctx) {
       .filter(function(n) { return n !== "" }) : []
     return added.length ? copy("addclient.result", { "clients": joinNames(added) }) : copy("addclient.result.none")
   }
+  // Every line below names clients by player name (omad-8c50i.22): `ctx.targets`.
+  var known = ctx && ctx.targets
   if (command === "undo" && data.kind === "repair") {
     var undone = data.reverted && typeof data.reverted === "object" ? data.reverted : {}
     var ids = revertedIds(undone)
     var n = Array.isArray(data.repairs) ? data.repairs.length : 0
-    return (undone.kind === "undo" ? "Redid repair" : "Undid repair") + (ids.length ? " on " + joinNames(ids) : "")
-      + " (" + plural(n, "change") + ")"
+    var counted = { "n": n, "clients": clientNames(known, ids) }
+    if (undone.kind === "undo") return ids.length ? copy("result.redo.repair", counted) : copy("result.redo.repair.nowhere", counted)
+    return ids.length ? copy("result.undo.repair", counted) : copy("result.undo.repair.nowhere", counted)
   }
   if (command === "undo") {
     var reverted = data.reverted && typeof data.reverted === "object" ? data.reverted : {}
@@ -3491,46 +3498,52 @@ function commandResultLine(command, data, ctx) {
       if (id && where.indexOf(id) === -1) where.push(id)
     }
     if (txs.length === 0 && reverted.target) where.push(str(reverted.target.id))
+    // The kind in the undo sheet's words; "the last change" when the CLI named none.
+    var change = str(reverted.kind) !== "" ? changeWord(reverted.kind) : copy("result.undo.last_change")
     var line = (where.length || failedAt.length === 0)
-      ? "Undid " + (str(reverted.kind) || "the last change") + (where.length ? " on " + joinNames(where) : "")
-      : "Undid nothing"
-    return failedAt.length ? line + "; not on " + joinNames(failedAt) + (why ? ": " + why : "") : line
+      ? copy(where.length ? "result.undo" : "result.undo.nowhere", { "change": change, "clients": clientNames(known, where) })
+      : copy("result.undo.none")
+    if (failedAt.length === 0) return line
+    return line + "; " + copy(why ? "result.undo.not_on" : "result.undo.not_on.bare", { "clients": clientNames(known, failedAt), "why": why })
   }
   if (command === "errors dismiss") {
     var targets = Array.isArray(data.targets) ? data.targets : []
     var count = 0
-    var names = []
+    var seen = []
     for (var t = 0; t < targets.length; t++) {
       var n = targets[t] ? num(targets[t].errors) : 0
       count += n
-      if (n > 0 && targets[t].target) names.push(str(targets[t].target.id))
+      if (n > 0 && targets[t].target) seen.push(str(targets[t].target.id))
     }
-    return count === 0 ? "No new errors to dismiss"
-      : "Dismissed " + plural(count, "new error") + " on " + joinNames(names)
+    // In the button's words, Mark as seen.
+    return count === 0 ? copy("result.dismiss.none") : copy("result.dismiss", { "n": count, "clients": clientNames(known, seen) })
   }
   return backupResultLine(command, data, ctx)
 }
 
 function backupResultLine(command, data, ctx) {
   var targets = Array.isArray(data.targets) ? data.targets : [data]
+  var known = ctx && ctx.targets
+  var idOf = function(t) { return t && t.target && t.target.id ? str(t.target.id) : "" }
   if (command === "backup restore") {
-    var where = data.target && data.target.id ? " on " + data.target.id : ""
+    // The client by player name, an addon's settings as "WeakAuras'", and WTF/ as what
+    // it holds (omad-8c50i.22).
+    var client = data.target && data.target.id ? sheetClient(known, str(data.target.id), "") : ""
     if (data.mode === "addons") {
-      var names = (Array.isArray(data.addons) ? data.addons : []).map(function(a) { return str(a.addon) + "'s" })
-      return "Restored " + joinNames(names) + " settings" + where
+      var owners = joinNames((Array.isArray(data.addons) ? data.addons : []).map(function(a) { return possessive(a.addon) }))
+      return copy(client ? "result.restore.addons" : "result.restore.addons.nowhere", { "owners": owners, "client": client })
     }
-    return "Restored the whole WTF/" + where
+    return client ? copy("result.restore.whole", { "owner": possessive(client) }) : copy("result.restore.whole.nowhere")
   }
   if (command === "backup create") {
-    var made = targets.filter(function(t) { return t && t.backup }).map(function(t) { return t.target && t.target.id ? t.target.id : "" })
+    var made = targets.filter(function(t) { return t && t.backup }).map(idOf)
     // A client that failed is said, with its error: a partial run is not "backed up".
     var broke = targets.filter(function(t) { return t && t.error })
-    var failure = broke.length
-      ? "; " + joinNames(broke.map(function(t) { return t.target && t.target.id ? t.target.id : "" })) + " failed: "
-        + failureTitle(broke[0].error, { "targets": ctx && ctx.targets, "home": ctx && ctx.home,
-          "target": broke[0].target && broke[0].target.id ? str(broke[0].target.id) : "" })
-      : ""
-    return (made.length ? "Backed up " + joinNames(made) : broke.length ? "No backup was made" : "No backup was needed") + failure
+    var line = copy(made.length ? "result.backup" : broke.length ? "result.backup.none_made" : "result.backup.not_needed",
+      { "clients": clientNames(known, made) })
+    if (broke.length === 0) return line
+    return line + "; " + copy("result.backup.failed", { "clients": clientNames(known, broke.map(idOf)),
+      "why": failureTitle(broke[0].error, { "targets": known, "home": ctx && ctx.home, "target": idOf(broke[0]) }) })
   }
   if (command === "backup prune") {
     var count = 0
@@ -5546,7 +5559,7 @@ function undoSheet(env, context, targets) {
   var names = []
   ids.forEach(function(id) { var n = sheetClient(targets, id, ""); if (names.indexOf(n) === -1) names.push(n) })
   var kind = str(reverted.kind)
-  var change = COPY.hasOwnProperty("sheet.change." + kind) ? copy("sheet.change." + kind) : copy("sheet.change.other")
+  var change = changeWord(kind)
   var date = dateText(reverted.at) || copy("sheet.date.unknown")
   var items = []
   if (repair) {
@@ -6548,6 +6561,8 @@ if (typeof module !== "undefined") {
     SHEET_GLYPHS: SHEET_GLYPHS,
     SHEET_URGENT: SHEET_URGENT,
     sheetClient: sheetClient,
+    clientNames: clientNames,
+    changeWord: changeWord,
     selectionItem: selectionItem,
     reasonEffects: reasonEffects,
     confirmSheet: confirmSheet,
