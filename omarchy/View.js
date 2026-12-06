@@ -1613,13 +1613,14 @@ function addonPage(input) {
   var versions = addonVersions(i, name, ref, records, statusTargets, nowMs, clients.length)
 
   // The release notes the page's read brought, newest first, lines after the Versions'
-  // (omad-z3ur): each version, its age, its text cut, and folded to its first line but
-  // the newest, unless Enter or a click changed it (`notesOpen`, by version).
+  // (omad-z3ur): each version, its age, its whole text as the CLI sent it (omad-8c50i.42:
+  // never cut again here), and folded to its first line but the newest, unless Enter or
+  // a click changed it (`notesOpen`, by version).
   var notesOpen = i.notesOpen && typeof i.notesOpen === "object" ? i.notesOpen : {}
   var notesFirst = clients.length + versions.lines.length
   var notes = info && info.changelog ? info.changelog.entries.map(function(e, n) {
     var age = e.publishedAt ? (sinceText(e.publishedAt, nowMs) || dateText(e.publishedAt)) : ""
-    var text = e.text.length > NOTES_MAX_CHARS ? e.text.slice(0, NOTES_MAX_CHARS - 1) + "…" : e.text
+    var text = e.text
     var first = noteFirstLine(text)
     var foldable = first !== text.trim()
     var open = notesOpen.hasOwnProperty(e.version) ? notesOpen[e.version] === true : n === 0
@@ -1649,6 +1650,9 @@ function addonPage(input) {
     "lines": clients.concat(versions.lines).concat(notes),
     "notes": notes,
     "moreUrl": moreUrl,
+    // What's new ends with the release page, for what the CLI itself cut: "More on
+    // GitHub", or "More on the web" for another safe host; "" with none (omad-8c50i.42).
+    "moreLink": moreUrl ? copy("page.notes.more", { "host": MORE_HOSTS[moreUrl.split("/")[2].toLowerCase()] || "the web" }) : "",
     "folders": folders,
     "needs": needs,
     "neededBy": neededBy,

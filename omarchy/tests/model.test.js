@@ -6198,6 +6198,37 @@ describe("the addon page", () => {
     expect(M.noteFirstLine("")).toBe("")
   })
 
+  // omad-8c50i.42: an open note is the whole entry as the CLI sent it, never cut at 400
+  // characters; one the CLI itself ended with "…" is kept exactly; What's new ends with
+  // the release page's words when there is one.
+  test("release notes are whole on the page, and What's new ends with More on its host", () => {
+    const info = M.reduceInfo(fixture("changelog"))
+    const long = "Fourth\n" + "- a change worth reading in full, line by line\n".repeat(22)
+    expect(long.length).toBeGreaterThanOrEqual(1000)
+    const cut = "Older\n" + "x".repeat(3998) + "…"
+    info.changelog.entries = [
+      { version: "v4", publishedAt: "", text: long },
+      { version: "v3", publishedAt: "", text: cut }]
+    const p = page({ info })
+    expect(p.notes.map((n) => [n.folded, n.shown === n.text, n.text.length])).toEqual([
+      [false, true, long.length], [true, false, cut.length]])
+    expect(p.notes[0].shown).toBe(long)
+    expect(p.notes[1].text).toBe(cut)
+    // Folded, its first line; opened again, all of it.
+    const folded = page({ info, notesOpen: { v4: false } })
+    expect([folded.notes[0].shown, folded.notes[0].hint]).toEqual(["Fourth …", "Show all (Enter)"])
+    expect(page({ info, notesOpen: { v4: true, v3: true } }).notes.map((n) => n.shown)).toEqual([long, cut])
+    // The release page's words, by its host.
+    const more = (url) => {
+      const i = M.reduceInfo(fixture("changelog"))
+      i.changelog.moreUrl = url
+      return page({ info: i }).moreLink
+    }
+    expect(more("https://github.com/o/foo/releases")).toBe("More on GitHub")
+    expect(more("https://example.org/foo/releases")).toBe("More on the web")
+    expect(more("")).toBe("")
+  })
+
   test("the page's read is info of its ref, on the network lane", () => {
     const built = M.buildArgv("addon_info", { ref: "gh:o/foo" }, opts({ label: "About gh:o/foo" })).argv
     expect(built.slice(built.indexOf("info"))).toEqual(["info", "--changelog", "--", "gh:o/foo"])

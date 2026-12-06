@@ -575,6 +575,21 @@ Item {
       }
     }
 
+    // What's new ends with the release page, for what the CLI itself cut: "More on
+    // GitHub" (omad-8c50i.42), as the Updates row's notes do.
+    Button {
+      objectName: "notesLink"
+      visible: !!root.page.moreLink && root.page.notes.length > 0
+      text: root.page.moreLink || ""
+      Accessible.role: Accessible.Link
+      Accessible.name: text
+      bordered: true
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      onClicked: root.openWeb(root.page.moreUrl)
+    }
+
     // ---- what it owns, needs and throws
     SectionHeader {
       objectName: "foldersHeader"

@@ -2304,6 +2304,44 @@ TestCase {
     compare(svc.runs.length, 0, "a note runs nothing")
   }
 
+  // omad-8c50i.42: an open note is the whole entry as the CLI sent it, never cut at 400
+  // characters, before a fold and after it; What's new ends with the release page's
+  // More on GitHub, which opens it in the browser, and with no release page, nothing.
+  function test_release_notes_are_whole_and_end_with_the_release_page() {
+    keyClick("2")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    var long = "Fourth\n" + "- a change worth reading in full\n".repeat(30)
+    verify(long.length > 400)
+    var info = function(moreUrl) {
+      return { "selection": { "ref": "gh:o/bar" }, "failed": "", "data": { "name": "Bar", "ref": "gh:o/bar", "about": null,
+        "aboutWhy": "", "latest": null, "installed": [], "changelog": { "entries": [
+          { "version": "v4", "publishedAt": "", "text": long },
+          { "version": "v3", "publishedAt": "", "text": "Third\n- faster" }], "truncated": false, "moreUrl": moreUrl },
+        "changelogWhy": "" } }
+    }
+    svc.addonInfo = info("https://github.com/o/bar/releases")
+    var clients = page.page.clients.length
+    var note = function(n) { return findChild(page, "note_n/" + n) }
+    var shown = function(n) { return findChild(note(n), "noteText").text }
+    compare(shown(0), long)
+    view.moveCursor(clients)
+    keyClick(Qt.Key_Return)
+    compare(shown(0), "Fourth …")
+    keyClick(Qt.Key_Return)
+    compare(shown(0), long, "Show all is all of it")
+    var link = findChild(page, "notesLink")
+    verify(link.visible)
+    compare(link.text, "More on GitHub")
+    var before = Quickshell.detachedCommands.length
+    link.clicked()
+    compare(json(Quickshell.detachedCommands.slice(before)), json([["omarchy-launch-browser", "https://github.com/o/bar/releases"]]))
+    // No release page: no link.
+    svc.addonInfo = info("")
+    verify(!findChild(page, "notesLink").visible)
+    compare(svc.runs.length, 0)
+  }
+
   // A hint of no installs nothing, and `i` says why instead of doing nothing (1n2p.25).
   function test_a_hint_of_no_offers_no_install() {
     keyClick("t")
