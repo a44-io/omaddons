@@ -1324,7 +1324,7 @@ mise upgrade github:a44-io/omaddons            # upgrade omaddons; the widget ke
 - **After play**, a stopped client gets its post-session checkpoint (`backup create --auto`) and its Lua errors read.
 - **Automatic updates** (`autoUpdate`, off by default). After a background check finds updates, while no client runs and no plan sheet is open, the widget previews [`update --auto`](#update-addon) and runs the plan only when it is exactly the Updates rows that have settled and needs nothing of you. A failure says so once and turns `autoUpdate` off.
 - **Notifications** of new Lua errors and updates wait while a client runs and carry names and counts only.
-- **Settings** (`,`). The panel's own (`panelWidth`, `refreshIntervalSec`, `autoCheck`, `autoUpdate`, `notifyErrors`, `notifyUpdates`, `notifyWhilePlaying`, `binary`) live in Omarchy's `shell.json`. So does `keyHint`, whether the Issues view suggests the line that binds a key to the panel after it is first opened by mouse. Its Copy the line and Not now turn it Off, and the sheet does not show it (`omarchy bar set a44.omaddons keyHint On` brings the tip back). omaddons' (`default_channel`, `running_policy`, `auto_backup`, `check_interval_hours`, `update_min_age_hours`, client names and families, the GitHub token's source) are read and set through `omaddons config`, `targets` and `auth github`. An empty `binary` runs `omaddons` from the desktop session's `PATH` until `status` names the path to run it by (`widget.binary`).
+- **Settings** (`,`). The panel's own (`panelWidth`, `refreshIntervalSec`, `autoCheck`, `autoUpdate`, `notifyErrors`, `notifyUpdates`, `notifyWhilePlaying`, `binary`) live in Omarchy's `shell.json`. So does `keyHint`, whether the Issues view suggests the line that binds a key to the panel after it is first opened by mouse. Its Copy the line and Not now turn it Off, and the sheet does not show it (`omarchy bar set a44.omaddons keyHint On` brings the tip back). So does `takeOverHint`, whether the Updates and Addons views, while no client manages an addon, offer the addons already there and lead to the Issues view's take-overs. Its Not now turns it Off, the sheet does not show it either, and the Issues view keeps every take-over (`omarchy bar set a44.omaddons takeOverHint On` brings the sentence back). omaddons' (`default_channel`, `running_policy`, `auto_backup`, `check_interval_hours`, `update_min_age_hours`, client names and families, the GitHub token's source) are read and set through `omaddons config`, `targets` and `auth github`. An empty `binary` runs `omaddons` from the desktop session's `PATH` until `status` names the path to run it by (`widget.binary`).
 - **IPC.** `omarchy-shell a44.omaddons state` prints the widget's state as one JSON object, and `refresh`, `check` and `show <view>` ask for a refresh, an update check, or the panel at a view (`updates`, `installed` for Addons, `search`, `errors`, `issues`, `backups` or `history`).
 - **Accessibility.** Every control has an accessible name and role, color never carries a state alone, text reaches 4.5:1 contrast on the supported themes, Esc leaves every layer, and with animations off, spinners stand still.
 
@@ -1354,13 +1354,15 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `o` | Every view | open the chosen client's AddOns folder (under All, the row's client) |
 | `b` | Every view | back up the chosen client's settings now, or every client's |
 | `d` | Every view | mark the new Lua errors shown as seen |
-| `Enter` `Space` | Updates | open the addon's page |
+| `Enter` `Space` | Updates | open the addon's page; with nothing managed, see what can be taken over |
+| `n` | Updates | with nothing managed, stop offering the addons already there, for good |
 | `u` | Updates | update this addon |
 | `p` | Updates | pin or unpin it |
 | `e` | Updates | show or hide the release notes since its version |
 | `S` | Updates | skip the release waiting, or offer a skipped one again |
 | `/` | Updates | filter the updates by name, source or state |
-| `Enter` `Space` | Addons | open the addon's page |
+| `Enter` `Space` | Addons | open the addon's page; with nothing managed, see what can be taken over |
+| `n` | Addons | with nothing managed, stop offering the addons already there, for good |
 | `u` | Addons | update this addon |
 | `p` | Addons | pin or unpin it |
 | `x` | Addons | remove it, after a confirmation |
@@ -1421,7 +1423,7 @@ Every gate checks these (`omarchy/tests/security.test.js` scans the widget's sou
 - Besides omaddons it runs seven desktop tools, each with a fixed argv: `inotifywait`, `omarchy-notification-send`, `xdg-open`, `omarchy-launch-browser` (only an `https:` link to GitHub, WoWInterface, Tukui or WowAce), `wl-copy` (text on its standard input, never an argument), `wl-paste` (only to read a pasted addon list) and `omarchy-launch-editor` (only for the `config.toml` path omaddons reported, which it opens in the editor `omarchy default editor` chose). To open its own panel it also runs `omarchy-shell shell summon a44.omaddons {}`, only when Omarchy's shell offers no summon call.
 - Only a checked pasted addon list (plain text, at most 64 KB) goes to an omaddons child's standard input, to the preview of `sync -`. Nothing pasted runs before the plan sheet's Yes.
 - It never gives consent: never `doctor gc`, `doctor undo`, or a command line holding `--force`, `--yes` or `--purge`. Its own repairs run bound to their preview (`doctor fix --only <id> --if-match <token>`).
-- It sets no variable of a child's environment and writes no file, and `keyHint`, the one setting it changes itself, is saved through Omarchy's shell.
+- It sets no variable of a child's environment and writes no file, and `keyHint` and `takeOverHint`, the two settings it changes itself, are saved through Omarchy's shell.
 - While `status` reports an interrupted change, it runs none of its silent changes (the after-play checkpoint, an automatic update).
 - It changes addons with no key pressed only for an automatic update.
 - It shows the CLI's strings as plain text and decides nothing from a warning's text or an issue's id.

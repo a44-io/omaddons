@@ -727,6 +727,31 @@ Item {
     return report(svc.run("adopt_target", { "target": target }, Model.copy("installed.take_over.label", { "client": client })))
   }
 
+  // See what can be taken over (omad-8c50i.39): the Issues view in the same scope, its
+  // cursor on the first take-over suggestion, in view; the other clients' follow it.
+  function seeTakeOver() {
+    showView("issues")
+    var rows = currentView && Array.isArray(currentView.rows) ? currentView.rows : []
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].go && rows[i].go.kind === "adopt") {
+        moveCursor(rows[i].index)
+        // Its row is laid out once the view is: then scrolled into view.
+        Qt.callLater(ensureCursorVisible)
+        break
+      }
+    }
+    return true
+  }
+
+  // Not now on the take-over sentence: `takeOverHint` Off for good, which the bar copy
+  // saves through Omarchy's shell, and gone at once (the session's own put-off). Issues
+  // keeps every take-over.
+  function putAwayTakeOver() {
+    settingRequested("takeOverHint", "Off")
+    if (svc && "takeOverPutAway" in svc) svc.takeOverPutAway = true
+    return true
+  }
+
   // The failure card's Copy details.
   function copyErrorDetails() {
     if (!svc || !lastError) return false
@@ -772,12 +797,9 @@ Item {
       return true
     }
     if (name === "backup") return backUp()
-    // Updates with nothing managed (omad-8c50i.4): take over the client the view names,
-    // through the take-over's plan sheet, as Issues' suggestion does.
-    if (name === "take_over") {
-      var offer = Model.takeOverTarget(targets, filter)
-      return !!offer && takeOver(offer.id)
-    }
+    // Updates and Addons with nothing managed (omad-8c50i.39): the addons already there.
+    if (name === "see_take_over") return seeTakeOver()
+    if (name === "not_now") return putAwayTakeOver()
     // A missing client's card (§2.2): scan for the clients again, or forget this one
     // through the plain `targets rm` its own problem offers (the forget plan sheet).
     if (name === "rescan") return typeof svc.rescan === "function" && svc.rescan() !== false

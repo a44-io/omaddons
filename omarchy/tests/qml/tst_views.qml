@@ -1180,6 +1180,83 @@ TestCase {
     compare(view.view, "search", "Search opens Search")
   }
 
+  // omad-8c50i.39: two clients, none managed, both holding addons to take over. Updates
+  // and Addons say so for both, with See what can be taken over (Enter) and Not now (n).
+  // Enter opens Issues on the first client's take-over; n turns `takeOverHint` Off, and
+  // both views lead to Search from then on.
+  function takeOverScene() {
+    var adopt = function(id) { return ["omaddons", "adopt", "-t", id] }
+    var reduced = Model.reduceStatus({ "ok": true, "schema_version": "1.1", "tool_version": "0.1.0", "command": "status", "exit_code": 0,
+      "data": { "summary": { "state": "idle", "targets": 2, "running": [], "updates": { "available": 0, "targets": [] },
+          "issues": { "p0": 0, "p1": 0, "p2": 0, "p3": 0 }, "errors": { "new": 0, "targets": [] }, "check_due": false, "widget_outdated": false },
+        "targets": [
+          { "id": "era", "display_name": "Classic Era", "addons": { "total": 0 }, "adoptable": 3, "adoptable_addons": 2, "issues": [] },
+          { "id": "retail", "display_name": "Retail", "addons": { "total": 0 }, "adoptable": 1, "adoptable_addons": 1, "issues": [] }] },
+      "commands": [{ "action": "adopt", "command": adopt("era").join(" "), "argv": adopt("era"), "destructive": false },
+        { "action": "adopt", "command": adopt("retail").join(" "), "argv": adopt("retail"), "destructive": false }] })
+    svc.summary = reduced.summary
+    svc.targets = reduced.targets
+    svc.commands = reduced.commands
+    svc.lists = Model.reduceList(listEnvelope([{ "id": "era", "key": "k-era", "label": "era", "counts": { "managed": 0, "unmanaged": 3 }, "addons": [] },
+      { "id": "retail", "key": "k-retail", "label": "retail", "counts": { "managed": 0, "unmanaged": 1 }, "addons": [] }]))
+  }
+
+  function test_with_nothing_managed_enter_sees_the_take_overs_and_n_puts_the_offer_away() {
+    takeOverScene()
+    // As the bar copy does: the setting applied at once, then saved.
+    var requested = []
+    view.settingRequested.connect(function(key, value) {
+      requested.push([key, value])
+      var next = Object.assign({}, svc.settings)
+      next[key] = value
+      svc.settings = next
+    })
+    var sentence = "No addons managed yet. omaddons can manage the 3 addons already on 2 of your clients safely as they are and "
+      + "nothing will be reinstalled or moved in the process."
+    for (var key of ["2", "1"]) {
+      keyClick(key)
+      var empty = findChild(content(), "stateEmpty")
+      verify(empty.visible)
+      compare([view.view, empty.sentence, empty.actionText, empty.actionKey, empty.secondText, empty.secondKey],
+        [view.view, sentence, "See what can be taken over", "Enter", "Not now", "n"])
+      verify(findChild(empty, "emptySecond").visible)
+    }
+    // Under one client: its own count.
+    view.setFilter("retail")
+    compare(findChild(content(), "stateEmpty").sentence, "No addons managed on Retail yet. omaddons can manage the addon already there "
+      + "safely as it is and nothing will be reinstalled or moved in the process.")
+    view.setFilter("")
+    // Enter: Issues, its cursor on Classic Era's take-over, the first.
+    verify(!view.cursorActive)
+    keyClick(Qt.Key_Return)
+    compare(view.view, "issues")
+    var issues = content()
+    var offers = issues.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
+    compare(json(offers.map(function(r) { return r.target })), json(["era", "retail"]))
+    compare([view.cursorActive, view.cursor], [true, offers[0].index])
+    compare(svc.runs.length, 0, "nothing ran")
+    // n in Addons: takeOverHint Off; both views lead to Search, in every scope.
+    keyClick("2")
+    keyClick("n")
+    compare(json(requested), json([["takeOverHint", "Off"]]))
+    for (var again of ["2", "1"]) {
+      keyClick(again)
+      var plain = findChild(content(), "stateEmpty")
+      compare([view.view, plain.sentence, plain.actionText, findChild(plain, "emptySecond").visible],
+        [view.view, "No addons yet. Find some in Search.", "Search", false])
+    }
+    view.setFilter("era")
+    compare(findChild(content(), "stateEmpty").sentence, "No addons on Classic Era yet. Find some in Search.")
+    view.setFilter("")
+    // Enter and n now do nothing there; Issues keeps both take-overs.
+    keyClick(Qt.Key_Return)
+    keyClick("n")
+    compare([view.view, requested.length], ["updates", 1])
+    keyClick("5")
+    compare(content().rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" }).length, 2)
+    compare(svc.runs.length, 0)
+  }
+
   function test_an_incompatible_binary_leaves_the_rows_inert() {
     keyClick("2")
     svc.phase = "incompatible"

@@ -344,6 +344,39 @@ TestCase {
     spy.destroy()
   }
 
+  // ---- the take-over sentence in Updates and Addons (omad-8c50i.39)
+
+  // Its two buttons, by the pointer: See what can be taken over does what Enter does
+  // (Issues, the cursor on the take-over), Not now what n does (takeOverHint Off, Search).
+  function test_the_take_over_sentences_buttons_by_mouse() {
+    var answers = quiet("status-adoptable")
+    answers.list = the("list-adoptable")
+    begin(answers)
+    var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
+    spy.target = frame
+    frame.showView("updates")
+    settle(answers)
+    laidOut()
+    var see = child("emptyAction", frame.currentView)
+    compare(see.text, "See what can be taken over")
+    mouseClick(see, see.width / 2, see.height / 2)
+    compare(frame.view, "issues")
+    settle(answers)
+    var offer = frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })[0]
+    compare([frame.cursorActive, frame.cursor, offer.target], [true, offer.index, "retail"])
+    compare(runningOf("adopt"), null, "one click previews nothing")
+    frame.showView("installed")
+    settle(answers)
+    laidOut()
+    var notNow = child("emptySecond", frame.currentView)
+    compare(notNow.text, "Not now")
+    mouseClick(notNow, notNow.width / 2, notNow.height / 2)
+    compare([spy.count, spy.signalArguments[0][0], spy.signalArguments[0][1]], [1, "takeOverHint", "Off"])
+    compare(child("viewState", frame.currentView).viewState.sentence, "No addons yet. Find some in Search.")
+    compare(frame.view, "installed")
+    spy.destroy()
+  }
+
   // ---- Search's chooser
 
   function test_searchs_chooser_follows_the_pointer_and_installs_on_one_click() {

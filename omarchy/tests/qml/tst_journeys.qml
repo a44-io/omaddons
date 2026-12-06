@@ -21,7 +21,8 @@ import "Fixtures.js" as Fixtures
 //      sheet naming the dependency it adds, each client's plan applied in turn.
 //   J4 undo yesterday: History, the change's page, its undo previewed and applied.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
-//      over from Issues, BugGrabber offered in Errors (no card above the views).
+//      over from Issues, where Updates' sentence leads; BugGrabber offered in Errors (no
+//      card above the views).
 //   J6 an undone update stays away (RG-36): with automatic updates on, the update undone
 //      from History; the next background check starts nothing; Updates shows the release
 //      skipped, and Offer again makes it an update row.
@@ -735,25 +736,31 @@ TestCase {
     compare(resultLine(), "Added Wrath 3.3.5a private server")
     settle(quiet("status-added"))
     tryVerify(function() { return frame.topPage === null }, 1000, "the page goes back once the client is here")
-    // Its folders taken over from Issues' suggestion for it, over the binary's take-over
-    // scene: no card above the views offers it (omad-8c50i.38).
+    // Its folders taken over, over the binary's take-over scene: no card above the views
+    // offers it (omad-8c50i.38). Updates' sentence leads to Issues, its cursor on the
+    // take-over's row (omad-8c50i.39), and that row's Take over previews it.
     var adoptable = quiet("status-adoptable")
     adoptable.list = the("list-adoptable")
     service.refresh()
     settle(adoptable)
     compare(findChild(frame, "onboardingCard"), null, "no first-run card")
-    frame.showView("issues")
+    frame.showView("updates")
+    settle(adoptable)
+    var see = child("emptyAction", frame.currentView)
+    compare(see.text, "See what can be taken over")
+    if (mouse) click(see)
+    else keyClick(Qt.Key_Return)
+    compare(frame.view, "issues")
     settle(adoptable)
     var issues = frame.currentView
     var offers = issues.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
     compare(offers.map(function(r) { return r.target }), ["retail"])
+    compare([frame.cursorActive, frame.cursor], [true, offers[0].index])
     if (mouse) {
       var fix = child("issueButton_fix", child("issueRow_" + offers[0].index, issues))
       compare(fix.text, "Take over Retail's addons")
       click(fix)
     } else {
-      frame.cursor = offers[0].index
-      frame.cursorActive = true
       keyClick(Qt.Key_Return)
     }
     answerChange("adopt", "adopt-preview")

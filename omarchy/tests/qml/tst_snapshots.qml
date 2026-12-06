@@ -807,6 +807,40 @@ TestCase {
     shoot("updates-empty")
   }
 
+  // omad-8c50i.39: no client manages an addon and every client holds some to take over:
+  // the sentence for all of them and its two buttons with their keys, at the narrowest
+  // panel too.
+  function takeOverScene() {
+    var scene = everyday()
+    var env = fixture("status-updates")
+    verify(env.data.targets.length >= 2, "the status fixture has two clients")
+    for (var t = 0; t < env.data.targets.length; t++) {
+      var target = env.data.targets[t]
+      target.addons = Object.assign({}, target.addons, { "total": 0 })
+      target.adoptable = 3 + t
+      target.adoptable_addons = 2 + t
+      // Nothing managed waits for an update either.
+      if (target.updates) target.updates = Object.assign({}, target.updates, { "available": 0, "pinned": 0, "blocked": 0, "failed": 0 })
+    }
+    env.data.summary.updates = { "available": 0, "targets": [] }
+    scene.status = { "text": text(env) }
+    scene.list = emptyList()
+    return scene
+  }
+
+  function test_updates_take_over() {
+    open(takeOverScene(), "updates")
+    verify(Model.offersTakeOver(findChild(frame.currentView, "viewState").viewState))
+    shoot("updates-take-over")
+  }
+
+  function test_installed_take_over_400() {
+    panelWidth = 400
+    open(takeOverScene(), "installed")
+    verify(Model.offersTakeOver(findChild(frame.currentView, "viewState").viewState))
+    shoot("installed-take-over-400")
+  }
+
   function test_updates_short() {
     open(everyday(), "updates")
     shoot("updates-short")

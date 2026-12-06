@@ -80,9 +80,15 @@ Item {
 
   function handleKey(name, cursor) {
     var row = cursor >= 0 && cursor < rows.length ? rows[cursor] : null
-    // Enter: the addon's page (1n2p.23); `u` updates.
+    // Enter: the addon's page (1n2p.23); `u` updates. With nothing managed, Enter and `n`
+    // are the take-over sentence's two buttons (omad-8c50i.39).
     if (name === "enter") {
       if (row) frame.openAddon(row.name, row.ref)
+      else if (Model.offersTakeOver(viewState)) frame.stateAction("see_take_over")
+      return true
+    }
+    if (name === "not_now") {
+      if (!row && Model.offersTakeOver(viewState)) frame.stateAction("not_now")
       return true
     }
     if (name === "update") {

@@ -350,6 +350,9 @@ var DEFAULT_SETTINGS = {
   // The keybinding tip, a suggestion in Issues (1n2p.32, omad-8c50i.21): On until the
   // player copies its line or puts it away.
   "keyHint": "On",
+  // The Updates and Addons views' take-over sentence while nothing is managed
+  // (omad-8c50i.39): On until the player's Not now.
+  "takeOverHint": "On",
   // Routine updates installed by themselves after a background check (1n2p.36): Off
   // until the player turns it on.
   "autoUpdate": "Off"
@@ -365,6 +368,7 @@ var SETTING_RULES = {
   "notifyWhilePlaying": { "type": "switch" },
   "refreshIntervalSec": { "type": "integer", "min": 30, "max": 3600, "step": 30 },
   "keyHint": { "type": "switch" },
+  "takeOverHint": { "type": "switch" },
   "autoUpdate": { "type": "switch" }
 }
 
@@ -412,8 +416,9 @@ function boolSetting(settings, key, def) {
 // ------------------------------------------------------------- the settings sheet (1n2p.31)
 
 // The panel's own settings, in the sheet's order (design doc §2.7). `keyHint` is the
-// Issues view's key tip, which its Copy the line and Not now turn Off: never a setting
-// a player picks (omad-8c50i.21).
+// Issues view's key tip, which its Copy the line and Not now turn Off (omad-8c50i.21),
+// and `takeOverHint` the Updates and Addons views' take-over sentence, which its Not now
+// turns Off (omad-8c50i.39): never settings a player picks.
 var PANEL_SETTING_KEYS = ["panelWidth", "refreshIntervalSec", "autoCheck", "autoUpdate", "notifyErrors", "notifyUpdates", "notifyWhilePlaying",
   "binary"]
 
@@ -2606,17 +2611,36 @@ function keyHintLine(pluginId) {
     + JSON.stringify(str(pluginId)) + " })"
 }
 
-// The client the Updates view's empty state offers to take over (omad-8c50i.4): the first
-// live client in `filter`'s scope, in order, that manages no addon and holds folders a
-// take-over would adopt (`status`'s `adoptable`, omad-3oru: an offer whose Take over
-// finds nothing is never made); null for none.
-function takeOverTarget(targets, filter) {
-  var live = liveTargets(scopeTargets(targets, filter))
-  for (var i = 0; i < live.length; i++) {
-    var t = live[i]
-    if (num(t.addons) === 0 && num(t.adoptable) > 0) return t
-  }
-  return null
+// The take-over the Updates and Addons views offer while no client in `filter`'s scope
+// manages an addon (omad-8c50i.39): every live client there holding folders a take-over
+// would adopt (`status`'s `adoptable`, as Issues' suggestions and the CLI's `adopt` hint
+// count them; omad-3oru: an offer whose take-over finds nothing is never made). `{clients,
+// n, addons}`: those clients in order, what their take-overs adopt in all, and whether
+// that counts addons; when any client lacks `adoptable_addons` (an older binary), every
+// client counts folders, never called addons (takeOverCount). null for none.
+function takeOverOffer(targets, filter) {
+  if (!managesNone(targets, filter)) return null
+  var clients = liveTargets(scopeTargets(targets, filter)).filter(function(t) { return num(t.adoptable) > 0 })
+  if (clients.length === 0) return null
+  var addons = clients.every(function(t) { return takeOverCount(t).addons })
+  var n = 0
+  for (var i = 0; i < clients.length; i++) n += addons ? takeOverCount(clients[i]).n : num(clients[i].adoptable)
+  return { "clients": clients, "n": n, "addons": addons }
+}
+
+// The offer's sentence: over several clients, how many addons on how many of them; over
+// one, that client and its own count.
+function takeOverSentence(offer) {
+  var one = offer.clients.length === 1
+  var slots = { "n": offer.n, "m": offer.clients.length, "client": offer.clients[0].displayName || offer.clients[0].id }
+  if (one) return copy(offer.addons ? "state.empty.take_over.client" : "state.empty.take_over.client.folders", slots)
+  return copy(offer.addons ? "state.empty.take_over.clients" : "state.empty.take_over.clients.folders", slots)
+}
+
+// Whether a `viewState` answer is the take-over sentence, whose two buttons Enter and `n`
+// press with no row to act on.
+function offersTakeOver(state) {
+  return !!state && state.state === "empty" && !!state.action && state.action.name === "see_take_over"
 }
 
 // What a take-over of `t` (a `targetOf` client) would adopt, as the Issues view's
@@ -3953,8 +3977,9 @@ function skippedNotices(skipped) {
 // search's query, and whether the full network lane refused the search for that query
 // and client (omad-xyip6.19): it is not on its way, so the view says it did not finish,
 // with Try again, whatever else the lane searches. The answer is `{view, state, glyph,
-// sentence, detail, action, refreshing, notices}`, `action` and each notice's `{name,
-// text}` or null.
+// sentence, detail, action, actions, refreshing, notices}`, `action` and each notice's
+// `{name, text}` or null; `actions` is every button of an empty state, `action` first
+// (the take-over sentence has two, each with its `key`, omad-8c50i.39).
 function viewState(view, input) {
   var i = input && typeof input === "object" ? input : {}
   var s = i.service && typeof i.service === "object" ? i.service : {}
@@ -3971,14 +3996,28 @@ function viewState(view, input) {
   // Rows on screen: the view's data, or rows from elsewhere (Issues lists `status`'s
   // problems before Lua errors are read).
   var have = viewHas(view, s, query, filter) || num(i.rows) > 0
-  var out = { "view": view, "state": "rows", "glyph": 0, "sentence": "", "detail": "", "action": null,
+  var out = { "view": view, "state": "rows", "glyph": 0, "sentence": "", "detail": "", "action": null, "actions": [],
     "refreshing": have && (reading || (view === "updates" && s.checking === true)), "notices": [] }
   var set = function(state, sentence, action) {
     out.state = state
     out.glyph = STATE_GLYPHS.hasOwnProperty(state) ? STATE_GLYPHS[state] : (EMPTY_GLYPHS[view] || 0)
     out.sentence = sentence
     out.action = action || null
+    out.actions = action ? [action] : []
   }
+  // With nothing managed in scope, Updates and Addons offer the addons already there
+  // (omad-8c50i.39): See what can be taken over (Enter) opens Issues, whose rows hold each
+  // client's take-over; Not now (n) turns `takeOverHint` Off, for good.
+  var offerTakeOver = function(offer) {
+    set("empty", takeOverSentence(offer), stateAction("see_take_over"))
+    out.action.key = keyHint("enter", view)
+    var notNow = stateAction("not_now")
+    notNow.key = keyHint("not_now", view)
+    out.actions = [out.action, notNow]
+    out.glyph = EMPTY_GLYPHS.installed
+  }
+  var offer = (view === "updates" || view === "installed") && s.takeOverPutAway !== true
+    && boolSetting(s.settings, "takeOverHint", true) ? takeOverOffer(targets, filter) : null
   // A missing client's scope (design doc §2.2, §6.5.2): one card in every view saying
   // what happened, with Rescan clients and, when its own problem offers the plain
   // `targets rm`, Forget; what a view still has of it (Issues lists that problem) stays
@@ -4059,11 +4098,10 @@ function viewState(view, input) {
   if (view === "updates") {
     if (!filter && targets.length === 0) set("empty", "")
     // Nothing managed in scope has nothing to check (omad-8c50i.4, design doc §2.1 "First
-    // run"): the addons already there to take over (takeOverTarget), else Search.
+    // run"): the addons already there to take over (omad-8c50i.39), else Search.
+    else if (offer) offerTakeOver(offer)
     else if (managesNone(targets, filter)) {
-      var adopt = takeOverTarget(targets, filter)
-      if (adopt) set("empty", copy("state.empty.updates.adopt", { "client": adopt.displayName || adopt.id }), stateAction("take_over"))
-      else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.none.client" : "state.empty.updates.none",
+      set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.none.client" : "state.empty.updates.none",
         { "client": client }), stateAction("search"))
       out.glyph = EMPTY_GLYPHS.installed
     }
@@ -4071,7 +4109,8 @@ function viewState(view, input) {
     else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.client" : "state.empty.updates",
       { "client": client, "age": sinceText(oldestCheck(targets, filter), nowMs) }), checkStale ? stateAction("check") : null)
   } else if (view === "installed") {
-    set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.installed.client" : "state.empty.installed", { "client": client }),
+    if (offer) offerTakeOver(offer)
+    else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.installed.client" : "state.empty.installed", { "client": client }),
       stateAction("search"))
   } else if (view === "search") {
     set("empty", copy("state.empty.search.query", { "query": query }))
@@ -6114,7 +6153,8 @@ if (typeof module !== "undefined") {
     KEY_HINT_KEY: KEY_HINT_KEY,
     keyHintLine: keyHintLine,
     managesNone: managesNone,
-    takeOverTarget: takeOverTarget,
+    takeOverOffer: takeOverOffer,
+    offersTakeOver: offersTakeOver,
     takeOverCount: takeOverCount,
     PATH_MAX_BYTES: PATH_MAX_BYTES,
     badgeText: badgeText,

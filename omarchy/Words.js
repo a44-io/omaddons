@@ -429,7 +429,25 @@ var COPY = {
   // No client in scope manages an addon (omad-8c50i.4): nothing to check yet.
   "state.empty.updates.none": "No addons yet. Find some in Search.",
   "state.empty.updates.none.client": "No addons on {client} yet. Find some in Search.",
-  "state.empty.updates.adopt": "No addons managed yet. Take over the ones already on {client}, or find more in Search.",
+  // Nothing managed in scope, and addons already there to take over (omad-8c50i.39): over
+  // several clients, how many on how many of them; over one, that client. Each in folders
+  // from a binary that counts folders only.
+  "state.empty.take_over.clients": {
+    "one": "No addons managed yet. omaddons can manage the 1 addon already on {m} of your clients safely as it is and nothing will be reinstalled or moved in the process.",
+    "other": "No addons managed yet. omaddons can manage the {n} addons already on {m} of your clients safely as they are and nothing will be reinstalled or moved in the process."
+  },
+  "state.empty.take_over.clients.folders": {
+    "one": "No addons managed yet. omaddons can manage the 1 folder already on {m} of your clients safely as it is and nothing will be reinstalled or moved in the process.",
+    "other": "No addons managed yet. omaddons can manage the {n} folders already on {m} of your clients safely as they are and nothing will be reinstalled or moved in the process."
+  },
+  "state.empty.take_over.client": {
+    "one": "No addons managed on {client} yet. omaddons can manage the addon already there safely as it is and nothing will be reinstalled or moved in the process.",
+    "other": "No addons managed on {client} yet. omaddons can manage the {n} addons already there safely as they are and nothing will be reinstalled or moved in the process."
+  },
+  "state.empty.take_over.client.folders": {
+    "one": "No addons managed on {client} yet. omaddons can manage the folder already there safely as it is and nothing will be reinstalled or moved in the process.",
+    "other": "No addons managed on {client} yet. omaddons can manage the {n} folders already there safely as they are and nothing will be reinstalled or moved in the process."
+  },
   "state.empty.installed": "No addons yet. Find some in Search.",
   "state.empty.installed.client": "No addons on {client} yet. Find some in Search.",
   "state.empty.search": "Type a name, or paste a link from GitHub, WoWInterface, Tukui or WowAce.",
@@ -560,7 +578,8 @@ var COPY = {
   "state.action.retry": "Try again",
   "state.action.check": "Check for updates",
   "state.action.search": "Search",
-  "state.action.take_over": "Take over",
+  "state.action.see_take_over": "See what can be taken over",
+  "state.action.not_now": "Not now",
   "state.action.backup": "Back up now",
   "state.action.read_errors": "Read again",
   "state.action.refresh_backups": "Refresh",

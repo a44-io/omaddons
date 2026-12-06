@@ -66,6 +66,9 @@ Item {
   // good once the shell saves it).
   property bool openedByMouse: false
   property bool keyTipPutAway: false
+  // The Updates and Addons views' take-over sentence put away by its Not now
+  // (omad-8c50i.39), for the shell's lifetime; `takeOverHint` keeps it away for good.
+  property bool takeOverPutAway: false
   property var targets: []
   property var summary: null
   property var lastChange: null

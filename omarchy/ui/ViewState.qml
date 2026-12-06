@@ -21,6 +21,9 @@ Column {
   readonly property bool refreshing: !!viewState && viewState.refreshing === true
   // Any list the notices come as (a JS array, or a list a model handed over).
   readonly property var notices: viewState && viewState.notices && typeof viewState.notices.length === "number" ? viewState.notices : []
+  // The empty state's second button, after its action, or null.
+  readonly property var secondAction: viewState && viewState.actions && typeof viewState.actions.length === "number"
+    && viewState.actions.length > 1 ? viewState.actions[1] : null
 
   property color foreground: Commons.Color.foreground
   property color dim: Model.dimColor(foreground, Commons.Color.popups.background)
@@ -98,8 +101,13 @@ Column {
     sentence: root.viewState ? String(root.viewState.sentence || "") : ""
     detail: root.viewState ? String(root.viewState.detail || "") : ""
     actionText: root.viewState && root.viewState.action ? String(root.viewState.action.text || "") : ""
+    actionKey: root.viewState && root.viewState.action ? String(root.viewState.action.key || "") : ""
+    // The take-over sentence's Not now (omad-8c50i.39), the one state with a second button.
+    secondText: root.secondAction ? String(root.secondAction.text || "") : ""
+    secondKey: root.secondAction ? String(root.secondAction.key || "") : ""
     foreground: root.foreground
     fontFamily: root.fontFamily
     onAction: if (root.viewState && root.viewState.action) root.action(root.viewState.action.name)
+    onSecond: if (root.secondAction) root.action(root.secondAction.name)
   }
 }

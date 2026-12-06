@@ -306,19 +306,16 @@ TestCase {
     frame.helpOpen = false
     tryVerify(function() { return child("keyCatcher").activeFocus }, 1000, "the panel has the keys")
     verify(!frame.cursorActive, "no row is highlighted")
-    var before = ProcessRegistry.launches.length
+    // Updates' take-over sentence (omad-8c50i.39): Enter is its See what can be taken over,
+    // which runs nothing and opens Issues with the cursor on the take-over's row.
     keyClick(Qt.Key_Return)
-    keyClick(Qt.Key_Space)
-    keyClick("n")
-    compare(ProcessRegistry.launches.length, before, "Enter, Space and n ran nothing")
-    compare([frame.topPage, frame.view], [null, "updates"])
-    // Issues: the take-over is its own row, whose Enter previews it.
-    frame.showView("issues")
+    compare(runningOf("adopt"), null, "Enter in Updates previews nothing")
+    compare([frame.topPage, frame.view], [null, "issues"])
     settle(answers)
     var rows = frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
     compare(rows.map(function(r) { return [r.title, r.target] }), [["2 addons on Retail were installed by hand or by another addon manager.", "retail"]])
-    frame.cursor = rows[0].index
-    frame.cursorActive = true
+    compare([frame.cursorActive, frame.cursor], [true, rows[0].index])
+    // Issues: the take-over's own row, whose Enter previews it.
     keyClick(Qt.Key_Return)
     var preview = runningOf("adopt")
     verify(preview !== null, "Enter previews the take-over")
@@ -374,23 +371,46 @@ TestCase {
     spy.destroy()
   }
 
-  // omad-8c50i.4: with nothing managed, Updates offers the take-over; nothing there says
-  // to check for updates.
-  function test_updates_with_nothing_managed_offers_the_take_over() {
+  // omad-8c50i.4, .39: with nothing managed, Updates and Addons offer the addons already
+  // there, never to check for updates. See what can be taken over opens Issues on the
+  // take-over; Not now turns `takeOverHint` Off, and both views lead to Search from then
+  // on, while Issues keeps the take-over.
+  function test_updates_and_addons_with_nothing_managed_offer_the_addons_already_there() {
     var answers = scene("status-adoptable")
     answers.list = the("list-adoptable")
     settle(answers)
+    var sentence = "No addons managed on Retail yet. omaddons can manage the 2 addons already there safely as they are and "
+      + "nothing will be reinstalled or moved in the process."
+    for (var name of ["installed", "updates"]) {
+      frame.showView(name)
+      settle(answers)
+      compare([name, child("viewState", frame.currentView).viewState.sentence], [name, sentence])
+      compare([child("emptyAction", frame.currentView).text, child("emptySecond", frame.currentView).text],
+        ["See what can be taken over", "Not now"])
+    }
+    child("emptyAction", frame.currentView).clicked()
+    compare(runningOf("adopt"), null, "it previews nothing")
+    compare(frame.view, "issues")
+    var offer = frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })[0]
+    compare([frame.cursorActive, frame.cursor], [true, offer.index])
+    // Not now.
+    var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
+    spy.target = frame
     frame.showView("updates")
     settle(answers)
-    compare(child("viewState", frame.currentView).viewState.sentence,
-      "No addons managed yet. Take over the ones already on Retail, or find more in Search.")
-    var button = child("emptyAction", frame.currentView)
-    compare(button.text, "Take over")
-    button.clicked()
-    var preview = runningOf("adopt")
-    verify(preview !== null, "Take over previews")
-    compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
-    verify(preview.command.indexOf("--dry-run") !== -1)
+    child("emptySecond", frame.currentView).clicked()
+    compare([spy.count, spy.signalArguments[0][0], spy.signalArguments[0][1]], [1, "takeOverHint", "Off"])
+    verify(service.takeOverPutAway, "gone at once")
+    compare(child("viewState", frame.currentView).viewState.sentence, "No addons yet. Find some in Search.")
+    compare([child("emptyAction", frame.currentView).text, child("emptySecond", frame.currentView).visible], ["Search", false])
+    frame.showView("installed")
+    settle(answers)
+    compare(child("viewState", frame.currentView).viewState.sentence, "No addons yet. Find some in Search.")
+    frame.showView("issues")
+    settle(answers)
+    compare(frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" }).length, 1, "Issues keeps it")
+    compare(runningOf("adopt"), null)
+    spy.destroy()
   }
 
   // With nothing to take over either, Updates leads to Search.
@@ -536,12 +556,17 @@ TestCase {
     keyClick("n")
     compare(spy.count, 0, "n on another row requests nothing")
     verify(tipRow() !== null)
-    // Another view: n says it does nothing there.
-    frame.showView("updates")
+    // A view with no n of its own: n says it does nothing there. In Updates, with addons
+    // managed, it does nothing to the tip either.
+    frame.showView("history")
     settle(answers)
     keyClick("n")
     compare(spy.count, 0)
     compare(frame.keyNote, "Nothing to put away here")
+    frame.showView("updates")
+    settle(answers)
+    keyClick("n")
+    compare(spy.count, 0)
     // One client's scope: no tip.
     frame.showView("issues")
     settle(answers)

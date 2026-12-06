@@ -84,7 +84,8 @@ describe("settings", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "manifest.json"), "utf8"))
     const schema = manifest.barWidget.schema
     for (const s of schema) expect([s.key, typeof s.description === "string" && s.description.length > 0]).toEqual([s.key, true])
-    expect(M.PANEL_SETTING_KEYS.slice().sort()).toEqual(schema.map((s) => s.key).filter((k) => k !== "keyHint").sort())
+    // The two the panel sets itself (omad-8c50i.21, .39) are never in the sheet.
+    expect(M.PANEL_SETTING_KEYS.slice().sort()).toEqual(schema.map((s) => s.key).filter((k) => k !== "keyHint" && k !== "takeOverHint").sort())
     for (const s of schema.filter((x) => x.type === "integer")) {
       const rule = M.SETTING_RULES[s.key]
       expect([rule.min, rule.max, rule.step]).toEqual([s.min, s.max, s.step])
@@ -1351,22 +1352,26 @@ describe("first run", () => {
     expect(M.welcomeCard(added.summary, added.targets)).toBeNull()
   })
 
-  test("Updates offers the take-over of the first client that manages nothing (omad-8c50i.4)", () => {
+  test("Updates and Addons offer the addons already there over the binary's take-over scene (omad-8c50i.39)", () => {
     const adoptable = M.reduceStatus(fixture("status-adoptable"))
-    expect(M.takeOverTarget(adoptable.targets, "").id).toBe("retail")
-    expect(M.takeOverTarget(adoptable.targets, "retail").id).toBe("retail")
-    expect(M.takeOverTarget([], "")).toBeNull()
-    // Folders nothing identifies: no take-over, whose Take over… would find nothing (omad-3oru).
-    expect(M.takeOverTarget(adoptable.targets.map((t) => Object.assign({}, t, { adoptable: 0 })), "")).toBeNull()
+    const offer = M.takeOverOffer(adoptable.targets, "")
+    expect([offer.clients.map((t) => t.id), offer.n, offer.addons]).toEqual([["retail"], 2, true])
+    expect(M.takeOverOffer(adoptable.targets, "retail").clients.map((t) => t.id)).toEqual(["retail"])
+    expect(M.takeOverOffer([], "")).toBeNull()
+    // Folders nothing identifies: no offer, whose take-over would find nothing (omad-3oru).
+    expect(M.takeOverOffer(adoptable.targets.map((t) => Object.assign({}, t, { adoptable: 0 })), "")).toBeNull()
     const service = { targets: adoptable.targets, lists: M.reduceList(fixture("list-adoptable")), reading: [], outcomes: {} }
-    const view = M.viewState("updates", { service, filter: "", rows: 0, allRows: 0, nowMs: NOW })
-    expect([view.state, view.sentence, view.action.name])
-      .toEqual(["empty", "No addons managed yet. Take over the ones already on Retail, or find more in Search.", "take_over"])
+    for (const name of ["updates", "installed"]) {
+      const view = M.viewState(name, { service, filter: "", rows: 0, allRows: 0, nowMs: NOW })
+      expect([name, view.state, view.sentence, view.actions.map((a) => a.name)]).toEqual([name, "empty",
+        "No addons managed on Retail yet. omaddons can manage the 2 addons already there safely as they are and nothing will be "
+          + "reinstalled or moved in the process.", ["see_take_over", "not_now"]])
+    }
     expect(M.managesNone(adoptable.targets, "")).toBe(true)
     // Once an addon is managed there, nothing is offered and the usual states come back.
     const adopted = M.reduceStatus(fixture("status-adopted"))
     expect(M.managesNone(adopted.targets, "")).toBe(false)
-    expect(M.takeOverTarget(adopted.targets, "")).toBeNull()
+    expect(M.takeOverOffer(adopted.targets, "")).toBeNull()
   })
 
   test("the Issues suggestion counts the addons a take-over adopts, or folders from a binary that cannot (omad-8c50i.8)", () => {
@@ -1861,10 +1866,8 @@ describe("the key map", () => {
     ], ([name, context]) => M.panelKey(name, context))
   })
 
-  // omad-0f54m (design J5): the first run's card is looked up before the view, while it
-  // shows: Enter presses its first button unless a row is highlighted, n its Not now.
-  // omad-8c50i.38: no first-run card takes a key. Enter, Space and n are each view's own,
-  // as its rows say, highlighted row or not.
+  // omad-8c50i.38: no first-run card takes a key (omad-0f54m's is gone). Enter, Space and
+  // n are each view's own, as its rows say, highlighted row or not.
   test("Enter, Space and n are the views' own: no card above the views takes them", () => {
     expect(M.onboardingKey).toBeUndefined()
     expect(M.KEYMAP.filter((r) => r.context === "onboarding")).toEqual([])
@@ -1872,15 +1875,17 @@ describe("the key map", () => {
     for (const v of M.VIEWS) {
       expect([v, M.panelKey("Enter", v).action, M.panelKey("Space", v).action]).toEqual([v, "enter", "enter"])
     }
-    // n is the Issues view's (the key tip put away, omad-8c50i.21), says it does nothing
-    // in every other view, is no key of the frame, and the catcher never keeps it.
+    // n puts away what the panel offers by itself: the key tip in Issues (omad-8c50i.21),
+    // the take-over sentence in Updates and Addons (omad-8c50i.39). It says it does
+    // nothing in every other view, is no key of the frame, and the catcher never keeps it.
+    const putsAway = ["updates", "installed", "issues"]
     for (const v of M.VIEWS) {
-      expect([v, M.panelKey("n", v)]).toEqual([v, v === "issues" ? { action: "not_now", step: M.panelKey("n", "issues").step }
+      expect([v, M.panelKey("n", v)]).toEqual([v, putsAway.includes(v) ? { action: "not_now", step: M.panelKey("n", v).step }
         : { action: null, note: "Nothing to put away here" }])
     }
     expect(M.keyRow("n", "panel")).toBeNull()
     expect(CATCHER).not.toContain("n")
-    expect(M.withKey("Not now", "not_now", "issues")).toBe("Not now (n)")
+    for (const v of putsAway) expect([v, M.withKey("Not now", "not_now", v)]).toEqual([v, "Not now (n)"])
   })
 
   test("no key is bound twice where one lookup reads", () => {
@@ -2023,8 +2028,8 @@ describe("the key map", () => {
     // No first-run card, so no section of its own anywhere (omad-8c50i.38).
     for (const v of M.VIEWS.concat(["page", "card"])) expect([v, titles(v).includes("First-run card")]).toEqual([v, false])
     const updates = M.helpSections("updates")[0]
-    expect(updates.rows.map((r) => r.hint)).toEqual(["Enter", "u", "p", "e", "S", "/"])
-    expect(updates.rows[0]).toEqual({ hint: "Enter", label: "open the addon's page" })
+    expect(updates.rows.map((r) => r.hint)).toEqual(["Enter", "n", "u", "p", "e", "S", "/"])
+    expect(updates.rows[0]).toEqual({ hint: "Enter", label: "open the addon's page; with nothing managed, see what can be taken over" })
     // Every row of those contexts, once.
     const listed = M.helpSections("installed").flatMap((s) => s.rows).length
     expect(listed).toBe(M.KEYMAP.filter((r) => ["installed", "filter", "view", "panel", "sheet"].includes(r.context)).length)
@@ -6790,28 +6795,74 @@ describe("viewState", () => {
     for (const [name, got, expected] of cases) expect([name, got]).toEqual([name, expected])
   })
 
-  test("Updates with nothing managed leads to Search, or to taking over the addons already there (omad-8c50i.4)", () => {
+  test("Updates and Addons with nothing managed offer the addons already there on every client, else Search (omad-8c50i.4, .39)", () => {
     const ids = targets().map((t) => t.id)
     const [first, second] = ids
     const name = (id) => targets().find((t) => t.id === id).displayName
-    const none = targets().map((t) => Object.assign({}, t, { addons: 0, adoptable: 0 }))
-    const adoptableOn = (id) => none.map((t) => (t.id === id ? Object.assign({}, t, { adoptable: 3 }) : t))
+    const none = targets().map((t) => Object.assign({}, t, { addons: 0, adoptable: 0, adoptableAddons: null }))
+    const adoptableOn = (id) => none.map((t) => (t.id === id ? Object.assign({}, t, { adoptable: 3, adoptableAddons: 2 }) : t))
     const onlySecondEmpty = targets().map((t) => (t.id === second ? Object.assign({}, t, { addons: 0, adoptable: 0 }) : t))
     const unknown = targets().map((t) => Object.assign({}, t, { addons: null }))
+    // The owner's QA: seven clients, none managed, three holding addons to take over: 2,
+    // 1 and 1 addons, in 3, 1 and 2 folders.
+    const seven = Array.from({ length: 7 }, (_, i) => Object.assign({}, none[0], { id: "c" + i, displayName: "Client " + i }))
+    const holding = { c1: [3, 2], c4: [1, 1], c6: [2, 1] }
+    const qa = seven.map((t) => (holding[t.id] ? Object.assign({}, t, { adoptable: holding[t.id][0], adoptableAddons: holding[t.id][1] }) : t))
+    // A binary without `adoptable_addons` counts folders only.
+    const older = qa.map((t) => Object.assign({}, t, { adoptableAddons: null }))
+    const tail = " safely as they are and nothing will be reinstalled or moved in the process."
     expect(ids.length).toBeGreaterThan(1)
+    for (const view of ["updates", "installed"]) {
+      const cases = [
+        ["seven_clients", state(view, service({ lists: lists(), targets: qa })),
+          ["empty", "No addons managed yet. omaddons can manage the 4 addons already on 3 of your clients" + tail, "see_take_over", false, []]],
+        // Under one of them: that client and its own count.
+        ["one_of_them", state(view, service({ lists: lists(), targets: qa }), { filter: "c1" }),
+          ["empty", "No addons managed on Client 1 yet. omaddons can manage the 2 addons already there" + tail, "see_take_over", false, []]],
+        ["one_addon", state(view, service({ lists: lists(), targets: qa }), { filter: "c4" }),
+          ["empty", "No addons managed on Client 4 yet. omaddons can manage the addon already there safely as it is and nothing will be "
+            + "reinstalled or moved in the process.", "see_take_over", false, []]],
+        // One client under All holds them: it is named.
+        ["one_client_under_all", state(view, service({ lists: lists(), targets: adoptableOn(second) })),
+          ["empty", `No addons managed on ${name(second)} yet. omaddons can manage the 2 addons already there` + tail, "see_take_over", false, []]],
+        // Folders, never called addons.
+        ["older_binary", state(view, service({ lists: lists(), targets: older })),
+          ["empty", "No addons managed yet. omaddons can manage the 6 folders already on 3 of your clients" + tail, "see_take_over", false, []]],
+        ["older_binary_one_client", state(view, service({ lists: lists(), targets: older }), { filter: "c6" }),
+          ["empty", "No addons managed on Client 6 yet. omaddons can manage the 2 folders already there" + tail, "see_take_over", false, []]],
+        // Not now, for good (`takeOverHint` Off) or for the shell's lifetime: Search, in
+        // every scope.
+        ["put_away", state(view, service({ lists: lists(), targets: qa, settings: { takeOverHint: "Off" } })),
+          ["empty", "No addons yet. Find some in Search.", "search", false, []]],
+        ["put_away_on_a_client", state(view, service({ lists: lists(), targets: qa, takeOverPutAway: true }), { filter: "c1" }),
+          ["empty", "No addons on Client 1 yet. Find some in Search.", "search", false, []]],
+        // The scope's client only: another client's folders are not this one's to offer.
+        ["take_over_elsewhere", state(view, service({ lists: lists(), targets: adoptableOn(second) }), { filter: first }),
+          ["empty", `No addons on ${name(first)} yet. Find some in Search.`, "search", false, []]],
+        ["nothing_to_take_over", state(view, service({ lists: lists(), targets: none })),
+          ["empty", "No addons yet. Find some in Search.", "search", false, []]],
+      ]
+      for (const [label, got, expected] of cases) expect([view, label, got]).toEqual([view, label, expected])
+      // Its two buttons, each with its key.
+      const offered = M.viewState(view, { service: service({ lists: lists(), targets: qa }) })
+      expect([view, offered.actions.map((a) => [a.name, a.text, a.key])]).toEqual([view,
+        [["see_take_over", "See what can be taken over", "Enter"], ["not_now", "Not now", "n"]]])
+      expect([view, offered.action, M.offersTakeOver(offered)]).toEqual([view, offered.actions[0], true])
+      // A client in scope manages an addon: no take-over sentence.
+      const manages = qa.map((t) => (t.id === "c0" ? Object.assign({}, t, { addons: 1 }) : t))
+      expect([view, M.offersTakeOver(M.viewState(view, { service: service({ lists: lists(), targets: manages }) }))]).toEqual([view, false])
+      expect(M.offersTakeOver(M.viewState(view, { service: service({ lists: lists(), targets: none }) }))).toBe(false)
+    }
+    // A plain empty state has its one action, in the list too.
+    const search = M.viewState("installed", { service: service({ lists: lists(), targets: none }) })
+    expect(search.actions).toEqual([search.action])
+    expect(M.viewState("updates", { service: service({ lists: lists(), targets: unknown }) }).actions).toEqual([])
     const cases = [
-      ["nothing_managed", state("updates", service({ lists: lists(), targets: none })),
-        ["empty", "No addons yet. Find some in Search.", "search", false, []]],
       ["nothing_managed_never_checked", state("updates", service({ lists: lists(),
         targets: none.map((t) => Object.assign({}, t, { updates: Object.assign({}, t.updates, { checkedAt: null }) })) })),
         ["empty", "No addons yet. Find some in Search.", "search", false, []]],
       ["nothing_managed_on_a_client", state("updates", service({ lists: lists(), targets: onlySecondEmpty }), { filter: second, allRows: 2 }),
         ["filteredEmpty", `No addons on ${name(second)} yet. Find some in Search.`, "search", false, []]],
-      ["take_over", state("updates", service({ lists: lists(), targets: adoptableOn(second) })),
-        ["empty", `No addons managed yet. Take over the ones already on ${name(second)}, or find more in Search.`, "take_over", false, []]],
-      // The scope's client only: another client's folders are not this one's to offer.
-      ["take_over_elsewhere", state("updates", service({ lists: lists(), targets: adoptableOn(second) }), { filter: first }),
-        ["empty", `No addons on ${name(first)} yet. Find some in Search.`, "search", false, []]],
       // Another client manages addons: All keeps today's states.
       ["another_client_manages", state("updates", service({ lists: lists(), targets: onlySecondEmpty })),
         ["empty", "All up to date. Checked 25 min ago.", null, false, []]],
@@ -6820,7 +6871,6 @@ describe("viewState", () => {
         ["empty", "All up to date. Checked 25 min ago.", null, false, []]],
     ]
     for (const [label, got, expected] of cases) expect([label, got]).toEqual([label, expected])
-    expect(M.viewState("updates", { service: service({ lists: lists(), targets: adoptableOn(second) }) }).action.text).toBe("Take over")
     // No good news, so no check mark: the Addons view's glyph, whose sentence this is
     // (omad-8c50i.7). Every other empty Updates keeps the check.
     const shown = (view, ts, input) => M.viewState(view, Object.assign({ service: service({ lists: lists(), targets: ts }),
@@ -6942,7 +6992,7 @@ describe("viewState", () => {
       for (const outcome of [{}, { [M.VIEW_RESOURCES[view]]: "failed" }]) {
         const v = M.viewState(view, { service: service({ outcomes: outcome }), query: "q" })
         words.push(v.sentence)
-        expect([view, Object.keys(v)]).toEqual([view, ["view", "state", "glyph", "sentence", "detail", "action", "refreshing", "notices"]])
+        expect([view, Object.keys(v)]).toEqual([view, ["view", "state", "glyph", "sentence", "detail", "action", "actions", "refreshing", "notices"]])
       }
     }
     for (const w of words) expect([w, /\b(plan|preview|token|precondition|target|ref)\b/i.test(w)]).toEqual([w, false])
