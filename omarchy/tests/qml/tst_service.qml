@@ -252,7 +252,7 @@ TestCase {
   // and the directory the doorbell's watcher watches. No watcher before that answer.
   function test_startup_runs_status_through_path_then_the_path_it_names() {
     var launch = lastRun("status")
-    compare(launch.command, ["omaddons", "--json", "--actor", "widget", "--reason", "Refresh (bar widget)", "status", "--cached", "-v"])
+    compare(launch.command, ["omaddons", "--json", "--actor", "widget", "--reason", "Refreshing (bar widget)", "status", "--cached", "-v"])
     // No environment of the widget's own: the child inherits the session's.
     compare(launch.environment, {})
     compare(bell(), null, "no watcher before an answer names its directory")
@@ -906,6 +906,11 @@ TestCase {
 
   function test_a_dismissal_keeps_its_read_bound_token() {
     ready(0)
+    // A status that names the client, as the binary's does.
+    service.refresh()
+    var named = JSON.parse(statusEnvelope(0))
+    named.data.targets[0].display_name = "Retail"
+    answer(lastRun("status"), JSON.stringify(named))
     var token = "pc1:" + "3".repeat(64)
     compare(service.dismissErrors([{ "target": "retail", "token": token }]), "")
     var launch = lastRun("errors")
@@ -913,6 +918,31 @@ TestCase {
     compare(launch.command[launch.command.indexOf("--if-match") + 1], token)
     verify(launch.command.indexOf("--dry-run") === -1, "no preview")
     compare(runs("apply").length, 0)
+    // In the button's words, the client by the name status gives it (omad-8c50i.23): the
+    // activity bar, a failure line and History's reason.
+    compare(service.activity.label, "Marking Retail's Lua errors as seen")
+    verify(launch.command.indexOf("Marking Retail's Lua errors as seen (bar widget)") !== -1, JSON.stringify(launch.command))
+  }
+
+  function test_nothing_new_to_mark_as_seen_is_said_in_words() {
+    ready(0)
+    compare(service.dismissErrors([]), "No new Lua errors to mark as seen")
+    compare(service.retryFailure(), "Nothing to try again")
+    compare(service.confirmYes(), "Nothing to confirm")
+    compare(service.installEach("gh:o/foo", "Foo", ["retail"]), "Choose two clients or more")
+    // What the panel itself got wrong: one sentence, never its detail.
+    compare(service.run("no_such_template", {}, "x"), "That didn't work: the panel asked for something it can't run")
+    compare(service.runCliArgv(["rm", "-rf", "/"], "x"), "That didn't work: the panel asked for something it can't run")
+  }
+
+  // A timed-out read's failure line names what it read in the player's words, never a
+  // view's old name (omad-8c50i.23).
+  function test_a_list_read_that_times_out_says_reading_your_addons() {
+    make({ "localDeadlineMs": 300 })
+    ready(0)
+    service.readList()
+    tryVerify(function() { return service.outcomes.list === "timeout" }, 2000, "the silent list read times out")
+    compare(service.lastError.message, "Reading your addons didn't finish: omaddons took too long")
   }
 
   function test_state_reports_the_last_preview() {
@@ -935,7 +965,11 @@ TestCase {
     compare(service.runCliArgv(["omaddons", "undo", "--run", "01M5JHFF8X0FXBT1K068DQKCHG"], "Undo"), "")
     var preview = lastRun("undo")
     verify(preview.command.indexOf("--dry-run") !== -1)
-    verify(service.runCliArgv(["omaddons", "--actor", "agent", "update"], "x").indexOf("widget_flag") !== -1)
+    // An argv the classifier refuses (a widget flag of its own): one sentence for the
+    // player, nothing run; the reason goes to the shell's log (omad-8c50i.23).
+    var updates = runs("update").length
+    compare(service.runCliArgv(["omaddons", "--actor", "agent", "update"], "x"), "That didn't work: the panel asked for something it can't run")
+    compare(runs("update").length, updates)
     // Undo last asks first, and Yes applies the preview's plan (M4-D28).
     answer(preview, planPreview("undo", [planItem({ "op": "undo", "addon": null, "source": null, "release_id": null, "asset": null,
       "from_version": null, "to_version": null })], { "routine": false, "reasons": ["destructive"] },
@@ -1837,10 +1871,12 @@ TestCase {
     compare(service.reading.indexOf("addon_info"), -1)
     compare(service.lastError, null, "no failure card: nothing ran")
     freeOnePlace()
-    compare(service.readAddonInfo("gh:o/foo"), true)
+    compare(service.readAddonInfo("gh:o/foo", "Foo"), true)
     compare([service.addonInfo.data, service.addonInfo.failed], [null, ""], "reading, as a page just opened")
     drainNetworkTo("addon_info")
     compare(words(lastRun("info").command), ["info", "--changelog", "--", "gh:o/foo"])
+    // The addon by the page's name, never its ref (omad-8c50i.23).
+    verify(lastRun("info").command.indexOf("Reading about Foo (bar widget)") !== -1, JSON.stringify(lastRun("info").command))
   }
 
   // Its Versions' read the same way: refused, it is said and may be asked again, where a
@@ -1861,6 +1897,8 @@ TestCase {
     compare(service.queues.network.length, queued)
     drainNetworkTo("addon_releases")
     compare(words(lastRun("info").command), ["info", "--releases", "--", "gh:o/foo"])
+    // With no name from the page, what its ref names: never the ref (omad-8c50i.23).
+    verify(lastRun("info").command.indexOf("Listing foo's releases (bar widget)") !== -1, JSON.stringify(lastRun("info").command))
   }
 
   // A row's release notes the same way; notes already read for that row stay as read.
@@ -1953,7 +1991,7 @@ TestCase {
     var full = lastRun("status")
     compare(runs("status").length, statuses + 1, "one scan for the hint")
     compare(words(full.command), ["status", "-v"])
-    verify(full.command.indexOf("Scan for clients (bar widget)") !== -1, JSON.stringify(full.command))
+    verify(full.command.indexOf("Looking for clients (bar widget)") !== -1, JSON.stringify(full.command))
     answer(full, statusEnvelope(0))
     verify(service.lastFullScanAt > 0)
     // The widget start's settings checkpoint, and the status after it: cached, no hint,
@@ -1981,7 +2019,7 @@ TestCase {
     answer(slow, envelope("backup list", { "targets": [] }))
     var status = lastRun("status")
     compare(runs("status").length, statuses + 1)
-    compare(status.command.slice(4), ["--reason", "Refresh (bar widget)", "status", "--cached", "-v"], "the refresh's status took the open's place")
+    compare(status.command.slice(4), ["--reason", "Refreshing (bar widget)", "status", "--cached", "-v"], "the refresh's status took the open's place")
     answer(status, statusEnvelope(0))
     var errors = lastRun("errors")
     verify(errors !== null, "the open's errors read follows its status")

@@ -413,7 +413,7 @@ TestCase {
     compare([service.lastError.title, service.lastError.buttons.map(function(b) { return b.name })], ["omaddons is busy", ["retry"]])
     // Nothing to try again: said, and nothing runs.
     service.dismissError()
-    compare(service.retryFailure(), "nothing to try again")
+    compare(service.retryFailure(), "Nothing to try again")
   }
 
   function test_undo_last_confirms_through_apply() {

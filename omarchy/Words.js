@@ -925,6 +925,8 @@ var COPY = {
   "failure.stuck": "omaddons stopped answering during {label}; the panel freed its worker and goes on",
   "failure.missing": "Can't find omaddons",
   "failure.other": "{label} didn't finish ({outcome})",
+  // A change or read that answered with a failure and no message of its own.
+  "failure.failed": "{label} didn't work",
 
   // The first run (1n2p.32, design doc §6.4).
   "welcome.title": "No World of Warcraft here yet",
@@ -1175,6 +1177,39 @@ var COPY = {
   "activity.search": "Searching",
   "activity.changelog": "Reading the release notes",
   "activity.addon_info": "Reading about the addon",
+  // A read's label (omad-8c50i.23): it heads the activity bar and fills "{label} didn't
+  // finish", so it is a running phrase naming what the player sees ("your addons", "Lua
+  // errors"), never a view's internal name, a ref or a client id.
+  "activity.read.status": "Refreshing",
+  "activity.read.scan": "Looking for clients",
+  "activity.read.errors": "Reading the Lua errors",
+  "activity.read.list": "Reading your addons",
+  "activity.read.errors_raw": "Reading the raw details",
+  "activity.read.explain": "Reading the explanation",
+  "activity.read.backups": "Reading backups",
+  "activity.read.backups_detail": "Reading {owner} backups",
+  "activity.read.history": "Reading history",
+  "activity.read.config": "Reading omaddons' settings",
+  "activity.read.catalog": "Reading the catalog",
+  "activity.read.addon_info": "Reading about {addon}",
+  "activity.read.releases": "Listing {owner} releases",
+  "activity.read.releases.any": "Listing the releases",
+  "activity.read.changelog": "Reading {owner} release notes",
+  // Mark as seen's label: no sheet asks about it, so it reads as it runs.
+  "activity.label.dismiss": "Marking {owner} Lua errors as seen",
+  // An install of a ref that names nothing a player knows (Model.installWords).
+  "activity.label.install_any": "Install the addon",
+  // A change asked for with no label of its own.
+  "service.label.change": "This change",
+  // What the service says when it runs nothing (omad-8c50i.23).
+  "service.not_ready": "omaddons isn't ready yet",
+  "service.nothing_to_restore": "Nothing to restore",
+  "service.choose_two": "Choose two clients or more",
+  "service.nothing_to_confirm": "Nothing to confirm",
+  "service.nothing_to_retry": "Nothing to try again",
+  // A request the panel itself got wrong: never the player's doing; the detail goes to
+  // the shell's log.
+  "service.cant_run": "That didn't work: the panel asked for something it can't run",
   "activity.preview.match": "preparing",
   "activity.preview.confirm": "checking what it would do",
   "activity.preview.bind": "checking what it would repair",

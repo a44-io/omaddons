@@ -324,7 +324,8 @@ TestCase {
     start({ "retail": { "running": true } }, true)
     compare(runs("outdated").length, 1)
     compare(lanes().network.running, "check")
-    verify(ProcessRegistry.launches[pending("outdated")[0]].command.indexOf("Automatic update check (bar widget)") !== -1)
+    // In the activity bar's words, from Words.js (omad-8c50i.23).
+    verify(ProcessRegistry.launches[pending("outdated")[0]].command.indexOf("Checking for updates (bar widget)") !== -1)
     settle()
     compare(runs("outdated").length, 1, "the status after the check is within the interval")
     tryVerify(function() { return runs("outdated").length === 2 }, 2000)

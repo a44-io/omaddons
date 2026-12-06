@@ -3277,13 +3277,16 @@ function activityClients(a) {
   return out
 }
 
-// The activity bar's first words: what runs, by name.
+// The activity bar's first words: what runs, by name. A read says its label, which the
+// service takes from Words.js and which names the addon or client it reads
+// (omad-8c50i.23); one with none, its resource's words.
 function activityHeadline(a, targets) {
   if (a.kind === "check") return copy("activity.check")
   if (a.kind === "read") {
+    if (str(a.label) !== "") return a.label
     var read = a.resource === "search" ? "activity.search" : (a.resource === "changelog" ? "activity.changelog"
       : (a.resource === "addon_info" ? "activity.addon_info" : ""))
-    return read ? copy(read) : a.label
+    return copy(read || "activity.verb.generic")
   }
   var keys = activityRowKeys(a)
   var verb = a.op && COPY.hasOwnProperty("activity.verb." + a.op) ? copy("activity.verb." + a.op) : ""
@@ -3643,6 +3646,16 @@ function installName(operand) {
   return /^\d+$/.test(ref[2]) ? "" : ref[2]
 }
 
+// An install's words, by the addon's `name` when the caller knows it, else what its
+// `ref` names (installName), else its source ("Install from WoWInterface"); never the
+// ref itself (omad-8c50i.23).
+function installWords(name, ref) {
+  var shown = str(name) || installName(ref)
+  if (shown) return copy("card.fix.install", { "name": buttonName(shown) })
+  var source = refSource(str(ref))
+  return source ? copy("card.fix.install.from", { "source": source }) : copy("activity.label.install_any")
+}
+
 // A failure's or a failed item's fix, named for what it does (design doc §6.5,
 // omad-8c50i.17): from the omaddons command its argv runs, never its display text, with
 // clients by player name. The contract's `error.fix` carries no `action`, so the argv's
@@ -3660,10 +3673,7 @@ function fixLabel(action, targets, alternative) {
   }
   if (p.path === "install" && p.operands.length === 1) {
     if (p.flags.indexOf("--reinstall") !== -1) return copy("issues.fix.reinstall", { "addon": one })
-    var name = installName(p.operands[0])
-    var source = refSource(p.operands[0])
-    if (name) return copy("card.fix.install", { "name": buttonName(name) })
-    if (source) return copy("card.fix.install.from", { "source": source })
+    return installWords("", p.operands[0])
   }
   if (p.path === "outdated") return copy("issues.fix.check")
   if (p.path === "search" && one) return copy("card.fix.search", { "name": one })
@@ -6382,6 +6392,7 @@ if (typeof module !== "undefined") {
     fixButtons: fixButtons,
     fixLabel: fixLabel,
     installName: installName,
+    installWords: installWords,
     searchFixOf: searchFixOf,
     fixButtonsBesideSearch: fixButtonsBesideSearch,
     staleText: staleText,

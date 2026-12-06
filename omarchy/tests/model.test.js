@@ -5998,7 +5998,20 @@ describe("the addon page", () => {
     const built = M.buildArgv("addon_info", { ref: "gh:o/foo" }, opts({ label: "About gh:o/foo" })).argv
     expect(built.slice(built.indexOf("info"))).toEqual(["info", "--changelog", "--", "gh:o/foo"])
     expect(built).toContain("--progress")
-    expect(M.activityHeadline({ kind: "read", resource: "addon_info", label: "x" }, [])).toBe("Reading about the addon")
+    // A read says its label, which names the addon (omad-8c50i.23); with none, its
+    // resource's words.
+    expect(M.activityHeadline({ kind: "read", resource: "addon_info", label: "Reading about DBM" }, [])).toBe("Reading about DBM")
+    expect(M.activityHeadline({ kind: "read", resource: "addon_info", label: "" }, [])).toBe("Reading about the addon")
+    expect(M.activityHeadline({ kind: "read", resource: "status", label: "" }, [])).toBe("Working")
+  })
+
+  // omad-8c50i.23: an install by name, never its ref.
+  test("an install says the addon's name, else what its ref names, else its source", () => {
+    expect(M.installWords("DBM", "gh:DeadlyBossMods/DeadlyBossMods")).toBe("Install DBM")
+    expect(M.installWords("", "gh:DeadlyBossMods/DeadlyBossMods")).toBe("Install DeadlyBossMods")
+    expect(M.installWords("", "wowi:12345")).toBe("Install from WoWInterface")
+    expect(M.installWords("", "nosuch:12345")).toBe("Install the addon")
+    expect(M.installWords("", "")).toBe("Install the addon")
   })
 })
 
@@ -7423,7 +7436,8 @@ describe("activity", () => {
   })
 
   test("a search counts its sources, never their names", () => {
-    const a = M.activityStart({ id: 4, resource: "search", kind: "view", lane: "network", label: "Search" }, NOW, null)
+    // The service's label for a search (omad-8c50i.23).
+    const a = M.activityStart({ id: 4, resource: "search", kind: "view", lane: "network", label: M.copy("activity.search") }, NOW, null)
     const list = events("search")
     expect(M.activityView(a, [], NOW).text).toBe("Searching…")
     const view = M.activityView(fold(a, list, NOW), [], NOW)
