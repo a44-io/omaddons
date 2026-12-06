@@ -1413,9 +1413,9 @@ describe("first run", () => {
     expect(M.takeOverCount(null)).toEqual({ n: 0, addons: false })
   })
 
-  test("the first run's cards come one at a time: take over, then BugGrabber, then the key tip", () => {
+  test("the first run's cards come one at a time: take over, then the key tip; never BugGrabber", () => {
     const adoptable = M.reduceStatus(fixture("status-adoptable"))
-    const input = (status, extra) => Object.assign({ summary: status.summary, targets: status.targets, errors: null,
+    const input = (status, extra) => Object.assign({ summary: status.summary, targets: status.targets,
       dismissed: {}, keyHint: true, openedByMouse: true, pluginId: "a44.fixture" }, extra || {})
     // Take over: a client that manages nothing, with folders there.
     const adopt = M.onboardingCard(input(adoptable))
@@ -1440,19 +1440,21 @@ describe("first run", () => {
     expect(M.onboardingCard(input(adoptable, Object.assign({ openedByMouse: false }, quiet)))).toBeNull()
     expect(M.onboardingCard(input(adoptable, Object.assign({ keyHint: false }, quiet)))).toBeNull()
     expect(M.onboardingCard(input(adoptable, { dismissed: { adopt: ["retail"], keyhint: [""] } }))).toBeNull()
-    // BugGrabber: Classic Era records nothing, and the errors read knows its build.
+    // Classic Era records no Lua errors, and the errors read knows its BugGrabber build:
+    // still no card offers it (omad-8c50i.20). The Errors view's own section does, so an
+    // errors read landing never changes the card above the views.
     const errs = M.reduceStatus(fixture("status-errors"))
-    expect(M.needsCaptureRead(errs.targets, null)).toBe(true)
-    expect(M.needsCaptureRead(errs.targets, M.reduceErrors(fixture("errors")))).toBe(false)
-    expect(M.onboardingCard(input(errs, { keyHint: false })), "no read yet: no card").toBeNull()
-    const bg = M.onboardingCard(input(errs, { errors: M.reduceErrors(fixture("errors")) }))
-    expect([bg.kind, bg.target, bg.title, bg.buttons.map((b) => b.text)])
-      .toEqual(["buggrabber", "era", "Record Lua errors on Classic Era?", ["Install BugGrabber", "Not now"]])
-    expect(bg.action.argv).toEqual(["omaddons", "install", "buggrabber", "-t", "era"])
-    // A client no build is known for gets no card.
-    const unknown = JSON.parse(JSON.stringify(fixture("errors")))
-    unknown.commands = []
-    expect(M.onboardingCard(input(errs, { errors: M.reduceErrors(unknown), keyHint: false }))).toBeNull()
+    expect(errs.targets.find((t) => t.id === "era").errors.capture).toBe("none")
+    const read = M.reduceErrors(fixture("errors"))
+    expect(M.onboardingCard(input(errs, { keyHint: false }))).toBeNull()
+    expect(M.onboardingCard(input(errs, { keyHint: false, errors: read }))).toBeNull()
+    expect(M.onboardingCard(input(errs)).kind).toBe("keyhint")
+    expect(M.onboardingCard(input(errs, { errors: read })).kind).toBe("keyhint")
+    expect(M.needsCaptureRead).toBeUndefined()
+    // The Errors view's section still offers that build.
+    const era = M.errorSections(read, errs.targets, "", Date.parse("2100-01-01T00:00:00Z")).find((s) => s.target === "era")
+    expect([era.capture.text, era.capture.action.argv]).toEqual(["Lua errors aren't recorded on Classic Era: install BugGrabber to record them.",
+      ["omaddons", "install", "buggrabber", "-t", "era"]])
     // With no client here, the views' welcome card comes first: none of these.
     const none = M.reduceStatus(fixture("status-none"))
     expect(M.onboardingCard(input(none))).toBeNull()

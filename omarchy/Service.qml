@@ -367,10 +367,10 @@ Item {
     }
   }
 
-  // After the first status an open sees: Lua errors (the first-run card asks whether a
-  // client records them) and the list (Search and addon pages mark what is installed)
-  // when never read, then a full scan when Model.fullScanDue says so, all in the
-  // background, behind the shown view's read.
+  // After the first status an open sees: Lua errors (an addon page shows its own, and
+  // reads none) and the list (Search and addon pages mark what is installed) when never
+  // read, then a full scan when Model.fullScanDue says so, all in the background, behind
+  // the shown view's read.
   function afterOpen(commandsNow) {
     openFollowUp = false
     // Never in place of the shown view's own read of the same data (one per key).
@@ -1702,11 +1702,6 @@ Item {
       for (var i = 0; i < due.length; i++) {
         run("backup_auto", { "target": due[i] }, first ? "Settings checkpoint at widget start" : "Settings checkpoint after play")
       }
-    }
-    // A client that records no Lua errors: one `errors` read (local) says whether a
-    // BugGrabber build is known for it, for the first run's card (1n2p.32).
-    if (Model.needsCaptureRead(targets, errors)) {
-      request({ "resource": "errors", "template": "errors", "priority": "background", "label": "Read Lua errors" })
     }
     var reads = stopped.slice()
     var stale = Model.errorsToRefresh(targets)

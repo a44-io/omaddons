@@ -344,13 +344,14 @@ TestCase {
   }
 
   // A highlighted row keeps its Enter while the card shows; once the panel opens again,
-  // highlighting nothing, Enter is the card's (omad-0f54m). The BugGrabber card's first
-  // button is its install's preview.
+  // highlighting nothing, Enter is the card's (omad-0f54m): here the key tip's Copy the
+  // line, a wl-copy of its own.
   function test_a_highlighted_row_keeps_its_enter_while_the_card_shows() {
     var answers = scene("status-errors")
     answers.errors = the("errors")
     settle(answers)
-    compare(onboardingCard().title, "Record Lua errors on Classic Era?")
+    service.openedByMouse = true
+    compare(onboardingCard().title, "Open this panel with a key")
     frame.showView("errors")
     settle(answers)
     verify(frame.rowCount > 0, "the errors are rows")
@@ -359,7 +360,7 @@ TestCase {
     verify(frame.cursorActive)
     keyClick(Qt.Key_Return)
     verify(frame.topPage !== null, "Enter opens the highlighted row's page")
-    compare(runningOf("install"), null, "and presses nothing on the card")
+    compare(copyLaunches().length, 0, "and presses nothing on the card")
     verify(!onboardingCard().visible, "a page hides the card")
     frame.pop()
     frame.opened = false
@@ -369,10 +370,7 @@ TestCase {
     verify(!frame.cursorActive, "an opening panel highlights nothing")
     tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
     keyClick(Qt.Key_Return)
-    var install = runningOf("install")
-    verify(install !== null, "Enter presses Install BugGrabber")
-    compare(words(install.command), ["install", "buggrabber", "-t", "era"])
-    verify(install.command.indexOf("--dry-run") !== -1, "its preview")
+    compare(copyLaunches().length, 1, "Enter presses Copy the line")
   }
 
   // omad-8c50i.4: with nothing managed, Updates offers the take-over the card does, and
@@ -415,20 +413,33 @@ TestCase {
     compare(frame.view, "search")
   }
 
-  function test_a_client_without_buggrabber_is_offered_its_own_build_as_a_preview() {
+  // omad-8c50i.20: with a client that records no Lua errors, no card above the views
+  // offers BugGrabber, on any view, before or after the errors read lands, and opening
+  // Errors leaves the card above the views as it was. The Errors view's section for that
+  // client offers its own build, as a preview.
+  function test_buggrabber_is_offered_in_the_errors_view_never_by_a_card() {
     var answers = scene("status-errors")
     answers.errors = the("errors")
     settle(answers)
-    // The `errors` read the card needed ran by itself, and said Classic Era has a build.
-    verify(service.errors !== null)
-    compare(onboardingCard().title, "Record Lua errors on Classic Era?")
-    pressCard(0)
+    verify(!onboardingCard().visible, "no card: nothing to take over, and no mouse open for the tip")
+    service.openedByMouse = true
+    compare(onboardingCard().title, "Open this panel with a key")
+    var views = ["updates", "installed", "errors", "issues", "backups", "history", "errors"]
+    for (var i = 0; i < views.length; i++) {
+      frame.showView(views[i])
+      settle(answers)
+      verify(onboardingCard().visible, views[i])
+      compare(onboardingCard().title, "Open this panel with a key", views[i] + ": the same card, whatever was read")
+    }
+    verify(service.errors !== null, "the errors were read")
+    var card = child("captureCard", child("errorSection_era", frame.currentView))
+    verify(card.visible)
+    compare(card.title, "Lua errors aren't recorded on Classic Era: install BugGrabber to record them.")
+    findChild(card, "noticeButton_0").clicked()
     var install = runningOf("install")
     verify(install !== null, "Install BugGrabber previews")
     compare(words(install.command), ["install", "buggrabber", "-t", "era"])
     verify(install.command.indexOf("--dry-run") !== -1, "a preview first, never the install itself")
-    pressCard(1)
-    verify(!onboardingCard().visible)
   }
 
   function test_the_keybinding_tip_shows_once_after_a_mouse_open() {

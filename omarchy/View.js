@@ -504,7 +504,7 @@ var KEYMAP = [
   { "keys": ["o"], "context": "view", "action": "open", "label": "open the chosen client's AddOns folder (under All, the row's client)", "hint": "o" },
   { "keys": ["b"], "context": "view", "action": "backup", "label": "back up the chosen client's settings now, or every client's", "hint": "b" },
   { "keys": ["d"], "context": "view", "action": "dismiss", "label": "mark the new Lua errors shown as seen", "hint": "d" },
-  { "keys": ["Enter", "Space"], "context": "onboarding", "action": "onboard", "label": "the card's first button (Take over, Install BugGrabber, Copy the line), while no row is highlighted", "hint": "Enter" },
+  { "keys": ["Enter", "Space"], "context": "onboarding", "action": "onboard", "label": "the card's first button (Take over, Copy the line), while no row is highlighted", "hint": "Enter" },
   { "keys": ["n"], "context": "onboarding", "action": "not_now", "label": "the card's Not now", "hint": "n" },
   { "keys": ["Enter", "Space"], "context": "updates", "action": "enter", "label": "open the addon's page", "hint": "Enter" },
   { "keys": ["u"], "context": "updates", "action": "update", "label": "update this addon", "hint": "u", "nothing": "Nothing to update here" },

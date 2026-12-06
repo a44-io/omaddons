@@ -749,17 +749,26 @@ TestCase {
     confirmSheet(mouse)
     answerChange("apply", "adopt-apply")
     resultLine()
-    // A client that records no Lua errors yet: BugGrabber offered, previewed first.
+    // A client that records no Lua errors yet: BugGrabber offered in the Errors view's
+    // section for it, never by a card above the views (omad-8c50i.20), previewed first.
     var errors = quiet("status-errors")
     errors.errors = the("errors")
     service.refresh()
     settle(errors)
+    frame.showView("errors")
+    settle(errors)
     // Its Lua errors read again, as a doorbell would have it: Classic Era records none.
     service.readAgain("errors")
     settle(errors)
-    tryVerify(function() { return onboarding.visible && onboarding.title === "Record Lua errors on Classic Era?" }, 2000,
-      "the BugGrabber card: " + onboarding.title)
-    press(onboarding, onboarding.buttons[0].text, mouse)
+    var capture = null
+    tryVerify(function() {
+      var section = findChild(frame.currentView, "errorSection_era")
+      capture = section ? findChild(section, "captureCard") : null
+      return capture !== null && capture.visible
+    }, 2000, "Classic Era's section offers BugGrabber")
+    compare(capture.title, "Lua errors aren't recorded on Classic Era: install BugGrabber to record them.")
+    verify(!onboarding.visible || onboarding.title.indexOf("Lua errors") === -1, "no card above the views offers it")
+    press(capture, "Install BugGrabber", mouse)
     var install = null
     tryVerify(function() { install = runningOf("install"); return install !== null }, 2000)
     compare(words(install.command), ["install", "buggrabber", "-t", "era"])

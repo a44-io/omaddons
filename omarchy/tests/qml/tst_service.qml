@@ -2233,6 +2233,31 @@ TestCase {
     verify(lastRun("status").process.running, "the read is untouched")
   }
 
+  // ---- Lua errors a client does not record (omad-8c50i.20)
+
+  // A client that records no Lua errors asks for no `errors` read: no card above the
+  // views offers BugGrabber any more, and the Errors view reads its own. Its errors read
+  // again when stale, as before.
+  function test_a_client_that_records_no_errors_asks_for_no_errors_read() {
+    var env = JSON.parse(statusEnvelope(0))
+    env.data.targets[0].errors = { "capture": "none", "state": "ok", "coverage": "complete", "new": 0, "total": 0, "addons": 0,
+      "top_addons": [] }
+    answer(lastRun("status"), JSON.stringify(env))
+    compare(service.phase, "ok")
+    compare(service.targets[0].errors.capture, "none")
+    answer(lastRun("backup"), envelope("backup create", { "targets": [] }))
+    answer(lastRun("status"), JSON.stringify(env))
+    wait(50)
+    compare(runs("errors").length, 0, "no errors read")
+    compare(service.errors, null)
+    // Stale: that client's own errors read again, by its id.
+    env.data.targets[0].errors.state = "stale"
+    service.refresh()
+    answer(lastRun("status"), JSON.stringify(env))
+    tryVerify(function() { return runs("errors").length === 1 }, 1000, "the stale client's errors read again")
+    compare(words(runs("errors")[0].command), ["errors", "--limit", "10", "-t", "retail"])
+  }
+
   // ---- the editor (omad-8c50i.16)
 
   function editorLaunches() {

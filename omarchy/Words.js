@@ -860,8 +860,6 @@ var COPY = {
   "onboard.adopt.sentence.folders": { "one": "1 folder there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.",
     "other": "{n} folders there came by hand or from another addon manager. omaddons can manage them safely as they are and nothing will be reinstalled or moved in the process." },
   "onboard.adopt.others": { "one": "1 other folder there stays as it is, unmanaged.", "other": "{n} other folders there stay as they are, unmanaged." },
-  "onboard.buggrabber.title": "Record Lua errors on {client}?",
-  "onboard.buggrabber.sentence": "BugGrabber, one small addon, saves them as they happen, so omaddons can tell which addon throws them and whether an update may fix it.",
   "onboard.keyhint.title": "Open this panel with a key",
   "onboard.keyhint.sentence": "Add this line to ~/.config/hypr/bindings.lua (any free key will do), and the key opens and closes the panel:",
   "onboard.keyhint.name": "WoW addons",

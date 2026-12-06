@@ -159,7 +159,7 @@ Item {
   // The first run's card above the views (Model.onboardingCard, 1n2p.32): one at a time,
   // never beside an interrupted change or over a page.
   readonly property var onboarding: !svc || phase !== "ok" || !!interrupted || !!topPage ? null : Model.onboardingCard({
-    "summary": svc.summary, "targets": targets, "errors": svc.errors || null,
+    "summary": svc.summary, "targets": targets,
     "dismissed": svc.onboardingDismissed || {}, "keyHint": Model.boolSetting(svc.settings, "keyHint", true),
     "openedByMouse": svc.openedByMouse === true, "pluginId": Model.PLUGIN_ID })
   // What the onboarding card's Copy said a moment ago.
@@ -748,7 +748,6 @@ Item {
     var card = onboarding
     if (!svc || !card) return false
     if (name === "take_over") return takeOver(card.target)
-    if (name === "install") return !!card.action && runCli(card.action, Model.copy("errors.capture.install"))
     if (name === "copy") {
       // A tip copied was seen: Off for good. One wl-copy did not take stays on the card
       // to be read, with the words saying so.

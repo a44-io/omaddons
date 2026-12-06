@@ -1991,7 +1991,8 @@ function targetOf(target) {
     } : null,
     "issues": issues,
     "errors": errors ? {
-      // "buggrabber", or "none" with no recorder installed (the first run's card, 1n2p.32).
+      // "buggrabber", or "none" with no recorder installed. The Errors view offers
+      // BugGrabber from the `errors` read's own capture (omad-8c50i.20).
       "capture": str(errors.capture),
       "state": str(errors.state), "coverage": str(errors.coverage), "new": num(errors["new"]),
       "total": num(errors.total), "addons": num(errors.addons),
@@ -2606,11 +2607,6 @@ function keyHintLine(pluginId) {
     + JSON.stringify(str(pluginId)) + " })"
 }
 
-// A client that has a status line for its Lua errors and records none (no BugGrabber).
-function capturesNothing(t) {
-  return !!t && !!t.errors && t.errors.capture === "none"
-}
-
 // The client a take-over offers next: the first live client in `filter`'s scope, in
 // order, that manages no addon and holds folders a take-over would adopt (`status`'s
 // `adoptable`, omad-3oru: an offer whose Take over finds nothing is never made), and
@@ -2636,14 +2632,14 @@ function takeOverCount(t) {
 }
 
 // The first run's cards above the views (1n2p.32, design doc §6.4), one at a time, in
-// order: take over the addons already on a client that manages none; record Lua errors
-// on a client without BugGrabber, when a build is known for it (the `errors` read's own
-// install command); then the keybinding tip, after the panel was first opened by mouse,
-// while the `keyHint` setting is On. With no client here, the views' welcome card comes
-// first and none of these shows. `input` is `{summary, targets, errors (reduceErrors),
-// dismissed ({kind: [client ids]}, "Not now" for the shell's lifetime), keyHint,
-// openedByMouse, pluginId}`. A card is `{kind, target, title, sentence, line, action,
-// buttons: [{name, text, tooltip}]}`; null when none is due.
+// order: take over the addons already on a client that manages none; then the
+// keybinding tip, after the panel was first opened by mouse, while the `keyHint` setting
+// is On. BugGrabber is offered only where Lua errors are read, in the Errors view's own
+// section for each client that records none (omad-8c50i.20). With no client here, the
+// views' welcome card comes first and none of these shows. `input` is `{summary,
+// targets, dismissed ({kind: [client ids]}, "Not now" for the shell's lifetime),
+// keyHint, openedByMouse, pluginId}`. A card is `{kind, target, title, sentence, line,
+// action, buttons: [{name, text, tooltip}]}`; null when none is due.
 function onboardingCard(input) {
   var i = input && typeof input === "object" ? input : {}
   if (!i.summary) return null
@@ -2668,28 +2664,12 @@ function onboardingCard(input) {
       "sentence": sentence, "line": "", "action": null,
       "buttons": [button("take_over", copy("installed.take_over")), notNow] }
   }
-  var read = i.errors && Array.isArray(i.errors.targets) ? i.errors.targets : []
-  for (var b = 0; b < live.length; b++) {
-    var c = live[b]
-    if (!capturesNothing(c) || skipped("buggrabber", c.id)) continue
-    var e = read.filter(function(x) { return x && x.id === c.id })[0]
-    if (!e || !e.install || !e.install.runnable) continue
-    return { "kind": "buggrabber", "target": c.id, "title": copy("onboard.buggrabber.title", { "client": name(c) }),
-      "sentence": copy("onboard.buggrabber.sentence"), "line": "", "action": e.install,
-      "buttons": [button("install", copy("errors.capture.install")), notNow] }
-  }
   if (i.keyHint === true && i.openedByMouse === true && !skipped("keyhint", "")) {
     return { "kind": "keyhint", "target": "", "title": copy("onboard.keyhint.title"), "sentence": copy("onboard.keyhint.sentence"),
       "line": keyHintLine(i.pluginId), "action": null,
       "buttons": [button("copy", copy("onboard.keyhint.copy")), button("not_now", copy("onboard.keyhint.done"))] }
   }
   return null
-}
-
-// Whether the first run's BugGrabber card needs the `errors` read to know if a build
-// exists: a client here records nothing and no read is at hand.
-function needsCaptureRead(targets, errors) {
-  return !errors && liveTargets(targets).some(capturesNothing)
 }
 
 // The path a player typed into the path box, made usable: surrounding blanks gone, a
@@ -6155,7 +6135,6 @@ if (typeof module !== "undefined") {
     managesNone: managesNone,
     takeOverTarget: takeOverTarget,
     takeOverCount: takeOverCount,
-    needsCaptureRead: needsCaptureRead,
     PATH_MAX_BYTES: PATH_MAX_BYTES,
     badgeText: badgeText,
     reduceList: reduceList,
