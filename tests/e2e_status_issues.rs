@@ -638,21 +638,24 @@ fn a_newer_record_is_state_version_newer() {
     assert_trees_unchanged(&log, &trees);
 }
 
+/// The addon's name ends in s, so its title reads "Details' folder is gone", never
+/// "Details's" (omad-8c50i.26).
 #[test]
 fn a_missing_folder_is_record_folder_missing_in_both_modes() {
     let log = tlog!();
     log.step("build the home");
     let home = Home::new(&["wow"]);
-    let foo = install(&log, &home, "retail", "Foo", "120105");
+    let foo = install(&log, &home, "retail", "Details", "120105");
+    assert!(foo.ends_with('s'), "{foo}");
     log.step("plant a missing folder");
-    fs::remove_dir_all(home.addons("_retail_").join("Foo")).unwrap();
+    fs::remove_dir_all(home.addons("_retail_").join("Details")).unwrap();
     let trees = trees(&home, &[]);
     record_trees(&log, &trees);
 
     let expected = json!([issue(
         "fm-state_files-record-folder-missing",
         "P1",
-        &format!("{foo}'s folder is gone"),
+        &format!("{foo}' folder is gone"),
         Some(&foo),
         Some("retail"),
         reinstall(&foo, "retail"),
@@ -670,22 +673,24 @@ fn a_missing_folder_is_record_folder_missing_in_both_modes() {
     assert_human_line(
         &log,
         &home,
-        &format!("  P1 {foo}'s folder is gone → omaddons install {foo} -t retail --reinstall"),
+        &format!("  P1 {foo}' folder is gone → omaddons install {foo} -t retail --reinstall"),
     );
     log.step("status --check");
     status(&log, &home, &["--check"]).fails(6, "check_failed");
     assert_trees_unchanged(&log, &trees);
 }
 
+/// "WeakAuras' files changed on disk", never "WeakAuras's" (omad-8c50i.26).
 #[test]
 fn modified_files_show_in_plain_status_only() {
     let log = tlog!();
     log.step("build the home");
     let home = Home::new(&["wow"]);
-    let foo = install(&log, &home, "retail", "Foo", "120105");
+    let foo = install(&log, &home, "retail", "WeakAuras", "120105");
+    assert!(foo.ends_with('s'), "{foo}");
     log.step("plant an edited file");
     edit_managed(
-        &home.addons("_retail_").join("Foo/Foo.toc"),
+        &home.addons("_retail_").join("WeakAuras/WeakAuras.toc"),
         b"## Interface: 120105\n## Title: edited\n",
     );
     let trees = trees(&home, &[]);
@@ -697,7 +702,7 @@ fn modified_files_show_in_plain_status_only() {
     let modified = json!([issue(
         "fm-external_artifacts-managed-files-modified",
         "P2",
-        &format!("{foo}'s files changed on disk (1 file)"),
+        &format!("{foo}' files changed on disk (1 file)"),
         Some(&foo),
         Some("retail"),
         reinstall(&foo, "retail"),
@@ -722,7 +727,7 @@ fn modified_files_show_in_plain_status_only() {
         &log,
         &home,
         &format!(
-            "  P2 {foo}'s files changed on disk (1 file) → omaddons install {foo} -t retail --reinstall"
+            "  P2 {foo}' files changed on disk (1 file) → omaddons install {foo} -t retail --reinstall"
         ),
     );
     assert_trees_unchanged(&log, &trees);

@@ -1135,7 +1135,7 @@ pub static FAILURE_MODES: &[FailureMode] = &[
         id: ids::SNAPSHOTS_PAST_RETENTION,
         subsystem: Subsystem::StateFiles,
         severity: Severity::P3,
-        title: "undo snapshots retention would prune now",
+        title: "undo snapshots that retention would prune now",
         description: "A client keeps undo snapshots of transactions that snapshot retention would prune now by its count and age rules: older than the retention window, or beyond the newest kept within it. Retention prunes a client after each of its changes, and every client at most once a day after any change or backup, so a client nobody changes keeps them until then.",
         why: "They take disk space in the client's Interface/.omaddons/snapshots/ and in the state directory, for undos the retention policy has already given up.",
         tier: Tier::Quick,

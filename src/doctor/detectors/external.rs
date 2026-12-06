@@ -602,7 +602,11 @@ pub(crate) fn managed_files_modified_in(targets: &[TargetFacts]) -> Vec<Observat
                     let files = if d.files == 1 { "file" } else { "files" };
                     Observation {
                         subject: Subject::target(&t.id, t.key).addon(&d.addon),
-                        title: format!("{}'s files changed on disk ({} {files})", d.addon, d.files),
+                        title: format!(
+                            "{} files changed on disk ({} {files})",
+                            crate::output::possessive(&d.addon),
+                            d.files
+                        ),
                         confidence: Confidence::High,
                         addon: Some(d.addon.clone()),
                         folder: None,

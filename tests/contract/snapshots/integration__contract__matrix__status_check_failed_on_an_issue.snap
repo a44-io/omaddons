@@ -31,7 +31,7 @@ expression: s.stable(&c.envelope)
           "destructive": false
         },
         "severity": "P1",
-        "title": "The check fm-concurrency_primitives-journal-marker-mismatch stopped with an internal error"
+        "title": "A check stopped with an internal error: an interrupted change names a client directory that is not its client's"
       }
     ],
     "journal": {
@@ -249,7 +249,7 @@ expression: s.stable(&c.envelope)
     "details": {},
     "fix": "this is a bug in omaddons: report the detector and location above",
     "fix_argv": null,
-    "message": "The check fm-concurrency_primitives-journal-marker-mismatch stopped with an internal error",
+    "message": "A check stopped with an internal error: an interrupted change names a client directory that is not its client's",
     "retryable": false
   },
   "exit_code": 6,

@@ -103,8 +103,14 @@ impl PolicyContext<'_> {
     /// "retail's game client is running", or "may be running" with the cause.
     fn is_running(&self) -> String {
         match self.running_unknown {
-            Some(cause) => format!("{}'s game client may be running ({cause})", self.target_id),
-            None => format!("{}'s game client is running", self.target_id),
+            Some(cause) => format!(
+                "{} game client may be running ({cause})",
+                crate::output::possessive(self.target_id)
+            ),
+            None => format!(
+                "{} game client is running",
+                crate::output::possessive(self.target_id)
+            ),
         }
     }
 
@@ -235,7 +241,10 @@ pub fn evaluate(
         ReloadRequired::Reload => vec![
             Warning::new(
                 WarningCode::ReloadRequired,
-                format!("{target}'s game client is running: type /reload to load the changes"),
+                format!(
+                    "{} game client is running: type /reload to load the changes",
+                    crate::output::possessive(target)
+                ),
             )
             .with_fix(Suggestion::text("/reload in game")),
         ],

@@ -742,7 +742,8 @@ fn runtime_finding(
 fn crashed(row: &FailureMode, location: Option<String>) -> Option<Finding> {
     runtime_finding(ids::DETECTOR_CRASHED, |subject| Observation {
         subject: subject.detector(row.id),
-        title: format!("The check {} stopped with an internal error", row.id),
+        // The check by its title; its id stays in `evidence.detector` (omad-8c50i.26).
+        title: format!("A check stopped with an internal error: {}", row.title),
         confidence: Confidence::High,
         addon: None,
         folder: None,
@@ -754,8 +755,6 @@ fn crashed(row: &FailureMode, location: Option<String>) -> Option<Finding> {
     })
 }
 
-/// `check-incomplete` for `row`, cut short by `cut`: the limit and the value it was set
-/// to, nothing that varies between two runs of one state.
 /// `check-incomplete` for `skip`, a check its input kept from running with no failure
 /// to say why: on its client when it has one, naming the folder it could not read (the
 /// download cache, or the client's AddOns) when that is known. An AddOns folder that is a
@@ -789,7 +788,7 @@ fn unreadable(view: &DoctorView, skip: &Skipped) -> Option<Finding> {
     let what = match layer {
         Layer::Caches => "the download cache".to_owned(),
         Layer::Inventory => match &skip.target {
-            Some(t) => format!("{}'s AddOns folder", t.id),
+            Some(t) => format!("{} AddOns folder", crate::output::possessive(&t.id)),
             None => "a client's AddOns folder".to_owned(),
         },
         _ => "what it reads".to_owned(),
@@ -805,9 +804,11 @@ fn unreadable(view: &DoctorView, skip: &Skipped) -> Option<Finding> {
     };
     Some(row.finding(Observation {
         subject: subject.detector(skip.id),
+        // The check by its title, never its id, which stays in `evidence.detector`
+        // (omad-8c50i.26).
         title: format!(
-            "The check {} did not run: {what} could not be read",
-            skip.id
+            "A check did not run because {what} could not be read: {}",
+            check_title(skip.id)
         ),
         confidence: Confidence::High,
         addon: None,
@@ -822,19 +823,19 @@ fn unreadable(view: &DoctorView, skip: &Skipped) -> Option<Finding> {
     }))
 }
 
+/// A check as `status` and the widget's Issues name it: its row's title, never its id
+/// (omad-8c50i.26); the id itself for one the registry does not hold.
+fn check_title(id: &str) -> &str {
+    registry::row(id).map_or(id, |row| row.title)
+}
+
+/// `check-incomplete` for `row`, cut short by `cut`: the limit and the value it was set
+/// to, nothing that varies between two runs of one state.
 fn incomplete_observation(subject: Subject, row: &FailureMode, cut: Incomplete) -> Observation {
     let limit = cut.limit.as_str();
-    let title = match cut.limit {
-        IncompleteLimit::Unanswered => {
-            format!("The check {} got no answer it could judge", row.id)
-        }
-        IncompleteLimit::Unreadable => {
-            format!("The check {} could not read what it checks", row.id)
-        }
-        IncompleteLimit::Deadline | IncompleteLimit::Entries | IncompleteLimit::OnlineRequests => {
-            format!("The check {} stopped at its {limit} limit", row.id)
-        }
-    };
+    // A sentence that reads as the other issues do: what stopped, in words, then the
+    // check's title. The id and the limit's code stay in `evidence` (omad-8c50i.26).
+    let title = format!("A check {}: {}", cut.limit.words(), row.title);
     Observation {
         subject: subject.detector(row.id),
         title,
@@ -1194,6 +1195,40 @@ mod tests {
             .map(|f| (f.id, f.evidence.detector))
             .collect();
         assert_eq!(found, [(ids::DETECTOR_CRASHED, Some(B)), (A, None)]);
+    }
+
+    /// omad-8c50i.26: an incomplete or crashed check is named by its row's title, and
+    /// its limit in words; the id and the limit's wire name stay in `evidence`.
+    #[test]
+    fn a_cut_check_is_named_by_its_title_and_its_limit_in_words() {
+        let row = registry::row(ids::BLOB_HASH_MISMATCH).unwrap();
+        for limit in IncompleteLimit::ALL {
+            let cut = Incomplete {
+                limit,
+                deadline_ms: None,
+                max_entries: None,
+            };
+            let o = incomplete_observation(Subject::machine(), row, cut);
+            assert_eq!(
+                o.title,
+                format!("A check {}: {}", limit.words(), row.title),
+                "{limit:?}"
+            );
+            assert!(!o.title.contains("fm-"), "{}", o.title);
+            for code in ["deadline", "entries", "online_requests"] {
+                assert!(!o.title.contains(code), "{}", o.title);
+            }
+            assert_eq!(
+                (o.evidence.detector, o.evidence.reason),
+                (Some(ids::BLOB_HASH_MISMATCH), Some(limit.as_str()))
+            );
+        }
+        let crashed = crashed(row, None).unwrap();
+        assert_eq!(
+            crashed.title,
+            format!("A check stopped with an internal error: {}", row.title)
+        );
+        assert_eq!(crashed.evidence.detector, Some(ids::BLOB_HASH_MISMATCH));
     }
 
     #[test]

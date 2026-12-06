@@ -21,7 +21,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 pub use envelope::{DoctorEnvelope, DoctorFailure, Envelope, Meta, RunKind, SCHEMA_VERSION};
-pub use human::{addons_in_folders, count, table, thousands};
+pub use human::{addons_in_folders, count, possessive, table, thousands};
 pub use notes::RunNotes;
 pub use stderr::{
     LogLevel, Phase, ProgressSink, Reporter, SharedReporter, Subject, lock, shared_stderr,

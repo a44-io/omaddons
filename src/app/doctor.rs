@@ -529,11 +529,7 @@ impl DoctorOutcome for ExplainOutcome {
             writeln!(w, "not checked{target}: {reason}")?;
         }
         if let Some(cut) = &report.incomplete {
-            writeln!(
-                w,
-                "this list may be partial: the check stopped at its {} limit",
-                cut.limit.as_str()
-            )?;
+            writeln!(w, "this list may be partial: a check {}", cut.limit.words())?;
         }
         Ok(())
     }
@@ -1063,11 +1059,11 @@ impl DoctorOutcome for FixRun {
             }
             writeln!(
                 w,
-                "{} · {} · {} planned ({} B to back up)",
+                "{} · {} · {} planned ({} to back up)",
                 style.bold("omaddons doctor fix --dry-run"),
                 crate::output::count(r.findings.len(), "finding"),
                 crate::output::count(planned.len(), "action"),
-                r.summary.bytes_to_back_up
+                super::backup::size(r.summary.bytes_to_back_up)
             )?;
             let mut fms: Vec<String> = Vec::new();
             let mut shown = std::collections::BTreeSet::new();
@@ -1271,10 +1267,10 @@ impl DoctorOutcome for DiffRun {
         }
         writeln!(
             w,
-            "{} · {} planned ({} B to back up)",
+            "{} · {} planned ({} to back up)",
             style.bold("omaddons doctor diff"),
             crate::output::count(planned.len(), "action"),
-            r.bytes_to_back_up.unwrap_or(0)
+            super::backup::size(r.bytes_to_back_up.unwrap_or(0))
         )?;
         let mut fms: Vec<String> = Vec::new();
         for action in planned {
@@ -1718,9 +1714,23 @@ mod tests {
         prunes: Vec<crate::doctor::report::PruneDone>,
         tx: Option<crate::model::TxId>,
     ) -> String {
-        let paths = Paths::with_roots("/h", "/h/.config", "/h/.local/state", "/h/.cache");
+        human_of_fix(fix_report(state, delegated, prunes, tx))
+    }
+
+    fn fix_paths() -> Paths {
+        Paths::with_roots("/h", "/h/.config", "/h/.local/state", "/h/.cache")
+    }
+
+    /// A `doctor fix` report that ended in `state`, as `stopped_fix` describes it.
+    fn fix_report(
+        state: RunState,
+        delegated: Vec<DelegatedOutcome>,
+        prunes: Vec<crate::doctor::report::PruneDone>,
+        tx: Option<crate::model::TxId>,
+    ) -> FixReport {
+        let paths = fix_paths();
         let at: jiff::Timestamp = "2026-10-30T18:00:00Z".parse().unwrap();
-        let report = FixReport {
+        FixReport {
             doctor_contract_version: report::DOCTOR_CONTRACT_VERSION,
             run_id: DoctorRunId::parse(OLD).unwrap(),
             run_dir: paths
@@ -1756,7 +1766,12 @@ mod tests {
             undo_command: None,
             undo_argv: None,
             next_steps: Vec::new(),
-        };
+        }
+    }
+
+    /// `report`'s human output.
+    fn human_of_fix(report: FixReport) -> String {
+        let paths = fix_paths();
         let run = FixRun {
             outcome: FixOutcome {
                 report,
@@ -1778,6 +1793,34 @@ mod tests {
     /// A fix whose repair stopped after its recoveries, its prunes or its own start says
     /// what ran, never that nothing was changed; one that stopped before anything ran
     /// still does.
+    /// omad-8c50i.26: a dry run's header says the bytes it would back up in decimal
+    /// units, as `backup` does, never a raw count of bytes.
+    #[test]
+    fn a_dry_runs_header_says_its_backup_size_in_units() {
+        use crate::doctor::registry::ids;
+        use crate::doctor::report::PrunePlanned;
+        let tx: crate::model::TxId = "01JB8Q2VA00000000000000009".parse().unwrap();
+        for (bytes, words) in [(0, "0 B"), (999, "999 B"), (1_500_000, "1.5 MB")] {
+            let mut report = fix_report(RunState::DoneFindings, Vec::new(), Vec::new(), None);
+            report.dry_run = true;
+            report.summary.bytes_to_back_up = bytes;
+            report.prunes_planned = Some(vec![PrunePlanned {
+                fm: ids::SNAPSHOTS_PAST_RETENTION,
+                target: "retail".to_owned(),
+                key: "01M5ZQ7Y3KJ8V9W2X4C6B0N1RT".parse().unwrap(),
+                txs: vec![tx],
+            }]);
+            let out = human_of_fix(report);
+            assert_eq!(
+                out.lines().next().unwrap(),
+                format!(
+                    "omaddons doctor fix --dry-run · 0 findings · 0 actions planned ({words} to back up)"
+                ),
+                "{out}"
+            );
+        }
+    }
+
     #[test]
     fn a_stopped_fix_names_what_ran_before_it_stopped() {
         use crate::doctor::registry::ids;

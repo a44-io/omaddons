@@ -994,6 +994,18 @@ impl IncompleteLimit {
             Self::Unreadable => "unreadable",
         }
     }
+
+    /// What stopped the check, in words, after "a check": a finding's title and
+    /// `doctor`'s partial-list line say it so, never the wire name (omad-8c50i.26).
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Deadline => "ran out of time",
+            Self::Entries => "had more to read than it may",
+            Self::OnlineRequests => "reached its limit of online requests",
+            Self::Unanswered => "got no answer it could judge",
+            Self::Unreadable => "could not read what it checks",
+        }
+    }
 }
 
 /// `Evidence.reason`'s closed set: every reason a layer the view could not read, a stuck

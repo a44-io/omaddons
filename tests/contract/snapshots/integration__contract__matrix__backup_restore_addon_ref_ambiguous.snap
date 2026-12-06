@@ -58,7 +58,7 @@ expression: s.stable(&c.envelope)
       "retail",
       "-v"
     ],
-    "message": "WeakAurasOptions was WeakAuras's when the backup was taken and is WeakAurasOptions's now; name the folders whose settings to restore",
+    "message": "WeakAurasOptions was WeakAuras' when the backup was taken and is WeakAurasOptions' now; name the folders whose settings to restore",
     "retryable": false
   },
   "exit_code": 3,

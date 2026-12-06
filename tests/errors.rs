@@ -675,6 +675,38 @@ fn since_reports_what_string_times_cannot_place() {
     );
 }
 
+/// omad-8c50i.26: the errors no time places are counted with their noun, as the
+/// uncertain ones are ("1 error has no time recorded", never "1 has no time").
+#[test]
+fn since_counts_the_errors_with_no_time_by_their_noun() {
+    let untimed = |line: u32| {
+        BugEntry::new(
+            &format!(
+                "{} attempt to call a nil value",
+                buggrabber::stack_era_c("Foo", "b.lua", line)
+            ),
+            50,
+            (TimeKind::Absent, 0),
+        )
+    };
+    for (n, words) in [
+        (1, "1 error has no time recorded"),
+        (2, "2 errors have no time recorded"),
+    ] {
+        let mut db = BugDb::new(Writer::Modern, 50);
+        for line in 1..=n {
+            db = db.entry(untimed(line));
+        }
+        let r = Retail::new(&["Foo"]);
+        r.write(&[file(&db)]);
+        let envelope = r.errors(&["--since", "1d"]).expect(0);
+        assert_eq!(support::retail(&envelope)["summary"]["no_time"], n, "{n}");
+        let human = r.human(&["--since", "1d"]);
+        assert!(human.stdout.contains(words), "{n}: {}", human.stdout);
+        assert!(!human.stdout.contains("has no time\n"), "{}", human.stdout);
+    }
+}
+
 #[test]
 fn each_database_keeps_its_own_sessions_and_baseline() {
     let r = Retail::new(&["Foo", "Bar", "Baz"]);

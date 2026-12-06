@@ -1127,9 +1127,14 @@ impl Outcome for ErrorsOutcome {
                     ));
                 }
                 if no_time > 0 {
+                    // With its noun, as the part before it has (omad-8c50i.26).
                     parts.push(format!(
-                        "{no_time} {} no time",
-                        if no_time == 1 { "has" } else { "have" }
+                        "{no_time} {} no time recorded",
+                        if no_time == 1 {
+                            "error has"
+                        } else {
+                            "errors have"
+                        }
                     ));
                 }
                 writeln!(w, "{}", parts.join("; "))?;
@@ -2025,8 +2030,9 @@ impl View<'_> {
                 Error::new(
                     ErrorCode::CheckFailed,
                     format!(
-                        "{}'s addons cannot be read, so its Lua errors were not read: {}",
-                        t.id, err.message
+                        "{} addons cannot be read, so its Lua errors were not read: {}",
+                        crate::output::possessive(&t.id),
+                        err.message
                     ),
                     err.fix.clone(),
                 )

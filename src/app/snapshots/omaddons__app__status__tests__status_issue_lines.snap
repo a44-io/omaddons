@@ -13,7 +13,7 @@ retail   mainline  12.1.5  live  -        1 addon in 0 folders · 0 unmanaged ·
   P0 An interrupted change was started by a newer omaddons; this build cannot read its journal (format 9.0) → omaddons doctor explain fm-concurrency_primitives-journal-too-new -t retail (read it before the forced repair: omaddons doctor fix --only fm-concurrency_primitives-journal-too-new -t retail --force --yes)
   P0 State was written by a newer omaddons → upgrade omaddons
   P1 Aaa's folder is gone → omaddons install Aaa -t retail --reinstall
-  P1 Details's folder is gone → omaddons install Details -t retail --reinstall
+  P1 Details' folder is gone → omaddons install Details -t retail --reinstall
   P2 Plater's files changed on disk (3 files) → omaddons install Plater -t retail --reinstall
   P2 2 addons lost a folder to another addon → omaddons list -t retail -v
   P0 An interrupted doctor repair waits to be finished → omaddons doctor fix --only fm-concurrency_primitives-journal-pending

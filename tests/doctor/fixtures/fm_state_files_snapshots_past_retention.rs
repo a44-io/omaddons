@@ -19,7 +19,7 @@ const ID: &str = "fm-state_files-snapshots-past-retention";
 /// transaction's age from its line, and nothing prunes a client nobody changes.
 ///
 /// The finding: P3, tier `quick`, about retail (`fm-state_files-snapshots-past-retention@
-/// <retail's key>`), title "retail keeps 2 undo snapshots retention would prune now",
+/// <retail's key>`), title "retail keeps 2 undo snapshots that retention would prune now",
 /// evidence `{path: <retail>/Interface/.omaddons/snapshots, count: 2, txs: [the two
 /// oldest], oldest_at}`: the newest is the client's most recent transaction, which
 /// retention always keeps. Its remediation is `omaddons doctor fix --only

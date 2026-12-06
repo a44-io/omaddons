@@ -99,7 +99,7 @@ pub(crate) fn snapshots_past_retention_of(
     let s = if n == 1 { "" } else { "s" };
     Some(Observation {
         subject: Subject::target(id, key),
-        title: format!("{id} keeps {n} undo snapshot{s} retention would prune now"),
+        title: format!("{id} keeps {n} undo snapshot{s} that retention would prune now"),
         confidence: Confidence::High,
         addon: None,
         folder: None,
@@ -123,7 +123,7 @@ pub(crate) fn record_folder_missing_in(targets: &[TargetFacts]) -> Vec<Observati
                 .filter(|d| d.state == DriftState::Missing)
                 .map(|d| Observation {
                     subject: Subject::target(&t.id, t.key).addon(&d.addon),
-                    title: format!("{}'s folder is gone", d.addon),
+                    title: format!("{} folder is gone", crate::output::possessive(&d.addon)),
                     confidence: Confidence::High,
                     addon: Some(d.addon.clone()),
                     folder: None,
@@ -177,7 +177,7 @@ mod tests {
         let o = snapshots_past_retention_of("retail", key, &client, &past).unwrap();
         assert_eq!(
             o.title,
-            "retail keeps 2 undo snapshots retention would prune now"
+            "retail keeps 2 undo snapshots that retention would prune now"
         );
         assert_eq!(o.evidence.count, Some(2));
         assert_eq!(o.evidence.txs, Some(vec![txs[0].tx, txs[1].tx]));

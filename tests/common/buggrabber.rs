@@ -34,6 +34,9 @@ pub enum TimeKind {
     /// A local-time `YYYY/MM/DD HH:MM:SS` string (v10.1 to v12.0.9, and r152), rendered
     /// in UTC civil time so the builders do not depend on the host's zone.
     LocalString,
+    /// No `time` field at all: an entry whose time nothing recorded (the instant is
+    /// ignored).
+    Absent,
 }
 
 /// One entry of `BugGrabberDB.errors`.
@@ -137,10 +140,11 @@ impl BugEntry {
         if let Some(kind) = self.entry_type {
             t = t.with("type", Value::str(kind));
         }
-        t = t
-            .with("session", Value::Int(self.session.into()))
-            .with("time", time_value(self.time))
-            .with("counter", Value::Int(self.counter.into()));
+        t = t.with("session", Value::Int(self.session.into()));
+        if let Some(time) = time_value(self.time) {
+            t = t.with("time", time);
+        }
+        t = t.with("counter", Value::Int(self.counter.into()));
         if let Some(sender) = self.source {
             t = t.with("source", Value::str(sender));
         }
@@ -148,16 +152,17 @@ impl BugEntry {
     }
 }
 
-/// A `time` field's value.
-fn time_value((kind, at): (TimeKind, i64)) -> Value {
+/// A `time` field's value; none for an entry with no time.
+fn time_value((kind, at): (TimeKind, i64)) -> Option<Value> {
     match kind {
-        TimeKind::Unix => Value::Int(at),
+        TimeKind::Unix => Some(Value::Int(at)),
         TimeKind::LocalString => {
             let civil = jiff::Timestamp::from_second(at)
                 .unwrap()
                 .to_zoned(jiff::tz::TimeZone::UTC);
-            Value::str(&civil.strftime("%Y/%m/%d %H:%M:%S").to_string())
+            Some(Value::str(&civil.strftime("%Y/%m/%d %H:%M:%S").to_string()))
         }
+        TimeKind::Absent => None,
     }
 }
 

@@ -186,7 +186,7 @@ expression: by_case
     {
       "id": "fm-state_files-record-folder-missing",
       "severity": "P1",
-      "title": "Details's folder is gone",
+      "title": "Details' folder is gone",
       "addon": "Details",
       "remediation": {
         "command": "omaddons install Details -t retail --reinstall",
@@ -342,7 +342,7 @@ expression: by_case
     {
       "id": "fm-state_files-record-folder-missing",
       "severity": "P1",
-      "title": "Details's folder is gone",
+      "title": "Details' folder is gone",
       "addon": "Details",
       "remediation": {
         "command": "omaddons install Details -t retail --reinstall",

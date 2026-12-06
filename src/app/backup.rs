@@ -2071,7 +2071,10 @@ fn render_addons(
     from: &str,
 ) -> std::io::Result<()> {
     let id = &d.target.id;
-    let whose: Vec<String> = addons.iter().map(|a| format!("{}'s", a.addon)).collect();
+    let whose: Vec<String> = addons
+        .iter()
+        .map(|a| crate::output::possessive(&a.addon))
+        .collect();
     let whose = whose.join(" and ");
     let total: u64 = addons
         .iter()
@@ -2972,7 +2975,8 @@ fn always_kept(target: &str, id: &BackupId) -> Error {
     Error::new(
         ErrorCode::Usage,
         format!(
-            "{id} is {target}'s newest checkpoint, which pruning always keeps; nothing was deleted: back up first, then prune it"
+            "{id} is {} newest checkpoint, which pruning always keeps; nothing was deleted: back up first, then prune it",
+            crate::output::possessive(target)
         ),
         Suggestion::command(["omaddons", "backup", "create", "-t", target]),
     )

@@ -579,7 +579,8 @@ pub(crate) mod tests {
                 (
                     ids::RECORD_FOLDER_MISSING,
                     Severity::P1,
-                    "Details's folder is gone",
+                    // Never "Details's" (omad-8c50i.26).
+                    "Details' folder is gone",
                     Some("Details")
                 ),
                 (
@@ -1203,7 +1204,7 @@ pub(crate) mod tests {
             &production(ids::RECORD_FOLDER_MISSING),
             vec![observed(retail(), Some("Details"), Evidence::default())],
         );
-        missing[0].title = "Details's folder is gone".to_owned();
+        missing[0].title = "Details' folder is gone".to_owned();
         let mut too_new = through_the_loop(
             &production(ids::JOURNAL_TOO_NEW),
             vec![observed(

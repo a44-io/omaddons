@@ -407,9 +407,10 @@ fn captured(
         let mut error = Error::new(
             ErrorCode::RefAmbiguous,
             format!(
-                "{} was {}'s when the backup was taken and is {other}'s now; name the folders whose settings to restore",
+                "{} was {} when the backup was taken and is {} now; name the folders whose settings to restore",
                 folder.as_str(),
-                one.name
+                crate::output::possessive(&one.name),
+                crate::output::possessive(other)
             ),
             Suggestion::command(["omaddons", "backup", "list", "-t", target_id, "-v"]),
         );

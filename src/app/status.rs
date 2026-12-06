@@ -971,7 +971,11 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             // about this client, with the error's own code, words and fix.
             Err(err) => {
                 warnings.push(Warning::item(&err).about([t.id.clone()]));
-                let message = format!("{}'s addons cannot be read: {}", t.id, err.message);
+                let message = format!(
+                    "{} addons cannot be read: {}",
+                    crate::output::possessive(&t.id),
+                    err.message
+                );
                 (Inventory::unread(), Some((message, err.fix.clone())))
             }
         };
@@ -2002,14 +2006,20 @@ fn attention_fixes(targets: &[StatusTarget]) -> (Vec<CommandHint>, Option<(Strin
                     (message, fix, None)
                 }
                 Attention::StateVersionNewer => (
-                    format!("{}'s record was written by a newer omaddons", t.id),
+                    format!(
+                        "{} record was written by a newer omaddons",
+                        crate::output::possessive(&t.id)
+                    ),
                     Suggestion::text("upgrade omaddons"),
                     None,
                 ),
                 Attention::TargetMissing => {
                     let hint = forget_target_hint(&t.id);
                     (
-                        format!("{}'s client is gone or no longer installed", t.id),
+                        format!(
+                            "{} client is gone or no longer installed",
+                            crate::output::possessive(&t.id)
+                        ),
                         Suggestion::command(hint.argv().to_vec()),
                         Some(hint),
                     )
@@ -2026,7 +2036,7 @@ fn attention_fixes(targets: &[StatusTarget]) -> (Vec<CommandHint>, Option<(Strin
                 Attention::AddonsUnreadable => {
                     let (message, fix) = t.unreadable.clone().unwrap_or_else(|| {
                         (
-                            format!("{}'s addons cannot be read", t.id),
+                            format!("{} addons cannot be read", crate::output::possessive(&t.id)),
                             Suggestion::command(["omaddons", "status", "-t", t.id.as_str()]),
                         )
                     });
@@ -2906,7 +2916,7 @@ mod tests {
         machine_issue(
             ids::DETECTOR_CRASHED,
             issues::Severity::P1,
-            "The check fm-x stopped with an internal error",
+            "A check stopped with an internal error: a check's title",
             None,
         )
     }
@@ -3008,7 +3018,7 @@ mod tests {
                 vec![client_with("retail", &[], vec![])],
                 vec![crashed()],
                 fails(
-                    "The check fm-x stopped with an internal error",
+                    "A check stopped with an internal error: a check's title",
                     "advice",
                     None,
                 ),
@@ -3056,7 +3066,7 @@ mod tests {
                 vec![client_with("retail", &[], vec![])],
                 [quiet, vec![crashed()]].concat(),
                 fails(
-                    "The check fm-x stopped with an internal error",
+                    "A check stopped with an internal error: a check's title",
                     "advice",
                     None,
                 ),

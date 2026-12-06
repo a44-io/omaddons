@@ -53,6 +53,18 @@ pub fn count(n: usize, noun: &str) -> String {
     }
 }
 
+/// `Details'` and `DBM's`: a name's possessive, as the widget writes it (its
+/// `Shared.possessive`, design doc §2.4), never "Details's"; empty for an empty name.
+pub fn possessive(name: &str) -> String {
+    if name.is_empty() {
+        String::new()
+    } else if name.ends_with(['s', 'S']) {
+        format!("{name}'")
+    } else {
+        format!("{name}'s")
+    }
+}
+
 /// Managed addons with the folders they own, both units named, since a folder count
 /// alone reads as a count of addons (one addon can ship 22 folders): `1 addon in 22
 /// folders`, `2 addons in 31 folders`, and `0 addons` with no folder count.
@@ -153,6 +165,17 @@ fn visible_width(cell: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// omad-8c50i.26: never "Details's".
+    #[test]
+    fn a_name_ending_in_s_takes_an_apostrophe_alone() {
+        assert_eq!(possessive("Details"), "Details'");
+        assert_eq!(possessive("WeakAuras"), "WeakAuras'");
+        assert_eq!(possessive("DBM"), "DBM's");
+        assert_eq!(possessive("retail"), "retail's");
+        assert_eq!(possessive("ADDONS"), "ADDONS'");
+        assert_eq!(possessive(""), "");
+    }
 
     #[test]
     fn styling_is_a_no_op_without_color() {

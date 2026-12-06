@@ -272,7 +272,8 @@ fn an_addon_restore_puts_its_files_back_and_undo_returns_each_state() {
     );
     assert_private_all(&human.stdout, &human.stderr);
     for line in [
-        "retail: would restore WeakAuras's SavedVariables from backup ",
+        // Never "WeakAuras's" (omad-8c50i.26).
+        "retail: would restore WeakAuras' SavedVariables from backup ",
         "  settings written by WeakAuras 5.19.2; installed now: 5.20.0\n",
         "  3 files: 2 replaced, 0 restored (absent now), 1 created since (moved aside)\n",
     ] {

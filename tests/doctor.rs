@@ -451,6 +451,11 @@ fn a_detector_past_its_deadline_is_incomplete_never_healthy() {
             ),
             (&json!(row.id), &json!("deadline"), &json!(budget))
         );
+        // Named by its title and the limit in words, never its id (omad-8c50i.26).
+        assert_eq!(
+            cut[0]["title"],
+            format!("A check ran out of time: {}", row.title)
+        );
         assert!(evidence.get("max_entries").is_none(), "{evidence}");
         let fix = words(&cut[0]["remediation"]["argv"]);
         let ten = format!("{}ms", budget * 10);
@@ -511,6 +516,14 @@ fn a_check_whose_input_cannot_be_read_is_incomplete_never_healthy() {
             &json!("unreadable"),
             &json!(blobs.display().to_string())
         )
+    );
+    // Named by its title, never its id (omad-8c50i.26).
+    let title = omaddons::doctor::registry::row(ids::BLOB_HASH_MISMATCH)
+        .unwrap()
+        .title;
+    assert_eq!(
+        cut[0]["title"],
+        format!("A check did not run because the download cache could not be read: {title}")
     );
     assert_eq!(cut[0]["remediation"]["argv"], Value::Null, "advice");
     assert!(

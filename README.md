@@ -1209,7 +1209,7 @@ run 2026-10-30T20-45-20Z__01M678YN…
 | `fm-plugins-skill-version-drift` | P3 | cached | C | An installed agent skill holds another guide than this build's | `robot-docs install-skill` |
 | `fm-plugins-widget-version-drift` | P3 | cached | C | The bar widget cannot serve this omaddons build | update the widget or omaddons |
 | `fm-state_files-check-incomplete` | P3 | runtime | C | A check stopped at a limit or could not read an input | none |
-| `fm-state_files-snapshots-past-retention` | P3 | quick | Q | A client keeps undo snapshots retention would prune now | delegates to retention (not undoable) |
+| `fm-state_files-snapshots-past-retention` | P3 | quick | Q | A client keeps undo snapshots that retention would prune now | delegates to retention (not undoable) |
 
 The six stuck-journal rows (`journal-too-new` to `journal-unattributed`) are repaired only by a **forced set-aside** into quarantine that deletes nothing. The command is `doctor fix --only <id> [-t <id>] --force --yes`. Undo reactivates the journal only while nothing it depends on changed. The journal rows come from one read-only simulation of what recovery will do with each journal.
 
