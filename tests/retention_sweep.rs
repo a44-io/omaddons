@@ -598,6 +598,40 @@ fn doctor_fix_prunes_exactly_what_its_preview_listed() {
     );
     let token = ran.envelope()["precondition"].as_str().unwrap().to_owned();
     log.assert_eq("nothing pruned yet", &snapshots(&home, &txs).len(), &12);
+    // Its bound run deletes snapshots no undo brings back: destructive, so an agent
+    // confirms first (omad-8c50i.27). The action's default stays false.
+    let hints = ran.commands();
+    log.assert_eq(
+        "the bound run, destructive",
+        &hints
+            .iter()
+            .map(|h| (h.action.as_str(), h.destructive))
+            .collect::<Vec<_>>(),
+        &vec![("doctor_fix", true)],
+    );
+    log.assert_eq(
+        "its argv",
+        &hints[0].argv,
+        &[
+            "omaddons",
+            "doctor",
+            "fix",
+            "--only",
+            PAST_RETENTION,
+            "--if-match",
+            &token,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    );
+    // So is the finding's own remediation.
+    let ran_diag = json(&log, &home, &["doctor", "--only", PAST_RETENTION]);
+    let found = findings_of(&ran_diag, PAST_RETENTION);
+    log.assert_eq(
+        "the remediation, destructive",
+        &found[0]["remediation"]["destructive"],
+        &Value::Bool(true),
+    );
 
     log.step("doctor fix --if-match: exactly those");
     let ran = json(

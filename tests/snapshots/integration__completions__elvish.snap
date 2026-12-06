@@ -1192,7 +1192,7 @@ set edit:completion:arg-completer[omaddons] = {|@words|
             cand --help 'Show help'
             cand diagnose 'Find what is broken, with evidence and the exact fix'
             cand explain 'Explain one failure mode and its live instances'
-            cand fix 'Repair what a fixer can, as one undoable transaction'
+            cand fix 'Repair what a fixer can; its repairs are undoable'
             cand diff 'Show what a fix would change or what changed since a run'
             cand undo 'Undo a doctor repair, strictly'
             cand gc 'Delete old doctor runs and what they kept'

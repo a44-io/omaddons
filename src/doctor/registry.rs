@@ -347,6 +347,10 @@ pub struct FixerSpec {
     pub enabled: bool,
     /// A set-aside runs only with `--force` (M4-D38).
     pub needs_force: bool,
+    /// Its run deletes what no undo brings back (the retention prune): its remediation is
+    /// `destructive`, so an agent confirms first (omad-8c50i.27). A repair's own
+    /// operations never delete; they keep what they overwrite or set aside.
+    pub deletes: bool,
     pub cardinality: Cardinality,
     pub preconditions: &'static [FixerPrecondition],
 }
@@ -538,6 +542,7 @@ pub static FAILURE_MODES: &[FailureMode] = &[
             ops: &[FixKind::Quarantine],
             enabled: true,
             needs_force: false,
+            deletes: false,
             cardinality: Cardinality::Low,
             preconditions: &[FixerPrecondition::LockHeld, FixerPrecondition::SameFs],
         }),
@@ -1177,6 +1182,8 @@ const RETAIN: FixerSpec = FixerSpec {
     ops: &[FixKind::Delegate],
     enabled: true,
     needs_force: false,
+    // The snapshots it prunes are gone for good: no undo brings them back.
+    deletes: true,
     cardinality: Cardinality::High,
     preconditions: &[FixerPrecondition::LockHeld],
 };
@@ -1187,6 +1194,7 @@ const DELEGATE: FixerSpec = FixerSpec {
     ops: &[FixKind::Delegate],
     enabled: true,
     needs_force: false,
+    deletes: false,
     cardinality: Cardinality::Low,
     preconditions: &[FixerPrecondition::LockHeld],
 };
@@ -1200,6 +1208,7 @@ const SET_ASIDE: FixerSpec = FixerSpec {
     ops: &[FixKind::Suspend],
     enabled: false,
     needs_force: true,
+    deletes: false,
     cardinality: Cardinality::Low,
     preconditions: &[
         FixerPrecondition::LockHeld,
@@ -1817,6 +1826,7 @@ mod tests {
             ops: &[FixKind::Write],
             enabled: true,
             needs_force: false,
+            deletes: false,
             cardinality: Cardinality::Low,
             preconditions: &[FixerPrecondition::LockHeld],
         }
@@ -1832,6 +1842,18 @@ mod tests {
         let mut fix = fixer();
         edit(&mut fix);
         with(|row| row.fix = Some(fix))
+    }
+
+    /// Only the retention prune deletes what no undo brings back, and it is the only
+    /// fixer whose remediation is destructive (omad-8c50i.27).
+    #[test]
+    fn only_the_retention_prune_deletes() {
+        let deleting: Vec<&str> = failure_modes()
+            .iter()
+            .filter(|row| row.fix.is_some_and(|spec| spec.deletes))
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(deleting, [ids::SNAPSHOTS_PAST_RETENTION]);
     }
 
     #[test]

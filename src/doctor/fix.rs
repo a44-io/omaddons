@@ -1343,7 +1343,10 @@ pub fn remediation_of(finding: &Finding, spec: &FixerSpec, target_id: Option<&st
         auto_fixable: spec.enabled && !spec.needs_force && finding.remediation.auto_fixable,
         needs_force: spec.needs_force,
         estimated_actions: 0,
-        destructive: false,
+        // A fixer whose run deletes what no undo brings back (the retention prune) says
+        // so, so an agent confirms first (omad-8c50i.27); every other repair keeps what it
+        // overwrites or sets aside.
+        destructive: spec.deletes,
     }
 }
 
@@ -1763,6 +1766,7 @@ mod tests {
             ops: &[FixKind::Write],
             enabled,
             needs_force,
+            deletes: false,
             cardinality: Cardinality::Low,
             preconditions,
         }
@@ -3083,6 +3087,18 @@ mod tests {
         let estimate = remediation_for(&view, &lift, &spec_of(FLATTEN), None).estimated_actions;
         let lowered = planned("lift", plan(&home, &[lift], &[]));
         assert_eq!(estimate as usize, lowered.lowered.steps.len());
+
+        // A fixer whose run deletes what no undo brings back (the retention prune) is
+        // destructive, so an agent confirms first (omad-8c50i.27); the same row's
+        // remediation from a fixer that keeps what it touches is not.
+        let write = finding(WRITE, &home, at(home.skill_file()));
+        let deleting = FixerSpec {
+            deletes: true,
+            ..spec_of(WRITE)
+        };
+        assert!(remediation_of(&write, &deleting, None).destructive);
+        assert!(remediation_for(&view, &write, &deleting, None).destructive);
+        assert!(!remediation_of(&write, &spec_of(WRITE), None).destructive);
     }
 
     #[test]

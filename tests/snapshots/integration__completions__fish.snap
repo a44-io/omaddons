@@ -1093,7 +1093,7 @@ complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish
 complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -s h -l help -d 'Show help'
 complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -f -a "diagnose" -d 'Find what is broken, with evidence and the exact fix'
 complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -f -a "explain" -d 'Explain one failure mode and its live instances'
-complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -f -a "fix" -d 'Repair what a fixer can, as one undoable transaction'
+complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -f -a "fix" -d 'Repair what a fixer can; its repairs are undoable'
 complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -f -a "diff" -d 'Show what a fix would change or what changed since a run'
 complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -f -a "undo" -d 'Undo a doctor repair, strictly'
 complete -c omaddons -n "__fish_omaddons_using_subcommand doctor; and not __fish_seen_subcommand_from diagnose explain fix diff undo gc" -f -a "gc" -d 'Delete old doctor runs and what they kept'

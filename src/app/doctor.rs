@@ -52,7 +52,11 @@ pub enum DoctorAction {
     ///
     /// What it is, why it matters, and where it is now. Changes nothing.
     Explain(ExplainArgs),
-    /// Repair what a fixer can, as one undoable transaction
+    /// Repair what a fixer can; its repairs are undoable
+    ///
+    /// Interrupted changes it finishes first, and undo snapshots it prunes by retention,
+    /// are not part of that transaction: no undo brings the pruned snapshots back. The dry
+    /// run lists both, and a bound run that prunes is marked destructive.
     #[command(after_long_help = FIX_HELP)]
     Fix(FixArgs),
     /// Show what a fix would change or what changed since a run

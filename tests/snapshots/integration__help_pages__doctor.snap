@@ -11,7 +11,7 @@ Usage: omaddons doctor [OPTIONS]
 Commands:
   diagnose  Find what is broken, with evidence and the exact fix
   explain   Explain one failure mode and its live instances
-  fix       Repair what a fixer can, as one undoable transaction
+  fix       Repair what a fixer can; its repairs are undoable
   diff      Show what a fix would change or what changed since a run
   undo      Undo a doctor repair, strictly
   gc        Delete old doctor runs and what they kept
@@ -45,7 +45,7 @@ Usage: omaddons doctor [OPTIONS]
 Commands:
   diagnose  Find what is broken, with evidence and the exact fix
   explain   Explain one failure mode and its live instances
-  fix       Repair what a fixer can, as one undoable transaction
+  fix       Repair what a fixer can; its repairs are undoable
   diff      Show what a fix would change or what changed since a run
   undo      Undo a doctor repair, strictly
   gc        Delete old doctor runs and what they kept

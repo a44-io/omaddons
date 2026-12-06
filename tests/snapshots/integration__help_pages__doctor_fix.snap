@@ -3,7 +3,7 @@ source: tests/help_pages.rs
 description: "a command's -h and --help pages as this build renders them at 100 columns without color; any change to an about, a flag, a value, a heading or the layout changes them: review with cargo insta review, or re-accept with INSTA_UPDATE=always cargo test --test integration help_pages:: and review git diff tests/snapshots/"
 ---
 ==> omaddons doctor fix -h <==
-Repair what a fixer can, as one undoable transaction
+Repair what a fixer can; its repairs are undoable
 
 Usage: omaddons doctor fix [OPTIONS]
 
@@ -25,7 +25,11 @@ Examples:
 
 Global: -t <TARGET>  --json  --dry-run  -v  --quiet  --no-color  --offline  (--help lists them all)
 ==> omaddons doctor fix --help <==
-Repair what a fixer can, as one undoable transaction
+Repair what a fixer can; its repairs are undoable
+
+Interrupted changes it finishes first, and undo snapshots it prunes by retention, are not part of
+that transaction: no undo brings the pruned snapshots back. The dry run lists both, and a bound run
+that prunes is marked destructive.
 
 Usage: omaddons doctor fix [OPTIONS]
 

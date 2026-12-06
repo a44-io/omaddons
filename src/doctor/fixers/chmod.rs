@@ -21,6 +21,7 @@ pub const SPEC: FixerSpec = FixerSpec {
     ops: &[FixKind::Chmod],
     enabled: true,
     needs_force: false,
+    deletes: false,
     cardinality: Cardinality::Low,
     preconditions: &[FixerPrecondition::LockHeld],
 };

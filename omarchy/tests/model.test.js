@@ -6715,6 +6715,13 @@ describe("repairRequest", () => {
       ["not_auto_fixable", [issue({ auto_fixable: false }), ""], null],
       ["an_m3_issue", [issue({ auto_fixable: undefined }), ""], null],
       ["an_id_the_pattern_refuses", [issue({ id: "fm-Bad,list" }), ""], null],
+      // omad-8c50i.27: the retention prune's remediation is destructive; the panel's repair
+      // is the same bound template, which always previews first.
+      ["a_destructive_remediation", [issue({ id: "fm-state_files-snapshots-past-retention", remediation: {
+        command: "omaddons doctor fix --only fm-state_files-snapshots-past-retention -t retail",
+        argv: ["omaddons", "doctor", "fix", "--only", "fm-state_files-snapshots-past-retention", "-t", "retail"], destructive: true } }), "retail"],
+        { template: "doctor_fix_target", slots: { target: "retail", fm: "fm-state_files-snapshots-past-retention" },
+          label: "Repair: the GitHub token file is readable by other users" }],
     ], ([i, t]) => M.repairRequest(i, t))
     const longRequest = M.repairRequest(issue({ title: long }), "")
     expect([longRequest.label.length, longRequest.label.endsWith("…"), longRequest.label.indexOf("\n")]).toEqual([120, true, -1])
@@ -6867,6 +6874,13 @@ describe("doctorPreviewDecision", () => {
         { kind: "dialog", token: TOKEN, line: "", lines: ["Also finishes the interrupted change 01TX (roll back).", "Undo last reverts it."] }],
       ["nothing_planned", fixEnvelope({ dryRun: true, actions: [] }), { kind: "refresh", token: "", line: "", lines: [] }],
       ["a_prune_only", fixEnvelope({ dryRun: true, actions: [], prunes: [{ fm: CREDENTIAL_FM, target: "era", key: "01KEY", txs: ["01A", "01B"] }] }),
+        { kind: "dialog", token: TOKEN, line: "", lines: ["Delete 2 undo snapshots on era",
+          "Those changes can no longer be undone; omaddons would delete these snapshots after its next change anyway."] }],
+      // omad-8c50i.27: a dry run that prunes offers its bound run as destructive; the panel
+      // previews every repair anyway, so the same sheet, its effect line saying so.
+      ["a_prune_whose_bound_run_is_destructive", Object.assign(fixEnvelope({ dryRun: true, actions: [],
+        prunes: [{ fm: CREDENTIAL_FM, target: "era", key: "01KEY", txs: ["01A", "01B"] }] }), { commands: [{ action: "doctor_fix",
+        command: "omaddons doctor fix --if-match " + TOKEN, argv: ["omaddons", "doctor", "fix", "--if-match", TOKEN], destructive: true }] }),
         { kind: "dialog", token: TOKEN, line: "", lines: ["Delete 2 undo snapshots on era",
           "Those changes can no longer be undone; omaddons would delete these snapshots after its next change anyway."] }],
       ["a_prune_of_another_failure_mode", fixEnvelope({ dryRun: true, prunes: [{ fm: "fm-other", target: "era", key: "01KEY", txs: ["01A"] }] }),

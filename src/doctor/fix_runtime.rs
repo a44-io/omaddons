@@ -655,10 +655,13 @@ impl RealEffects<'_> {
         let mut commands: Vec<CommandHint> = Vec::new();
         match (&plan, &precondition) {
             (Some(plan), Some(token)) if !plan.is_empty() => {
-                commands.push(CommandHint::new(
-                    Action::DoctorFix,
-                    bound_argv(&self.req.argv, token),
-                ));
+                // A plan that prunes deletes undo snapshots no undo brings back: its bound
+                // run is destructive for this instance, so an agent confirms first
+                // (omad-8c50i.27). The action's default stays false.
+                commands.push(
+                    CommandHint::new(Action::DoctorFix, bound_argv(&self.req.argv, token))
+                        .with_destructive(!plan.prunes.is_empty()),
+                );
             }
             _ if !dry_run => {
                 commands.extend(
@@ -2050,6 +2053,7 @@ mod tests {
                 ops: &[FixKind::Write],
                 enabled: true,
                 needs_force: false,
+                deletes: false,
                 cardinality: Cardinality::Low,
                 preconditions: &[],
             }),
@@ -2237,6 +2241,8 @@ mod tests {
             hint.argv(),
             ["omaddons", "doctor", "fix", "--if-match", token.as_str()]
         );
+        // A plan that prunes nothing keeps the action's default (omad-8c50i.27).
+        assert!(!hint.destructive(), "a repair alone deletes nothing");
         // `doctor diff` plans the same repair to the same token, writing no run.
         let runs = || std::fs::read_dir(paths.doctor_runs_dir()).unwrap().count();
         let before = runs();
