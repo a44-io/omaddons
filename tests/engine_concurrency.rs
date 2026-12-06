@@ -919,6 +919,81 @@ fn two_automatic_captures_at_once_make_one_backup() {
     assert_eq!(autos, 1, "{listed}");
 }
 
+/// omad-8c50i.37: a change that makes its automatic backup and then finds the lock held
+/// past its wait fails `locked`. The backup stands and is listed; with the lock still
+/// held, its line gets one try and none is written, so the failure warns
+/// `history_not_recorded`, naming it, beside the backup's own `backup_copied`.
+#[test]
+fn a_change_locked_out_after_its_backup_says_the_backup_has_no_line() {
+    use omaddons::fsx::GlobalLock;
+    use omaddons::state::paths::Paths;
+
+    let s = Scene::new().with_saved_variables(&["Foo"]);
+    s.ok(&["config", "set", "auto_backup", "daily-copy"]);
+    // Registers the client and makes that day's backup.
+    s.home
+        .exec_with(
+            &s.install_args("gh:o/foo", "v1"),
+            &[("OMADDONS_NOW", "2026-12-05T12:00:00Z")],
+        )
+        .expect(0);
+    s.play(&["Foo"]);
+    let lines = s.history_txs();
+    let env = &s.home.env;
+    let paths = Paths::with_roots(env.home(), env.config(), env.state(), env.cache());
+    let held = GlobalLock::acquire(&paths, "test").unwrap();
+    let failed = s.home.exec_with(
+        &s.install_args("gh:o/bar", "bar"),
+        &[
+            ("OMADDONS_NOW", "2026-12-06T12:00:00Z"),
+            ("OMADDONS_FAILPOINTS", "fsx.reflink.unsupported"),
+        ],
+    );
+    drop(held);
+    let envelope = failed.expect(5);
+    assert_eq!(envelope["error"]["code"], "locked", "{envelope}");
+    let listed = s.ok(&["backup", "list", "-t", "retail"]);
+    let ids: Vec<&str> = listed["data"]["targets"][0]["backups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["kind"] == "auto")
+        .filter_map(|b| b["id"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 2, "both days' backups stand: {listed}");
+    let unlisted: Vec<&str> = ids
+        .iter()
+        .copied()
+        .filter(|id| !history_names(&s, id))
+        .collect();
+    assert_eq!(unlisted.len(), 1, "the second day's has no line: {listed}");
+    let newest = unlisted[0];
+    let codes = warning_codes(&envelope);
+    assert!(codes.contains(&"backup_copied".to_owned()), "{envelope}");
+    let unrecorded: Vec<&Value> = envelope["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["code"] == "history_not_recorded")
+        .collect();
+    assert_eq!(unrecorded.len(), 1, "{envelope}");
+    let message = unrecorded[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!("the automatic backup {newest} was made")),
+        "{message}"
+    );
+    assert_eq!(s.history_txs(), lines, "no line was written");
+}
+
+/// Whether a history line records the backup `id`.
+fn history_names(s: &Scene, id: &str) -> bool {
+    fs::read_to_string(s.home.state().join("history.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|v| v["backup"]["id"] == id)
+}
+
 /// A prune of two backups another process is reading (one exported, one restored, each
 /// paused while it holds its reservation) reports both busy and deletes neither; both
 /// readers then finish.

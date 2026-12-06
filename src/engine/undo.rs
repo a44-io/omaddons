@@ -305,7 +305,9 @@ pub fn undo(req: &UndoRequest, ctx: &EngineCtx<'_>) -> Result<UndoOutcome> {
         Ok(staged) => staged,
         Err(error) => {
             cleanup(ctx.paths, &scopes, inflight, &tx, Some(&client), false);
-            super::tx::append_alone(ctx, &scopes, auto_line.as_ref(), Writer::Mutating);
+            let unrecorded =
+                super::tx::append_alone(ctx, &scopes, auto_line.as_ref(), Writer::Mutating, false);
+            super::tx::note_failed_backup(ctx, &auto_warnings, unrecorded);
             return Err(error);
         }
     };
@@ -326,14 +328,30 @@ pub fn undo(req: &UndoRequest, ctx: &EngineCtx<'_>) -> Result<UndoOutcome> {
     );
     let committed = result.as_ref().is_ok_and(|done| done.outcome.tx.is_some());
     cleanup(ctx.paths, &scopes, inflight, &tx, Some(&client), committed);
-    // A lock that timed out once is not waited on twice.
+    // A lock that timed out once is not waited on twice: the line then gets one try.
     // ubs:ignore — comparing error codes, not secrets
-    if !committed && !matches!(&result, Err(e) if e.code == ErrorCode::Locked) {
-        super::tx::append_alone(ctx, &scopes, auto_line.as_ref(), Writer::Mutating);
-    }
+    let timed_out = matches!(&result, Err(e) if e.code == ErrorCode::Locked);
+    let unrecorded = if committed {
+        None
+    } else {
+        super::tx::append_alone(
+            ctx,
+            &scopes,
+            auto_line.as_ref(),
+            Writer::Mutating,
+            timed_out,
+        )
+    };
     super::tx::ring_after_window(ctx, &result);
-    let mut done = result?;
+    let mut done = match result {
+        Ok(done) => done,
+        Err(error) => {
+            super::tx::note_failed_backup(ctx, &auto_warnings, unrecorded);
+            return Err(error);
+        }
+    };
     done.outcome.warnings.extend(auto_warnings);
+    done.outcome.warnings.extend(unrecorded);
     if let (Some(key), Some(_)) = (done.outcome.key, done.outcome.tx) {
         let retained = super::tx::retain(ctx, &scopes, key, target);
         done.outcome.warnings.extend(retained);

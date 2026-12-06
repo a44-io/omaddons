@@ -770,19 +770,56 @@ pub(super) fn append_once(
 }
 
 /// Appends a backup's `line` under a short lock of its own when the change failed before
-/// its window appended it. Best effort: the backup is then listed without a line.
+/// its window appended it. After a window whose lock timed out (`try_once`) it tries the
+/// lock once without waiting: a lock that timed out once is not waited on twice. A line
+/// it could not write is `history_not_recorded`, naming the backup, which stands and is
+/// listed without its line (omad-8c50i.37).
 pub(super) fn append_alone(
     ctx: &EngineCtx<'_>,
     scopes: &ScopeTable,
     line: Option<&HistoryEntry>,
     writer: Writer,
-) {
-    let Some(line) = line else { return };
-    let Ok(guard) = GlobalLock::acquire(ctx.paths, ctx.command) else {
-        return;
+    try_once: bool,
+) -> Option<Warning> {
+    let line = line?;
+    let guard = if try_once {
+        GlobalLock::acquire_with_timeout(ctx.paths, ctx.command, std::time::Duration::ZERO)
+    } else {
+        GlobalLock::acquire(ctx.paths, ctx.command)
     };
-    let _ = append_once(ctx.paths, scopes, &guard, line, writer);
-    drop(guard);
+    let written = guard.and_then(|guard| append_once(ctx.paths, scopes, &guard, line, writer));
+    let error = written.err()?;
+    let backup = line
+        .backup
+        .as_ref()
+        .map_or_else(|| line.tx.to_string(), |b| b.id.to_string());
+    Some(
+        Warning::new(
+            WarningCode::HistoryNotRecorded,
+            format!(
+                "the automatic backup {backup} was made, but its history line could not be written: {}",
+                error.message
+            ),
+        )
+        .with_fix(Suggestion::text(format!(
+            "check that {} is writable and no other omaddons command is stuck",
+            ctx.paths.state_dir().display()
+        ))),
+    )
+}
+
+/// After a change failed: the automatic backup's warnings, and its line's when
+/// [`append_alone`] could not write it, are the run's notes, which the failure envelope
+/// keeps (omad-8c50i.37).
+pub(super) fn note_failed_backup(
+    ctx: &EngineCtx<'_>,
+    auto_warnings: &[Warning],
+    unrecorded: Option<Warning>,
+) {
+    if let Some(notes) = ctx.notes {
+        notes.warn_all(auto_warnings);
+        notes.warn_all(unrecorded.as_slice());
+    }
 }
 
 /// The pre-change automatic backup of `discovered` (M3-D31), before a change that moves
@@ -1002,7 +1039,8 @@ fn commit_target(
         }
         Err(error) => {
             cleanup(ctx.paths, scopes, inflight, &tx, Some(&client), false);
-            append_alone(ctx, scopes, auto_line.as_ref(), Writer::Mutating);
+            let unrecorded = append_alone(ctx, scopes, auto_line.as_ref(), Writer::Mutating, false);
+            note_failed_backup(ctx, &auto_warnings, unrecorded);
             return Err(error);
         }
     };
@@ -1026,16 +1064,26 @@ fn commit_target(
         .as_ref()
         .is_ok_and(|(outcome, _)| outcome.tx.is_some());
     cleanup(ctx.paths, scopes, inflight, &tx, Some(&client), committed);
-    // A lock that timed out once is not waited on twice.
+    // A lock that timed out once is not waited on twice: the line then gets one try.
     // ubs:ignore — comparing error codes, not secrets
-    if !committed && !matches!(&result, Err(e) if e.code == ErrorCode::Locked) {
-        append_alone(ctx, scopes, auto_line.as_ref(), Writer::Mutating);
-    }
+    let timed_out = matches!(&result, Err(e) if e.code == ErrorCode::Locked);
+    let unrecorded = if committed {
+        None
+    } else {
+        append_alone(ctx, scopes, auto_line.as_ref(), Writer::Mutating, timed_out)
+    };
     ring_after_window(ctx, &result);
-    let result = result.map(|(mut outcome, recovered)| {
-        outcome.warnings.extend(auto_warnings);
-        (outcome, recovered)
-    });
+    let result = match result {
+        Ok((mut outcome, recovered)) => {
+            outcome.warnings.extend(auto_warnings);
+            outcome.warnings.extend(unrecorded);
+            Ok((outcome, recovered))
+        }
+        Err(error) => {
+            note_failed_backup(ctx, &auto_warnings, unrecorded);
+            Err(error)
+        }
+    };
     let fail = |e: std::io::Error| {
         Error::io(
             ctx.paths.state_dir(),
@@ -2107,6 +2155,103 @@ mod tests {
         ("Foo/Foo.toc", "## Interface: 120105\n## Notes: v2\n"),
         ("Foo/new.lua", "--"),
     ];
+
+    /// omad-8c50i.37: a backup's line appended alone after its change failed is written
+    /// when the lock is free, on one try too; with the lock held, one try gives up at once
+    /// and says which backup has no line; a history file that can't be written says so.
+    #[test]
+    fn a_backup_line_appended_alone_is_written_or_said_not_to_be() {
+        let scene = TxScene::new();
+        let id = crate::model::BackupId::new();
+        let line = HistoryEntry {
+            schema_version: history::CURRENT,
+            tx: TxId::new(),
+            kind: TxKind::Backup,
+            at: Timestamp::now(),
+            target: None,
+            targets: Vec::new(),
+            actor: Actor::Agent,
+            reason: None,
+            argv: Vec::new(),
+            ops: Vec::new(),
+            result: TxResult::Committed,
+            reverts: None,
+            sv_deferred: false,
+            sv_restored: None,
+            created_addons_dir: false,
+            run: None,
+            backup: Some(BackupNote {
+                id,
+                kind: crate::backup::BackupKind::Auto,
+                files: 1,
+                bytes: 1,
+            }),
+            plan: None,
+            doctor_run_id: None,
+            repairs: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let scopes = super::super::fence::table(
+            &scene.paths,
+            std::slice::from_ref(&scene.discovered.target.client_dir),
+            None,
+        )
+        .unwrap();
+        let listed = || {
+            let text = history::text(&scene.paths).unwrap_or_default();
+            super::super::retention::in_history(&text, &line.tx)
+        };
+        let append = |try_once| {
+            scene.with_ctx("install", |ctx| {
+                append_alone(ctx, &scopes, Some(&line), Writer::Mutating, try_once)
+            })
+        };
+
+        // Held elsewhere: one try gives up at once, naming the backup.
+        let held = GlobalLock::acquire(&scene.paths, "test").unwrap();
+        let started = std::time::Instant::now();
+        let warning = append(true).expect("a held lock is said");
+        assert!(started.elapsed() < Duration::from_secs(1), "no wait");
+        assert_eq!(warning.code, WarningCode::HistoryNotRecorded);
+        assert!(
+            warning
+                .message
+                .starts_with(&format!("the automatic backup {id} was made")),
+            "{}",
+            warning.message
+        );
+        assert!(!listed());
+        drop(held);
+
+        // Free: written, on one try or waiting, and once only.
+        assert_eq!(append(true), None);
+        assert!(listed());
+        assert_eq!(append(false), None);
+        let text = history::text(&scene.paths).unwrap();
+        assert_eq!(text.lines().count(), 1, "{text}");
+
+        // A history file that can't be written.
+        let other = TxScene::new();
+        std::fs::create_dir_all(other.paths.history_file()).unwrap();
+        let warning = other.with_ctx("install", |ctx| {
+            append_alone(ctx, &scopes, Some(&line), Writer::Mutating, false)
+        });
+        assert_eq!(
+            warning.map(|w| w.code),
+            Some(WarningCode::HistoryNotRecorded)
+        );
+        // No line, nothing to say.
+        assert_eq!(
+            scene.with_ctx("install", |ctx| append_alone(
+                ctx,
+                &scopes,
+                None,
+                Writer::Mutating,
+                true
+            )),
+            None
+        );
+    }
 
     /// A commit whose in-process recovery stopped carries the stop's fix (the doctor's
     /// explanation); one whose recovery failed on I/O, or waits for the game, keeps

@@ -24,8 +24,9 @@ use super::retention::WTF_PREVIOUS;
 use super::running::{PolicyContext, PolicyOp};
 use super::swap::snapshot_state;
 use super::tx::{
-    EngineCtx, TxOutcome, append_alone, append_once, cleanup, millis, note_undo, recovery_failed,
-    refuse_newer_state, retain, ring_after_window, running_now, sv_writable, write_status,
+    EngineCtx, TxOutcome, append_alone, append_once, cleanup, millis, note_failed_backup,
+    note_undo, recovery_failed, refuse_newer_state, retain, ring_after_window, running_now,
+    sv_writable, write_status,
 };
 use super::undo::{SvCounts, UndoFacts, UndoOutcome, UndoRequest, WtfUndo};
 use crate::backup::tree::{CloneOpts, TreeCopy, clone_tree, hash_files, walk};
@@ -577,7 +578,14 @@ pub fn restore(ctx: &EngineCtx<'_>, req: RestoreRequest<'_>) -> Result<RestoreOu
         Err(error) => {
             let error = damage_found(ctx, &scopes, backup, &target.id, error);
             cleanup(ctx.paths, &scopes, inflight, &tx, Some(&client), false);
-            append_alone(ctx, &scopes, before_restore.as_ref(), Writer::BackupRestore);
+            let unrecorded = append_alone(
+                ctx,
+                &scopes,
+                before_restore.as_ref(),
+                Writer::BackupRestore,
+                false,
+            );
+            note_failed_backup(ctx, &[], unrecorded);
             return Err(error);
         }
     };
@@ -602,10 +610,18 @@ pub fn restore(ctx: &EngineCtx<'_>, req: RestoreRequest<'_>) -> Result<RestoreOu
     ring_after_window(ctx, &result);
     drop(reservation);
     cleanup(ctx.paths, &scopes, inflight, &tx, Some(&client), committed);
-    // A lock that timed out once is not waited on twice.
+    // A lock that timed out once is not waited on twice: the line then gets one try.
     // ubs:ignore — comparing error codes, not secrets
-    if !committed && !matches!(&result, Err(e) if e.code == ErrorCode::Locked) {
-        append_alone(ctx, &scopes, before_restore.as_ref(), Writer::BackupRestore);
+    let timed_out = matches!(&result, Err(e) if e.code == ErrorCode::Locked);
+    if !committed {
+        let unrecorded = append_alone(
+            ctx,
+            &scopes,
+            before_restore.as_ref(),
+            Writer::BackupRestore,
+            timed_out,
+        );
+        note_failed_backup(ctx, &[], unrecorded);
     }
     let (key, held, mut warnings) = result?;
     warnings.extend(retain(ctx, &scopes, key, target));
