@@ -59,3 +59,34 @@ fn readme_fits_on_github() {
         panic!("{message}");
     }
 }
+
+/// The widget's pictures: README.md's, and the plugin repository's copies of them, which
+/// its README and its preview show (omad-8c50i.36). A retake changes both, or the plugin
+/// listing goes on showing an older panel.
+#[test]
+fn the_plugin_listing_shows_readmes_widget_pictures() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| {
+        let path = root.join(rel);
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let mut pairs: Vec<(String, String)> = ["updates", "settings", "search", "backups"]
+        .iter()
+        .map(|name| {
+            (
+                format!("docs/widget-{name}.png"),
+                format!("omarchy/publish/docs/{name}.png"),
+            )
+        })
+        .collect();
+    pairs.push((
+        "docs/widget-updates.png".to_owned(),
+        "omarchy/publish/preview.png".to_owned(),
+    ));
+    for (picture, copy) in pairs {
+        assert!(
+            read(&picture) == read(&copy),
+            "{copy} is not {picture} byte for byte: copy the retaken picture there too"
+        );
+    }
+}
