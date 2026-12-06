@@ -2233,6 +2233,81 @@ TestCase {
     verify(lastRun("status").process.running, "the read is untouched")
   }
 
+  // ---- the editor (omad-8c50i.16)
+
+  function editorLaunches() {
+    return ProcessRegistry.launches.filter(function(l) { return l.command[0] === "omarchy-launch-editor" })
+  }
+
+  // config.toml opens through Omarchy's own launcher, in a process of its own on no lane,
+  // never detached: `done` hears true once it started, never waiting for its exit, and a
+  // launcher that started is never stopped (it becomes the editor), even past the
+  // deadline. Once it ends on its own, nothing of it is left.
+  function test_the_editor_launcher_answers_on_its_start_and_is_never_stopped() {
+    make({ "copyDeadlineMs": 80 })
+    ready(0)
+    var lanes = JSON.stringify(JSON.parse(service.stateJson()).lanes)
+    var runsBefore = runs().length
+    var answers = []
+    var path = "/home/fixture/.config/omaddons/config.toml"
+    compare(service.openInEditor(path, function(ok) { answers.push(ok) }), true)
+    var launches = editorLaunches()
+    compare(launches.length, 1)
+    compare(launches[0].command, ["omarchy-launch-editor", path])
+    compare(launches[0].stdinEnabled, false, "it is given no input")
+    tryVerify(function() { return answers.length === 1 }, 1000, "its start is answered")
+    compare(answers, [true])
+    wait(160)
+    compare(answers, [true], "answered once, the deadline past")
+    verify(launches[0].process.running, "a launcher that started runs on")
+    compare(launches[0].process.signals, [], "and is never signalled")
+    launches[0].process.exit(0)
+    tryVerify(function() { return ProcessRegistry.processes.indexOf(launches[0].process) === -1 }, 1000, "gone once it ended")
+    compare(answers, [true])
+    compare(runs().length, runsBefore, "no omaddons run")
+    compare(Quickshell.detachedCommands, [])
+    compare(ProcessRegistry.detached.length, 0)
+    compare(JSON.stringify(JSON.parse(service.stateJson()).lanes), lanes, "no lane ran or queued it")
+  }
+
+  // Any exit after a start is still opened: the launcher execs the editor or a terminal,
+  // so its status says nothing about the editor.
+  function test_the_editor_launcher_that_fails_after_its_start_still_opened() {
+    ready(0)
+    var answers = []
+    service.openInEditor("/c/config.toml", function(ok) { answers.push(ok) })
+    var launch = editorLaunches()[0]
+    tryVerify(function() { return answers.length === 1 }, 1000)
+    launch.process.exit(1)
+    wait(20)
+    compare(answers, [true])
+  }
+
+  function test_the_editor_launcher_missing_is_said() {
+    ready(0)
+    var answers = []
+    ProcessRegistry.missingPrograms = ["omarchy-launch-editor"]
+    compare(service.openInEditor("/c/config.toml", function(ok) { answers.push(ok) }), true)
+    compare(editorLaunches().length, 1)
+    tryVerify(function() { return answers.length === 1 }, 1000, "its absence is answered")
+    compare(answers, [false])
+    var launch = editorLaunches()[0]
+    tryVerify(function() { return ProcessRegistry.processes.indexOf(launch.process) === -1 }, 1000, "the launcher goes")
+    ProcessRegistry.missingPrograms = []
+    compare(service.phase, "ok", "the phase is the binary's, never the editor's")
+    compare(service.openInEditor("/c/config.toml"), true, "no callback is fine")
+  }
+
+  function test_the_editor_opens_nothing_but_an_absolute_path() {
+    var answers = []
+    var cases = [["empty", ""], ["relative", "config.toml"], ["a newline", "/a\nb"], ["a flag", "-x"], ["not a string", 7], ["null", null]]
+    for (var i = 0; i < cases.length; i++) {
+      compare(service.openInEditor(cases[i][1], function(ok) { answers.push(ok) }), false, cases[i][0])
+    }
+    wait(20)
+    compare([editorLaunches().length, answers.length], [0, 0])
+  }
+
   function test_show_summons_the_widget_by_its_id() {
     var calls = []
     service.shell = { "summon": function(id, payload) { calls.push([id, payload]); return true } }

@@ -501,6 +501,21 @@ Item {
     return true
   }
 
+  // Opens `path` (the config.toml `config` reported) in the player's editor, through
+  // Omarchy's own launcher (Model.configEditorArgv, omad-8c50i.16), in a process of its
+  // own on no lane. `done(ok)`, when given, hears whether the launcher started: a
+  // missing one never starts, and only that (or no start within copyDeadlineMs) is
+  // false. Its exit says nothing (it execs the editor, or a terminal for one), so it is
+  // never waited on. Whether there was a path to open.
+  function openInEditor(path, done) {
+    if (!Model.configEditorArgv(path)) return false
+    var callback = typeof done === "function" ? done : null
+    var launcher = editorComponent.createObject(root, { "path": path, "done": callback })
+    if (launcher) launcher.start()
+    else if (callback) callback(false)
+    return true
+  }
+
   // ---- sharing an addon set (1n2p.37)
 
   // Copy list: the chosen client's set (`filter`), or every client's, read with
@@ -2112,6 +2127,78 @@ Item {
         }
         onExited: function(exitCode, exitStatus) { copier.settle(exitCode === 0 && exitStatus === 0) }
         onRunningChanged: if (!running && !copier.started) copier.settle(false)
+      }
+    }
+  }
+
+  // One launch of the player's editor (openInEditor): Omarchy's launcher through its
+  // builder, given no input. Decided on `started` alone: a missing launcher never starts,
+  // it only stops running (F0); one that started is opening the editor whatever its exit,
+  // since it execs the editor, or a terminal for one, which may outlive the panel. So the
+  // answer never waits for its exit, and a child that started is never stopped: the
+  // launcher goes once that child ends on its own.
+  Component {
+    id: editorComponent
+
+    Item {
+      id: editorLauncher
+
+      property string path: ""
+      property var done: null
+      property bool started: false
+      property bool settled: false
+
+      function start() {
+        deadline.restart()
+        child.running = true
+      }
+
+      function settle(ok) {
+        if (settled) return
+        settled = true
+        deadline.stop()
+        var callback = done
+        done = null
+        // The sheet that asked may have closed before the launcher started.
+        if (callback) {
+          try {
+            callback(ok)
+          } catch (e) {
+            console.warn("omaddons: an editor launch's answer reached no view:", e)
+          }
+        }
+        finish()
+      }
+
+      // Goes once it answered and its child is not running; stopping a child that
+      // started would stop the editor it became.
+      function finish() {
+        if (settled && !child.running) editorLauncher.destroy()
+      }
+
+      // No start in time: the child is stopped, and nothing opened.
+      Timer {
+        id: deadline
+        interval: root.copyDeadlineMs
+        onTriggered: {
+          if (editorLauncher.started) return
+          if (child.running) child.running = false
+          editorLauncher.settle(false)
+        }
+      }
+
+      Process {
+        id: child
+        command: Model.configEditorArgv(editorLauncher.path)
+        onStarted: {
+          editorLauncher.started = true
+          editorLauncher.settle(true)
+        }
+        onRunningChanged: {
+          if (running) return
+          if (editorLauncher.started) editorLauncher.finish()
+          else editorLauncher.settle(false)
+        }
       }
     }
   }

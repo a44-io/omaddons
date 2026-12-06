@@ -173,6 +173,17 @@ TestCase {
         if (typeof done === "function") done(copyOk)
         return true
       }
+      // The real openInEditor starts Model.configEditorArgv(path) as a Process of its own
+      // and answers `done` with whether it started (omad-8c50i.16); this records the
+      // argv it would start and answers `editorOk` (false: the launcher is missing).
+      property var editorLaunches: []
+      property bool editorOk: true
+      function openInEditor(path, done) {
+        if (!Model.configEditorArgv(path)) return false
+        editorLaunches = editorLaunches.concat([Model.configEditorArgv(path)])
+        if (typeof done === "function") done(editorOk)
+        return true
+      }
       // What a change runs on and just changed (1n2p.18): the rows' own phase.
       property var activity: null
       property var doneRows: ({})
@@ -2627,11 +2638,26 @@ TestCase {
     keyClick(Qt.Key_Return)
     compare(svc.copies[svc.copies.length - 1], Model.GITHUB_SET_COMMAND)
     compare(findChild(findChild(sheet, "setting_github:set"), "settingValue").text, "Couldn't copy (wl-copy is missing)")
-    // config.toml, where `config` said, in the player's editor.
+    // config.toml, where `config` said, in the player's editor through Omarchy's own
+    // launcher, run by the service so that a missing one is said (omad-8c50i.16).
     Quickshell.resetDetachedCommands()
     sheet.choice = at("other:config")
+    var configValue = findChild(findChild(sheet, "setting_other:config"), "settingValue")
     keyClick(Qt.Key_Return)
-    compare(json(Quickshell.detachedCommands), json([["omarchy-launch-config-editor", "/home/fixture/.config/omaddons/config.toml"]]))
+    compare(json(svc.editorLaunches), json([["omarchy-launch-editor", "/home/fixture/.config/omaddons/config.toml"]]))
+    compare(json(Quickshell.detachedCommands), json([]), "never detached, so a start is known")
+    compare(configValue.text, "", "an editor that opens needs no word")
+    // The launcher missing: the row says so for a moment, then reads as before.
+    svc.editorOk = false
+    keyClick(Qt.Key_Return)
+    compare(svc.editorLaunches.length, 2)
+    compare(configValue.text, "Couldn't open config.toml (omarchy-launch-editor is missing)")
+    tryCompare(configValue, "text", "", 3000)
+    // Choosing the row, as its click does, is the same as Enter.
+    svc.editorOk = true
+    sheet.choose(at("other:config"))
+    compare(svc.editorLaunches.length, 3)
+    compare(configValue.text, "")
     // A token from the environment: only its state, nothing here would change it.
     svc.github = { "configured": true, "source": "env" }
     compare([sheet.rows[at("github:state")].label, at("github:from_gh"), at("github:clear")], ["From OMADDONS_GITHUB_TOKEN", -1, -1])

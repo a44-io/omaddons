@@ -188,7 +188,7 @@ const ARGV_BUILDERS = { "toastArgv": "omarchy-notification-send", "errorToastArg
   "resultToastArgv": "omarchy-notification-send", "waitingToastArgv": "omarchy-notification-send",
   "autoUpdateToastArgv": "omarchy-notification-send",
   "autoUpdateStoppedToastArgv": "omarchy-notification-send", "addonsDirArgv": "xdg-open",
-  "copyArgv": "wl-copy", "pasteArgv": "wl-paste", "configEditorArgv": "omarchy-launch-config-editor" }
+  "copyArgv": "wl-copy", "pasteArgv": "wl-paste", "configEditorArgv": "omarchy-launch-editor" }
 // One argv outside the three sources, allowed exactly as written: `show()`'s fallback
 // when the shell's summon facade is missing.
 const SUMMON_FALLBACK = '["omarchy-shell", "shell", "summon", Model.PLUGIN_ID, "{}"]'
@@ -322,10 +322,12 @@ function checkProvenance(files) {
       if (!ok) out.push(violation("Model.js", fn.line, name + " returns something other than " + tool + "'s argv: " + r))
     }
   }
-  // Processes: a literal tool, the lane's argv, or the clipboard's argv from its builder
+  // Processes: a literal tool, the lane's argv, the clipboard's argv from its builder
   // alone (omad-phcg: a copy reads wl-copy's exit, and a paste wl-paste's output, so each
-  // runs as a Process, never from a literal argv). No command is assigned: the one that
-  // was, the self-reinstall, is gone (omad-widget-plugin-3bcbh.4).
+  // runs as a Process, never from a literal argv), or the editor's from its builder on
+  // its launcher's own path, in the service alone (omad-8c50i.16: a missing launcher is
+  // said, so it runs as a Process). No command is assigned: the one that was, the
+  // self-reinstall, is gone (omad-widget-plugin-3bcbh.4).
   for (const name of qmlNames(files)) {
     for (const l of lines(files[name])) {
       const prop = l.text.match(/^\s*command:\s*(.*)$/)
@@ -333,7 +335,8 @@ function checkProvenance(files) {
       if (prop) {
         const tool = prop[1].match(/^\[\s*"([^"]+)"/)
         const copy = /^Model\.copyArgv\([\w.]+\)\s*$/.test(prop[1]) || /^Model\.pasteArgv\(\)\s*$/.test(prop[1])
-        if (!copy && (!tool || !LITERAL_TOOLS.includes(tool[1]))) out.push(violation(name, l.n, "a Process command from no allowed source: " + prop[1].slice(0, 60)))
+        const editor = name === "Service.qml" && /^Model\.configEditorArgv\(editorLauncher\.path\)\s*$/.test(prop[1])
+        if (!copy && !editor && (!tool || !LITERAL_TOOLS.includes(tool[1]))) out.push(violation(name, l.n, "a Process command from no allowed source: " + prop[1].slice(0, 60)))
       }
       if (assigned) out.push(violation(name, l.n, "a Process command from no allowed source: " + assigned[1].slice(0, 60)))
     }
@@ -1055,11 +1058,15 @@ const PLANTED = [
   // omad-phcg: a copy runs as a Process with its builder's argv, never a literal one.
   ["3. argv provenance", checkProvenance, "a copy through a Process with a literal argv",
     plant(REAL, "Service.qml", SERVICE_ROOT, '  Process {\n    id: planted\n    command: ["wl-copy", "--", root.binary]\n  }\n'), /a Process command from no allowed source: \["wl-copy"/],
-  ["3. argv provenance", checkProvenance, "a copy Process whose builder is not the clipboard's",
+  // omad-8c50i.16: the editor's Process runs its builder on its launcher's own path, never
+  // on anything else the service holds, and only in the service.
+  ["3. argv provenance", checkProvenance, "an editor Process on a path its launcher was not given",
     plant(REAL, "Service.qml", SERVICE_ROOT, '  Process {\n    id: planted\n    command: Model.configEditorArgv(root.binary)\n  }\n'), /a Process command from no allowed source: Model\.configEditorArgv/],
+  ["3. argv provenance", checkProvenance, "an editor Process outside the service",
+    plant(REAL, "SettingsSheet.qml", "Sheet {\n", '  Process {\n    id: planted\n    command: Model.configEditorArgv(editorLauncher.path)\n  }\n'), /a Process command from no allowed source: Model\.configEditorArgv/],
   // omad-r0to: the config editor runs only through its builder (the path `config` said).
   ["3. argv provenance", checkProvenance, "a bare config editor launch",
-    plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    Quickshell.execDetached(["omarchy-launch-config-editor", root.filter])\n'), /an argv from no allowed source/],
+    plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    Quickshell.execDetached(["omarchy-launch-editor", root.filter])\n'), /an argv from no allowed source/],
   ["3. argv provenance", checkProvenance, "a browser launch without isSafeUrl",
     plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    Quickshell.execDetached(["omarchy-launch-browser", svc.lastError.message])\n'), /without Model\.isSafeUrl/],
   ["4. files and URLs", checkFiles, "a FileView writing",

@@ -3824,12 +3824,14 @@ function addonsDirArgv(target) {
 }
 
 // The settings sheet's "Everything else: config.toml" (omad-r0to): the config file
-// `config` reported, in the player's editor through Omarchy's own launcher (a literal
-// tool, an argv); null for a path that is not absolute and one line.
+// `config` reported, in the editor `omarchy default editor` chose, through Omarchy's own
+// launcher, `omarchy-launch-editor` (a literal tool, an argv; omad-8c50i.16); null for a
+// path that is not absolute and one line. The service runs it (openInEditor), so a
+// missing launcher is said, never silent.
 function configEditorArgv(path) {
   var p = str(path)
   if (!PATH_PATTERN.test(p) || utf8Length(p) > PATH_MAX_BYTES) return null
-  return ["omarchy-launch-config-editor", p]
+  return ["omarchy-launch-editor", p]
 }
 
 // -------------------------------------------------------------- the views' states (1n2p.19)

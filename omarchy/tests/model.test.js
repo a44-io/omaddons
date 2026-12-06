@@ -143,8 +143,14 @@ describe("settings", () => {
     expect(config.path.endsWith("/omaddons/config.toml")).toBe(true)
     const other = M.otherSettingRows(config)
     expect(other.map((r) => [r.label, r.action, r.path])).toEqual([["Open config.toml", "open_config", config.path]])
-    expect(M.configEditorArgv(config.path)).toEqual(["omarchy-launch-config-editor", config.path])
-    for (const bad of ["", "config.toml", "~/config.toml", "/a\nb", "/a\u0000b", "-x"]) expect([bad, M.configEditorArgv(bad)]).toEqual([bad, null])
+    // Omarchy's own launcher for the editor `omarchy default editor` chose (omad-8c50i.16:
+    // Omarchy ships no omarchy-launch-config-editor).
+    expect(M.configEditorArgv(config.path)).toEqual(["omarchy-launch-editor", config.path])
+    const long = "/" + "x".repeat(M.PATH_MAX_BYTES)
+    for (const bad of ["", "config.toml", "~/config.toml", "/a\nb", "/a\u0000b", "/a\u001bb", "-x", long]) {
+      expect([bad.slice(0, 20), M.configEditorArgv(bad)]).toEqual([bad.slice(0, 20), null])
+    }
+    expect(M.configEditorArgv(long.slice(0, M.PATH_MAX_BYTES))).toEqual(["omarchy-launch-editor", long.slice(0, M.PATH_MAX_BYTES)])
     expect(M.otherSettingRows(Object.assign({}, config, { path: "" }))).toEqual([])
     expect(M.otherSettingRows(null)).toEqual([])
     // Both sections close the sheet, after Clients.

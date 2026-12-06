@@ -269,6 +269,7 @@ var COPY = {
   "settings.section.other": "Everything else",
   "settings.other.config": "Open config.toml",
   "settings.other.config.about": "Every other setting is in {path}, opened in your editor.",
+  "settings.other.config_failed": "Couldn't open config.toml (omarchy-launch-editor is missing)",
   "settings.family.mainline": "Retail",
   "settings.family.vanilla": "Classic Era",
   "settings.family.tbc": "Burning Crusade Classic",

@@ -2,7 +2,6 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import Quickshell
 import "ui"
 import "Model.js" as Model
 
@@ -24,8 +23,9 @@ import "Model.js" as Model
 // - GitHub (omad-r0to): the token's state from `status` in words, never the token; Use
 //   the gh login (`auth github --from-gh`) and Forget the token (`auth github clear`)
 //   where a stored token counts; setting one by hand is a command copied for a terminal.
-// - Everything else: config.toml, opened in the player's editor (Model.configEditorArgv,
-//   the path `config` reported).
+// - Everything else: config.toml, opened in the player's editor (svc.openInEditor runs
+//   Model.configEditorArgv, Omarchy's omarchy-launch-editor, on the path `config`
+//   reported), and a launcher that is missing said on the row.
 // What the sheet shows comes back from the service, so it shows what was applied.
 Sheet {
   id: root
@@ -46,7 +46,8 @@ Sheet {
   // The key of the row whose box has the keys (the binary's path, a client's name), or "".
   property string editing: ""
   // The row whose command was just copied (GitHub's "Set a token in a terminal"), or "",
-  // and what it says for that moment: copied, or that wl-copy did not take it (UX-36).
+  // and what it says for that moment: copied, or that wl-copy did not take it (UX-36);
+  // also "Open config.toml" when Omarchy's editor launcher never started (omad-8c50i.16).
   property string copiedKey: ""
   property string copiedText: ""
   Timer {
@@ -139,8 +140,16 @@ Sheet {
         copiedTimer.restart()
       })
     } else if (row.action === "open_config") {
-      // Everything else: config.toml in the player's editor, the path `config` said.
-      if (Model.configEditorArgv(row.path)) Quickshell.execDetached(Model.configEditorArgv(row.path))
+      // Everything else: config.toml in the player's editor, the path `config` said,
+      // through Omarchy's launcher; a launcher that never started is said for a moment,
+      // as a copy wl-copy did not take is (omad-8c50i.16).
+      var configRow = row.key
+      if (svc) svc.openInEditor(row.path, function(ok) {
+        if (ok) return
+        root.copiedText = Model.copy("settings.other.config_failed")
+        root.copiedKey = configRow
+        copiedTimer.restart()
+      })
     }
   }
 

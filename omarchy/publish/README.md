@@ -20,7 +20,9 @@ This repository is the widget itself: what `omarchy plugin add` clones is what r
 ## Requirements
 
 - Omarchy with shell plugin support.
+
 - Linux on x86_64, the platform omaddons is built for.
+
 - omaddons 0.3.0 or later (its JSON contract 1.2 or a later 1.x), installed with mise, which Omarchy ships:
 
   ```bash
@@ -51,7 +53,7 @@ Each command is an argument list, never a shell or a string, and runs in your de
 - `inotifywait`, on the directory omaddons' `status` names, to hear when omaddons' state changed.
 - `wl-copy`, with the text it copies on its standard input, never in its arguments, and `wl-paste`, to read an addon list you paste.
 - `omarchy-notification-send`, for notifications that carry names and counts only.
-- `omarchy-launch-browser`, only for an `https` link to GitHub, WoWInterface, Tukui or WowAce; `xdg-open`, only for a client's `AddOns` folder; `omarchy-launch-config-editor`, only for the `config.toml` path omaddons reported.
+- `omarchy-launch-browser`, only for an `https` link to GitHub, WoWInterface, Tukui or WowAce; `xdg-open`, only for a client's `AddOns` folder; `omarchy-launch-editor`, only for the `config.toml` path omaddons reported, which opens it in the editor `omarchy default editor` chose.
 - `omarchy-shell shell summon a44.omaddons {}`, to open its panel, only when Omarchy's shell has no summon call.
 
 It never downloads or installs anything, never writes a file, and never changes its own folder: only Omarchy's plugin commands add, update and remove it. Commands it shows for you to run, such as the ones below, it copies to the clipboard and never runs.
