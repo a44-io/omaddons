@@ -20,7 +20,7 @@ use common::privacy::{ACCOUNT, assert_private_all};
 use common::wtf::Wtf;
 use omaddons::backup::{BackupKind, Consistency, Reflinked, Trigger};
 use serde_json::{Value, json};
-use support::{at, autos, cloning, history, install, run, set_mode};
+use support::{at, autos, cloning, codes, history, install, left, old_auto, run, set_mode};
 
 /// Day 1, mid-morning, and its evening.
 const DAY1: &str = "2026-10-21T10:00:00Z";
@@ -124,6 +124,38 @@ mod support {
     /// Retail's settings: one SavedVariables file.
     pub fn settings(home: &Home) -> PathBuf {
         home.client("_retail_").join(ACCOUNT).join("Foo.lua")
+    }
+
+    /// An automatic pre-change backup captured at `captured`, recording `bytes`;
+    /// byte-copied unless `reflinked`.
+    pub fn old_auto(captured: &str, bytes: u64, reflinked: bool) -> omaddons::backup::BackupMeta {
+        let mut m = meta(BackupKind::Auto, at(captured), 1);
+        m.trigger = Some(Trigger::PreChange);
+        m.bytes = bytes;
+        m.reflinked = if reflinked {
+            Reflinked::All
+        } else {
+            Reflinked::None
+        };
+        m
+    }
+
+    /// The backups left under retail's `<meta>/backups/`, by id.
+    pub fn left(home: &Home) -> BTreeSet<String> {
+        fs::read_dir(home.client("_retail_").join("Interface/.omaddons/backups"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+
+    /// The envelope's warning codes.
+    pub fn codes(envelope: &Value) -> Vec<String> {
+        envelope["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["code"].as_str().unwrap().to_owned())
+            .collect()
     }
 }
 
@@ -374,41 +406,70 @@ fn a_failure_never_fails_the_change() {
     assert_eq!(envelope["error"]["code"], "io", "{envelope}");
 }
 
+/// omad-8c50i.28: below the floor, byte-copied backups whose recorded bytes cover the
+/// shortfall go oldest first until it is met, and the backup is made. 100 MiB free of
+/// the 2 GiB floor: the two oldest copies (1 GiB each) make the room; the third stays.
 #[test]
-fn below_the_free_space_floor_eligible_automatic_backups_go_then_it_skips() {
+fn below_the_free_space_floor_copies_that_make_room_go_oldest_first_then_it_backs_up() {
+    const GIB: u64 = 1 << 30;
     let home = client("daily-copy");
     let retail = home.client("_retail_");
-    let old = |captured: &str| {
-        let mut m = meta(BackupKind::Auto, at(captured), 1);
-        m.trigger = Some(Trigger::PreChange);
-        m
-    };
-    let eligible = seed_meta(&retail, &old("2026-10-10T08:00:00Z"));
-    let newest = seed_meta(&retail, &old("2026-10-11T08:00:00Z"));
+    let oldest = seed_meta(&retail, &old_auto("2026-10-09T08:00:00Z", GIB, false));
+    let older = seed_meta(&retail, &old_auto("2026-10-10T08:00:00Z", GIB, false));
+    let spared = seed_meta(&retail, &old_auto("2026-10-11T08:00:00Z", GIB, false));
+    let newest = seed_meta(&retail, &old_auto("2026-10-12T08:00:00Z", 100, false));
     let manual = seed_meta(
         &retail,
         &meta(BackupKind::Manual, at("2026-09-01T08:00:00Z"), 1),
     );
     let low = [("OMADDONS_FS_FREE_MB", "100")];
     let envelope = install(&home, DAY1, "Foo", &low).expect(0);
-    let codes: Vec<&str> = envelope["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|w| w["code"].as_str().unwrap())
-        .collect();
-    assert!(codes.contains(&"backup_space_low"), "{envelope}");
-    let left: BTreeSet<String> = fs::read_dir(retail.join("Interface/.omaddons/backups"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
-    assert!(!left.contains(&eligible.to_string()), "reclaimed");
+    assert!(
+        !codes(&envelope).iter().any(|c| c == "backup_space_low"),
+        "{envelope}"
+    );
+    let left = left(&home);
+    assert!(!left.contains(&oldest.to_string()), "oldest first");
+    assert!(!left.contains(&older.to_string()), "until there is room");
+    assert!(left.contains(&spared.to_string()), "then none: {left:?}");
     assert!(
         left.contains(&newest.to_string()),
         "the newest checkpoint stays"
     );
     assert!(left.contains(&manual.to_string()), "the user's stays");
-    assert_eq!(left.len(), 2, "and no new one");
+    assert_eq!(left.len(), 4, "and the new one is made: {left:?}");
+    let listed = run(&home, DAY1, &["backup", "list", "-t", "retail"], &[]).expect(0);
+    assert_eq!(
+        listed["data"]["targets"][0]["auto"]["last"]["result"], "created",
+        "{listed}"
+    );
+}
+
+/// omad-8c50i.28: below the floor, when deleting every eligible backup could not reach
+/// it, none goes and the backup is skipped. A wholly reflinked backup frees nothing for
+/// certain; a copy of 1 MiB is too little for a shortfall of nearly 2 GiB.
+#[test]
+fn below_the_free_space_floor_nothing_goes_when_deleting_cannot_make_room() {
+    let home = client("daily-copy");
+    let retail = home.client("_retail_");
+    let reflinked = seed_meta(&retail, &old_auto("2026-10-09T08:00:00Z", 1 << 30, true));
+    let small = seed_meta(&retail, &old_auto("2026-10-10T08:00:00Z", 1 << 20, false));
+    let newest = seed_meta(&retail, &old_auto("2026-10-11T08:00:00Z", 100, true));
+    let manual = seed_meta(
+        &retail,
+        &meta(BackupKind::Manual, at("2026-09-01T08:00:00Z"), 1),
+    );
+    let before = left(&home);
+    let low = [("OMADDONS_FS_FREE_MB", "100")];
+    let envelope = install(&home, DAY1, "Foo", &low).expect(0);
+    assert!(
+        codes(&envelope).iter().any(|c| c == "backup_space_low"),
+        "{envelope}"
+    );
+    assert_eq!(left(&home), before, "none goes, and no new one");
+    for kept in [reflinked, small, newest, manual] {
+        assert!(before.contains(&kept.to_string()));
+    }
     let listed = run(&home, DAY1, &["backup", "list", "-t", "retail"], &[]).expect(0);
     assert_eq!(
         listed["data"]["targets"][0]["auto"]["last"]["result"],

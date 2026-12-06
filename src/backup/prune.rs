@@ -370,6 +370,13 @@ pub struct Reclaimed {
 /// The reclamation pass (M3-D48): eligible automatic backups (those retention would prune
 /// with no day kept, so never one younger than a day, the newest qualifying capture, a
 /// user's or a pinned one), oldest capture first, checking `need` before each deletion.
+///
+/// For free space it deletes only when the deletions can reach `need` (omad-8c50i.28):
+/// a pass that cannot would cost restore points and make no room. What a deletion frees
+/// is its recorded bytes when it is not wholly reflinked, and nothing when it is (its
+/// extents are shared with `WTF/` and other backups). The need is met once the free
+/// space measured, or the free space before the pass plus what its deletions freed,
+/// reaches it: a filesystem may return freed extents only at its next commit.
 pub fn reclaim(
     paths: &Paths,
     scopes: &ScopeTable,
@@ -397,20 +404,41 @@ pub fn reclaim(
         .filter(|m| copied(m))
         .map(|m| m.bytes)
         .sum();
-    let met = |copy_bytes: u64| match need {
-        SpaceNeed::Free(bytes) => free_bytes(&client.backups()) >= bytes,
+    let before = match need {
+        SpaceNeed::Free(bytes) => {
+            let free = free_bytes(&client.backups());
+            let could = order
+                .iter()
+                .map(|b| frees(b))
+                .fold(free, u64::saturating_add);
+            if free < bytes && could < bytes {
+                order.clear();
+            }
+            free
+        }
+        SpaceNeed::CopyBytes(_) => 0,
+    };
+    let mut freed: u64 = 0;
+    let met = |copy_bytes: u64, freed: u64| match need {
+        SpaceNeed::Free(bytes) => {
+            before.saturating_add(freed) >= bytes || free_bytes(&client.backups()) >= bytes
+        }
         SpaceNeed::CopyBytes(bytes) => copy_bytes <= bytes,
     };
     let mut report = PruneReport::new(&backups);
     let mut done = Ok(());
     for b in order {
-        if met(copy_bytes) {
+        if met(copy_bytes, freed) {
             break;
         }
         match delete_one(scopes, b) {
             Ok(deleted) => {
-                if !matches!(deleted, Deleted::Busy) && b.meta.as_ref().is_some_and(copied) {
-                    copy_bytes = copy_bytes.saturating_sub(b.meta.as_ref().map_or(0, |m| m.bytes));
+                if !matches!(deleted, Deleted::Busy) {
+                    freed = freed.saturating_add(frees(b));
+                    if b.meta.as_ref().is_some_and(copied) {
+                        copy_bytes =
+                            copy_bytes.saturating_sub(b.meta.as_ref().map_or(0, |m| m.bytes));
+                    }
                 }
                 report.note(b, deleted);
             }
@@ -423,7 +451,7 @@ pub fn reclaim(
     report.reclaimed_for_space = !report.pruned.is_empty();
     recorded(paths, client, key, &report, ring);
     done.map(|()| Reclaimed {
-        met: met(copy_bytes),
+        met: met(copy_bytes, freed),
         report,
     })
 }
@@ -432,6 +460,15 @@ pub fn reclaim(
 /// wholly reflinked.
 fn copied(meta: &BackupMeta) -> bool {
     matches!(meta.kind, BackupKind::Auto) && !matches!(meta.reflinked, Reflinked::All)
+}
+
+/// What deleting `b` frees for certain: its recorded bytes when it is not wholly
+/// reflinked; nothing when it is, or when it has no meta (omad-8c50i.28).
+fn frees(b: &BackupRef) -> u64 {
+    b.meta
+        .as_ref()
+        .filter(|m| !matches!(m.reflinked, Reflinked::All))
+        .map_or(0, |m| m.bytes)
 }
 
 #[cfg(test)]
@@ -937,16 +974,72 @@ mod tests {
             ids(&pass).is_empty() && pass.met,
             "met before the first deletion"
         );
+        // Out of reach (omad-8c50i.28): nothing goes.
         let pass = reclaim(SpaceNeed::Free(u64::MAX), &[]);
-        assert_eq!(ids(&pass), [reflinked.id, copies[2].id]);
-        assert!(!pass.met);
-        let mut left = vec![copies[3].id, manual.id];
+        assert!(ids(&pass).is_empty() && !pass.met, "{pass:?}");
+        let mut left = vec![reflinked.id, copies[2].id, copies[3].id, manual.id];
         left.sort();
+        assert_eq!(disk.ids(), left, "what the budget left");
+    }
+
+    /// omad-8c50i.28: for free space the pass deletes only when its deletions can reach
+    /// the need. A copy frees its recorded bytes, a wholly reflinked backup nothing. Out
+    /// of reach, nothing goes; within it, the oldest go until the need is met, then none.
+    /// The copies record 10 GiB each, so the real disk's free space, which moves while
+    /// the test runs, decides nothing.
+    #[test]
+    fn reclaim_for_space_deletes_only_when_it_can_reach_the_need() {
+        const GIB: u64 = 1 << 30;
+        let big = |captured: &str| {
+            let mut b = copy(captured);
+            if let Some(meta) = b.meta.as_mut() {
+                meta.bytes = 10 * GIB;
+            }
+            b
+        };
+        let copies: Vec<BackupRef> = (1..=4)
+            .map(|day| big(&format!("2025-01-0{day}T08:00:00Z")))
+            .collect();
+        let reflinked = pre("2024-12-15T08:00:00Z");
+        let manual = backup(BackupKind::Manual, None, "2024-12-01T08:00:00Z");
+        let mut all = copies.clone();
+        all.extend([reflinked.clone(), manual.clone()]);
+        let disk = on_disk(&all);
+        let reclaim = |need| {
+            reclaim(
+                &disk.paths,
+                &disk.scopes,
+                &disk.client,
+                None,
+                need,
+                &BTreeSet::new(),
+                RING,
+            )
+            .unwrap()
+        };
+        let ids = |r: &Reclaimed| r.report.pruned.iter().map(|p| p.id).collect::<Vec<_>>();
+        let free = free_bytes(&disk.client.backups());
+        // Three copies may go (the newest is the newest checkpoint): 30 GiB. The reflinked
+        // one counts nothing. 35 GiB short: out of reach, nothing goes.
+        let pass = reclaim(SpaceNeed::Free(free.saturating_add(35 * GIB)));
+        assert!(ids(&pass).is_empty() && !pass.met, "{pass:?}");
+        assert!(!pass.report.reclaimed_for_space);
+        assert_eq!(disk.ids().len(), all.len());
+        // 15 GiB short: oldest first (the reflinked one, then two copies) until met.
+        let pass = reclaim(SpaceNeed::Free(free.saturating_add(15 * GIB)));
         assert_eq!(
-            disk.ids(),
-            left,
-            "the newest checkpoint and the user's backup"
+            ids(&pass),
+            [reflinked.id, copies[0].id, copies[1].id],
+            "{pass:?}"
         );
+        assert!(pass.met && pass.report.reclaimed_for_space);
+        let mut left = vec![copies[2].id, copies[3].id, manual.id];
+        left.sort();
+        assert_eq!(disk.ids(), left);
+        // Only reflinked backups and too few copies left: 15 GiB short again is out of
+        // reach with one copy, so nothing goes.
+        let pass = reclaim(SpaceNeed::Free(free.saturating_add(15 * GIB)));
+        assert!(ids(&pass).is_empty() && !pass.met, "{pass:?}");
     }
 
     /// Days are local: a day that lasts 25 hours (the end of summer time) is one day.

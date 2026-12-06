@@ -1826,7 +1826,7 @@ With `auto_backup` on (`daily`, the default), each client gets two kinds of chec
 - **Before the day's first change.** Before the first `install`, `update`, `remove`, `sync`, `copy` or `undo` of a local day that moves folders or restores SavedVariables, `WTF/` is backed up (kind `auto`, `trigger: pre_change`), before staging and outside the lock. Records-only changes, dry runs and no-op changes make none.
 - **After a play session.** `omaddons backup create --auto` makes one (`trigger: post_session`) when settings changed since the last checkpoint, and the widget runs it when a client stops. None is made while the game runs or may be running.
 
-Both are skipped, as a success with a reason: `unchanged` (`WTF/` is what the newest checkpoint holds), `no_reflink` (`daily` backs up only by cloning, so on ext4, tmpfs or NTFS it makes none, but `daily-copy` byte-copies too, within `limits.backup_copy_max_mb`), `space_low` (below `limits.backup_min_free_mb` free, even after pruning old automatic backups) or `in_progress`. `status` keeps recommending `backup create` while no checkpoint is recent, so a client is never silently unprotected.
+Both are skipped, as a success with a reason: `unchanged` (`WTF/` is what the newest checkpoint holds), `no_reflink` (`daily` backs up only by cloning, so on ext4, tmpfs or NTFS it makes none, but `daily-copy` byte-copies too, within `limits.backup_copy_max_mb`), `space_low` (below `limits.backup_min_free_mb` free, after pruning old automatic backups when that makes room) or `in_progress`. `status` keeps recommending `backup create` while no checkpoint is recent, so a client is never silently unprotected.
 
 An automatic backup that fails is only `auto_backup_failed`, and the change goes ahead.
 
@@ -1889,6 +1889,7 @@ Retention runs after every commit, for the target just changed, and at most once
 - **Always kept.** Every backup younger than 24 hours, the client's newest checkpoint whatever its age, and a backup whose `backup.json` cannot be read.
 - **Your backups** (`manual`, `imported` and `recovered`) are only deleted when you ask.
 - **Automatic backups** are thinned by local day. For each of the newest `limits.backup_auto_keep_days` days (7) that hold any, the day's first `pre_change` backup, its last `post_session` backup and every `before_restore` backup stay.
+- **Below the free-space floor**, an automatic backup first prunes older automatic and `before_restore` backups, oldest first, only as far as needed for room, and only when deleting them can make it. A byte copy counts the bytes it holds, and a clone counts nothing, since its blocks are shared with `WTF/`. When they cannot make room, none is deleted and the backup is skipped as `space_low`.
 
 The retention and archive limits live in `src/limits.rs`, and most can be changed in `[limits]`.
 
@@ -2457,7 +2458,7 @@ Only BugGrabber's, read-only, for `omaddons errors`. Everything else it copies a
 
 ### Will automatic backups fill my disk?
 
-No. By default they are made only by cloning, so on btrfs and xfs a fresh backup shares every byte with `WTF/`, and elsewhere none is made. Each keeps `limits.backup_min_free_mb` (2 GiB) free, pruning old automatic ones first or skipping. Retention keeps 7 days of them, and never deletes yours unless asked.
+No. By default they are made only by cloning, so on btrfs and xfs a fresh backup shares every byte with `WTF/`, and elsewhere none is made. Each keeps `limits.backup_min_free_mb` (2 GiB) free, pruning old automatic ones first when that makes room, or skipping. Retention keeps 7 days of them, and never deletes yours unless asked.
 
 ### Why does `errors` not say which update broke it?
 

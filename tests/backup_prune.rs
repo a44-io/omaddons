@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use common::backups::{backup_dir, meta, seed_backup, seed_meta};
 use common::home::{Home, Run};
 use common::privacy::assert_private_all;
-use omaddons::backup::{BackupKind, Trigger};
+use omaddons::backup::{BackupKind, Reflinked, Trigger};
 use omaddons::model::BackupId;
 use serde_json::{Value, json};
 use support::{at, auto, on_disk, pruned, reclaim, run, run_argv, spawn_reader, trash, wait_for};
@@ -403,29 +403,54 @@ fn child_reclaim() {
     fs::write(root.join("reclaimed.json"), result.to_string()).unwrap();
 }
 
+/// The pass deletes for free space only when its deletions can reach the need
+/// (omad-8c50i.28): each byte copy frees its recorded bytes, a wholly reflinked backup
+/// nothing. Out of reach, none goes; within it, the oldest go until the need is met.
 #[test]
 fn reclamation_takes_eligible_automatic_backups_oldest_first_and_never_the_users() {
     let home = Home::new(&["wow"]);
     let retail = home.client("_retail_");
-    let oldest = auto(&retail, Trigger::PreChange, "2026-09-01T08:00:00Z");
-    let older = auto(&retail, Trigger::PostSession, "2026-10-01T08:00:00Z");
-    let checkpoint = auto(&retail, Trigger::PostSession, "2026-10-08T08:00:00Z");
+    // Byte copies recording 600 MiB each.
+    let copy = |trigger, captured: &str| {
+        let mut m = meta(BackupKind::Auto, at(captured), 1);
+        m.trigger = Some(trigger);
+        m.reflinked = Reflinked::None;
+        m.bytes = 600 << 20;
+        seed_meta(&retail, &m)
+    };
+    let reflinked = auto(&retail, Trigger::PreChange, "2026-08-15T08:00:00Z");
+    let oldest = copy(Trigger::PreChange, "2026-09-01T08:00:00Z");
+    let older = copy(Trigger::PostSession, "2026-10-01T08:00:00Z");
+    let checkpoint = copy(Trigger::PostSession, "2026-10-08T08:00:00Z");
     let fresh = auto(&retail, Trigger::PostSession, "2026-10-10T20:00:00Z");
     let manual = seed_backup(&retail, BackupKind::Manual, at("2026-08-01T10:00:00Z"), 1);
+    let all = BTreeSet::from([reflinked, oldest, older, checkpoint, fresh, manual]);
     // Enough free: nothing goes.
     let done = reclaim(&home, "1024", 512);
     assert_eq!(done, json!({"pruned": [], "met": true}));
-    // Never enough: every eligible one, oldest first, and the need is still unmet. The
-    // newest checkpoint is the fresh one; the one before it is eligible.
+    // Out of reach: 1024 MiB free and 1800 MiB of copies fall short of 4096. None goes.
+    let done = reclaim(&home, "1024", 4096);
+    assert_eq!(done, json!({"pruned": [], "met": false}));
+    assert_eq!(on_disk(&retail), all);
+    // Within reach: oldest first (the reflinked one, which frees nothing, then two
+    // copies) until 2048 is met; the third copy stays. The newest checkpoint is the
+    // fresh one.
     let done = reclaim(&home, "1024", 2048);
     assert_eq!(
         done,
-        json!({"pruned": [oldest.to_string(), older.to_string(), checkpoint.to_string()], "met": false})
+        json!({"pruned": [reflinked.to_string(), oldest.to_string(), older.to_string()], "met": true})
     );
-    assert_eq!(on_disk(&retail), BTreeSet::from([fresh, manual]));
-    // Only protected backups left: nothing more.
+    assert_eq!(
+        on_disk(&retail),
+        BTreeSet::from([checkpoint, fresh, manual])
+    );
+    // One copy left: out of reach again, so nothing more.
     let done = reclaim(&home, "1024", 2048);
     assert_eq!(done, json!({"pruned": [], "met": false}));
+    assert_eq!(
+        on_disk(&retail),
+        BTreeSet::from([checkpoint, fresh, manual])
+    );
 }
 
 #[test]
