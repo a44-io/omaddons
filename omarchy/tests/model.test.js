@@ -4280,9 +4280,15 @@ describe("the other reducers", () => {
     const items = partial.data.targets[0].items
     items[0].status = "failed"
     items[0].name = "Plater"
-    items[0].error = { code: "download_failed", message: "the download stopped", fix: "omaddons update -t era -- Plater",
+    // A code a newer omaddons added (no words here): its message.
+    items[0].error = { code: "a_newer_code", message: "the download stopped", fix: "omaddons update -t era -- Plater",
       fix_argv: ["omaddons", "update", "-t", "era", "--", "Plater"], alternatives: [], retryable: true, details: {} }
     expect(M.resultLine(partial)).toBe("Updated 3 of 4; Plater failed: the download stopped")
+    // A code with words (omad-8c50i.19): its title.
+    const worded = JSON.parse(JSON.stringify(partial))
+    worded.data.targets[0].items[0].error.code = "http_status"
+    worded.data.targets[0].items[0].error.details = { status: 503 }
+    expect(M.resultLine(worded)).toBe("Updated 3 of 4; Plater: The server answered with an error")
     expect(M.itemFixes(partial).map((f) => f.argv)).toEqual([["omaddons", "update", "-t", "era", "--", "Plater"]])
     items[1].status = "failed"
     items[1].error = { code: "x", message: "y", fix: "rm -rf /", fix_argv: ["rm", "-rf", "/"], alternatives: [], retryable: false, details: {} }
@@ -4393,6 +4399,157 @@ describe("the other reducers", () => {
       expect(M.failurePath("/srv/WTF/Account/A/x", "")).toBe("/srv/WTF/Account/…/x")
     })
 
+    // omad-8c50i.19: every other code the panel can meet, a row per `details` branch,
+    // from the binary's own refusals where the pipeline writes one.
+    const remove = ["omaddons", "remove", "-t", "retail", "--dry-run", "--", "Foo"]
+    const undo = ["omaddons", "undo", "--run=01M94ZA7CEY9WBM1X4BAGD8Y5P", "--dry-run"]
+    const gitInstall = ["omaddons", "install", "-t", "era", "--dry-run", "--", "git:https://git.example.org/me/Foo.git"]
+
+    test("usage, ref_invalid and desired_state_invalid: what the panel or the list got wrong", () => {
+      check("usage", said(fixture("config-set-refused").error, ["omaddons", "config", "set", "check_interval_hours", "--", "99"]),
+        ["The panel asked for something omaddons doesn't accept", "That's a bug in the panel.", []])
+      check("ref_invalid_host", said(error("ref_invalid", { host: "example.org" }), install),
+        ["That link can't be used", "omaddons doesn't download from example.org. Download the file in your browser instead.", []])
+      check("ref_invalid", said(error("ref_invalid", {}), install),
+        ["That link can't be used", "Use an https link to GitHub, WoWInterface, Tukui or WowAce.", []])
+      const list = "That addon list can't be read"
+      check("unknown_family", said(fixture("share-sync-invalid").error), [list, "Line 3 names a game omaddons doesn't know.", []])
+      check("unknown_target_section", said(error("desired_state_invalid", { reason: "unknown_target_section", line: 7 })),
+        [list, "Line 7 names a client omaddons doesn't know.", []])
+      check("bad_value", said(error("desired_state_invalid", { reason: "bad_value", line: 2 })), [list, "Line 2 has a value omaddons can't use.", []])
+      check("duplicate", said(error("desired_state_invalid", { reason: "duplicate", line: 9, other_line: 4 })), [list, "Line 9 repeats line 4.", []])
+      check("newer_schema", said(error("desired_state_invalid", { reason: "newer_schema", line: 1 })), [list, "It was written by a newer omaddons.", []])
+      check("edited", said(error("desired_state_invalid", { reason: "edited" })), [list, "", []])
+    })
+
+    test("target_ambiguous, ref_ambiguous and not_found: which one, and what was not there", () => {
+      check("folder_of_two", said(error("target_ambiguous", { candidates: ["retail", "retail@wine"], folder: "/srv/wow" })),
+        ["Which client?", "That folder holds 2 clients.", []])
+      check("selector_of_two", said(error("target_ambiguous", { candidates: ["retail", "era"], selector: "r" })), ["Which client?", "That fits 2 clients.", []])
+      // The restore chooser's folder another addon owns now: the addon from the details,
+      // never the backup id after `--`.
+      check("restore_owner", said(fixture("restore-ambiguous").error, restore),
+        ["WeakAuras could mean more than one addon", "WeakAurasOptions belongs to WeakAurasOptions now.", []])
+      check("sources", said(error("ref_ambiguous", { input: "elvui", refs: ["tukui:elvui", "gh:tukui-org/ElvUI", "tukui:elvui"] }),
+        ["omaddons", "install", "-t", "retail", "--dry-run", "--", "elvui"]),
+        ["elvui could mean more than one addon", "It's on Tukui and GitHub.", []])
+      check("unknown_name", said(fixture("install-unknown-name").error, ["omaddons", "install", "-t", "retail", "--dry-run", "--", "LibNowhere"]),
+        ["omaddons doesn't know LibNowhere", "", []])
+      check("pruned", said(error("not_found", { tx: "01M94ZA7CEY9WBM1X4BAGD8Y5P", reason: "snapshot_pruned" }), undo),
+        ["This change is too old to undo", "Its undo data was cleaned up.", []])
+      check("undo_nothing", said(error("not_found", {}), undo), ["That change can't be undone", "", []])
+      check("backup_gone", said(error("not_found", { backup: "01M94ZA7CEY9WBM1X4BAGD8Y5P" }), restore), ["That backup is gone", "", []])
+      check("backup_no_addon", said(error("not_found", { addon: "Foo", target: "retail" }), restore), ["That backup has no settings for Foo", "", []])
+      check("not_found_bare", said(error("not_found", {})), ["omaddons couldn't find that", "", []])
+    })
+
+    test("not_managed, plan_not_found, protected_folder, case_collision and wrong_flavor: the folder or the addon", () => {
+      check("not_managed", said(error("not_managed", { folder: "Foo", class: "unmanaged", target: "retail" }), remove),
+        ["omaddons doesn't manage Foo on Retail", "It was installed by hand or by another addon manager.", []])
+      check("not_managed_linked", said(error("not_managed", { folder: "Foo", class: "linked" }), remove),
+        ["omaddons doesn't manage Foo on Retail", "It's a link to another folder.", []])
+      check("not_managed_bare", said(error("not_managed", {})), ["omaddons doesn't manage that", "", []])
+      check("plan_not_found", said(fixture("plan-apply-not-found").error), ["That preview is gone", "Previews last a day.", []])
+      check("protected", said(error("protected_folder", { folders: [{ code: "protected_folder", folder: "Blizzard_Console", reason: "protected" }] }), remove),
+        ["Blizzard_Console belongs to the game", "omaddons never changes Blizzard's own folders.", []])
+      check("case_collision", said(error("case_collision", { folders: [{ code: "case_collision", folder: "dbm-core", existing: "DBM-Core", reason: "case_collision" }] }), install),
+        ["dbm-core clashes with DBM-Core", "The game sees them as one folder. Rename or remove one of them.", []])
+      check("case_collision_bare", said(error("case_collision", { paths: ["a", "A"] })),
+        ["Two folders' names clash", "The game sees them as one folder. Rename or remove one of them.", []])
+      check("wrong_flavor", said(error("wrong_flavor", { target: "era", unloaded_folders: ["DBM-Core"] }), install),
+        ["DBM-Retail isn't built for Classic Era", "Its folders don't load on this game version.", []])
+    })
+
+    test("a download: unsafe, too large, damaged, unreadable or not fetched", () => {
+      check("unsafe", said(error("unsafe_archive", { reason: "parent_dir", entry: "../x" }), install),
+        ["DBM-Retail's download looks unsafe", "Nothing was installed: it tries to write outside its folder.", []])
+      check("unsafe_ratio", said(error("unsafe_archive", { reason: "ratio" }), update),
+        ["DBM's download looks unsafe", "Nothing was installed: it is far more compressed than a real addon.", []])
+      check("unsafe_other", said(error("unsafe_archive", { reason: "manifest_mismatch" }), ["omaddons", "install", "-t", "retail", "--", "gh:o/Details"]),
+        ["Details' download looks unsafe", "Nothing was installed.", []])
+      check("too_large", said(error("archive_too_large", { config_key: "limits.download_max_bytes", measured: 70000000, limit: 64000000 }), install),
+        ["DBM-Retail's download is too large", "70.0 MB is over the 64.0 MB limit.", []])
+      check("too_many", said(error("archive_too_large", { constant: "ARCHIVE_MAX_ENTRIES", measured: 20001, limit: 20000 })),
+        ["The download is too large", "It's over omaddons' safety limit.", []])
+      check("damaged", said(error("hash_mismatch", { expected: "ab", actual: "cd" }, { retryable: true }), install),
+        ["DBM-Retail's download was damaged on the way", "", ["retry"]])
+      check("damaged_blob", said(error("hash_mismatch", { blob: "ab12" }, { retryable: true })), ["A saved download is damaged", "", ["retry"]])
+      check("damaged_backup", said(error("hash_mismatch", { backup: "01M94ZA7CEY9WBM1X4BAGD8Y5P" }, { retryable: false }), restore),
+        ["That backup is damaged", "It can't be restored.", []])
+      check("bad_archive", said(error("bad_archive", { reason: "not_a_zip" }), update), ["DBM's download can't be opened", "It isn't a zip omaddons can read.", []])
+      check("download_failed", said(error("download_failed", {}), gitInstall),
+        ["Couldn't fetch Foo", "The repository may be private, or the branch is gone.", []])
+    })
+
+    test("a source: blocked, turned off, answering with an error, or a token it refuses", () => {
+      check("host_blocked", said(error("host_blocked", { host: "example.org", url: "https://example.org/x.zip" }), install),
+        ["omaddons doesn't download from example.org", "Only GitHub, WoWInterface, Tukui and WowAce are allowed.", []])
+      check("host_blocked_git", said(error("host_blocked", { host: "git.example.org" }), gitInstall),
+        ["omaddons doesn't download from git.example.org", "Add git.example.org to the git hosts in omaddons' config to allow it.", []])
+      check("http_5xx", said(error("http_status", { status: 503 }, { retryable: true }), install),
+        ["GitHub answered with an error", "Its server had a problem. Try again later.", ["retry"]])
+      check("http_4xx", said(error("http_status", { status: 404 }, { retryable: false }), gitInstall),
+        ["A git repository answered with an error", "It refused the request (404).", []])
+      check("source_git", said(error("source_disabled", {}), gitInstall), ["Git addons can't be installed here", "This needs git installed.", []])
+      check("source_off", said(error("source_disabled", {}), ["omaddons", "install", "-t", "era", "--", "wowi:12345"]),
+        ["WoWInterface is turned off", "", []])
+      check("source_unknown", said(error("source_disabled", {}), ["omaddons", "install", "-t", "era", "--", "cf:deadly-boss-mods"]),
+        ["That source is turned off", "CurseForge and Wago addons aren't supported yet.", []])
+      check("auth_required", said(error("auth_required", {}), install), ["The GitHub token can't be used", "Check it in Settings.", ["settings"]])
+      check("auth_rejected", said(error("auth_rejected", {}), install), ["GitHub rejected the token", "It may have expired.", ["settings"]])
+    })
+
+    test("undo_conflict, scope_denied, state_too_new, state_corrupt and filesystem_unsupported: what stands in the way", () => {
+      check("later", said(error("undo_conflict", { tx: "01M94ZA7CEY9WBM1X4BAGD8Y5P", conflicting: ["01M94ZA7CEY9WBM1X4BAGD8Y5Q"] }), undo),
+        ["This can't be undone yet", "A later change touched the same addons after it.", []])
+      check("undone", said(error("undo_conflict", { tx: "01M94ZA7CEY9WBM1X4BAGD8Y5P", undone_by: "01M94ZA7CEY9WBM1X4BAGD8Y5Q" }), undo),
+        ["This was already undone", "", []])
+      check("history_unreadable", said(error("undo_conflict", { reason: "history_unreadable" }), undo),
+        ["This can't be undone yet", "A newer omaddons recorded later changes.", []])
+      check("changed_since_repair", said(error("undo_conflict", { reason: "changed_since_repair" }), undo),
+        ["This can't be undone yet", "Files this repair touched changed since.", []])
+      check("marker", said(error("scope_denied", { reason: "marker_mismatch", target: "retail" })),
+        ["omaddons refused to write there", "Retail's folder changed during an interrupted change.", []])
+      check("addons_link", said(error("scope_denied", { reason: "addons_symlinked", target: "era" })),
+        ["omaddons refused to write there", "Classic Era's AddOns folder is a link to another folder.", []])
+      check("marker_unnamed", said(error("scope_denied", { reason: "marker_mismatch" })),
+        ["omaddons refused to write there", "The client's folder changed during an interrupted change.", []])
+      check("too_new", said(error("state_too_new", { target: "retail", schema_version: 9 })),
+        ["A newer omaddons changed Retail", "Update omaddons to keep managing it.", []])
+      check("journal_too_new", said(error("state_too_new", { reason: "journal_too_new" })),
+        ["A newer omaddons changed this", "An unfinished change was started by a newer omaddons.", []])
+      check("config", said(error("state_corrupt", { path: "/home/player/.config/omaddons/config.toml", line: 4, column: 2, toml_key: "x" })),
+        ["omaddons can't read one of its files", "Your config.toml has a mistake on line 4.", []])
+      check("journal", said(error("state_corrupt", { reason: "journal_unreadable", tx: "01M94ZA7CEY9WBM1X4BAGD8Y5P" })),
+        ["omaddons can't read one of its files", "An unfinished change can't be read.", []])
+      check("state_corrupt_bare", said(error("state_corrupt", {})), ["omaddons can't read one of its files", "", []])
+      check("mount", said(error("filesystem_unsupported", { reason: "wtf_is_mount_point", backup_dir: "/home/player/x" }), restore),
+        ["Settings can't be restored safely on this drive",
+          "Its settings folder is a separate drive. With the game closed, copy what you need from the backup's folder.", []])
+      check("mount_unnamed", said(error("filesystem_unsupported", {}), restore),
+        ["Settings can't be restored safely on this drive", "With the game closed, copy what you need from the backup's folder.", []])
+    })
+
+    test("internal, online_required and doctor_refused: every reason the contract lists", () => {
+      check("internal", said(error("internal", { reason: "unexpected_state" })), ["omaddons hit a bug", "Nothing more was changed.", []])
+      check("online_required", said(error("online_required", { fms: ["fm-caches-release-memo-stale"] })), ["This check needs the internet", "", []])
+      const fix = ["omaddons", "doctor", "fix", "-t", "retail", "--only=fm-x", "--dry-run"]
+      const reasons = {
+        force_required: "This repair needs your go-ahead in a terminal",
+        client_running: "Quit Retail first",
+        filesystem_mismatch: "It would move files between drives",
+        too_many_actions: "It would change too much at once",
+        fixer_conflict: "Two repairs touch the same files",
+        over_budget: "It would take longer than allowed",
+        not_enabled: "This repair is off by default",
+        edited_locally: "A file it would change was edited by hand"
+      }
+      // Every reason the binary's own catalog lists.
+      expect(Object.keys(reasons).sort()).toEqual(fixture("contract-errors").data.error_codes.find((c) => c.code === "doctor_refused").details_schema.properties.reason.enum.slice().sort())
+      for (const [reason, title] of Object.entries(reasons)) check(reason, said(error("doctor_refused", { reason }), fix), [title, "", []])
+      check("doctor_refused_unknown", said(error("doctor_refused", { reason: "a_newer_reason" })), ["omaddons refused this repair", "", []])
+    })
+
     test("what a request acted on: its argv, or a planned change's preview", () => {
       expect(M.askedOf({ purpose: "action", argv: install })).toEqual({ argv: install, target: "", addon: "", ref: "" })
       // A planned install from a pasted argv: the spec's argv, whose ref names the source.
@@ -4416,8 +4573,15 @@ describe("the other reducers", () => {
         }
       }
       for (const code of Object.keys(M.ERROR_WORDS)) {
+        // A code the panel never meets has no words, and its message is all there is.
+        if (M.ERROR_WORDS[code] === "not met") {
+          expect(M.errorWords(error(code, {}), ctx(install))).toBeNull()
+          continue
+        }
         const w = M.errorWords(error(code, {}, { retryable: true }), ctx(install))
         for (const b of w.buttons) expect([code, b.name, typeof b.text === "string" && b.text !== ""]).toEqual([code, b.name, true])
+        // Never a blank slot: no empty title, no doubled or stray space, no "{".
+        expect([code, w.title !== "" && [w.title, w.sentence].every((t) => !/\s\s|^\s|\s$|[{}]/.test(t))]).toEqual([code, true])
       }
     })
 

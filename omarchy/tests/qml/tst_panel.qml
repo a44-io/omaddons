@@ -853,6 +853,45 @@ TestCase {
     verify(!child("errorDetails").visible)
   }
 
+  // The card of `env`'s failure, as Service.errorOf builds it, for the request `argv`.
+  function cardOf(env, argv) {
+    var words = Model.errorWords(env.error, { "targets": svc.targets, "argv": argv, "home": "/home/player" })
+    return { "message": env.error.message, "code": env.error.code, "title": words ? words.title : "",
+      "sentence": words ? words.sentence : "", "buttons": words ? words.buttons : [], "retry": null,
+      "fixes": Model.fixButtons(env, svc.targets), "fixText": Model.fixText(env) }
+  }
+
+  // omad-8c50i.19: the other codes in their words. An undo a later change blocks says
+  // so, never "1 later transaction(s)" or an id, and offers the later change's undo by
+  // what it does; a damaged backup says it can't be restored. The CLI's message is
+  // only under Details.
+  function test_an_undo_conflict_and_a_damaged_backup_say_their_codes_words() {
+    var later = "01M94ZA7CEY9WBM1X4BAGD8Y5Q"
+    var message = "1 later transaction(s) changed the folders of DBM; the newest is " + later
+    svc.lastError = cardOf({ "ok": false, "error": { "code": "undo_conflict", "message": message,
+      "fix": "omaddons undo " + later, "fix_argv": ["omaddons", "undo", later], "alternatives": [], "retryable": false,
+      "details": { "tx": "01M94ZA7CEY9WBM1X4BAGD8Y5P", "conflicting": [later], "target": "retail" } } },
+      ["omaddons", "undo", "--run=01M94ZA7CEY9WBM1X4BAGD8Y5P", "--dry-run"])
+    compare(child("errorTitle").text, "This can't be undone yet")
+    compare(child("errorSentence").text, "A later change touched the same addons after it.")
+    verify(!child("errorMessage").visible, "the CLI's message is no card text")
+    compare(child("fix_0").text, "Undo")
+    child("errorDetails").clicked()
+    compare(child("errorDetailsText").text, message)
+
+    var backup = "01M94ZA7CEY9WBM1X4BAGD8Y5P"
+    svc.lastError = cardOf({ "ok": false, "error": { "code": "hash_mismatch",
+      "message": "backup " + backup + ": WTF/Config.wtf does not match its recorded hash", "fix": "", "fix_argv": null,
+      "alternatives": [], "retryable": false, "details": { "backup": backup, "expected": "ab", "actual": "cd" } } },
+      ["omaddons", "backup", "restore", "-t", "retail", "--dry-run", "--", backup])
+    compare(child("errorTitle").text, "That backup is damaged")
+    compare(child("errorSentence").text, "It can't be restored.")
+    compare(findChild(view, "errorButton_retry"), null)
+    verify(!child("errorDetailsText").visible, "a new failure's Details start closed")
+    child("errorDetails").clicked()
+    compare(child("errorDetailsText").text, "backup " + backup + ": WTF/Config.wtf does not match its recorded hash")
+  }
+
   // No client: no command line to type anywhere (1n2p.32). Every view's state is the
   // welcome card with Scan again and Add a client folder (tst_onboarding.qml drives it).
   function test_no_clients_offers_the_welcome_card_never_a_command() {

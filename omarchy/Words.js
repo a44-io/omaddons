@@ -1337,8 +1337,12 @@ var COPY = {
 // An error's function also takes `s`, the slots Model.errorWords reads from `details`
 // and the request it answered (omad-8c50i.18): `client` (the player name, §6.3), `addon`,
 // `source` (GitHub, WoWInterface…, never a URL) and `github` (whether it is GitHub),
-// `time` (a reset as "18:02"), `folder`, `owner`, `ownerClient`, `path` and `retryable`.
-// A slot can be empty, and the words never show it blank. Its buttons are the card's own
+// `time` (a reset as "18:02"), `folder`, `owner`, `ownerClient`, `path` and `retryable`;
+// and (omad-8c50i.19) `whose` and `whoseClient` (the addon's and the client's
+// possessive), `git` (whether the ref is a git repository's), `sources` (the sources an
+// ambiguous name is on, joined), `host`,
+// `command` (the request's command: "undo", "backup"…) and `measured` and `limit` (a
+// byte limit's sizes). A slot can be empty, and the words never show it blank. Its buttons are the card's own
 // (`retry` runs the failed change again, `rescan` scans for clients, `settings` opens the
 // settings sheet); a fix with an argv stays the failure's fix button.
 var ERROR_WORDS = {
@@ -1439,7 +1443,283 @@ var ERROR_WORDS = {
   "io": function (details, s) {
     return { "title": "Couldn't read or write a file", "sentence": s.path,
       "buttons": s.retryable ? [{ "name": "retry", "text": "Try again" }] : [] }
-  }
+  },
+  // omad-8c50i.19: the other codes, from §6.5.2. A fix the CLI offers as an argv stays
+  // the failure's fix button (Model.fixButtons), named for what it does.
+  //
+  // The panel checks what it sends, so a refusal of its command line is the panel's own
+  // bug (a settings value it let through, a flag this omaddons lacks).
+  "usage": function (details, s) {
+    return { "title": "The panel asked for something omaddons doesn't accept", "sentence": "That's a bug in the panel.", "buttons": [] }
+  },
+  "ref_invalid": function (details, s) {
+    return { "title": "That link can't be used",
+      "sentence": s.host ? "omaddons doesn't download from " + s.host + ". Download the file in your browser instead."
+        : "Use an https link to GitHub, WoWInterface, Tukui or WowAce.",
+      "buttons": [] }
+  },
+  // A pasted addon list (the Paste list sheet); `edited` and `empty` are `export`'s and
+  // the panel never sends an empty list, so they say no more than the title.
+  "desired_state_invalid": function (details, s) {
+    var line = typeof details.line === "number" ? "Line " + details.line : ""
+    var why = {
+      "unknown_family": " names a game omaddons doesn't know.",
+      "unknown_target_section": " names a client omaddons doesn't know.",
+      "bad_value": " has a value omaddons can't use.",
+      "duplicate": typeof details.other_line === "number" ? " repeats line " + details.other_line + "." : " repeats an earlier line."
+    }
+    return {
+      "title": "That addon list can't be read",
+      "sentence": details.reason === "newer_schema" ? "It was written by a newer omaddons."
+        : line && why.hasOwnProperty(details.reason) ? line + why[details.reason] : "",
+      "buttons": []
+    }
+  },
+  // Adding a client by a folder that holds several; the panel names clients by id, so
+  // a selector of its own never matches two.
+  "target_ambiguous": function (details, s) {
+    var n = Array.isArray(details.candidates) ? details.candidates.length : 0
+    return { "title": "Which client?",
+      "sentence": n > 1 ? (details.folder ? "That folder holds " : "That fits ") + n + " clients." : "",
+      "buttons": [] }
+  },
+  // A restore's folder another addon owns now (the restore chooser), or a name more
+  // than one source has.
+  "ref_ambiguous": function (details, s) {
+    var owners = Array.isArray(details.current_owners) ? details.current_owners : []
+    var moved = owners.length && owners[0] && owners[0].folder && owners[0].owner
+      ? owners[0].folder + " belongs to " + owners[0].owner + " now." : ""
+    var name = s.addon || (typeof details.input === "string" ? details.input : "")
+    return {
+      "title": (name || "That name") + " could mean more than one addon",
+      "sentence": moved || (s.sources ? "It's on " + s.sources + "." : ""),
+      "buttons": []
+    }
+  },
+  // By what was not found: an undo snapshot retention pruned, a backup, an addon a
+  // backup does not hold, a change undo cannot find, or a name nothing knows.
+  "not_found": function (details, s) {
+    if (details.reason === "snapshot_pruned") {
+      return { "title": "This change is too old to undo", "sentence": "Its undo data was cleaned up.", "buttons": [] }
+    }
+    if (typeof details.backup === "string" && details.backup !== "") {
+      return { "title": "That backup is gone", "sentence": "", "buttons": [] }
+    }
+    if (s.command === "backup") {
+      return { "title": s.addon ? "That backup has no settings for " + s.addon : "That backup doesn't have that", "sentence": "", "buttons": [] }
+    }
+    if (s.command === "undo") {
+      return { "title": "That change can't be undone", "sentence": "", "buttons": [] }
+    }
+    var name = s.addon || (typeof details.name === "string" ? details.name : "")
+    return { "title": name ? "omaddons doesn't know " + name : "omaddons couldn't find that", "sentence": "", "buttons": [] }
+  },
+  "not_managed": function (details, s) {
+    var name = s.addon || s.folder
+    var where = s.client ? " on " + s.client : ""
+    var why = {
+      "unmanaged": "It was installed by hand or by another addon manager.",
+      "linked": "It's a link to another folder.",
+      "protected": "It belongs to the game."
+    }
+    return {
+      "title": name ? "omaddons doesn't manage " + name + where : "omaddons doesn't manage that" + where,
+      "sentence": why.hasOwnProperty(details["class"]) ? why[details["class"]] : "",
+      "buttons": []
+    }
+  },
+  "plan_not_found": function (details, s) {
+    return { "title": "That preview is gone", "sentence": "Previews last a day.", "buttons": [] }
+  },
+  "protected_folder": function (details, s) {
+    var folders = Array.isArray(details.folders) ? details.folders : []
+    var folder = typeof folders[0] === "string" ? folders[0] : folders[0] && folders[0].folder ? String(folders[0].folder) : ""
+    return { "title": (folder || "That folder") + " belongs to the game",
+      "sentence": "omaddons never changes Blizzard's own folders.", "buttons": [] }
+  },
+  "case_collision": function (details, s) {
+    var clash = Array.isArray(details.folders) && details.folders.length ? details.folders[0] : null
+    var folder = clash && clash.folder ? String(clash.folder) : ""
+    var existing = clash && clash.existing ? String(clash.existing) : ""
+    return {
+      "title": folder && existing ? folder + " clashes with " + existing : "Two folders' names clash",
+      "sentence": "The game sees them as one folder. Rename or remove one of them.",
+      "buttons": []
+    }
+  },
+  "wrong_flavor": function (details, s) {
+    return { "title": (s.addon || "This addon") + " isn't built for " + (s.client || "this client"),
+      "sentence": Array.isArray(details.unloaded_folders) && details.unloaded_folders.length ? "Its folders don't load on this game version." : "",
+      "buttons": [] }
+  },
+  "unsafe_archive": function (details, s) {
+    var why = {
+      "parent_dir": "tries to write outside its folder", "absolute_path": "tries to write outside its folder",
+      "drive_letter": "tries to write outside its folder", "symlink_escape": "tries to write outside its folder",
+      "symlink": "holds a link",
+      "ratio": "is far more compressed than a real addon", "size_overrun": "is larger than it says",
+      "special_file": "holds something that isn't a file", "special_mode": "holds something that isn't a file",
+      "unsupported_entry": "holds something that isn't a file",
+      "control_character": "has a file name omaddons can't use", "not_utf8": "has a file name omaddons can't use",
+      "bad_name": "has a file name omaddons can't use", "invalid_folder_name": "has a file name omaddons can't use",
+      "duplicate_entry": "holds the same name twice", "duplicate_name": "holds the same name twice",
+      "file_and_directory": "holds the same name twice", "case_collision": "holds the same name twice"
+    }
+    return {
+      "title": (s.whose ? s.whose + " download" : "The download") + " looks unsafe",
+      "sentence": why.hasOwnProperty(details.reason) ? "Nothing was installed: it " + why[details.reason] + "." : "Nothing was installed.",
+      "buttons": []
+    }
+  },
+  "archive_too_large": function (details, s) {
+    return {
+      "title": (s.whose ? s.whose + " download" : "The download") + " is too large",
+      "sentence": s.measured && s.limit ? s.measured + " is over the " + s.limit + " limit." : "It's over omaddons' safety limit.",
+      "buttons": []
+    }
+  },
+  "undo_conflict": function (details, s) {
+    var reasons = {
+      "history_unreadable": "A newer omaddons recorded later changes.",
+      "changed_since_repair": "Files this repair touched changed since.",
+      "changed_since_suspension": "Files it touched changed since it stopped."
+    }
+    var later = Array.isArray(details.conflicting) && details.conflicting.length
+    return {
+      "title": details.undone_by ? "This was already undone" : "This can't be undone yet",
+      "sentence": details.undone_by ? ""
+        : reasons.hasOwnProperty(details.reason) ? reasons[details.reason]
+        : later ? "A later change touched the same addons after it." : "",
+      "buttons": []
+    }
+  },
+  "host_blocked": function (details, s) {
+    return {
+      "title": s.host ? "omaddons doesn't download from " + s.host : "omaddons doesn't download from there",
+      "sentence": s.git && s.host
+        ? "Add " + s.host + " to the git hosts in omaddons' config to allow it."
+        : "Only GitHub, WoWInterface, Tukui and WowAce are allowed.",
+      "buttons": []
+    }
+  },
+  "scope_denied": function (details, s) {
+    var whose = s.whoseClient ? s.whoseClient + " " : "The client's "
+    var why = {
+      "marker_mismatch": whose + "folder changed during an interrupted change.",
+      "addons_symlinked": whose + "AddOns folder is a link to another folder.",
+      "wtf_symlinked": whose + "settings folder is a link to another folder.",
+      "symlink": "A folder on the way is a link to another folder."
+    }
+    return { "title": "omaddons refused to write there",
+      "sentence": why.hasOwnProperty(details.reason) ? why[details.reason] : "", "buttons": [] }
+  },
+  "state_too_new": function (details, s) {
+    return {
+      "title": s.client ? "A newer omaddons changed " + s.client : "A newer omaddons changed this",
+      "sentence": details.reason === "journal_too_new" ? "An unfinished change was started by a newer omaddons."
+        : "Update omaddons to keep managing it.",
+      "buttons": []
+    }
+  },
+  "filesystem_unsupported": function (details, s) {
+    var why = {
+      "wtf_is_mount_point": "Its settings folder is a separate drive. ",
+      "stage_cross_mount": "omaddons' folder is on another drive. ",
+      "no_rename_exchange": "This drive can't swap folders in one step. "
+    }
+    return {
+      "title": "Settings can't be restored safely on this drive",
+      "sentence": (why.hasOwnProperty(details.reason) ? why[details.reason] : "")
+        + "With the game closed, copy what you need from the backup's folder.",
+      "buttons": []
+    }
+  },
+  "download_failed": function (details, s) {
+    return { "title": s.addon ? "Couldn't fetch " + s.addon : "Couldn't fetch the addon",
+      "sentence": "The repository may be private, or the branch is gone.", "buttons": [] }
+  },
+  "http_status": function (details, s) {
+    var status = typeof details.status === "number" ? details.status : 0
+    var source = s.source ? s.source.charAt(0).toUpperCase() + s.source.slice(1) : "The server"
+    return {
+      "title": source + " answered with an error",
+      "sentence": status >= 500 ? "Its server had a problem. Try again later."
+        : status ? "It refused the request (" + status + ")." : "",
+      "buttons": s.retryable ? [{ "name": "retry", "text": "Try again" }] : []
+    }
+  },
+  // A download, a backup's file or a saved download (the download cache).
+  "hash_mismatch": function (details, s) {
+    if (typeof details.backup === "string" && details.backup !== "") {
+      return { "title": "That backup is damaged", "sentence": "It can't be restored.", "buttons": [] }
+    }
+    return {
+      "title": typeof details.blob === "string" && details.blob !== "" ? "A saved download is damaged"
+        : (s.whose ? s.whose + " download" : "The download") + " was damaged on the way",
+      "sentence": "",
+      "buttons": s.retryable ? [{ "name": "retry", "text": "Try again" }] : []
+    }
+  },
+  "bad_archive": function (details, s) {
+    return { "title": (s.whose ? s.whose + " download" : "The download") + " can't be opened",
+      "sentence": "It isn't a zip omaddons can read.", "buttons": [] }
+  },
+  // No source the panel names is a CurseForge or Wago ref, which this build lacks.
+  "source_disabled": function (details, s) {
+    if (s.git) return { "title": "Git addons can't be installed here", "sentence": "This needs git installed.", "buttons": [] }
+    return {
+      "title": s.source ? s.source.charAt(0).toUpperCase() + s.source.slice(1) + " is turned off" : "That source is turned off",
+      "sentence": s.source ? "" : "CurseForge and Wago addons aren't supported yet.",
+      "buttons": []
+    }
+  },
+  "auth_required": function (details, s) {
+    return { "title": "The GitHub token can't be used", "sentence": "Check it in Settings.",
+      "buttons": [{ "name": "settings", "text": "Open Settings" }] }
+  },
+  "auth_rejected": function (details, s) {
+    return { "title": "GitHub rejected the token", "sentence": "It may have expired.",
+      "buttons": [{ "name": "settings", "text": "Open Settings" }] }
+  },
+  "state_corrupt": function (details, s) {
+    var config = typeof details.toml_key === "string" || /config\.toml$/.test(s.path)
+    var unfinished = ["journal_unreadable", "snapshot_mismatch", "unattributed"].indexOf(details.reason) !== -1
+    return {
+      "title": "omaddons can't read one of its files",
+      "sentence": unfinished ? "An unfinished change can't be read."
+        : config && typeof details.line === "number" ? "Your config.toml has a mistake on line " + details.line + "."
+        : config ? "Your config.toml has a mistake." : "",
+      "buttons": []
+    }
+  },
+  "internal": function (details, s) {
+    return { "title": "omaddons hit a bug", "sentence": "Nothing more was changed.", "buttons": [] }
+  },
+  "online_required": function (details, s) {
+    return { "title": "This check needs the internet", "sentence": "", "buttons": [] }
+  },
+  // Every reason the contract lists; `client_running` names the client.
+  "doctor_refused": function (details, s) {
+    var reasons = {
+      "force_required": "This repair needs your go-ahead in a terminal",
+      "client_running": "Quit " + (s.client || "the game") + " first",
+      "filesystem_mismatch": "It would move files between drives",
+      "too_many_actions": "It would change too much at once",
+      "fixer_conflict": "Two repairs touch the same files",
+      "over_budget": "It would take longer than allowed",
+      "not_enabled": "This repair is off by default",
+      "edited_locally": "A file it would change was edited by hand"
+    }
+    return { "title": reasons.hasOwnProperty(details.reason) ? reasons[details.reason] : "omaddons refused this repair",
+      "sentence": "", "buttons": [] }
+  },
+  // Codes the panel never meets (design doc §6.5.2).
+  // `backup export` writes a file, and only a terminal runs it.
+  "file_exists": "not met",
+  // The panel never passes `--check` or `--strict`.
+  "check_failed": "not met",
+  // Reserved for CurseForge (M5).
+  "distribution_disabled": "not met"
 }
 var WARNING_WORDS = {
   // RG-31: a skipped version was passed over (an update the panel ran for one addon); the

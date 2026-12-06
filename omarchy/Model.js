@@ -3894,6 +3894,17 @@ function argvSubject(argv) {
   return { "target": target, "addon": ref ? "" : subject, "ref": ref }
 }
 
+// The command an argv ran, its path's first word: "undo", "backup"…; "" for none.
+function argvCommand(argv) {
+  var a = Array.isArray(argv) ? argv : []
+  for (var i = a[0] === "omaddons" ? 1 : 0; i < a.length; i++) {
+    var word = str(a[i])
+    if (word === "--") return ""
+    if (/^[a-z][a-z-]*$/.test(word)) return word
+  }
+  return ""
+}
+
 // What request `r` acted on, for its failure's words (errorWords): its argv, and the
 // slots its spec named. A planned change runs `omaddons apply <id>`, which names
 // nothing, so its words take what its preview named: the spec's argv, else its slots.
@@ -3940,23 +3951,46 @@ function errorWords(error, ctx) {
   var source = refSource(ref)
   var clientId = str(d.target) || str(d.selector) || subject.target || str(c.target)
   var ops = Array.isArray(d.ops) ? d.ops : []
-  // A GitHub repository's name stands for its addon; a number from another source never.
-  var refName = /^gh:[^\/\s]+\/[^\/\s]+$/.test(ref) ? ref.replace(/.*\//, "") : ""
+  // A repository's or a slug's name stands for its addon (installName); a number from
+  // another source never.
+  var refName = ref ? installName(ref) : ""
   // A client by its player name only: an id no client read has stays unsaid (§6.3).
   var named = function(id) {
     var t = id ? targetById(c.targets, id) : null
     return t ? str(t.displayName) || str(t.id) : ""
   }
+  var client = named(clientId)
+  var command = argvCommand(c.argv)
+  // A backup command's operand is a backup id, never an addon: the details name the addon.
+  var operand = command === "backup" ? "" : subject.addon
+  var addon = str(c.addon) || operand || str(d.addon) || (ops.length && ops[0] ? str(ops[0].folder) : "") || refName
+  // The sources an ambiguous name could mean (omad-8c50i.19): "GitHub and WoWInterface".
+  var refs = (Array.isArray(d.refs) ? d.refs : []).concat(Array.isArray(d.candidates) ? d.candidates : [])
+  var sources = []
+  for (var k = 0; k < refs.length; k++) {
+    var from = refSource(typeof refs[k] === "string" ? refs[k] : refs[k] && refs[k].ref)
+    if (from && sources.indexOf(from) === -1) sources.push(from)
+  }
+  // A limit in bytes as a size (§6.9); a limit of entries or a ratio has no unit to say.
+  var bytes = /bytes/i.test(str(d.config_key) + " " + str(d.constant))
   var said = words(d, {
-    "client": named(clientId),
-    "addon": str(c.addon) || subject.addon || (ops.length && ops[0] ? str(ops[0].folder) : "") || refName,
+    "client": client,
+    "whoseClient": possessive(client),
+    "addon": addon,
+    "whose": possessive(addon),
     "source": source,
+    "sources": joinNames(sources),
     "github": /^gh:/.test(ref),
+    "git": /^git:/.test(ref),
     "time": clockText(d.reset_at),
     "folder": str(d.folder),
     "owner": str(d.owner),
     "ownerClient": named(str(d.owner_target)),
     "path": failurePath(d.path, c.home),
+    "host": str(d.host),
+    "command": command,
+    "measured": bytes && typeof d.measured === "number" ? bytesText(d.measured) : "",
+    "limit": bytes && typeof d.limit === "number" ? bytesText(d.limit) : "",
     "retryable": e.retryable === true
   })
   return { "title": str(said.title), "sentence": str(said.sentence), "buttons": Array.isArray(said.buttons) ? said.buttons : [] }
