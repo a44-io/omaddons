@@ -471,6 +471,24 @@ function typedPath(text) {
   return s === "" || s.charAt(0) === "/" ? s : null
 }
 
+// A typed row's box, in the row it edits (omad-8c50i.41): what it shows while empty, and
+// the sentence under it. Empty is a value for both: the binary's is the one on PATH, and
+// a client's name the built-in one, said in words, since `status` reports only the name
+// a client goes by and the widget never makes one up (M3-D2). "" for any other row.
+function editPlaceholder(row) {
+  if (!row) return ""
+  if (row.kind === "path" && row.key === "binary") return copy("settings.value.binary_found")
+  if (row.kind === "name") return copy("settings.clients.name.placeholder")
+  return ""
+}
+
+function editHelp(row) {
+  if (!row) return ""
+  if (row.kind === "path" && row.key === "binary") return copy("settings.panel.binary.edit")
+  if (row.kind === "name") return copy("settings.clients.name.edit")
+  return ""
+}
+
 // omaddons' own settings in the sheet (design doc §2.7): each key, the template that sets
 // it, and the values offered, in the order Enter steps through them. `config.toml`
 // stays the one source: the panel reads it with `config` and keeps no copy.
@@ -6030,6 +6048,8 @@ if (typeof module !== "undefined") {
     panelSettingRows: panelSettingRows,
     steppedSetting: steppedSetting,
     typedPath: typedPath,
+    editPlaceholder: editPlaceholder,
+    editHelp: editHelp,
     settingsSections: settingsSections,
     githubSettingRows: githubSettingRows,
     otherSettingRows: otherSettingRows,

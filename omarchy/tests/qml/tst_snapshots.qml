@@ -1537,6 +1537,30 @@ TestCase {
     shoot("settings-omaddons")
   }
 
+  // The binary's box open in its own row, with Save, its placeholder saying what empty
+  // runs (omad-8c50i.41), at both widths and the text zoom's ends.
+  function test_settings_sheet_editing_the_binary() {
+    for (var w of [600, 400]) {
+      for (var z of [1.0, 2.0]) {
+        cleanup()
+        panelWidth = w
+        var scene = everyday()
+        scene.config = the("config")
+        open(scene, "updates")
+        frame.uiScale = z
+        frame.settingsOpen = true
+        settle(scene)
+        var sheet = findChild(frame, "settings")
+        sheet.choice = Model.PANEL_SETTING_KEYS.indexOf("binary")
+        sheet.choose(sheet.choice)
+        compare(sheet.editing, "binary")
+        verify(findChild(frame, "settingEdit") !== null)
+        wait(30)
+        shoot("settings-editing-binary-" + w + "-x" + Math.round(z * 10))
+      }
+    }
+  }
+
   // The chooser over a backup's page: one addon's settings or all of them.
   function test_restore_chooser_over_a_backup_page() {
     var scene = everyday()

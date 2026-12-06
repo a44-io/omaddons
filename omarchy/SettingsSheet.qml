@@ -8,8 +8,10 @@ import "Model.js" as Model
 // The settings sheet (1n2p.31, design doc §2.7), `,` or the hero's cog, in sections
 // (Model.settingsSections), one row per setting with its value in words; the cursored
 // row says what it does. Enter (or a click) changes the row's value, the next one past
-// the last; h and l step it back or on; a path is typed: Enter opens its box, Enter
-// there saves, Esc keeps the one before.
+// the last; h and l step it back or on; a path or a name is typed: Enter (or a click)
+// opens its box in the row itself, in place of its value and brought into view, Enter
+// there or its Save saves, Esc (or a click on another row) keeps the one before
+// (omad-8c50i.41).
 // - Panel: the widget's own settings. Each change goes out as `settingRequested`:
 //   BarWidget saves it through the shell's facade (`updateEntryInline`), which writes
 //   shell.json and hands the widget its new settings; the widget writes no file (M3-D3).
@@ -45,6 +47,10 @@ Sheet {
   }
   // The key of the row whose box has the keys (the binary's path, a client's name), or "".
   property string editing: ""
+  // That row's box, made by its row while it is edited (null otherwise), and what is
+  // typed in it, kept here so a refresh that builds the rows again keeps it too.
+  property Item editField: null
+  property string editText: ""
   // The row whose command was just copied (GitHub's "Set a token in a terminal"), or "",
   // and what it says for that moment: copied, or that wl-copy did not take it (UX-36);
   // also "Open config.toml" when Omarchy's editor launcher never started (omad-8c50i.16).
@@ -60,16 +66,18 @@ Sheet {
     for (var i = 0; i < rows.length; i++) if (rows[i].key === editing) return rows[i]
     return null
   }
+  // A row edited no longer there (a client gone in a refresh): its box closes.
+  onEditRowChanged: if (editing !== "" && !editRow) stopEditing()
   // Where the keys go: the box while one is open.
-  readonly property Item focusItem: editing !== "" ? editField : keyItem
+  readonly property Item focusItem: editing !== "" && editField ? editField : keyItem
   property var rowItems: ({})
 
   signal settingRequested(string key, var value)
 
   title: Model.copy("settings.title")
   choosing: true
-  keysText: editing === "" ? Model.copy("settings.keys")
-    : Model.copy(editRow && editRow.kind === "name" ? "settings.clients.name.edit" : "settings.panel.binary.edit")
+  // While a box is open, its keys; what the row takes is said in the row.
+  keysText: Model.copy(editing === "" ? "settings.keys" : "settings.edit.keys")
   choiceCount: rows.length
   choiceItem: function(i) { return root.rowItems[i] || null }
   foreground: frame ? frame.foreground : Commons.Color.foreground
@@ -153,27 +161,59 @@ Sheet {
     }
   }
 
+  // Row `row`'s box opens in the row, holding its value: the row makes it (its Loader,
+  // at once), fills it from editText and gives it the keys.
   function startEditing(row) {
     editError = ""
+    editText = row.value === null || row.value === undefined ? "" : String(row.value)
     editing = row.key
-    editField.text = row.value
-    editField.forceActiveFocus()
+    if (editField) editField.forceActiveFocus()
+    showEdited()
   }
 
   function stopEditing() {
     if (editing === "") return
     editing = ""
     editError = ""
+    editText = ""
     if (opened) keyItem.forceActiveFocus()
   }
 
-  // The box's Enter. A path: a full one or nothing is saved, anything else says what a
-  // path is. A client's name: one line of at most 200 characters, run as its `config
-  // set` (empty brings back the built-in name).
+  // The edited row brought wholly into view, the cursor on it, once its box has its
+  // height (the body lays out after this; a stacked row and a large text zoom are
+  // taller): its row calls this again whenever its height changes.
+  function showEdited() {
+    Qt.callLater(function() {
+      if (!root.opened || root.editing === "" || !root.editRow) return
+      root.choice = root.editRow.index
+      root.showChoice()
+    })
+  }
+
+  // A click on row `index`. On the row being edited, the keys go back in its box; on any
+  // other, the box closes with the value before kept, and that row does what it does.
+  function clickRow(index) {
+    var row = rows[index]
+    if (row && editing !== "" && row.key === editing) {
+      if (editField) editField.forceActiveFocus()
+      return
+    }
+    stopEditing()
+    choice = index
+    choose(index)
+  }
+
+  // The box's Enter, and its Save. A path: a full one or nothing is saved, anything else
+  // says what a path is. A client's name: one line of at most 200 characters, run as its
+  // `config set` (empty brings back the built-in name).
   function commit() {
     var row = editRow
-    if (row && row.kind === "name") {
-      var name = editField.text.trim()
+    if (!row) {
+      stopEditing()
+      return
+    }
+    if (row.kind === "name") {
+      var name = editText.trim()
       if (name.length > 200) {
         editError = Model.copy("settings.clients.name.invalid")
         return
@@ -185,7 +225,7 @@ Sheet {
       stopEditing()
       return
     }
-    var path = Model.typedPath(editField.text)
+    var path = Model.typedPath(editText)
     if (path === null) {
       editError = Model.copy("settings.panel.binary.invalid")
       return
@@ -248,6 +288,21 @@ Sheet {
 
           Component.onCompleted: root.rowItems[modelData.index] = entry
           Component.onDestruction: if (root.rowItems[modelData.index] === entry) delete root.rowItems[modelData.index]
+          // Its box opened, or grew: the row is shown whole.
+          onHeightChanged: if (editingHere) root.showEdited()
+
+          // Hover moves the choice on real pointer motion, never off a row being edited;
+          // one click chooses (§4). Beneath the row's lines, so its box and Save take
+          // their own clicks, and a click on the rest of the row comes here.
+          MouseArea {
+            id: rowArea
+            anchors.fill: parent
+            hoverEnabled: true
+            onPositionChanged: function(mouse) {
+              if (root.editing === "") root.hoverChoice(entry.modelData.index, rowArea, mouse)
+            }
+            onClicked: root.clickRow(entry.modelData.index)
+          }
 
           Column {
             id: lines
@@ -307,19 +362,17 @@ Sheet {
               }
             }
 
-            // What the cursored row does.
-            PlainLabel {
-              objectName: "settingAbout"
-              visible: entry.cursored && !entry.editingHere
+            // The box the row is typed in, with Save, in place of its value: made only
+            // for the row being edited (omad-8c50i.41).
+            Loader {
+              objectName: "settingEditor"
+              active: entry.editingHere
+              visible: active
               width: parent.width
-              wrapMode: Text.WordWrap
-              elide: Text.ElideNone
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              text: entry.modelData.about
+              sourceComponent: editBox
             }
 
+            // What the box took: why it was not saved.
             AlertLine {
               objectName: "settingError"
               visible: entry.editingHere && root.editError !== ""
@@ -329,18 +382,31 @@ Sheet {
               fontFamily: root.fontFamily
               text: root.editError
             }
-          }
 
-          // Hover moves the choice on real pointer motion; one click chooses (§4).
-          MouseArea {
-            id: rowArea
-            anchors.fill: parent
-            enabled: !entry.editingHere
-            hoverEnabled: true
-            onPositionChanged: function(mouse) { root.hoverChoice(entry.modelData.index, rowArea, mouse) }
-            onClicked: {
-              root.choice = entry.modelData.index
-              root.choose(entry.modelData.index)
+            // What the cursored row does, and the edited one's whatever the cursor.
+            PlainLabel {
+              objectName: "settingAbout"
+              visible: entry.cursored || entry.editingHere
+              width: parent.width
+              wrapMode: Text.WordWrap
+              elide: Text.ElideNone
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              text: entry.modelData.about
+            }
+
+            // How the box is finished.
+            PlainLabel {
+              objectName: "settingEditHelp"
+              visible: entry.editingHere
+              width: parent.width
+              wrapMode: Text.WordWrap
+              elide: Text.ElideNone
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              text: entry.editingHere ? Model.editHelp(entry.modelData) : ""
             }
           }
         }
@@ -348,23 +414,65 @@ Sheet {
     }
   }
 
-  // The box a path is typed in, under the sheet's rows while open.
-  TextField {
-    id: editField
-    objectName: "settingEdit"
-    visible: root.editing !== ""
-    width: root.bodyWidth
-    foreground: root.foreground
-    // Named by the setting it edits.
-    Accessible.role: Accessible.EditableText
-    Accessible.name: root.editRow ? String(root.editRow.label) : ""
-    Keys.onPressed: function(event) {
-      if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-        root.commit()
-        event.accepted = true
-      } else if (event.key === Qt.Key_Escape) {
-        root.stopEditing()
-        event.accepted = true
+  // A typed row's box and its Save, side by side, or Save under the box where both don't
+  // fit (a narrow panel, a large text zoom). Its row's Loader makes it; it hands the sheet
+  // its box, filled with editText, and takes the keys, so a box a refresh made again
+  // holds what was typed and keeps them.
+  Component {
+    id: editBox
+
+    Item {
+      id: box
+
+      readonly property bool stacked: save.implicitWidth + Style.spacing.md + Style.space(160) > width
+      implicitHeight: stacked ? field.implicitHeight + Style.spacing.xs + save.height
+        : Math.max(field.implicitHeight, save.height)
+
+      TextField {
+        id: field
+        objectName: "settingEdit"
+        x: 0
+        y: box.stacked ? 0 : (box.height - height) / 2
+        width: box.stacked ? box.width : Math.max(0, box.width - save.width - Style.spacing.md)
+        foreground: root.foreground
+        // Empty is a value too, said in words.
+        placeholderText: Model.editPlaceholder(root.editRow)
+        // Named by the setting it edits.
+        Accessible.role: Accessible.EditableText
+        Accessible.name: root.editRow ? String(root.editRow.label) : ""
+        onTextChanged: if (root.editField === field) root.editText = text
+        Keys.onPressed: function(event) {
+          if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            root.commit()
+            event.accepted = true
+          } else if (event.key === Qt.Key_Escape) {
+            root.stopEditing()
+            event.accepted = true
+          }
+        }
+        Component.onCompleted: {
+          text = root.editText
+          root.editField = field
+          if (root.opened) forceActiveFocus()
+        }
+        Component.onDestruction: if (root.editField === field) root.editField = null
+      }
+
+      // Enter's twin, so the sheet can be finished with the mouse alone.
+      Button {
+        id: save
+        objectName: "settingSave"
+        x: box.width - width
+        y: box.stacked ? field.height + Style.spacing.xs : (box.height - height) / 2
+        height: Math.max(implicitHeight, Style.spacing.controlHeight)
+        text: Model.copy("settings.edit.save")
+        bordered: true
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        Accessible.role: Accessible.Button
+        Accessible.name: Model.copy("settings.edit.save.named", { "label": root.editRow ? String(root.editRow.label) : "" })
+        onClicked: root.commit()
       }
     }
   }

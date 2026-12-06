@@ -183,6 +183,11 @@ var COPY = {
   // The settings sheet (1n2p.31, design doc §2.7).
   "settings.title": "Settings",
   "settings.keys": "j/k to move · Enter or l to change, h back · Esc to close",
+  // A typed row's box, in the row it edits (omad-8c50i.41): the foot line while it is
+  // open, and the button beside it that does what Enter does.
+  "settings.edit.keys": "Enter to save · Esc keeps the one before",
+  "settings.edit.save": "Save",
+  "settings.edit.save.named": "Save {label}",
   "settings.section.panel": "Panel",
   "settings.panel.panelWidth": "Width",
   "settings.panel.panelWidth.about": "How wide the panel opens, from 400 to 800 px. z fills the screen.",
@@ -225,7 +230,8 @@ var COPY = {
   "settings.clients.default_mark": "default",
   "settings.clients.name.about": "Enter renames it: the panel and status show this name, and empty brings back the built-in one. Its id stays {id}.",
   "settings.clients.name.label": "Rename {client}",
-  "settings.clients.name.edit": "Type its name, then Enter. Empty brings back the built-in name; Esc keeps this one.",
+  "settings.clients.name.edit": "Type its name, then Enter. Empty brings back the built-in name, and Esc keeps this one.",
+  "settings.clients.name.placeholder": "the built-in name",
   "settings.clients.name.invalid": "One line, at most 200 characters.",
   "settings.clients.family": "{owner} game",
   "settings.clients.family.about": "omaddons can't read this client's version. Its game decides which addon builds it takes.",

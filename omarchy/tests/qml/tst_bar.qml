@@ -360,6 +360,10 @@ TestCase {
     sheet.choose(Model.PANEL_SETTING_KEYS.indexOf("binary"))
     compare(sheet.editing, "binary")
     var field = part(widget, "settingEdit")
+    // In the binary's own row (omad-8c50i.41).
+    var inRow = false
+    for (var p = field; p; p = p.parent) if (p === part(widget, "setting_binary")) inRow = true
+    verify(inRow, "the box is in its row")
     field.text = "omaddons"
     sheet.commit()
     compare([saved.length, sheet.editing, sheet.editError], [count, "binary", Model.copy("settings.panel.binary.invalid")])

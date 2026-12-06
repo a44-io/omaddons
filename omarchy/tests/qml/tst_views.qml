@@ -282,6 +282,41 @@ TestCase {
     return JSON.stringify(value)
   }
 
+  // Whether `item` is `ancestor` or lies inside it.
+  function within(item, ancestor) {
+    for (var p = item; p; p = p.parent) if (p === ancestor) return true
+    return false
+  }
+
+  // Every item under `root` with objectName `name`.
+  function findAll(root, name) {
+    var out = []
+    var walk = function(item) {
+      for (var i = 0; i < item.children.length; i++) {
+        if (item.children[i].objectName === name) out.push(item.children[i])
+        walk(item.children[i])
+      }
+    }
+    walk(root)
+    return out
+  }
+
+  // The window laid out, its positioners polished, and what waited on that run (a row
+  // shown once its height settled). The offscreen window polishes only when asked to, so
+  // a test reads geometry or clicks only after this.
+  function laidOut() {
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+    wait(0)
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+  }
+
+  // Whether `item` is shown whole in the sheet's scrolling body.
+  function inSheetView(sheet, item) {
+    var body = findChild(sheet, "sheetBody")
+    var top = item.mapToItem(body, 0, 0).y
+    return top >= -1 && top + item.height <= body.height + 1
+  }
+
   function content() {
     var item = findChild(view, "content").item
     verify(item !== null, "a loaded view")
@@ -2526,16 +2561,26 @@ TestCase {
     var binary = Model.PANEL_SETTING_KEYS.indexOf("binary")
     while (sheet.choice < binary) keyClick("j")
     compare(sheet.choice, binary)
+    compare(findChild(sheet, "settingEdit"), null, "no box before one is opened")
     keyClick(Qt.Key_Return)
     var field = findChild(sheet, "settingEdit")
     tryVerify(function() { return field.activeFocus })
-    field.text = ""
+    // The box is in the binary's own row (omad-8c50i.41), holding its value (empty, said
+    // in words), and the row still says what it does; the foot line has the box's keys.
+    var binaryRow = findChild(sheet, "setting_binary")
+    verify(within(field, binaryRow), "the box is in its row")
+    compare([field.text, field.placeholderText], ["", "the one on your PATH"])
+    verify(findChild(binaryRow, "settingAbout").visible)
+    compare(findChild(binaryRow, "settingEditHelp").text, "Type a full path, then Enter. Esc keeps the one before.")
+    compare(findChild(sheet, "referenceNote").text, "Enter to save · Esc keeps the one before")
     keyClick("/")
     keyClick("x")
     keyClick(Qt.Key_Return)
     compare(json(requested[requested.length - 1]), json(["binary", "/x"]))
     tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
     compare(findChild(findChild(sheet, "setting_binary"), "settingValue").text, "/x")
+    compare(findChild(sheet, "settingEdit"), null, "the box goes once saved")
+    compare(findChild(sheet, "referenceNote").text, Model.copy("settings.keys"))
     // Esc closes it; the frame has the keys again.
     keyClick(Qt.Key_Escape)
     verify(!view.settingsOpen)
@@ -2605,6 +2650,164 @@ TestCase {
     keyClick(Qt.Key_Return)
     compare(json(svc.runs[svc.runs.length - 1]), json(["config_client_name", { "target": "retail", "name": "Retail" }, "Rename " + long]))
     compare(json(words(svc.runs[svc.runs.length - 1])), json(["config", "set", "targets.retail.name", "--", "Retail"]))
+  }
+
+  // Seven clients, enough that the settings sheet's body scrolls.
+  function sevenClients() {
+    var many = []
+    for (var i = 0; i < 7; i++) {
+      many.push(Object.assign({}, svc.targets[0], { "id": "c" + i, "displayName": "Client " + i, "clientDir": "/games/c" + i,
+        "isDefault": i === 0 }))
+    }
+    svc.targets = many
+  }
+
+  function settingsAt(sheet, key) {
+    for (var i = 0; i < sheet.rows.length; i++) if (sheet.rows[i].key === key) return i
+    return -1
+  }
+
+  // omad-8c50i.41: with clients enough that the sheet scrolls, the last client's name row
+  // opens its box in that row, brought into view, holding the name; the row keeps what it
+  // says. A refresh that builds the rows again keeps what was typed, and the keys; Esc
+  // closes it and keeps the name before.
+  function test_a_typed_row_is_edited_in_its_own_row_in_view() {
+    sevenClients()
+    keyClick(",")
+    var sheet = findChild(view, "settings")
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    var body = findChild(sheet, "sheetBody")
+    tryVerify(function() { return body.contentHeight > body.height + 100 }, 1000, "the body scrolls")
+    var runs = svc.runs.length
+    sheet.choice = settingsAt(sheet, "name:c6")
+    var row = findChild(sheet, "setting_name:c6")
+    verify(!inSheetView(sheet, row), "the row starts out of view")
+    keyClick(Qt.Key_Return)
+    compare(sheet.editing, "name:c6")
+    var field = findChild(sheet, "settingEdit")
+    tryVerify(function() { return field.activeFocus })
+    verify(within(field, row), "the box is in its row")
+    compare([field.text, field.placeholderText], ["Client 6", "the built-in name"])
+    laidOut()
+    tryVerify(function() { return inSheetView(sheet, row) }, 1000, "the row is shown whole, its box with it")
+    verify(row.height > findChild(row, "settingEditor").height + findChild(row, "settingLine").height, "the row holds its box")
+    verify(!findChild(row, "settingValue").visible, "the box takes the value's place")
+    verify(findChild(row, "settingAbout").visible)
+    compare(findChild(row, "settingEditHelp").text,
+      "Type its name, then Enter. Empty brings back the built-in name, and Esc keeps this one.")
+    compare(findAll(sheet, "settingEdit").length, 1, "no box but the edited row's")
+    // A status read lands: the rows are built again, the box with them, holding what was
+    // typed and the keys.
+    keyClick(Qt.Key_End)
+    keyClick("x")
+    svc.targets = svc.targets.slice()
+    tryVerify(function() { var f = findChild(sheet, "settingEdit"); return f !== null && f.activeFocus && f.text === "Client 6x" },
+      1000, "the box made again keeps the text and the keys")
+    verify(within(findChild(sheet, "settingEdit"), findChild(sheet, "setting_name:c6")))
+    compare(findAll(sheet, "settingEdit").length, 1)
+    // Esc keeps the name before.
+    keyClick(Qt.Key_Escape)
+    compare([sheet.editing, svc.runs.length], ["", runs])
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    compare(findAll(sheet, "settingEdit").length, 0)
+    verify(sheet.opened, "Esc in the box closes the box, not the sheet")
+  }
+
+  // omad-8c50i.41: anything but a full path or nothing says what a path is under the
+  // box, which stays open with what was typed; empty saves the one on PATH.
+  function test_a_typed_path_that_is_not_one_is_said_under_its_box() {
+    var requested = []
+    view.settingRequested.connect(function(key, value) { requested.push([key, value]) })
+    keyClick(",")
+    var sheet = findChild(view, "settings")
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    sheet.choice = settingsAt(sheet, "binary")
+    keyClick(Qt.Key_Return)
+    var field = findChild(sheet, "settingEdit")
+    tryVerify(function() { return field.activeFocus })
+    keyClick("o")
+    keyClick("m")
+    keyClick(Qt.Key_Return)
+    var row = findChild(sheet, "setting_binary")
+    var error = findChild(row, "settingError")
+    compare([requested.length, sheet.editing, field.text], [0, "binary", "om"])
+    laidOut()
+    verify(error.visible)
+    compare(error.text, "A full path starts with /. Empty runs the one on your PATH.")
+    verify(error.mapToItem(row, 0, 0).y >= field.mapToItem(row, 0, field.height).y, "said under the box")
+    verify(field.activeFocus, "the box keeps the keys")
+    field.text = ""
+    keyClick(Qt.Key_Return)
+    compare(json(requested), json([["binary", ""]]))
+    compare(sheet.editing, "")
+  }
+
+  // omad-8c50i.41: the sheet finished with the mouse alone. A click on the binary opens
+  // its box; a click on its row again puts the keys back in the box; Save does what
+  // Enter does; hover never moves the cursor off the edited row; a click on another row
+  // closes the box with the value before kept, and that row does what it does.
+  function test_a_typed_row_is_edited_with_the_mouse_alone() {
+    var requested = []
+    view.settingRequested.connect(function(key, value) {
+      requested.push([key, value])
+      var next = Object.assign({}, svc.settings)
+      next[key] = value
+      svc.settings = next
+    })
+    keyClick(",")
+    var sheet = findChild(view, "settings")
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    var binary = settingsAt(sheet, "binary")
+    var row = findChild(sheet, "setting_binary")
+    laidOut()
+    tryVerify(function() { return inSheetView(sheet, row) })
+    mouseClick(findChild(row, "settingLabel"))
+    compare(sheet.editing, "binary")
+    compare(sheet.choice, binary)
+    var field = findChild(row, "settingEdit")
+    tryVerify(function() { return field !== null && field.activeFocus })
+    // The keys elsewhere; a click on the row, off its box, puts them back in it.
+    laidOut()
+    findChild(sheet, "sheetKeys").forceActiveFocus()
+    mouseClick(findChild(row, "settingLabel"))
+    compare(sheet.editing, "binary")
+    tryVerify(function() { return field.activeFocus })
+    // The pointer over the row above moves no cursor while the box is open.
+    var above = findChild(sheet, "setting_notifyWhilePlaying")
+    mouseMove(above, 30, above.height / 2)
+    mouseMove(above, 60, above.height / 2)
+    compare(sheet.choice, binary)
+    keyClick("/")
+    keyClick("o")
+    keyClick("p")
+    keyClick("t")
+    var save = findChild(row, "settingSave")
+    verify(within(save, row))
+    compare(save.Accessible.name, "Save omaddons binary")
+    laidOut()
+    tryVerify(function() { return inSheetView(sheet, save) })
+    mouseClick(save)
+    compare(json(requested), json([["binary", "/opt"]]))
+    compare(sheet.editing, "")
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    // Again, then a click on the row above: the box closes unsaved, and that switch flips.
+    laidOut()
+    row = findChild(sheet, "setting_binary")
+    mouseClick(findChild(row, "settingLabel"))
+    compare(sheet.editing, "binary")
+    field = findChild(row, "settingEdit")
+    tryVerify(function() { return field.activeFocus })
+    compare(field.text, "/opt")
+    keyClick("x")
+    laidOut()
+    above = findChild(sheet, "setting_notifyWhilePlaying")
+    tryVerify(function() { return inSheetView(sheet, above) })
+    mouseClick(findChild(above, "settingLabel"))
+    compare(sheet.editing, "")
+    compare(json(requested.slice(1).map(function(r) { return r[0] })), json(["notifyWhilePlaying"]))
+    compare(svc.settings.binary, "/opt", "the value before is kept")
+    compare(sheet.choice, settingsAt(sheet, "notifyWhilePlaying"))
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
   }
 
   // omad-r0to: the GitHub section (the token's state, the gh login, forgetting it, the

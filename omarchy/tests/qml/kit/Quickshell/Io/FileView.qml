@@ -10,6 +10,10 @@ QtObject {
   property bool watchChanges: false
   property bool printErrors: true
   property bool blockLoading: false
+  // Omarchy 4.6's kit sets these (Style's window-gaps toggle, WatchedFile); this stand-in
+  // reads `path` once either way.
+  property bool preload: true
+  property bool blockAllReads: false
   property string content: ""
 
   signal loaded()

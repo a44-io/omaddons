@@ -344,6 +344,34 @@ describe("settings", () => {
     expect(["", " /opt/x ", "x", "~/x", "./x", null].map(M.typedPath)).toEqual(["", "/opt/x", null, null, null, ""])
   })
 
+  // omad-8c50i.41: a typed row's box says its empty value in words, and how it is
+  // finished, under it; no other row has either.
+  test("a typed row's box: its placeholder and the sentence under it", () => {
+    const binaryRow = (settings) => M.panelSettingRows(settings).find((r) => r.key === "binary")
+    for (const settings of [{}, { binary: "/opt/omaddons-dev/omaddons" }]) {
+      const row = binaryRow(settings)
+      expect([row.kind, M.editPlaceholder(row), M.editHelp(row)])
+        .toEqual(["path", "the one on your PATH", "Type a full path, then Enter. Esc keeps the one before."])
+    }
+    expect(binaryRow({ binary: "/opt/x" }).value).toBe("/opt/x")
+    const targets = [{ "id": "retail", "displayName": "My main", "missing": false, "isDefault": true },
+      { "id": "era", "displayName": "Classic Era", "missing": false }]
+    const names = M.clientSettingRows(targets).filter((r) => r.kind === "name")
+    expect(names.map((r) => [r.value, M.editPlaceholder(r), M.editHelp(r)])).toEqual([
+      ["My main", "the built-in name", "Type its name, then Enter. Empty brings back the built-in name, and Esc keeps this one."],
+      ["Classic Era", "the built-in name", "Type its name, then Enter. Empty brings back the built-in name, and Esc keeps this one."]])
+    for (const row of M.panelSettingRows({}).filter((r) => r.key !== "binary").concat([null, undefined, {}])) {
+      expect([row && row.key, M.editPlaceholder(row), M.editHelp(row)]).toEqual([row && row.key, "", ""])
+    }
+    // The words the box and its row use, none with a semicolon or a colon.
+    expect([M.copy("settings.edit.keys"), M.copy("settings.edit.save"), M.copy("settings.edit.save.named", { "label": "omaddons binary" })])
+      .toEqual(["Enter to save · Esc keeps the one before", "Save", "Save omaddons binary"])
+    for (const id of ["settings.edit.keys", "settings.edit.save", "settings.edit.save.named", "settings.clients.name.placeholder",
+      "settings.clients.name.edit", "settings.panel.binary.edit"]) {
+      expect([id, /[;:]/.test(M.COPY[id])]).toEqual([id, false])
+    }
+  })
+
   test("a valid value is kept", () => {
     const s = { binary: "/usr/bin/omaddons", panelWidth: 600, autoCheck: "Off", refreshIntervalSec: 3600 }
     expect(M.setting(s, "binary")).toBe("/usr/bin/omaddons")
