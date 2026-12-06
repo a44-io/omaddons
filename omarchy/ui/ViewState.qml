@@ -5,7 +5,7 @@ import ".."
 import "../Model.js" as Model
 
 // A view's state around its rows (design doc §7, 1n2p.19), as Model.viewState decides it:
-// a quiet "Updating…" line while a read runs (the rows beneath it stay), a notice per
+// a quiet "Refreshing…" line while a read runs (the rows beneath it stay), a notice per
 // thing that qualifies them (a re-read that failed, a source that did not answer, a read
 // cut short, a check gone stale), each with its one action, and, when there are no rows
 // to show, the empty state: loading, failed, empty or filtered empty, its sentence and
@@ -48,7 +48,7 @@ Column {
       font.pixelSize: Style.font.caption
       text: String.fromCodePoint(0xF04E6)
 
-      // One turn per 1.2 s; static under reduced motion, "Updating…" beside it saying
+      // One turn per 1.2 s; static under reduced motion, "Refreshing…" beside it saying
       // what it would (§5.7, 1n2p.40).
       RotationAnimation on rotation {
         running: root.refreshing && Style.duration(1200) > 0

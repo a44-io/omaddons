@@ -4025,7 +4025,8 @@ function stateNotice(kind, sentence, action) {
 }
 
 // The quiet line over rows a read is replacing (design doc §7.2): "Searching…" while a
-// newer query runs over the last one's results (1n2p.25), else "Updating…".
+// newer query runs over the last one's results (1n2p.25), else "Refreshing…": never
+// "Updating…", the verb of a pending update (omad-8c50i.33).
 function refreshingText(view) {
   return copy(view === "search" ? "state.refreshing.search" : "state.refreshing")
 }

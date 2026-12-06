@@ -318,7 +318,7 @@ TestCase {
     var state = make(viewStateComponent, { "viewState": { "view": "updates", "state": "rows", "refreshing": true, "notices": [] } })
     var spinner = child(state, "stateRefreshing").children[0]
     tryVerify(function() { return spinner.rotation !== 0 }, 1000, "it turns")
-    // Hyprland's animations off: it stands still, "Updating…" beside it (§5.7).
+    // Hyprland's animations off: it stands still, "Refreshing…" beside it (§5.7).
     Commons.Style.reduceMotion = true
     try {
       tryCompare(spinner, "rotation", 0)

@@ -7519,7 +7519,10 @@ describe("the Search view", () => {
     const kept = state("dbm bigwigs", ["search"])
     expect([kept.state, kept.refreshing, kept.notices]).toEqual(["rows", true, []])
     expect(M.refreshingText(kept.view)).toBe("Searching…")
-    expect(M.refreshingText("updates")).toBe("Updating…")
+    // Never "Updating…", a pending update's verb (omad-8c50i.33).
+    expect(M.refreshingText("updates")).toBe("Refreshing…")
+    expect(M.refreshingText("installed")).toBe("Refreshing…")
+    expect(M.refreshingText("search")).toBe("Searching…")
     const own = state("dbm", [])
     expect(own.notices.map((n) => [n.sentence.replace(/until \d\d:\d\d/, "until HH:MM"), n.action ? n.action.text : null])).toEqual([
       ["WoWInterface couldn't be searched.", "Try again"],

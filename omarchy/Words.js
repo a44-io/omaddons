@@ -583,7 +583,8 @@ var COPY = {
   "state.action.backup": "Back up now",
   "state.action.read_errors": "Read again",
   "state.action.refresh_backups": "Refresh",
-  "state.refreshing": "Updating…",
+  // Never "Updating…", a pending update's own verb (omad-8c50i.33).
+  "state.refreshing": "Refreshing…",
   "state.refreshing.search": "Searching…",
   "state.loading.errors": "Reading the Lua errors…",
   "state.failed.errors": "Couldn't read the Lua errors.",

@@ -769,16 +769,23 @@ TestCase {
 
   // ------------------------------------------------------------- the views' states (1n2p.19)
 
-  // The rows stay while the list is read again, with a quiet line saying so.
+  // The rows stay while the list is read again, with a quiet line saying so: Refreshing,
+  // never Updating, the verb of an update the rows' own buttons start (omad-8c50i.33).
   function test_a_refresh_never_blanks_the_updates() {
     svc.reading = ["list"]
     var state = findChild(content(), "viewState")
     verify(findChild(state, "stateRefreshing").visible, "refreshing says so")
+    compare(findChild(state, "refreshingText").text, "Refreshing…")
     verify(!findChild(state, "stateEmpty").visible)
     compare(content().rows.length, 4, "the rows stay")
     verify(findChild(content(), "updateRow_0").visible)
     svc.reading = []
     verify(!findChild(state, "stateRefreshing").visible)
+    // A check for updates (c) says the same over the rows it may change.
+    svc.checking = true
+    verify(findChild(state, "stateRefreshing").visible, "a check says so")
+    compare(findChild(state, "refreshingText").text, "Refreshing…")
+    svc.checking = false
   }
 
   // A check that could not reach a source keeps the rows, says so, and Check now checks.
