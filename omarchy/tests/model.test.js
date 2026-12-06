@@ -3405,7 +3405,9 @@ describe("the Backups view and the restore chooser", () => {
   const DETAIL = () => M.reduceBackups(fixture("backups-detail"))
   // The header's automatic-backup sentence when they are on, and a card's when its drive
   // can't clone (omad-8c50i.12).
-  const ON = "Automatic backups are on. omaddons saves each client's addon settings before the day's first change and after you play."
+  // What a backup saves, in every state (omad-8c50i.40): the whole WTF/, never "addon settings" alone.
+  const ON = "Automatic backups are on. Before the day's first change and after you play, omaddons saves your game options, keybindings, macros, chat and every addon's settings."
+  const WHAT = "A backup saves your game options, keybindings, macros, chat and every addon's settings."
   const NO_REFLINK = "This drive can't make free copies, so automatic backups are skipped. Back up by hand, or choose full copies in Settings."
 
   test("times are local, as the bar's clock shows them", () => {
@@ -3513,7 +3515,7 @@ describe("the Backups view and the restore chooser", () => {
     // Its automatic backups differ from Retail's, so each card says its own.
     expect(withEra[0].lines).toEqual([NO_REFLINK, "No backups yet.", "Undo data for 30 changes · 891 MB · 12 due for cleanup"])
     expect(withEra[1].lines[0]).toBe("Automatic backups are on.")
-    expect(M.backupView(listed, "", at, [era]).header).toEqual([])
+    expect(M.backupView(listed, "", at, [era]).header).toEqual([WHAT])
     expect([withEra[0].rows, withEra[0].cleanUp]).toEqual([[], true])
     // A card takes no cursor row: the first backup row is still row 0.
     expect(withEra[1].rows[0].index).toBe(0)
@@ -3572,17 +3574,18 @@ describe("the Backups view and the restore chooser", () => {
       ["mixed", three([0, 0, 5]), "", [[ON], [["era", ["No backups yet."]], ["forever", ["No backups yet."]], ["retail", ["5 backups · 31.9 MB"]]]]],
       ["all_backed_up", three([1, 2, 5]), "", [[ON], [["era", ["1 backup · 31.9 MB"]], ["forever", ["2 backups · 31.9 MB"]],
         ["retail", ["5 backups · 31.9 MB"]]]]],
-      // One client's automatic backups differ: every card says its own, the header none.
-      ["differing", three([0, 0, 0], [on, off, on]), "", [["No backups yet."], [["era", ["Automatic backups are on."]],
+      // One client's automatic backups differ: every card says its own, the header what a
+      // backup saves alone.
+      ["differing", three([0, 0, 0], [on, off, on]), "", [[WHAT, "No backups yet."], [["era", ["Automatic backups are on."]],
         ["forever", ["Automatic backups are off."]], ["retail", ["Automatic backups are on."]]]]],
-      ["differing_mixed", three([0, 0, 5], [on, on, off]), "", [[], [["era", ["Automatic backups are on.", "No backups yet."]],
+      ["differing_mixed", three([0, 0, 5], [on, on, off]), "", [[WHAT], [["era", ["Automatic backups are on.", "No backups yet."]],
         ["forever", ["Automatic backups are on.", "No backups yet."]], ["retail", ["Automatic backups are off.", "5 backups · 31.9 MB"]]]]],
-      // Under one client: the same rule, nothing said twice.
-      ["one_client", three([0, 0, 5], [on, off, on]), "forever", [["Automatic backups are off.", "No backups yet."], [["forever", []]]]],
+      // Under one client: the same rule, nothing said twice; off says what a backup saves.
+      ["one_client", three([0, 0, 5], [on, off, on]), "forever", [["Automatic backups are off. " + WHAT, "No backups yet."], [["forever", []]]]],
       ["one_client_backed_up", three([0, 0, 5]), "retail", [[ON], [["retail", ["5 backups · 31.9 MB"]]]]],
-      // Low space on one drive for all: the free space, said once, and no "what" sentence.
+      // Low space on one drive for all: the free space, said once, then what a backup saves.
       ["low_everywhere", three([0, 0, 5], [low, low, low]), "",
-        [["Automatic backups are paused because only 39.2 GB is free."], [["era", ["No backups yet."]], ["forever", ["No backups yet."]],
+        [["Automatic backups are paused because only 39.2 GB is free. " + WHAT], [["era", ["No backups yet."]], ["forever", ["No backups yet."]],
           ["retail", ["5 backups · 31.9 MB"]]]]]
     ]
     for (const [name, targets, filter, expected] of cases) expect([name, view(targets, filter)]).toEqual([name, expected])
@@ -3590,7 +3593,7 @@ describe("the Backups view and the restore chooser", () => {
     // Low space on drives with different room: each card names its own.
     const drives = three([0, 0, 0], [low, low, low])
     drives[0].backups.freeBytes = 1.5 * 10 ** 9
-    expect(view(drives)).toEqual([["No backups yet."], [["era", ["Automatic backups are paused because only 1.5 GB is free."]],
+    expect(view(drives)).toEqual([[WHAT, "No backups yet."], [["era", ["Automatic backups are paused because only 1.5 GB is free."]],
       ["forever", ["Automatic backups are paused because only 39.2 GB is free."]],
       ["retail", ["Automatic backups are paused because only 39.2 GB is free."]]]])
 
@@ -3612,6 +3615,60 @@ describe("the Backups view and the restore chooser", () => {
     })
     expect(said.filter((text) => text.includes(":"))).toEqual([])
     expect(said.filter((text) => /free/.test(text) && !text.startsWith("Automatic backups are paused"))).toEqual([])
+  })
+
+  // omad-8c50i.40: a client never started has no WTF/, so nothing to back up: its card
+  // offers no Back up and says why, and `b` runs nothing there. A binary before
+  // `backups.wtf` keeps every Back up.
+  test("a client never started offers no Back up, and b says there is nothing to back up yet", () => {
+    // The binary's own status says it; an envelope before the field reads "".
+    const status = fixture("status-updates")
+    expect(M.reduceStatus(status, NOW).targets.map((t) => t.backups.wtf)).toEqual(["present", "present"])
+    const older = JSON.parse(JSON.stringify(status))
+    for (const t of older.data.targets) delete t.backups.wtf
+    older.data.targets[0].backups.wtf = "something newer"
+    expect(M.reduceStatus(older, NOW).targets.map((t) => t.backups.wtf)).toEqual(["", ""])
+
+    const on = { mode: "daily", capability: "supported", last: null }
+    const client = (id, displayName, count, wtf, more) => Object.assign({ id, displayName, issues: [], undoSnapshots: null,
+      backups: Object.assign({ count, stale: false, latest: null, auto: on, freeBytes: 39.2 * 10 ** 9, bytes: count ? 31875072 : null },
+        wtf === undefined ? {} : { wtf }) }, more)
+    const cards = (targets, filter) => M.backupView(null, filter || "", NOW, targets).sections
+      .map((s) => [s.target, s.lines, s.backUp ? s.backUp.label : null])
+    const mix = [client("era", "Classic Era", 0, "absent"), client("forever", "WoW: Forever", 0, "unreadable"),
+      client("ptr", "Retail PTR", 0, undefined), client("retail", "Retail", 5, "present")]
+    expect(cards(mix)).toEqual([
+      ["era", ["Nothing to back up yet. Classic Era makes its settings the first time it starts."], null],
+      // Unreadable keeps Back up: its run fails with the io error and its fix.
+      ["forever", ["No backups yet."], "Back up WoW: Forever"],
+      // A binary before the field: as before.
+      ["ptr", ["No backups yet."], "Back up Retail PTR"],
+      ["retail", ["5 backups · 31.9 MB"], "Back up Retail"]])
+    // Every client never started: the header's "No backups yet." stands, each card says why.
+    const fresh = [client("era", "Classic Era", 0, "absent"), client("retail", "Retail", 0, "absent")]
+    expect(M.backupView(null, "", NOW, fresh).header).toEqual([ON, "No backups yet."])
+    expect(cards(fresh).map((c) => c[2])).toEqual([null, null])
+    // Backups kept from before its settings folder went: counted, and no Back up.
+    expect(cards([client("retail", "Retail", 2, "absent")])).toEqual([["retail",
+      ["2 backups · 31.9 MB", "Nothing to back up now. Retail makes its settings again when it starts."], null]])
+
+    // `b`: under a client never started, nothing runs and it says why.
+    expect(M.backupNothing("era", mix)).toBe("Nothing to back up yet. Classic Era makes its settings the first time it starts.")
+    expect(M.backupNothing("retail", [client("retail", "Retail", 2, "absent")]))
+      .toBe("Nothing to back up now. Retail makes its settings again when it starts.")
+    for (const id of ["forever", "ptr", "retail", "nosuch"]) expect([id, M.backupNothing(id, mix)]).toEqual([id, ""])
+    // Under every client: `backup create` backs up the ones that have a WTF/, so it runs
+    // when one has; with none, nothing runs.
+    expect(M.backupNothing("", mix)).toBe("")
+    expect(M.backupNothing("", fresh)).toBe("No client has settings to back up yet.")
+    // A missing client counts for neither.
+    const gone = fresh.concat([client("wotlk", "Wrath", 2, "present", { missing: true })])
+    expect(M.backupNothing("", gone)).toBe("No client has settings to back up yet.")
+    expect(M.backupNothing("", [])).toBe("")
+    expect(M.backupNothing("", null)).toBe("")
+    // No colon anywhere it speaks.
+    const said = cards(mix).flatMap((c) => c[1]).concat([M.backupNothing("era", mix), M.backupNothing("", fresh)])
+    expect(said.filter((text) => text.includes(":"))).toEqual([])
   })
 
   // omad-ohnbz: Retail's backups folder can't be listed (a link to a drive that isn't
@@ -3794,7 +3851,8 @@ describe("the Backups view and the restore chooser", () => {
     // so the binary's dry run warns it would keep none, and the sheet never promises one.
     expect(fixture("restore-preview").warnings.map((w) => w.code)).toEqual(["before_restore_skipped"])
     expect(whole.effects.map((e) => [e.kind, e.severity, e.text])).toEqual([
-      ["restore_scope", "urgent", "Also restores keybindings, macros, chat and every other addon's settings."],
+      // The same list the Backups view's header names (omad-8c50i.40).
+      ["restore_scope", "urgent", "Also restores your game options, keybindings, macros, chat and every other addon's settings."],
       ["note", "normal", "Today's settings won't be backed up first (this drive can't share files); undo still brings them back."],
       ["note", "normal", "Then restart the game."]])
     // The warning's code decides the line, never its text.
@@ -3803,7 +3861,7 @@ describe("the Backups view and the restore chooser", () => {
     const kept = JSON.parse(JSON.stringify(fixture("restore-preview")))
     kept.warnings = []
     expect(M.confirmSheet("restore", kept, CONTEXT, targets).effects.map((e) => [e.kind, e.severity, e.text])).toEqual([
-      ["restore_scope", "urgent", "Also restores keybindings, macros, chat and every other addon's settings."],
+      ["restore_scope", "urgent", "Also restores your game options, keybindings, macros, chat and every other addon's settings."],
       ["kept_backup", "normal", "Your current settings are kept as a backup first."],
       ["note", "normal", "Then restart the game."]])
     const verified = JSON.parse(JSON.stringify(fixture("restore-preview")))

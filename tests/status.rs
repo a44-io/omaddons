@@ -1587,6 +1587,7 @@ mod backups {
                     "snapshot_bytes": 0,
                     "free_bytes": 65_536u64 * 1024 * 1024,
                     "unreadable": false,
+                    "wtf": "present",
                 }),
                 "{args:?}"
             );
@@ -1656,6 +1657,7 @@ mod backups {
                 "bytes": null, "snapshot_bytes": null,
                 "free_bytes": 65_536u64 * 1024 * 1024,
                 "unreadable": false,
+                "wtf": "present",
             })
         );
         // Whether a checkpoint exists is not known: the refresh comes first.

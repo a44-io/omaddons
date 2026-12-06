@@ -1,6 +1,5 @@
 ---
 source: tests/contract/verbosity.rs
-assertion_line: 257
 expression: s.stable(&checked.envelope)
 ---
 {
@@ -117,7 +116,8 @@ expression: s.stable(&checked.envelope)
           "latest_qualifying": null,
           "snapshot_bytes": null,
           "stale": false,
-          "unreadable": false
+          "unreadable": false,
+          "wtf": "present"
         },
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_classic_",
         "default": false,
@@ -207,7 +207,8 @@ expression: s.stable(&checked.envelope)
           "latest_qualifying": null,
           "snapshot_bytes": null,
           "stale": true,
-          "unreadable": false
+          "unreadable": false,
+          "wtf": "present"
         },
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_retail_",
         "default": false,

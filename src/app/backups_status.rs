@@ -16,6 +16,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::backup::{AutoView, size, when};
+use crate::backup::create;
 use crate::backup::fs::{CloneHint, clone_hint, free_bytes};
 use crate::backup::inventory::{self, Capability, Inventory, InventoryFile, Latest, Qualifying};
 use crate::backup::{self, BackupKind, Trigger};
@@ -56,10 +57,43 @@ pub struct BackupSummary {
     /// backup is recommended; and a warning about the client carries the `io` error and
     /// its fix.
     pub unreadable: bool,
+    /// Whether the client has a `WTF/` to back up (omad-8c50i.40): `absent` for a client
+    /// that was never started (a backup of it fails `not_found`, and `backup create`
+    /// without `-t` leaves it out), `present` for one that can be read, `unreadable` for
+    /// one that is there and cannot be looked into (a backup of it fails `io`).
+    pub wtf: WtfState,
     /// `backup create` is due: `WTF/` holds SavedVariables and no qualifying capture
     /// from the last [`BACKUP_STALE_AFTER`] is known.
     #[serde(skip)]
     pub due: bool,
+}
+
+/// What a client's `WTF/` is to a backup, as `status` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WtfState {
+    /// A `WTF/` that can be listed: there is something to back up.
+    Present,
+    /// No `WTF/`: the client has not been started yet, so there is nothing to back up.
+    Absent,
+    /// A `WTF/` that is there and cannot be looked into: a link that leads nowhere, a
+    /// folder that may not be listed, or a client folder that may not be entered.
+    Unreadable,
+}
+
+/// `client`'s `WTF/`, found as `backup create` finds it ([`create::wtf`]), then
+/// listed once, so a folder that may not be listed is told from one that can.
+fn wtf_state(client: &ClientPaths) -> WtfState {
+    match create::wtf(client) {
+        create::Wtf::There(source) => match std::fs::read_dir(&source.root) {
+            Ok(_) => WtfState::Present,
+            // Gone since it was found.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => WtfState::Absent,
+            Err(_) => WtfState::Unreadable,
+        },
+        create::Wtf::Absent => WtfState::Absent,
+        create::Wtf::Unreadable { .. } => WtfState::Unreadable,
+    }
 }
 
 /// `client`'s summary from `file`, the projection read once for every target. `mode`
@@ -119,6 +153,7 @@ pub fn summary(
         snapshot_bytes: projection.as_ref().map(|p| p.snapshot_bytes),
         free_bytes: free_bytes(&client.backups()),
         unreadable,
+        wtf: wtf_state(client),
         due,
     }
 }
@@ -244,6 +279,8 @@ pub fn human_line(s: &BackupSummary, now: Timestamp) -> String {
     let mut parts = vec![match (&s.latest, s.count) {
         // The warning says why and how to fix it.
         _ if s.unreadable => "backups: cannot be read".to_owned(),
+        // Nothing to back up yet, so "none" is no gap to fill (omad-8c50i.40).
+        (_, 0) if s.wtf == WtfState::Absent => "backups: no WTF/ yet (never started)".to_owned(),
         (_, 0) => "backups: none".to_owned(),
         (Some(latest), n) => format!(
             "backups: {n} (newest {}, {})",
@@ -328,6 +365,7 @@ mod tests {
             snapshot_bytes: Some(0),
             free_bytes: 212_000_000_000,
             unreadable: false,
+            wtf: WtfState::Present,
             due: false,
         }
     }
@@ -417,6 +455,67 @@ mod tests {
         assert_eq!(
             human_line(&unreadable, now),
             "  backups: cannot be read · auto: daily, working · 212 GB free"
+        );
+        // A client never started has nothing to back up: never "none" (omad-8c50i.40).
+        let never_started = BackupSummary {
+            wtf: WtfState::Absent,
+            ..summary_of(0, None, false)
+        };
+        assert_eq!(
+            human_line(&never_started, now),
+            "  backups: no WTF/ yet (never started) · auto: daily, working · 212 GB free"
+        );
+        // Backups kept from before its WTF/ went are still counted.
+        let gone = BackupSummary {
+            wtf: WtfState::Absent,
+            ..summary_of(2, None, false)
+        };
+        assert_eq!(
+            human_line(&gone, now),
+            "  backups: 2 · auto: daily, working · 212 GB free"
+        );
+    }
+
+    /// omad-8c50i.40: a client's `WTF/` is absent before its first start, present once
+    /// it can be listed, and unreadable when it is there and cannot be (mode 000; a root
+    /// run lists it anyway, so that case is skipped there).
+    #[test]
+    fn a_clients_wtf_is_absent_present_or_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let client_dir = dir.path().join("_retail_");
+        std::fs::create_dir_all(client_dir.join("Interface/AddOns")).unwrap();
+        let client = ClientPaths::new(&client_dir);
+        assert_eq!(wtf_state(&client), WtfState::Absent, "never started");
+        // A file named WTF is no folder to back up.
+        std::fs::write(client_dir.join("WTF"), b"").unwrap();
+        assert_eq!(wtf_state(&client), WtfState::Absent, "a file named WTF");
+        std::fs::remove_file(client_dir.join("WTF")).unwrap();
+        // Found ignoring case, as the client finds it.
+        let wtf = client_dir.join("wtf");
+        std::fs::create_dir_all(wtf.join("Account")).unwrap();
+        assert_eq!(wtf_state(&client), WtfState::Present, "started once");
+        std::fs::set_permissions(&wtf, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let lists = std::fs::read_dir(&wtf).is_ok();
+        let state = wtf_state(&client);
+        std::fs::set_permissions(&wtf, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !lists {
+            assert_eq!(state, WtfState::Unreadable, "there, and not to be listed");
+        }
+        // A link that leads nowhere (a drive that is not mounted).
+        std::fs::remove_dir_all(&wtf).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("unmounted/WTF"), client_dir.join("WTF"))
+            .unwrap();
+        assert_eq!(
+            wtf_state(&client),
+            WtfState::Unreadable,
+            "a link to nowhere"
+        );
+        // The wire's words.
+        assert_eq!(
+            serde_json::to_value([WtfState::Present, WtfState::Absent, WtfState::Unreadable])
+                .unwrap(),
+            serde_json::json!(["present", "absent", "unreadable"])
         );
     }
 

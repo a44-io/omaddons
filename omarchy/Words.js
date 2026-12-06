@@ -142,10 +142,17 @@ var COPY = {
 
   // The Backups view (1n2p.29, design doc §2.3, §6.3, §7).
   // Sentences, never "Label: value" (omad-8c50i.12: colons read as machine-written). The
-  // view says once what every client in scope shares, so "on" comes with what a backup
-  // is; the free space shows only where it is the reason.
+  // view says once what every client in scope shares, and in every state what a backup
+  // saves (omad-8c50i.40: a client's whole WTF/, never its addon settings alone); the free
+  // space shows only where it is the reason.
   "backups.auto.on": "Automatic backups are on.",
-  "backups.auto.on.what": "omaddons saves each client's addon settings before the day's first change and after you play.",
+  "backups.auto.on.what": "Before the day's first change and after you play, omaddons saves your game options, keybindings, macros, chat and every addon's settings.",
+  "backups.what": "A backup saves your game options, keybindings, macros, chat and every addon's settings.",
+  // A client never started has no settings folder, so nothing to back up: no Back up,
+  // and `b` says so (omad-8c50i.40).
+  "backups.nothing_yet": "Nothing to back up yet. {client} makes its settings the first time it starts.",
+  "backups.nothing_now": "Nothing to back up now. {client} makes its settings again when it starts.",
+  "backups.nothing_anywhere": "No client has settings to back up yet.",
   "backups.auto.off": "Automatic backups are off.",
   "backups.auto.space_low": "Automatic backups are paused because only {free} is free.",
   "backups.auto.space_low.unknown": "Automatic backups are paused because the drive is low on space.",
@@ -397,7 +404,7 @@ var COPY = {
     "other": "Also undoes every play session since the restore: {n} files the game changed (undo data keeps them)."
   },
   "sheet.effect.changed_since.uncounted": "Also undoes every play session since the restore (the files it changed can't be counted).",
-  "sheet.effect.restore_scope": "Also restores keybindings, macros, chat and every other addon's settings.",
+  "sheet.effect.restore_scope": "Also restores your game options, keybindings, macros, chat and every other addon's settings.",
   "sheet.effect.kept_backup": "Your current settings are kept as a backup first.",
   "sheet.effect.before_restore_skipped": "Today's settings won't be backed up first (this drive can't share files); undo still brings them back.",
   "sheet.effect.verified": "Checked against the backup's checksums.",

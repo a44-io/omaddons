@@ -1,6 +1,5 @@
 ---
 source: tests/contract/matrix.rs
-assertion_line: 1591
 expression: s.stable(&c.envelope)
 ---
 {
@@ -88,7 +87,8 @@ expression: s.stable(&c.envelope)
           "latest_qualifying": null,
           "snapshot_bytes": null,
           "stale": false,
-          "unreadable": false
+          "unreadable": false,
+          "wtf": "present"
         },
         "default": false,
         "display_name": "Mists of Pandaria Classic",
@@ -175,7 +175,8 @@ expression: s.stable(&c.envelope)
           "latest_qualifying": null,
           "snapshot_bytes": null,
           "stale": false,
-          "unreadable": false
+          "unreadable": false,
+          "wtf": "present"
         },
         "default": false,
         "display_name": "Retail",

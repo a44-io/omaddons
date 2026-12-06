@@ -1468,11 +1468,51 @@ TestCase {
     scene.backups = { "text": text(none) }
     open(scene, "backups")
     compare(JSON.stringify(frame.currentView.header), JSON.stringify([
-      "Automatic backups are on. omaddons saves each client's addon settings before the day's first change and after you play.",
+      "Automatic backups are on. Before the day's first change and after you play, omaddons saves your game options, keybindings, macros, chat and every addon's settings.",
       "No backups yet."]))
     verify(frame.currentView.sections.length > 1, "a card per client")
     verify(frame.currentView.sections.every(function(s) { return s.lines.length === 0 }), "each card holds a name and Back up")
     shoot("backups-fresh")
+  }
+
+  // omad-8c50i.40: a client never started (era: no WTF/) has nothing to back up, so its
+  // card says so and offers no Back up; with automatic backups off, the header still
+  // says what a backup saves. `width` is the panel's.
+  function neverStarted(width) {
+    panelWidth = width
+    var scene = everyday()
+    var status = fixture("status-updates")
+    for (var i = 0; i < status.data.targets.length; i++) {
+      var b = status.data.targets[i].backups
+      if (!b) continue
+      b.auto = { "mode": "off", "capability": "supported", "last": null }
+      if (status.data.targets[i].id === "era") {
+        b.wtf = "absent"
+        b.count = 0
+      }
+    }
+    scene.status = { "text": text(status) }
+    // `backup list` says the same: off everywhere, and no backup of era.
+    var listed = fixture("backups")
+    listed.data.targets = listed.data.targets.filter(function(t) { return t.target.id !== "era" })
+    for (var j = 0; j < listed.data.targets.length; j++) listed.data.targets[j].auto = { "mode": "off", "capability": "supported", "last": null }
+    scene.backups = { "text": text(listed) }
+    open(scene, "backups")
+    compare(frame.currentView.header[0],
+      "Automatic backups are off. A backup saves your game options, keybindings, macros, chat and every addon's settings.")
+    var era = frame.currentView.sections.filter(function(s) { return s.target === "era" })[0]
+    compare(era.backUp, null)
+    compare(era.lines[0], "Nothing to back up yet. Classic Era makes its settings the first time it starts.")
+  }
+
+  function test_backups_never_started() {
+    neverStarted(600)
+    shoot("backups-never-started")
+  }
+
+  function test_backups_never_started_400() {
+    neverStarted(400)
+    shoot("backups-never-started-400")
   }
 
   function test_backups_short() {

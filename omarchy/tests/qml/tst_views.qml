@@ -2997,9 +2997,10 @@ TestCase {
     compare([busy.title, busy.meta, json(busy.chips)], [at("2099-12-30T00:00:00Z") + " · after play",
       "412 files · 15.9 MB · taken while the game was writing", json([{ "text": "in use", "urgent": false }])])
     compare(json(named(backups, "clientHeader").map(function(h) { return [h.title, h.count] })), json([["Classic Era", ""], ["Retail", "running"]]))
-    // Their automatic backups differ, so each card says its own and the header nothing;
-    // the free space shows nowhere (omad-8c50i.12).
-    compare(named(backups, "headerLine").length, 0)
+    // Their automatic backups differ, so each card says its own and the header only what a
+    // backup saves (omad-8c50i.40); the free space shows nowhere (omad-8c50i.12).
+    compare(json(named(backups, "headerLine").map(function(l) { return l.text })),
+      json(["A backup saves your game options, keybindings, macros, chat and every addon's settings."]))
     compare(json(named(backups, "cardLine").map(function(l) { return l.text })), json([
       "Automatic backups are off.", "1 backup · 100 B · newest " + at("2099-12-31T23:00:00Z"),
       "Automatic backups are on.", "2 backups · 31.9 MB · newest " + at("2099-12-31T22:00:00Z")]))
@@ -3035,8 +3036,8 @@ TestCase {
   // omad-8c50i.12: a fresh install, three clients, no backups. The header says once what
   // every card would repeat, so each card holds a name and Back up; one client's scope
   // follows the same rule. No colon, and no free space.
-  readonly property string backupsOn: "Automatic backups are on. omaddons saves each client's addon settings "
-    + "before the day's first change and after you play."
+  readonly property string backupsOn: "Automatic backups are on. Before the day's first change and after you play, "
+    + "omaddons saves your game options, keybindings, macros, chat and every addon's settings."
 
   function test_backups_say_once_what_every_client_shares() {
     var auto = { "mode": "daily", "capability": "supported", "last": null }
@@ -3076,6 +3077,52 @@ TestCase {
     compare(json(texts("cardLine")), json(["No backups yet.", "No backups yet.", "5 backups · 31.9 MB"]))
     var said = texts("headerLine").concat(texts("cardLine"))
     compare(json(said.filter(function(s) { return s.indexOf(":") !== -1 || s.indexOf(" free") !== -1 })), json([]))
+  }
+
+  // omad-8c50i.40: a client never started (no WTF/) has nothing to back up. Its card says
+  // so and offers no Back up, and `b` there runs nothing and says why. Under All, `b`
+  // runs while some client can be backed up and says why not when none can. With
+  // automatic backups off, the header still says what a backup saves.
+  function test_a_client_never_started_offers_no_back_up_and_b_says_why() {
+    var auto = { "mode": "off", "capability": "supported", "last": null }
+    var client = function(id, name, wtf) {
+      return { "id": id, "displayName": name, "issues": [], "undoSnapshots": null,
+        "backups": { "count": 0, "stale": false, "latest": null, "auto": auto, "freeBytes": 39200000000, "bytes": null, "wtf": wtf } }
+    }
+    svc.targets = [client("era", "Classic Era", "absent"), client("retail", "Retail", "present")]
+    var env = backupsEnvelope()
+    env.data.targets = []
+    svc.backups = Model.reduceBackups(env)
+    keyClick("6")
+    compare(view.view, "backups")
+    var texts = function(name) { return named(content(), name).map(function(l) { return l.text }) }
+    compare(json(texts("headerLine")), json(["Automatic backups are off. A backup saves your game options, keybindings, macros, "
+      + "chat and every addon's settings.", "No backups yet."]))
+    var era = "Nothing to back up yet. Classic Era makes its settings the first time it starts."
+    compare(json(texts("cardLine")), json([era]))
+    compare(json(named(content(), "backUp").map(function(b) { return b.visible })), json([false, true]))
+    // The card with no button holds its name across the row.
+    var heads = named(content(), "clientHeader")
+    compare(heads[0].width, named(content(), "cardHead")[0].width)
+    // Under All, Retail can be backed up: `b` runs `backup create`, which leaves era out.
+    keyClick("b")
+    compare(json(svc.runs[0]), json(["backup_all", {}, "Back up all"]))
+    // Under era: nothing runs, and the toast says why.
+    keyClick("t")
+    compare(view.filter, "era")
+    keyClick("b")
+    compare(svc.runs.length, 1)
+    compare(view.notice, era)
+    compare(findChild(view, "toastLine").text, era)
+    keyClick("t")
+    keyClick("t")
+    compare(view.filter, "")
+    // No client was ever started: under All, nothing runs either.
+    svc.targets = [client("era", "Classic Era", "absent"), client("retail", "Retail", "absent")]
+    keyClick("b")
+    compare(svc.runs.length, 1)
+    compare(view.notice, "No client has settings to back up yet.")
+    compare(json(named(content(), "backUp").map(function(b) { return b.visible })), json([false, false]))
   }
 
   function test_b_backs_up_the_filtered_client_or_all_and_each_card_its_own() {

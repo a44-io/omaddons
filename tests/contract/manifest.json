@@ -10548,6 +10548,7 @@
     "output status data.targets[].backups.snapshot_bytes": {"kind":"output_position","minimum":0,"nullable":true,"required":true,"types":["integer"]},
     "output status data.targets[].backups.stale": {"kind":"output_position","nullable":false,"required":true,"types":["boolean"]},
     "output status data.targets[].backups.unreadable": {"kind":"output_position","nullable":false,"required":true,"types":["boolean"]},
+    "output status data.targets[].backups.wtf": {"enum":["absent","present","unreadable"],"kind":"output_position","nullable":false,"required":true,"types":["string"]},
     "output status data.targets[].client_dir": {"kind":"output_position","nullable":true,"required":false,"types":["string"]},
     "output status data.targets[].default": {"kind":"output_position","nullable":false,"required":true,"types":["boolean"]},
     "output status data.targets[].display_name": {"kind":"output_position","nullable":false,"required":true,"types":["string"]},

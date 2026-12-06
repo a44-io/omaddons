@@ -1258,6 +1258,7 @@ enum status data.targets[].backups.auto.last.result created,done_today,failed,in
 enum status data.targets[].backups.auto.mode daily,daily-copy,off
 enum status data.targets[].backups.latest.kind auto,before_restore,imported,manual,recovered
 enum status data.targets[].backups.latest.trigger post_session,pre_change
+enum status data.targets[].backups.wtf absent,present,unreadable
 enum status data.targets[].drift[].state clean,missing,modified,unindexed
 enum status data.targets[].errors.capture buggrabber,none
 enum status data.targets[].errors.coverage complete,truncated
@@ -10060,6 +10061,7 @@ output status data.targets[].backups.latest_qualifying.id string!
 output status data.targets[].backups.snapshot_bytes integer?! minimum=0
 output status data.targets[].backups.stale boolean!
 output status data.targets[].backups.unreadable boolean!
+output status data.targets[].backups.wtf string!
 output status data.targets[].client_dir string?
 output status data.targets[].default boolean!
 output status data.targets[].display_name string!

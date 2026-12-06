@@ -1071,6 +1071,68 @@ fn backup_list_offers_a_backup_until_a_fresh_qualifying_one_exists() {
     assert_eq!(listed["commands"], hint);
 }
 
+/// omad-8c50i.40: `status` says whether each client has a `WTF/` to back up, so the
+/// widget offers Back up only where there is one: `absent` for a client never started,
+/// `present` once it was, the same under `--cached`. The human line says a client never
+/// started has no `WTF/` yet, where it said "none".
+#[test]
+fn status_says_which_clients_have_a_wtf_to_back_up() {
+    let home = Home::new(&["wow", "wow_classic_era"]);
+    support::small_wtf(&home.client("_retail_"));
+    // The synthetic home gives every client an empty WTF/; era was never started.
+    fs::remove_dir(home.client("_classic_era_").join("WTF")).unwrap();
+    for args in [&["status"][..], &["status", "--cached"][..]] {
+        let status = run(&home, args, &[]).envelope();
+        let wtf = |id: &str| {
+            status["data"]["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == id)
+                .unwrap_or_else(|| panic!("{id} in {status}"))["backups"]["wtf"]
+                .clone()
+        };
+        assert_eq!(
+            [wtf("retail"), wtf("era")],
+            [json!("present"), json!("absent")],
+            "{args:?}"
+        );
+    }
+    let human = home.exec_with(&["status".to_owned()], &[("OMADDONS_FS_FREE_MB", "1024")]);
+    assert_private_all(&human.stdout, &human.stderr);
+    let lines: Vec<&str> = human
+        .stdout
+        .lines()
+        .filter(|l| l.trim_start().starts_with("backups: "))
+        .collect();
+    assert_eq!(lines.len(), 2, "{}", human.context());
+    assert!(
+        lines.iter().any(|l| l
+            .trim_start()
+            .starts_with("backups: no WTF/ yet (never started) · ")),
+        "{}",
+        human.context()
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.trim_start().starts_with("backups: none · ")),
+        "{}",
+        human.context()
+    );
+    // Once started, era has one.
+    support::small_wtf(&home.client("_classic_era_"));
+    let status = run(&home, &["status"], &[]).envelope();
+    assert!(
+        status["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["backups"]["wtf"] == "present"),
+        "{status}"
+    );
+}
+
 /// Three live clients of 10, 20 and 30 files, backed up in one run: one `copy` count of
 /// 60 files under the one label, each client's from where the ones before it ended;
 /// with `--verify`, one `verify` count of 60 too. One client reports as it always has.

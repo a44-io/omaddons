@@ -688,9 +688,13 @@ Item {
     return report(svc.dismissErrors(Model.dismissPlan(svc.errors, filter)))
   }
 
-  // `b` (and the Backups view's button): the filtered client, or every client.
+  // `b` (and the Backups view's button): the filtered client, or every client. Where no
+  // client was ever started there is nothing to back up: it says so and runs nothing
+  // (Model.backupNothing, omad-8c50i.40).
   function backUp() {
     if (busy || !svc) return false
+    var nothing = Model.backupNothing(filter, targets)
+    if (nothing !== "") return report(nothing)
     var request = Model.backupRequest(filter, targets)
     return report(svc.run(request.template, request.slots, request.label))
   }

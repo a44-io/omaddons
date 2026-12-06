@@ -153,16 +153,19 @@ Item {
           id: head
           objectName: "cardHead"
           readonly property bool stacked: width < Style.space(480)
+          // No Back up on a client never started: nothing to back up yet (omad-8c50i.40).
+          readonly property bool offered: !!section.modelData.backUp
           width: parent.width
-          height: stacked ? clientHeader.implicitHeight + Style.spacing.sm + backUp.implicitHeight
+          height: !offered ? clientHeader.implicitHeight
+            : stacked ? clientHeader.implicitHeight + Style.spacing.sm + backUp.implicitHeight
             : Math.max(clientHeader.implicitHeight, backUp.implicitHeight)
 
           SectionHeader {
             id: clientHeader
             objectName: "clientHeader"
             anchors.left: parent.left
-            anchors.right: head.stacked ? parent.right : backUp.left
-            anchors.rightMargin: head.stacked ? 0 : Style.spacing.md
+            anchors.right: head.stacked || !head.offered ? parent.right : backUp.left
+            anchors.rightMargin: head.stacked || !head.offered ? 0 : Style.spacing.md
             y: head.stacked ? 0 : (head.height - implicitHeight) / 2
             title: section.modelData.title
             count: section.modelData.count || ""
@@ -182,10 +185,12 @@ Item {
             // The same label in every scope (omad-xdwy): the tooltip names the client the
             // label leaves out ("Back up Retail"), and under one client, where `b` is
             // this button, its key ("Back up Retail (b)").
+            visible: head.offered
+            readonly property string requestLabel: head.offered ? String(section.modelData.backUp.label || "") : ""
             text: Model.copy("backups.back_up")
-            tooltipText: section.scoped ? Model.withKey(section.modelData.backUp.label, "backup", "backups") : section.modelData.backUp.label
+            tooltipText: section.scoped ? Model.withKey(requestLabel, "backup", "backups") : requestLabel
             Accessible.role: Accessible.Button
-            Accessible.name: section.modelData.backUp.label !== "" ? section.modelData.backUp.label : text
+            Accessible.name: requestLabel !== "" ? requestLabel : text
             enabled: root.canChange
             opacity: enabled ? 1.0 : 0.4
             bordered: true

@@ -236,6 +236,8 @@ var backupCardLines = View.backupCardLines
 var backupView = View.backupView
 var backupSections = View.backupSections
 var backupRequest = View.backupRequest
+var backupNothing = View.backupNothing
+var wtfOf = View.wtfOf
 var pruneRequest = View.pruneRequest
 var restoreBlocked = View.restoreBlocked
 var backupAddons = View.backupAddons
@@ -2019,7 +2021,11 @@ function targetOf(target) {
       "bytes": typeof backups.bytes === "number" ? backups.bytes : null,
       // Its backups folder is there and can't be listed (omad-ohnbz): never "none yet".
       // An envelope from before the field reads as one that was listed.
-      "unreadable": backups.unreadable === true
+      "unreadable": backups.unreadable === true,
+      // Whether it has a WTF/ to back up (omad-8c50i.40): "absent" for a client never
+      // started, "present" or "unreadable"; "" from a binary before the field, which the
+      // view treats as today, Back up offered.
+      "wtf": ["absent", "present", "unreadable"].indexOf(backups.wtf) !== -1 ? backups.wtf : ""
     } : null,
     // The undo data kept for it (bmcx.4, the Backups card's line): null under
     // `--cached`, which reads no history; `bytes` only with `-v`.
@@ -6433,6 +6439,7 @@ if (typeof module !== "undefined") {
     backupView: backupView,
     backupSections: backupSections,
     backupRequest: backupRequest,
+    backupNothing: backupNothing,
     pruneRequest: pruneRequest,
     restoreBlocked: restoreBlocked,
     backupAddons: backupAddons,

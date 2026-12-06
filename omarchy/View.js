@@ -2441,26 +2441,38 @@ function backupRow(t, b, index, nowMs) {
   }
 }
 
+// A client's settings folder as `status` reports it (omad-8c50i.40): "absent" for a
+// client never started, which has nothing to back up; "" from a binary before the field.
+function wtfOf(statusTarget) {
+  return statusTarget && statusTarget.backups ? str(statusTarget.backups.wtf) : ""
+}
+
 // A client card's lines (design doc §2.3, §7), only what the view's header has not said
 // for every client in scope (omad-8c50i.12; `shared` is `{auto, none}`, null for a card
 // that says all of its own): its automatic backups; how many backups and the room they
-// take, with the newest's age, or "No backups yet." (its heading names the client); its
-// undo data, when `status` measured it.
-function backupCardLines(t, status, nowMs, shared) {
+// take, with the newest's age, or "No backups yet." (its heading names the client), and
+// for a client never started that there is nothing to back up yet (`client`, its player
+// name, omad-8c50i.40); its undo data, when `status` measured it.
+function backupCardLines(t, status, nowMs, shared, client) {
   var said = shared || { "auto": "", "none": false }
   var lines = []
+  var absent = wtfOf(status) === "absent"
+  var name = client || (status ? str(status.displayName) : "") || t.id
   var auto = autoSentence(t.auto, t.freeBytes)
   if (auto && auto !== said.auto) lines.push(auto)
   if (t.unreadable) {
     // Its folder couldn't be listed: what it holds is unknown, never "none yet".
     lines.push(copy("backups.unreadable"))
   } else if (t.total === 0) {
-    if (!said.none) lines.push(copy("state.empty.backups"))
+    if (absent) lines.push(copy("backups.nothing_yet", { "client": name }))
+    else if (!said.none) lines.push(copy("state.empty.backups"))
   } else {
     // A card from `status` alone (the list unread) shows none, so it says no "0 shown".
     lines.push(dotted([copy("backups.count", { "n": t.total }), typeof t.bytes === "number" ? bytesText(t.bytes) : "",
       t.backups.length ? copy("backups.newest", { "when": backupWhen(t.backups[0], nowMs) }) : "",
       t.shown < t.total && !t.unlisted ? copy("backups.shown", { "shown": t.shown, "total": t.total }) : ""]))
+    // Backups kept from before its settings folder went.
+    if (absent) lines.push(copy("backups.nothing_now", { "client": name }))
   }
   var undo = status ? status.undoSnapshots : null
   if (undo && undo.count > 0) {
@@ -2480,10 +2492,12 @@ function backupCardLines(t, status, nowMs, shared) {
 // lists problems generically and never matches one by its id (M4-D48), and composes no
 // deletion of its own.
 //
-// The header holds the automatic-backup sentence the live clients in scope all share
-// ("Automatic backups are on." with what a backup is), and "No backups yet." when none
-// of them has one; a card then says neither. A missing client's card says all of its
-// own and counts for neither.
+// The header holds the automatic-backup sentence the live clients in scope all share,
+// with what a backup saves in every state ("Automatic backups are on." with when it
+// saves them; any other state with "A backup saves …"; alone when the clients' states
+// differ, omad-8c50i.40), and "No backups yet." when none of them has one; a card then
+// says neither. A missing client's card says all of its own and counts for neither. A
+// client never started (`backups.wtf` absent) has no Back up: nothing to back up yet.
 function backupView(backups, filter, nowMs, statusTargets) {
   var listed = backups && Array.isArray(backups.targets) ? backups.targets : []
   var known = Array.isArray(statusTargets) ? statusTargets : []
@@ -2511,7 +2525,11 @@ function backupView(backups, filter, nowMs, statusTargets) {
     "none": live.length > 0 && live.every(function(t) { return !t.unreadable && t.total === 0 })
   }
   var header = []
-  if (shared.auto) header.push(autoState(live[0].auto) === "on" ? shared.auto + " " + copy("backups.auto.on.what") : shared.auto)
+  if (shared.auto) {
+    header.push(shared.auto + " " + copy(autoState(live[0].auto) === "on" ? "backups.auto.on.what" : "backups.what"))
+  } else if (live.length > 0) {
+    header.push(copy("backups.what"))
+  }
   if (shared.none) header.push(copy("state.empty.backups"))
   var sections = []
   var index = 0
@@ -2523,8 +2541,9 @@ function backupView(backups, filter, nowMs, statusTargets) {
     // Titled with the client's player name, whether it runs (design doc §2.2).
     var group = clientGroup(known, t.id, "")
     sections.push({ "target": t.id, "title": group.title, "count": group.count,
-      "lines": backupCardLines(t, status, nowMs, live.indexOf(t) >= 0 ? shared : null),
-      "backUp": backupRequest(t.id, known),
+      "lines": backupCardLines(t, status, nowMs, live.indexOf(t) >= 0 ? shared : null, sheetClient(known, t.id, "")),
+      // null: never started, so nothing to back up yet (omad-8c50i.40).
+      "backUp": wtfOf(status) === "absent" ? null : backupRequest(t.id, known),
       "cleanUp": !!status && !!status.undoSnapshots && status.undoSnapshots.prunable > 0, "rows": rows })
   }
   return { "header": header, "sections": sections }
@@ -2540,6 +2559,22 @@ function backupSections(backups, filter, nowMs, statusTargets) {
 function backupRequest(filter, targets) {
   if (filter) return { "template": "backup_target", "slots": { "target": filter }, "label": "Back up " + sheetClient(targets, filter, "") }
   return { "template": "backup_all", "slots": {}, "label": "Back up all" }
+}
+
+// Why `b` backs nothing up (omad-8c50i.40): the chosen client was never started, or no
+// live client was, so no settings folder exists to back up; "" when one does, or when a
+// binary before `backups.wtf` does not say (it runs, as before). Under every client,
+// `backup create` backs up only the clients that have one.
+function backupNothing(filter, targets) {
+  var known = Array.isArray(targets) ? targets : []
+  if (filter) {
+    var t = targetById(known, filter)
+    if (!t || wtfOf(t) !== "absent") return ""
+    var kept = t.backups && num(t.backups.count) > 0
+    return copy(kept ? "backups.nothing_now" : "backups.nothing_yet", { "client": sheetClient(known, filter, "") })
+  }
+  var live = known.filter(function(t) { return !!t && t.missing !== true })
+  return live.length > 0 && live.every(function(t) { return wtfOf(t) === "absent" }) ? copy("backups.nothing_anywhere") : ""
 }
 
 // `x` on a backup: its deletion, previewed and bound (the plan sheet names it by date
