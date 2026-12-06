@@ -677,18 +677,18 @@ fn status_and_doctor_name_each_state_alike() {
             let issues = status_issues(&status_envelope);
             let remediation = &issues[0].1["remediation"];
             if short == "journal-pending" {
-                // A journal recovery settles keeps today's message and fix, byte for byte.
+                // A journal recovery settles keeps its message, and its fix is the issue's
+                // own runnable `doctor fix`, the one `status` prints (omad-8c50i.34).
                 assert_eq!(
                     (&error["message"], &error["fix"], &error["fix_argv"]),
                     (
                         &json!("an interrupted transaction for retail awaits recovery"),
-                        &json!(
-                            "run any omaddons command that changes addons (install, remove, undo); it recovers the transaction first"
-                        ),
-                        &Value::Null,
+                        &remediation["command"],
+                        &remediation["argv"],
                     ),
                     "{label}: {error}"
                 );
+                assert!(!remediation["argv"].is_null(), "{label}: {remediation}");
             } else if remediation["argv"].is_null() {
                 assert_eq!(error["fix"], remediation["command"], "{label}: {error}");
                 assert!(error["fix_argv"].is_null(), "{label}: {error}");
@@ -786,8 +786,28 @@ fn a_recoverable_journal_keeps_its_published_id_and_meaning() {
     assert_eq!(evidence["phase"], "prepared");
     assert!(evidence.get("reason").is_none(), "{evidence}");
 
-    log.step("recover");
-    plant::recover(&home);
+    // `--check` offers the issue's own fix (omad-8c50i.34), and running it recovers.
+    log.step("status --check");
+    let check = run(&log, &home, &["status", "--check", "--json"], &[]);
+    check.fails(6, "check_failed");
+    let error = &check.envelope()["error"];
+    assert_eq!(
+        (&error["fix"], &error["fix_argv"]),
+        (
+            &issue["remediation"]["command"],
+            &issue["remediation"]["argv"]
+        ),
+        "{error}"
+    );
+    let fix: Vec<&str> = error["fix_argv"].as_array().unwrap()[1..]
+        .iter()
+        .map(|word| word.as_str().unwrap())
+        .collect();
+
+    log.step("recover: the fix --check gave");
+    let mut args = fix;
+    args.push("--json");
+    doctor(&log, &home, &args, &[]).exit(0);
     let ran = run(&log, &home, &["status", "--json"], &[]);
     ran.ok();
     assert_eq!(status_reported(ran.envelope()), BTreeSet::new());
@@ -1212,6 +1232,28 @@ fn status_prints_each_stuck_title_and_its_command() {
             "`{line}` is under `{row}`, not {client}'s row"
         );
     }
+
+    // `doctor` offers each the same way (omad-8c50i.34): the explain command first, never
+    // the forced command alone on its arrow line.
+    log.step("doctor");
+    let ran = run(&log, &home, &["doctor"], &[]);
+    assert_eq!(ran.run.code, 1, "{}", ran.stdout());
+    for (_, line) in &expected {
+        let arrow = line.split_once(" → ").unwrap().1;
+        let shown = format!("     → {arrow}");
+        assert!(
+            ran.stdout().lines().any(|l| l == shown),
+            "no `{shown}` in:\n{}",
+            ran.stdout()
+        );
+    }
+    assert!(
+        !ran.stdout()
+            .lines()
+            .any(|l| l.starts_with("     → omaddons doctor fix") && l.ends_with("--force --yes")),
+        "{}",
+        ran.stdout()
+    );
 }
 
 /// E5's crashed repair (a chmod, killed after its step ran): `doctor` reports it as

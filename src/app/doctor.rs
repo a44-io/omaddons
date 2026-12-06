@@ -310,7 +310,7 @@ impl DoctorOutcome for DiagnoseOutcome {
                 finding.severity, finding.id, finding.label
             )?;
             writeln!(w, "     {}", finding.title)?;
-            writeln!(w, "     → {}", finding.remediation.command)?;
+            writeln!(w, "     → {}", remediation_line(&finding.remediation))?;
         }
         if self.verbose {
             for skipped in &full.skipped {
@@ -532,6 +532,20 @@ impl DoctorOutcome for ExplainOutcome {
             writeln!(w, "this list may be partial: a check {}", cut.limit.words())?;
         }
         Ok(())
+    }
+}
+
+/// A finding's fix as its arrow line says it, the way `status` does (omad-8c50i.34): a
+/// forced repair's explain command first, so a person reads the evidence before
+/// consenting (M4-D38), with the forced command after it; any other, its command.
+fn remediation_line(remediation: &crate::doctor::finding::Remediation) -> String {
+    if remediation.forced() {
+        format!(
+            "{} (read it before the forced repair: {})",
+            remediation.explain_command, remediation.command
+        )
+    } else {
+        remediation.command.clone()
     }
 }
 
@@ -1793,6 +1807,38 @@ mod tests {
     /// A fix whose repair stopped after its recoveries, its prunes or its own start says
     /// what ran, never that nothing was changed; one that stopped before anything ran
     /// still does.
+    /// omad-8c50i.34: a forced repair's arrow line gives its explain command first, as
+    /// `status` does; any other fix is its command.
+    #[test]
+    fn a_forced_fix_shows_its_explain_command_first() {
+        use crate::doctor::finding::Remediation;
+        let words = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let explain = "omaddons doctor explain fm-x -t classic";
+        let forced = "omaddons doctor fix --only fm-x -t classic --force --yes";
+        let remediation = |command: &str| Remediation {
+            command: command.to_owned(),
+            argv: Some(words(command)),
+            explain_command: explain.to_owned(),
+            explain_argv: words(explain),
+            ..Remediation::default()
+        };
+        assert_eq!(
+            remediation_line(&remediation(forced)),
+            format!("{explain} (read it before the forced repair: {forced})")
+        );
+        let plain = "omaddons doctor fix --only fm-x -t classic";
+        assert_eq!(remediation_line(&remediation(plain)), plain);
+        // `--force` as an operand after `--` forces nothing.
+        let operand = "omaddons install -t classic -- --force";
+        assert_eq!(remediation_line(&remediation(operand)), operand);
+        // Prose, with no argv.
+        let advice = Remediation {
+            command: "quit the game".to_owned(),
+            ..Remediation::default()
+        };
+        assert_eq!(remediation_line(&advice), "quit the game");
+    }
+
     /// omad-8c50i.26: a dry run's header says the bytes it would back up in decimal
     /// units, as `backup` does, never a raw count of bytes.
     #[test]

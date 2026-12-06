@@ -1858,26 +1858,26 @@ fn issue_fix(issue: &Issue) -> Suggestion {
 }
 
 /// The `--check` fix for a scope's interrupted changes: its most blocking journal issue
-/// (by severity, `journal-pending` last within one). A settleable change keeps today's
-/// message and advice; a stuck one names its state, with its `doctor explain` (or its
-/// advice). `target` is the client's id; `None` for the machine's.
+/// (by severity, `journal-pending` last within one), with that issue's own fix
+/// (`issue_fix`), the one `status` prints beside it (omad-8c50i.34). A settleable change
+/// keeps its message and offers its runnable `doctor fix`; a stuck one names its state,
+/// with its `doctor explain` (or its advice). `target` is the client's id; `None` for the
+/// machine's.
 fn journal_fix(issues: &[Issue], target: Option<&str>) -> Option<(String, Suggestion)> {
     let issue = issues
         .iter()
         .filter(|i| JOURNAL_ROWS.contains(&i.id))
         .min_by_key(|i| (i.severity, i.id == ids::JOURNAL_PENDING))?;
+    // A stuck journal's set-aside is forced: its `doctor explain`.
+    let fix = issue_fix(issue);
     if issue.id == ids::JOURNAL_PENDING
         && let Some(id) = target
     {
         return Some((
             format!("an interrupted transaction for {id} awaits recovery"),
-            Suggestion::text(
-                "run any omaddons command that changes addons (install, remove, undo); it recovers the transaction first",
-            ),
+            fix,
         ));
     }
-    // A stuck journal's set-aside is forced: its `doctor explain`.
-    let fix = issue_fix(issue);
     let message = match target {
         Some(id) => format!("{id}: {}", issue.title),
         None => issue.title.clone(),
@@ -2638,18 +2638,28 @@ mod tests {
         }
     }
 
-    /// The human lines `status` prints for issues (E1 part 1), pinned before the move onto
     /// `--check`'s journal fix takes the most blocking state: a stuck one names itself and
-    /// gives its `doctor explain`; a settleable one keeps today's text byte for byte; the
-    /// game-waiting one gives its advice; the machine's names its title.
+    /// gives its `doctor explain`; a settleable one keeps its message and gives the
+    /// issue's own runnable `doctor fix`, the fix `status` prints beside it
+    /// (omad-8c50i.34); the game-waiting one gives its advice; the machine's names its
+    /// title.
     #[test]
     fn check_fix_prefers_the_blocking_state() {
         let issue = issue_with;
+        let pending_argv = [
+            "omaddons",
+            "doctor",
+            "fix",
+            "--only",
+            ids::JOURNAL_PENDING,
+            "-t",
+            "retail",
+        ];
         let pending = issue(
             ids::JOURNAL_PENDING,
             issues::Severity::P0,
             "An interrupted change waits to be finished",
-            None,
+            Some(&pending_argv),
         );
         let too_new_argv = [
             "omaddons",
@@ -2683,13 +2693,8 @@ mod tests {
             message,
             "an interrupted transaction for retail awaits recovery"
         );
-        assert_eq!(
-            (fix.display(), fix.argv()),
-            (
-                "run any omaddons command that changes addons (install, remove, undo); it recovers the transaction first",
-                None
-            )
-        );
+        assert_eq!(fix.argv().unwrap(), pending_argv);
+        assert_eq!(fix.display(), pending_argv.join(" "));
         let (message, fix) = journal_fix(&[waits], Some("retail")).unwrap();
         assert_eq!(
             message,

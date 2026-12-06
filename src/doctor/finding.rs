@@ -439,6 +439,18 @@ pub struct Remediation {
     pub destructive: bool,
 }
 
+impl Remediation {
+    /// Whether its command is a forced repair (`--force` before any `--`), which a person
+    /// consents to only after reading the evidence (M4-D38), as `status` decides it.
+    pub fn forced(&self) -> bool {
+        self.argv.as_ref().is_some_and(|argv| {
+            argv.iter()
+                .take_while(|arg| *arg != "--")
+                .any(|arg| arg == "--force")
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Subjects and instance keys.
 

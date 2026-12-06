@@ -284,8 +284,16 @@ expression: s.stable(&c.envelope)
     "alternatives": [],
     "code": "check_failed",
     "details": {},
-    "fix": "run any omaddons command that changes addons (install, remove, undo); it recovers the transaction first",
-    "fix_argv": null,
+    "fix": "omaddons doctor fix --only fm-concurrency_primitives-journal-pending -t retail",
+    "fix_argv": [
+      "omaddons",
+      "doctor",
+      "fix",
+      "--only",
+      "fm-concurrency_primitives-journal-pending",
+      "-t",
+      "retail"
+    ],
     "message": "an interrupted transaction for retail awaits recovery",
     "retryable": false
   },
