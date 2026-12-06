@@ -784,7 +784,7 @@ Item {
   // saves through Omarchy's shell, and gone at once (the session's own put-off). Issues
   // keeps every take-over.
   function putAwayTakeOver() {
-    settingRequested("takeOverHint", "Off")
+    settingRequested("takeOverHint", Model.SWITCH_OFF)
     if (svc && "takeOverPutAway" in svc) svc.takeOverPutAway = true
     return true
   }
@@ -866,7 +866,7 @@ Item {
     if (name === "add") return push({ "title": Model.copy("addclient.title"), "component": addClientComponent, "props": {} })
     if (name === "forget") {
       var forget = Model.forgetAction(selectedTarget)
-      return !!forget && runCli(forget, "Forget " + Model.heroTitle(targets, filter))
+      return !!forget && runCli(forget, Model.copy("activity.label.forget", { "client": Model.heroTitle(targets, filter) }))
     }
     if (name !== "retry" && name !== "read_errors" && name !== "refresh_backups") return false
     if (view === "search") return !!currentView && typeof currentView.searchAgain === "function" && currentView.searchAgain()
@@ -1086,7 +1086,7 @@ Item {
           visible: !root.cardMode && root.targets.length > 0
           width: parent.width
           showLabel: false
-          label: "Client"
+          label: Model.copy("panel.scope.label")
           value: root.filter
           // The open list says each client's counts and whether it runs, which help choose;
           // closed, it names the scope only, its counts being the hero's and the tabs'
@@ -1730,7 +1730,7 @@ Item {
             foreground: root.foreground
             urgent: root.urgent
             fontFamily: root.fontFamily
-            onUndoRequested: root.runCli(root.resultUndo, "Undo")
+            onUndoRequested: root.runCli(root.resultUndo, Model.copy("activity.label.undo"))
             onHoveredChanged: root.toastHovered(hovered)
           }
         }
@@ -1781,8 +1781,8 @@ Item {
       z: 9
       reference: true
       opened: root.helpOpen
-      title: "Keys · " + (root.cardMode ? "Problem card"
-        : (root.topPage ? String(root.topPage.title || "") : String(Model.VIEW_TITLES[root.view] || "")))
+      title: Model.copy("keys.title", { "where": root.cardMode ? Model.copy("keys.where.card")
+        : (root.topPage ? String(root.topPage.title || "") : String(Model.VIEW_TITLES[root.view] || "")) })
       foreground: root.foreground
       fontFamily: root.fontFamily
       onCanceled: root.helpOpen = false

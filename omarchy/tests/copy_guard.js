@@ -1,6 +1,6 @@
 // The words guard's checks (design doc §6.2, omad-e49b), as pure functions over a map
 // of runtime file name to text, so tests/copy.test.js runs each over the real source and
-// over a copy holding one planted violation. Five rules:
+// over a copy holding one planted violation. Eight rules:
 //
 // - qml-literal: a QML `text:`, `tooltipText:`, `placeholderText:` or `heading:` binding,
 //   or the `Accessible.name:` or `Accessible.description:` a screen reader says
@@ -27,11 +27,38 @@
 //   or menu item a trailing "…" reads as text cut short. The model's runtime truncation
 //   cuts with "…" too, but it is no label, and this rule does not look at it.
 //
+// Three more (omad-8c50i.24) read what those first two never did, each literal once, and
+// never one qml-literal or model-literal already reports:
+//
+// - label-literal: a literal of a word under a `"label"` key (a request's label, which the
+//   activity bar, the toast and Copy details show), in the model's files or a `.qml`
+//   file's JavaScript, whatever its word count. Not counted: one inside a call there
+//   (`"label": copy("…")` names an id), or in a word table (KEYMAP's rows).
+// - model-fragment: a one-word piece of a sentence assembled in the model's files: a
+//   literal joined by `+` or `+=` that starts with a capital letter or has a space at
+//   either end (`"Redo " + kind + " on " + ids`). A word alone is data, not a fragment:
+//   a stored setting ("On"), an environment variable's name, a severity ("P0").
+// - qml-script: a string literal in the JavaScript of a `.qml` file (functions, property
+//   initialisers, objects handed to a request) that a player reads: two or more words, a
+//   capital first letter, or a fragment as above. Not counted there: what qml-literal
+//   reads (a word binding's lines), an `import`, a `Shortcut`'s key `sequence`, an object
+//   key, a SCREAMING_SNAKE constant.
+//
+// None of the three counts a command path, a key KEYMAP names ("Ctrl+Z", "PgDn") or the
+// modifier it starts with ("Ctrl+"), or the arguments of a diagnostic (`refuse(…)`,
+// `Error(…)`), of `console.warn(…)` and `console.log(…)`, or of Service's `cantRun(…)`,
+// which only logs its detail.
+//
 // A finding is `{rule, file, line, value}`; its key, `rule \t file \t JSON(value)`, is
 // what the allowlist (tests/copy_allowlist.txt) holds.
 
 const WORD_PROPERTIES = ["text", "tooltipText", "placeholderText", "heading", "Accessible\\.name", "Accessible\\.description"]
+// A `Shortcut`'s key sequence: Qt's key names, never words.
+const SEQUENCE_PROPERTIES = ["sequence", "sequences"]
 const DIAGNOSTIC_CALLS = ["refuse", "Error"]
+// The calls whose arguments no player reads: the diagnostics, the console, and
+// Service.cantRun, which logs its detail and says service.cant_run.
+const QUIET_CALLS = DIAGNOSTIC_CALLS.concat(["warn", "log", "cantRun"])
 const WORD_TABLES = ["COPY", "ERROR_WORDS", "WARNING_WORDS", "KEYMAP", "KEY_CONTEXTS"]
 // The model's files, lowest first (Model.js's header), and the one that holds COPY.
 const MODEL_FILES = ["Words.js", "Shared.js", "View.js", "Model.js"]
@@ -183,27 +210,171 @@ function continues(expr, next) {
   return open > 0 || /[?:+,(&|]\s*$/.test(bare) || /^\s*(\?|:|\+|&&|\|\||\.)/.test(next)
 }
 
+// Each binding of `src` (a `.qml` file) to one of `properties`: `{first, last, expr}`,
+// lines from 1, its expression continued over the lines it goes on to.
+function bindings(src, properties) {
+  const out = []
+  const property = new RegExp("^\\s*(" + properties.join("|") + ")\\s*:\\s*(.*)$")
+  const lines = src.split("\n")
+  for (let i = 0; i < lines.length; i++) {
+    const match = property.exec(lines[i])
+    if (!match) continue
+    let expr = match[2]
+    let j = i
+    while (continues(expr, lines[j + 1])) {
+      j++
+      expr += "\n" + lines[j]
+    }
+    out.push({ first: i + 1, last: j + 1, expr })
+    i = j
+  }
+  return out
+}
+
 // Rule qml-literal over every `.qml` file of `files`.
 function qmlFindings(files) {
   const out = []
-  const property = new RegExp("^\\s*(" + WORD_PROPERTIES.join("|") + ")\\s*:\\s*(.*)$")
   for (const name of Object.keys(files).filter((n) => n.endsWith(".qml")).sort()) {
-    const lines = files[name].split("\n")
-    for (let i = 0; i < lines.length; i++) {
-      const match = property.exec(lines[i])
-      if (!match) continue
-      let expr = match[2]
-      let j = i
-      while (continues(expr, lines[j + 1])) {
-        j++
-        expr += "\n" + lines[j]
-      }
-      for (const literal of literals(expr)) {
+    for (const binding of bindings(files[name], WORD_PROPERTIES)) {
+      for (const literal of literals(binding.expr)) {
         if (qmlProse(literal.value)) {
-          out.push({ rule: "qml-literal", file: name, line: i + literal.line, value: literal.value })
+          out.push({ rule: "qml-literal", file: name, line: binding.first - 1 + literal.line, value: literal.value })
         }
       }
-      i = j
+    }
+  }
+  return out
+}
+
+// The first character that is no space after `literal` in `src`, and the last before it
+// (`prev2` the one before that, so `+=` reads as one).
+function neighbours(src, literal) {
+  let i = literal.end
+  while (i < src.length && /\s/.test(src[i])) i++
+  let j = literal.start - 1
+  while (j >= 0 && /\s/.test(src[j])) j--
+  return { next: src[i] || "", prev: j >= 0 ? src[j] : "", prev2: j >= 1 ? src[j - 1] : "" }
+}
+
+// Whether `literal` is an object's key: `{ "key": …` or `, "key": …`.
+function objectKey(src, literal) {
+  const n = neighbours(src, literal)
+  return n.next === ":" && (n.prev === "{" || n.prev === ",")
+}
+
+// The line of `src` that `at` is on.
+function lineAt(src, at) {
+  const end = src.indexOf("\n", at)
+  return src.slice(src.lastIndexOf("\n", at - 1) + 1, end < 0 ? src.length : end)
+}
+
+// Whether `literal` is a piece of a sentence assembled with `+` or `+=`: one word, a
+// capital first letter or a space at either end.
+function fragment(src, literal) {
+  const value = literal.value
+  if (words(value) !== 1) return false
+  const n = neighbours(src, literal)
+  const joined = n.next === "+" || n.prev === "+" || (n.prev === "=" && n.prev2 === "+")
+  return joined && (/^[A-Z]/.test(value) || /^\s|\s$/.test(value))
+}
+
+// Whether `value` is a key KEYMAP names, or the modifier one starts with ("Ctrl+").
+function keyName(value, keyNames) {
+  return keyNames.has(value) || (/\+$/.test(value) && [...keyNames].some((k) => k.startsWith(value)))
+}
+
+// Where the expression that starts at `from` in `src` ends: a `,` `;` or closing bracket
+// at its own depth, or the end of a line it does not go on from.
+function valueEnd(src, from) {
+  let depth = 0
+  let i = from
+  while (i < src.length) {
+    const c = src[i]
+    if (c === "/" && src[i + 1] === "/") {
+      while (i < src.length && src[i] !== "\n") i++
+      continue
+    }
+    if (c === "/" && src[i + 1] === "*") {
+      const close = src.indexOf("*/", i + 2)
+      i = close < 0 ? src.length : close + 2
+      continue
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      i++
+      while (i < src.length && src[i] !== c) i += src[i] === "\\" ? 2 : 1
+      i++
+      continue
+    }
+    if ("([{".includes(c)) depth++
+    else if (")]}".includes(c)) {
+      if (depth === 0) return i
+      depth--
+    } else if (depth === 0 && (c === "," || c === ";")) {
+      return i
+    } else if (depth === 0 && c === "\n") {
+      const start = Math.max(from, src.lastIndexOf("\n", i - 1) + 1)
+      const next = src.indexOf("\n", i + 1)
+      if (!continues(src.slice(start, i), src.slice(i + 1, next < 0 ? src.length : next))) return i
+    }
+    i++
+  }
+  return i
+}
+
+// The value under each "label" key of `src`: `{start, end, depth}`, `depth` the calls
+// open at its key. A JavaScript `"label": …`, or in a `.qml` file a `label: …` binding.
+function labelValues(src, qml) {
+  const keys = []
+  for (const literal of literals(src)) {
+    if (literal.value === "label" && objectKey(src, literal)) {
+      keys.push({ start: src.indexOf(":", literal.end) + 1, depth: literal.calls.length })
+    }
+  }
+  if (qml) {
+    for (const match of src.matchAll(/^[ \t]*label[ \t]*:/gm)) keys.push({ start: match.index + match[0].length, depth: 0 })
+  }
+  return keys.map((key) => ({ start: key.start, end: valueEnd(src, key.start), depth: key.depth }))
+}
+
+// Whether `literal` stands under one of `values` itself, outside any call opened there
+// (a bracket of grouping is no call).
+function underLabel(values, literal) {
+  return values.some((v) => literal.start >= v.start && literal.end <= v.end && literal.calls.slice(v.depth).every((c) => c === ""))
+}
+
+// Rules label-literal, model-fragment and qml-script over the model's files and every
+// `.qml` file of `files`; `commandPaths` are the CLI paths they may name, `keyNames` the
+// keys KEYMAP names.
+function scriptFindings(files, commandPaths, keyNames) {
+  const paths = new Set(commandPaths)
+  const keys = new Set(keyNames)
+  const out = []
+  const names = MODEL_FILES.filter((n) => typeof files[n] === "string")
+    .concat(Object.keys(files).filter((n) => n.endsWith(".qml")).sort())
+  for (const name of names) {
+    const src = files[name]
+    const qml = name.endsWith(".qml")
+    const spans = qml ? [] : tableSpans(src, WORD_TABLES)
+    const read = new Set()
+    if (qml) {
+      for (const b of bindings(src, WORD_PROPERTIES.concat(SEQUENCE_PROPERTIES))) {
+        for (let line = b.first; line <= b.last; line++) read.add(line)
+      }
+    }
+    const labels = labelValues(src, qml)
+    for (const literal of literals(src)) {
+      const value = literal.value
+      if (!/[A-Za-z]/.test(value) || inside(spans, literal) || read.has(literal.line)) continue
+      if (literal.calls.some((call) => QUIET_CALLS.includes(call))) continue
+      if (paths.has(value) || keyName(value, keys) || objectKey(src, literal)) continue
+      if (qml && (/^\s*import\b/.test(lineAt(src, literal.start)) || /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(value))) continue
+      // Two words in the model's files are model-literal's.
+      if (!qml && words(value) >= 2) continue
+      let rule = ""
+      if (underLabel(labels, literal)) rule = "label-literal"
+      else if (fragment(src, literal)) rule = qml ? "qml-script" : "model-fragment"
+      else if (qml && (words(value) >= 2 || /^[A-Z]/.test(value))) rule = "qml-script"
+      if (rule) out.push({ rule, file: name, line: literal.line, value })
     }
   }
   return out
@@ -324,6 +495,7 @@ module.exports = {
   tableSpans,
   qmlFindings,
   modelFindings,
+  scriptFindings,
   copyIds,
   namesOutsideCopy,
   unusedFindings,

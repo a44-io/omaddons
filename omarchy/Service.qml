@@ -332,7 +332,7 @@ Item {
     // A setting renamed since the player chose it keeps its value (1n2p.35).
     settings = Model.migrateSettings(next)
     // Automatic updates a failure turned off: held until the player turns them on again.
-    if (autoUpdateHeld && autoBefore === "Off" && Model.setting(settings, "autoUpdate") === "On") {
+    if (autoUpdateHeld && autoBefore === Model.SWITCH_OFF && Model.setting(settings, "autoUpdate") === Model.SWITCH_ON) {
       autoUpdateHeld = false
       autoUpdateStopped = false
     }
@@ -772,7 +772,7 @@ Item {
     if (outcome !== "ok") {
       eachInstall = null
       failedPreview = r.spec
-      lastError = errorOf(env, r.label + " on " + client + ": " + outcome, r)
+      lastError = errorOf(env, Model.copy("service.failed.on", { "label": r.label, "client": client, "why": outcome }), r)
       return
     }
     var decision = Model.previewDecision({ "mode": "match", "shown": [], "again": false, "path": "install",
@@ -984,7 +984,8 @@ Item {
         changed()
       } else {
         failedPreview = r.spec
-        lastError = errorOf(env, r.label + ": " + (outcome === "ok" ? "no repair report" : outcome), r)
+        lastError = errorOf(env, Model.copy("service.failed",
+          { "label": r.label, "why": outcome === "ok" ? Model.copy("service.no_repair_report") : outcome }), r)
       }
       return
     }
@@ -1021,7 +1022,8 @@ Item {
       // Nothing to do: the view refreshes, saying nothing (omad-vqkd).
       changed()
     } else {
-      lastError = { "message": decision.line || r.label + ": no answer to preview", "code": "not_previewed", "fixes": [], "fixText": decision.fixText || "" }
+      lastError = { "message": decision.line || Model.copy("service.failed", { "label": r.label, "why": Model.copy("service.no_answer") }),
+        "code": "not_previewed", "fixes": [], "fixText": decision.fixText || "" }
       changed()
     }
   }
@@ -1167,7 +1169,7 @@ Item {
 
   function argvOf(r) {
     var opts = {
-      "binary": root.binary, "label": r.label || r.template || "omaddons",
+      "binary": root.binary, "label": r.label || r.template || Model.copy("service.label.change"),
       "templates": root.templates, "preview": r.preview === true, "token": r.token || "", "confirmed": r.confirmed === true,
       "plan": r.plan || null, "stdin": typeof r.stdin === "string" ? r.stdin : null
     }
@@ -1191,7 +1193,7 @@ Item {
       var r = next.start[name]
       if (!r) continue
       if (r.kind === "mutation" && (phase === "incompatible" || r.contextGeneration !== contextGeneration)) {
-        lastError = { "message": incompatibleText || "omaddons changed since this was asked; nothing ran", "code": "incompatible", "fixes": [] }
+        lastError = { "message": incompatibleText || Model.copy("service.changed_meanwhile"), "code": "incompatible", "fixes": [] }
         again = true
         continue
       }
@@ -1275,8 +1277,8 @@ Item {
 
   function startAction(r) {
     action = { "name": r.template || r.resource, "label": r.label, "current": 0, "total": 0,
-      "message": !r.preview ? "" : r.mode === "match" ? "Preparing…"
-        : r.mode === "bind" ? "Checking what it would repair…" : "Checking what it would do…" }
+      "message": !r.preview ? "" : Model.copy(r.mode === "match" ? "activity.preview.match.now"
+        : r.mode === "bind" ? "activity.preview.bind.now" : "activity.preview.confirm.now") }
   }
 
   // A progress event of any lane's request: its activity follows it (reads too, UX-34);
@@ -1788,7 +1790,7 @@ Item {
     heldCheckpoints = interrupted ? due : []
     if (!interrupted) {
       for (var i = 0; i < due.length; i++) {
-        run("backup_auto", { "target": due[i] }, first ? "Settings checkpoint at widget start" : "Settings checkpoint after play")
+        run("backup_auto", { "target": due[i] }, Model.copy(first ? "activity.label.checkpoint.start" : "activity.label.checkpoint.played"))
       }
     }
     var reads = stopped.slice()
@@ -1837,7 +1839,7 @@ Item {
   }
 
   function switchOn(key) {
-    return Model.setting(root.settings, key) === "On"
+    return Model.setting(root.settings, key) === Model.SWITCH_ON
   }
 
   // ---- automatic updates (1n2p.36): the one place the widget changes addons with no
@@ -1927,7 +1929,7 @@ Item {
       lastError = error
       lastResult = { "ok": false, "line": error.message, "partial": false, "commands": [] }
     }
-    settingRequested("autoUpdate", "Off")
+    settingRequested("autoUpdate", Model.SWITCH_OFF)
     if (canAct) Quickshell.execDetached(Model.autoUpdateStoppedToastArgv(Model.updateFacts(targets, summary), Model.PLUGIN_ID))
   }
 

@@ -16,6 +16,8 @@
 // sheet's words start the table; the other views move theirs here as they are rebuilt.
 var COPY = {
   "sheet.cancel": "Cancel",
+  // A sheet's confirm button when its caller names none.
+  "sheet.confirm.default": "Confirm",
   "sheet.date.unknown": "an earlier time",
   "sheet.title.generic": "Go ahead with this change?",
   "sheet.confirm.generic": "Continue",
@@ -457,6 +459,61 @@ var COPY = {
   "result.backup.none_made": "No backup was made",
   "result.backup.not_needed": "No backup was needed",
   "result.backup.failed": "{clients} failed: {why}",
+  // A change's result line (Model.resultLine, omad-8c50i.24): `verb` is RESULT_VERBS',
+  // `addons` and `clients` counted ("3 addons").
+  "result.done": "Done",
+  "result.up_to_date": "Everything was up to date",
+  "result.changed": "{verb} {addons}",
+  "result.changed.clients": "{verb} {addons} on {clients}",
+  "result.changed.failed": "{verb} {n} of {total}; {failure}",
+  "result.item_failed": "{addon} failed: {why}",
+  "result.backups_pruned": { "one": "Deleted 1 backup", "other": "Deleted {n} backups" },
+  "result.and_more": "{text} (and {n} more)",
+  // A repair's result line (doctorResultLine) and each change it makes or undoes
+  // (repairActionLine).
+  "repair.refused": "The repair was refused",
+  "repair.failed": "The repair failed and was rolled back; nothing changed",
+  "repair.remains": { "one": "1 finding remains", "other": "{n} findings remain" },
+  "repair.partly": "Partly repaired ({changes}); {remains}",
+  "repair.done": "Repaired: {action}",
+  "repair.none": "Nothing was repaired",
+  "repair.none.remains": "Nothing was repaired; {remains} (see Issues)",
+  "repair.action.chmod": "chmod {mode} {path}",
+  "repair.action.chmod.was": "chmod {mode} {path} (was {was})",
+  "repair.action.readable_again": "{action} (readable by other users again)",
+  "repair.action.rewrite": "Rewrite {path} (the old file is kept for undo)",
+  "repair.action.rewrite.size": "Rewrite {path} ({size}; the old file is kept for undo)",
+  "repair.action.create": "Create {path}",
+  "repair.action.create.size": "Create {path} ({size})",
+  "repair.action.reactivate": "Reactivate the interrupted change's journal ({path}); the next change finishes it",
+  "repair.action.move": "Move {path} to {to}",
+  // What differs between what the view showed and the plan (changeLines, changeHeading):
+  // `addon` is its name, with its version where the line says one.
+  "change.heading": "Changed since you looked",
+  "change.heading.some": "Changed since you looked: {changes}",
+  "change.heading.more": "Changed since you looked: {changes}; and {n} more",
+  "change.an_addon": "an addon",
+  "change.gone": "{addon} is no longer part of it",
+  "change.gone.on": "{addon} on {client} is no longer part of it",
+  "change.newest": "{addon} {version} is now the newest",
+  "change.release": "{addon} is another release now",
+  "change.asset": "{addon} comes in another file now ({asset})",
+  "change.source": "{addon} comes from {source} now",
+  "change.channel": "{addon} follows {channel} now",
+  "change.at": "{addon} is at {version} now",
+  "change.at.on": "{addon} on {client} is at {version} now",
+  "change.unshown": "the view did not show {addon}'s {fields}",
+  "change.unsaid": "omaddons did not say {addon}'s {fields}",
+  "change.also": "Also: {item} (not in the view)",
+  // One plan item as a line (planItemLine): "Update Foo v1 → v2 on retail", each part
+  // left out when missing.
+  "plan.item.update": "Update",
+  "plan.item.install": "Install",
+  "plan.item.remove": "Remove",
+  "plan.item.reinstall": "Reinstall",
+  "plan.item.change": "Change",
+  "plan.item.on": "on {client}",
+  "plan.item.from": "from {client}",
   "sheet.effect.keeps_copy": "Keeps a copy of {size} first, for undo.",
   "sheet.effect.undo_last": "Undo last reverts it.",
 
@@ -588,6 +645,22 @@ var COPY = {
 
   "time.just_now": "just now",
   "time.minutes": "{n} min ago",
+  // How long ago, past an hour (Shared.sinceText).
+  "time.hours_ago": { "one": "1 hour ago", "other": "{n} hours ago" },
+  "time.days_ago": { "one": "1 day ago", "other": "{n} days ago" },
+  // A list's last two joined (Shared.joinNames), and a list cut short.
+  "list.and": "{names} and {last}",
+  "list.and_more": "{items} and {n} more",
+  "list.more": "(and {n} more)",
+  // Counts and sizes as the panel shows them (View.popularityText, View.bytesText):
+  // decimal units, as the desktop's file manager shows them.
+  "number.thousands": "{n}k",
+  "number.millions": "{n}M",
+  "size.b": "{n} B",
+  "size.kb": "{n} kB",
+  "size.mb": "{n} MB",
+  "size.gb": "{n} GB",
+  "size.tb": "{n} TB",
   "time.hours": "{n} h ago",
   "time.yesterday": "yesterday {time}",
   "time.weekday": "{day} {time}",
@@ -800,6 +873,11 @@ var COPY = {
 
   // The panel's hero, the same on every screen (omad-224l).
   "panel.title": "omaddons",
+  // The scope's name, which its dropdown does not show (a screen reader says it).
+  "panel.scope.label": "Client",
+  // The key reference's title: where its keys apply.
+  "keys.title": "Keys · {where}",
+  "keys.where.card": "Problem card",
 
   // The clients (design doc §2.1, §2.2): the scope's words, and a group's header.
   "client.all": "All clients",
@@ -889,6 +967,8 @@ var COPY = {
   // the table is the Issues view's own words (issues.fix.*).
   "card.fix.install": "Install {name}",
   "card.fix.install.from": "Install from {source}",
+  // A refused restore's choice that names a folder, after the card's "Restore ".
+  "card.choice.folder": "the {folder} folder",
   "card.fix.search": "Search for {name}",
   "card.fix.take_over": "Take over",
   "card.fix.undo": "Undo",
@@ -1114,6 +1194,9 @@ var COPY = {
   "source.file": "a file",
 
   "search.box": "Search addons, or paste a link",
+  // A result's popularity (View.popularityText): `n` a count as number.* says it.
+  "search.popularity.downloads": "{n} downloads",
+  "search.popularity.stars": "{n} stars",
   "search.verdict.works": "Works on {client}",
   "search.verdict.likely": "Probably works on {client}",
   "search.verdict.unknown": "Not known yet for {client}",
@@ -1198,8 +1281,29 @@ var COPY = {
   "activity.label.dismiss": "Marking {owner} Lua errors as seen",
   // An install of a ref that names nothing a player knows (Model.installWords).
   "activity.label.install_any": "Install the addon",
+  // A change's label, as the activity bar, the toast, Copy details and History's reason
+  // say it (omad-8c50i.24: never assembled from literals).
+  "activity.label.install": "Install {addon}",
+  "activity.label.update": "Update {addon}",
+  "activity.label.update_client": "Update {client}",
+  "activity.label.update_all": "Update all",
+  "activity.label.reinstall": "Reinstall {addon}",
+  "activity.label.remove": "Remove {addon}",
+  "activity.label.pin": "Pin {addon}",
+  "activity.label.unpin": "Unpin {addon}",
+  "activity.label.forget": "Forget {client}",
+  "activity.label.undo": "Undo",
+  "activity.label.repair": "Repair: {problem}",
+  "activity.label.checkpoint.start": "Settings checkpoint at widget start",
+  "activity.label.checkpoint.played": "Settings checkpoint after play",
   // A change asked for with no label of its own.
   "service.label.change": "This change",
+  // A run that failed where the CLI said nothing of its own: its label, then why.
+  "service.failed": "{label}: {why}",
+  "service.failed.on": "{label} on {client}: {why}",
+  "service.no_repair_report": "no repair report",
+  "service.no_answer": "omaddons didn't say what it would change",
+  "service.changed_meanwhile": "omaddons changed since this was asked; nothing ran",
   // What the service says when it runs nothing (omad-8c50i.23).
   "service.not_ready": "omaddons isn't ready yet",
   "service.nothing_to_restore": "Nothing to restore",
@@ -1212,6 +1316,10 @@ var COPY = {
   "activity.preview.match": "preparing",
   "activity.preview.confirm": "checking what it would do",
   "activity.preview.bind": "checking what it would repair",
+  // The activity's own line while that preview runs (Service.startAction).
+  "activity.preview.match.now": "Preparing…",
+  "activity.preview.confirm.now": "Checking what it would do…",
+  "activity.preview.bind.now": "Checking what it would repair…",
   "activity.change.one": "{verb} {addon} on {client}",
   "activity.change.client": "{verb} {n} addons on {client}",
   "activity.change.clients": "{verb} {n} addons on {m} clients",

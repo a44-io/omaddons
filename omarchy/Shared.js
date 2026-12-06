@@ -54,7 +54,7 @@ function plural(n, one, many) {
 
 function joinNames(names) {
   if (names.length <= 1) return names.join("")
-  return names.slice(0, -1).join(", ") + " and " + names[names.length - 1]
+  return copy("list.and", { "names": names.slice(0, -1).join(", "), "last": names[names.length - 1] })
 }
 
 function num(value) {
@@ -92,11 +92,11 @@ function sinceText(iso, nowMs) {
   var at = instantMs(iso)
   if (isNaN(at) || typeof nowMs !== "number") return ""
   var minutes = Math.max(0, Math.floor((nowMs - at) / 60000))
-  if (minutes < 1) return "just now"
-  if (minutes < 60) return minutes + " min ago"
+  if (minutes < 1) return copy("time.just_now")
+  if (minutes < 60) return copy("time.minutes", { "n": minutes })
   var hours = Math.floor(minutes / 60)
-  if (hours < 48) return plural(hours, "hour") + " ago"
-  return plural(Math.floor(hours / 24), "day") + " ago"
+  if (hours < 48) return copy("time.hours_ago", { "n": hours })
+  return copy("time.days_ago", { "n": Math.floor(hours / 24) })
 }
 
 // ------------------------------------------------------------ from activity (1n2p.18)

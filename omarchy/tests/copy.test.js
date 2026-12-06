@@ -1,6 +1,6 @@
 // The words guard (design doc §6.2, omad-e49b): every word a player reads lives in
 // Words.js's COPY, or ERROR_WORDS and WARNING_WORDS for a code's words, formatted by
-// copy(). The five rules are copy_guard.js's; this runs them over every runtime file
+// copy(). The eight rules are copy_guard.js's; this runs them over every runtime file
 // under omarchy/ (tests/ and a generated Build.js aside) and over the binary's catalog of
 // codes (contract-errors.json, from step 1 of the pipeline), and holds what they find to
 // copy_allowlist.txt: what predates the guard, which only shrinks. Each rule also runs
@@ -53,16 +53,19 @@ function runtimeFiles() {
 
 const REAL = runtimeFiles()
 const COMMAND_PATHS = Object.keys(M.CLI_PATHS)
+// The keys KEYMAP names ("Ctrl+Z", "PgDn"): its own words, checked against README.
+const KEY_NAMES = [...new Set(M.KEYMAP.flatMap((row) => row.keys || []))]
 
 function catalog() {
   return JSON.parse(fs.readFileSync(CATALOG, "utf8"))
 }
 
-// Every finding of the five rules over `files` and `codes`.
+// Every finding of the eight rules over `files` and `codes`.
 function findings(files, codes, errorWords, warningWords) {
   return [
     ...G.qmlFindings(files),
     ...G.modelFindings(files, COMMAND_PATHS),
+    ...G.scriptFindings(files, COMMAND_PATHS, KEY_NAMES),
     ...G.unusedFindings(files),
     ...G.ellipsisFindings(files),
     ...G.codeFindings(codes, errorWords, warningWords)
@@ -201,6 +204,57 @@ describe("each rule catches a planted violation", () => {
     expect(added(contexts)).toEqual([])
   })
 
+  // omad-8c50i.24: what the first rules never read.
+  test("qml-script: a sentence in a .qml file's JavaScript, a capital word, a fragment", () => {
+    const fn = plant(REAL, "Service.qml", "\n", '  function planted() { return "this is a sentence a player reads" }\n')
+    expect(added(fn)).toEqual(['qml-script\tService.qml\t"this is a sentence a player reads"'])
+    const capital = plant(REAL, "PanelView.qml", "\n", '  function planted() { return runCli(["omaddons"], "Planted") }\n')
+    expect(added(capital)).toEqual(['qml-script\tPanelView.qml\t"Planted"'])
+    const piece = plant(REAL, "PanelView.qml", "\n", '  function planted(x) { return x + " planted " + x }\n')
+    expect(added(piece)).toEqual(['qml-script\tPanelView.qml\t" planted "'])
+    // What no player reads.
+    const quiet = plant(REAL, "Service.qml", "\n", [
+      '  function planted(url, key) {',
+      '    console.warn("omaddons: planted warning words", key)',
+      '    if (!url) return cantRun("planted detail words: " + key)',
+      '    if (key === "DONE_PLANTED") root.act("Ctrl+Z")',
+      '    var o = { "Planted": key, "objectName": "plantedName" }',
+      '    svc.request("addon_info", { "ref": "gh:o/planted" })',
+      '    return Quickshell.execDetached(["omarchy-launch-browser", url]) && root.act("Ctrl+" + key)',
+      '  }',
+      '  Shortcut {',
+      '    sequences: ["Ctrl+=", "Ctrl++"]',
+      '  }',
+      ''].join("\n"))
+    expect(added(quiet)).toEqual([])
+    // A word binding is qml-literal's alone: its literal is reported once.
+    const once = plant(REAL, "PanelView.qml", "\n", '  Text {\n    text: "Planted: " + root.planted\n  }\n')
+    expect(added(once)).toEqual(['qml-literal\tPanelView.qml\t"Planted: "'])
+  })
+
+  test("label-literal: a label's words, whatever their count, in the model or a .qml file", () => {
+    const request = plant(REAL, "Service.qml", "\n", '  readonly property var planted: ({ "template": "x", "label": "Installed" })\n')
+    expect(added(request)).toEqual(['label-literal\tService.qml\t"Installed"'])
+    const built = plant(REAL, "View.js", "\nvar ", 'var PLANTED = function(r) { return { "label": r.name || "planted" } }\nvar ')
+    expect(added(built)).toEqual(['label-literal\tView.js\t"planted"'])
+    const binding = plant(REAL, "PanelView.qml", "\n", '  Dropdown {\n    label: root.planted ? "Planted" : ""\n  }\n')
+    expect(added(binding)).toEqual(['label-literal\tPanelView.qml\t"Planted"'])
+    // An id handed to copy() is no word, nor a row of a word table.
+    const named = plant(REAL, "Model.js", "\n", 'var PLANTED = { "label": copy("planted.id", { "addon": "x" }) }\n')
+    expect(added(named)).toEqual([])
+  })
+
+  test("model-fragment: a one-word piece of an assembled sentence, but not a word alone", () => {
+    const redo = plant(REAL, "Model.js", "\n", 'var PLANTED = function(kind, ids) { return "Redo " + kind + " on " + ids }\n')
+    expect(added(redo).sort()).toEqual(['model-fragment\tModel.js\t" on "', 'model-fragment\tModel.js\t"Redo "'])
+    const appended = plant(REAL, "Model.js", "\n", 'var PLANTED = function(line) { line += " planted"; return line }\n')
+    expect(added(appended)).toEqual(['model-fragment\tModel.js\t" planted"'])
+    // Data: a stored value, an environment variable's name, a severity, an id prefix.
+    const data = plant(REAL, "Model.js", "\n",
+      'var PLANTED = function(s, k) { return s === "On" || k === "HOME" || s === "P0" ? "card.action." + k : "Off" }\n')
+    expect(added(data)).toEqual([])
+  })
+
   test("unused-id: an id nothing names, used once a file names it", () => {
     const unused = plant(REAL, "Words.js", "var COPY = {\n", '  "planted.unused": "Planted",\n')
     expect(added(unused)).toEqual(['unused-id\tWords.js\t"planted.unused"'])
@@ -221,7 +275,7 @@ describe("each rule catches a planted violation", () => {
     expect(added(progress).filter((k) => k.startsWith("ellipsis"))).toEqual([])
     // Any literal of a .qml file, a word binding or not.
     const qml = plant(REAL, "Service.qml", "\n", '  readonly property string planted: root.planted ? "Pick one…" : "Waiting…"\n')
-    expect(added(qml)).toEqual(['ellipsis-label\tService.qml\t"Pick one…"'])
+    expect(added(qml).filter((k) => k.startsWith("ellipsis"))).toEqual(['ellipsis-label\tService.qml\t"Pick one…"'])
     // The model's runtime truncation is no label.
     const cut = plant(REAL, "Model.js", "\n", 'var PLANTED_CUT = function(s) { return s.slice(0, 9) + "…" }\n')
     expect(added(cut)).toEqual([])

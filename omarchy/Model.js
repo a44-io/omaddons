@@ -342,6 +342,11 @@ function doorbellDirOf(env) {
 
 // Omarchy ignores manifest defaults, so they live here too; a test holds them equal to
 // manifest.json's `barWidget.defaults`.
+// A switch setting's stored values: data the settings file keeps, never words a player
+// reads (settingText says them). The QML sets and compares through these.
+var SWITCH_ON = "On"
+var SWITCH_OFF = "Off"
+
 var DEFAULT_SETTINGS = {
   "binary": "",
   "panelWidth": 600,
@@ -1777,7 +1782,7 @@ function holdsConsent(argv) {
 // recorded `--reason`: one line, at most LABEL_MAX_CHARS.
 function repairRequest(issue, targetId) {
   if (!issue || issue.autoFixable !== true || !FM_ID_PATTERN.test(str(issue.id))) return null
-  var label = ("Repair: " + str(issue.title)).replace(/[\r\n]+/g, " ")
+  var label = copy("activity.label.repair", { "problem": str(issue.title) }).replace(/[\r\n]+/g, " ")
   if (label.length > LABEL_MAX_CHARS) label = label.slice(0, LABEL_MAX_CHARS - 1) + "…"
   return targetId
     ? { "template": "doctor_fix_target", "slots": { "target": targetId, "fm": issue.id }, "label": label }
@@ -2651,9 +2656,15 @@ function welcomeCard(summary, targets) {
 // bindings.lua): a key free in Omarchy's defaults, opening this widget's panel.
 var KEY_HINT_KEY = "SUPER + ALT + W"
 
+// Lua, not words: its one word is the binding's name, from COPY (omad-8c50i.24).
 function keyHintLine(pluginId) {
-  return "o.bind(" + JSON.stringify(KEY_HINT_KEY) + ", " + JSON.stringify(copy("issues.keyhint.name")) + ", { panel = "
-    + JSON.stringify(str(pluginId)) + " })"
+  var args = [JSON.stringify(KEY_HINT_KEY), JSON.stringify(copy("issues.keyhint.name")), luaTable({ "panel": str(pluginId) })]
+  return "o.bind(" + args.join(", ") + ")"
+}
+
+// `fields` as a Lua table, as Omarchy's bindings.lua writes one: `{ panel = "<plugin id>" }`.
+function luaTable(fields) {
+  return "{ " + Object.keys(fields).map(function(k) { return k + " = " + JSON.stringify(fields[k]) }).join(", ") + " }"
 }
 
 // The take-over the Updates and Addons views offer while no client in `filter`'s scope
@@ -3589,7 +3600,7 @@ function backupResultLine(command, data, ctx) {
   if (command === "backup prune") {
     var count = 0
     for (var i = 0; i < targets.length; i++) count += targets[i] && Array.isArray(targets[i].pruned) ? targets[i].pruned.length : 0
-    return "Deleted " + plural(count, "backup")
+    return copy("result.backups_pruned", { "n": count })
   }
   return ""
 }
@@ -3617,7 +3628,12 @@ function failedItems(env) {
 function failedItemText(failed, ctx) {
   var c = ctx && typeof ctx === "object" ? ctx : {}
   var words = errorWords(failed.error, { "targets": c.targets, "home": c.home, "target": failed.target, "addon": failed.name })
-  return words ? failed.name + ": " + words.title : failed.name + " failed: " + str(failed.error.message)
+  return words ? failed.name + ": " + words.title : copy("result.item_failed", { "addon": failed.name, "why": str(failed.error.message) })
+}
+
+// `text`, and how many more it stands for when there are some: "… (and 2 more)".
+function andMore(text, n) {
+  return n > 0 ? copy("result.and_more", { "text": text, "n": n }) : text
 }
 
 // A pasted list applied (1n2p.37): how many addons it changed, on how many clients; an
@@ -3759,13 +3775,14 @@ function resultLine(env, context, targets, asked) {
   var verb = RESULT_VERBS[env.command] || "Done:"
   var failed = failedItems(env)
   var own = commandResultLine(env.command, data, ctx)
+  var failure = failed.length > 0 ? failedItemText(failed[0], ctx) : ""
   var line = own ? own
-    : !reportsItems && failed.length === 0 && !RESULT_VERBS[env.command] ? "Done"
-    : changed === 0 && failed.length === 0 && env.command === "update" ? "Everything was up to date"
-    : failed.length === 0 ? verb + " " + plural(changed, "addon") + (touched > 1 ? " on " + plural(touched, "client") : "")
-    : (changed > 0 ? verb + " " + changed + " of " + (changed + failed.length) + "; " : "")
-      + failedItemText(failed[0], ctx)
-      + (failed.length > 1 ? " (and " + (failed.length - 1) + " more)" : "")
+    : !reportsItems && failed.length === 0 && !RESULT_VERBS[env.command] ? copy("result.done")
+    : changed === 0 && failed.length === 0 && env.command === "update" ? copy("result.up_to_date")
+    : failed.length === 0 ? copy(touched > 1 ? "result.changed.clients" : "result.changed",
+      { "verb": verb, "addons": plural(changed, "addon"), "clients": plural(touched, "client") })
+    : andMore(changed > 0 ? copy("result.changed.failed", { "verb": verb, "n": changed, "total": changed + failed.length, "failure": failure })
+      : failure, failed.length - 1)
   var reload = reloadOf(targets)
   if (reload === "reload") line += " · /reload in game"
   if (reload === "restart") line += " · restart the game"
@@ -3855,7 +3872,7 @@ function ambiguityChoices(env) {
       if (argv[j] === "--addon" && j + 1 < argv.length) value = str(argv[j + 1])
       else if (str(argv[j]).indexOf("--addon=") === 0) value = argv[j].slice(8)
     }
-    if (value) out.push({ "addon": value, "label": value.indexOf("folder:") === 0 ? "the " + value.slice(7) + " folder" : value })
+    if (value) out.push({ "addon": value, "label": value.indexOf("folder:") === 0 ? copy("card.choice.folder", { "folder": value.slice(7) }) : value })
   }
   return out
 }
@@ -4496,9 +4513,10 @@ function installedCount(lists, filter, query) {
 // A row's action, as a template run: Enter's, and `p`'s pin or unpin.
 function rowAction(row, which) {
   var slots = { "target": row.target, "addon": row.name }
-  if (which === "pin") return row.pinned ? { "template": "unpin", "slots": slots, "label": "Unpin " + row.name }
-    : { "template": "pin", "slots": slots, "label": "Pin " + row.name }
-  if (which === "update") return { "template": "update_addon", "slots": slots, "label": "Update " + row.name, "shown": [shownOf(row)] }
+  var named = { "addon": row.name }
+  if (which === "pin") return row.pinned ? { "template": "unpin", "slots": slots, "label": copy("activity.label.unpin", named) }
+    : { "template": "pin", "slots": slots, "label": copy("activity.label.pin", named) }
+  if (which === "update") return { "template": "update_addon", "slots": slots, "label": copy("activity.label.update", named), "shown": [shownOf(row)] }
   // Skip this release on an update row, Offer again on a skipped one (RG-36): the row's
   // own release by its id, and its revision where it has one; nothing otherwise.
   if (which === "skip" && (row.kind === "update" || row.kind === "skipped")) {
@@ -4511,8 +4529,8 @@ function rowAction(row, which) {
     return { "template": release.revision ? verb + "_rev" : verb, "slots": slots,
       "label": label.length <= LABEL_MAX_CHARS ? label : copy(id, { "addon": row.name, "version": "" }).replace(/ +/g, " ").trim() }
   }
-  if (which === "reinstall") return { "template": "reinstall", "slots": slots, "label": "Reinstall " + row.name }
-  if (which === "remove") return { "template": "remove", "slots": slots, "label": "Remove " + row.name }
+  if (which === "reinstall") return { "template": "reinstall", "slots": slots, "label": copy("activity.label.reinstall", named) }
+  if (which === "remove") return { "template": "remove", "slots": slots, "label": copy("activity.label.remove", named) }
   return null
 }
 
@@ -5887,11 +5905,12 @@ function planItemLine(item) {
   var from = str(it.from_version)
   var to = str(it.to_version)
   var words = []
-  if (op === "update") words = ["Update", addon, from, to ? "→ " + to : "", where ? "on " + where : ""]
-  else if (op === "install") words = ["Install", addon, to, where ? "on " + where : ""]
-  else if (op === "remove") words = ["Remove", addon, from, where ? "from " + where : ""]
-  else if (op === "reinstall") words = ["Reinstall", addon, to || from, where ? "on " + where : ""]
-  else words = [op ? op.charAt(0).toUpperCase() + op.slice(1) : "Change", addon, where ? "on " + where : ""]
+  var on = where ? copy("plan.item.on", { "client": where }) : ""
+  if (op === "update") words = [copy("plan.item.update"), addon, from, to ? "→ " + to : "", on]
+  else if (op === "install") words = [copy("plan.item.install"), addon, to, on]
+  else if (op === "remove") words = [copy("plan.item.remove"), addon, from, where ? copy("plan.item.from", { "client": where }) : ""]
+  else if (op === "reinstall") words = [copy("plan.item.reinstall"), addon, to || from, on]
+  else words = [op ? op.charAt(0).toUpperCase() + op.slice(1) : copy("plan.item.change"), addon, on]
   return words.filter(function(w) { return w !== "" }).join(" ")
 }
 
@@ -5917,11 +5936,11 @@ function changeLines(shown, selection) {
   var out = []
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i] && typeof rows[i] === "object" ? rows[i] : {}
-    var name = nonEmpty(row.addon) || "an addon"
+    var name = nonEmpty(row.addon) || copy("change.an_addon")
     var at = -1
     for (var j = 0; j < items.length && at === -1; j++) if (used.indexOf(j) === -1 && partners(row, items[j])) at = j
     if (at === -1) {
-      out.push(name + (nonEmpty(row.target_id) ? " on " + row.target_id : "") + " is no longer part of it")
+      out.push(nonEmpty(row.target_id) ? copy("change.gone.on", { "addon": name, "client": row.target_id }) : copy("change.gone", { "addon": name }))
       continue
     }
     used.push(at)
@@ -5929,25 +5948,26 @@ function changeLines(shown, selection) {
     var both = function(field) { return nonEmpty(row[field]) !== null && nonEmpty(item[field]) !== null }
     var differs = function(field) { return both(field) && !sameField(field, row[field], item[field]) }
     if (differs("to_version")) {
-      out.push(name + " " + item.to_version + " is now the newest")
+      out.push(copy("change.newest", { "addon": name, "version": item.to_version }))
     } else {
-      var version = nonEmpty(item.to_version) ? " " + item.to_version : ""
-      if (differs("release_id")) out.push(name + version + " is another release now")
-      if (differs("asset")) out.push(name + version + " comes in another file now (" + item.asset + ")")
+      // Its name, with the version the plan takes where it says one.
+      var versioned = [name, nonEmpty(item.to_version) || ""].filter(function(p) { return p !== "" }).join(" ")
+      if (differs("release_id")) out.push(copy("change.release", { "addon": versioned }))
+      if (differs("asset")) out.push(copy("change.asset", { "addon": versioned, "asset": item.asset }))
     }
-    if (differs("source")) out.push(name + " comes from " + item.source + " now")
-    if (differs("channel")) out.push(name + " follows " + item.channel + " now")
+    if (differs("source")) out.push(copy("change.source", { "addon": name, "source": item.source }))
+    if (differs("channel")) out.push(copy("change.channel", { "addon": name, "channel": item.channel }))
     if (differs("from_version")) {
       var where = nonEmpty(row.target_id) || nonEmpty(item.target_id)
-      out.push(name + (where ? " on " + where : "") + " is at " + item.from_version + " now")
+      out.push(copy(where ? "change.at.on" : "change.at", { "addon": name, "client": where, "version": item.from_version }))
     }
     var noRow = MATCH_FIELDS.filter(function(f) { return nonEmpty(row[f]) === null })
     var noPlan = MATCH_FIELDS.filter(function(f) { return nonEmpty(item[f]) === null })
-    if (noRow.length) out.push("the view did not show " + name + "'s " + fieldWords(noRow))
-    if (noPlan.length) out.push("the preview did not say " + name + "'s " + fieldWords(noPlan))
+    if (noRow.length) out.push(copy("change.unshown", { "addon": name, "fields": fieldWords(noRow) }))
+    if (noPlan.length) out.push(copy("change.unsaid", { "addon": name, "fields": fieldWords(noPlan) }))
   }
   for (var k = 0; k < items.length; k++) {
-    if (used.indexOf(k) === -1) out.push("Also: " + planItemLine(items[k]) + " (not in the view)")
+    if (used.indexOf(k) === -1) out.push(copy("change.also", { "item": planItemLine(items[k]) }))
   }
   return out
 }
@@ -5955,8 +5975,10 @@ function changeLines(shown, selection) {
 // The dialog's heading for a plan that differs from the view: its first three changes.
 function changeHeading(lines) {
   var all = Array.isArray(lines) ? lines : []
-  if (all.length === 0) return "Changed since you looked"
-  return "Changed since you looked: " + all.slice(0, 3).join("; ") + (all.length > 3 ? "; and " + (all.length - 3) + " more" : "")
+  if (all.length === 0) return copy("change.heading")
+  var changes = all.slice(0, 3).join("; ")
+  return all.length > 3 ? copy("change.heading.more", { "changes": changes, "n": all.length - 3 })
+    : copy("change.heading.some", { "changes": changes })
 }
 
 // The fix of the first warning with `code`, as text ("" for none).
@@ -6163,20 +6185,21 @@ function repairActionLine(action, context, targets) {
   if (op === "chmod") {
     var mode = str(a.mode || a.octal_mode)
     var was = str(pre.mode)
-    return "chmod " + mode + " " + path + (was ? " (was " + was + ")" : "")
-      + (exposesMode(mode) && !exposesMode(was) ? " (readable by other users again)" : "")
+    var chmod = copy(was ? "repair.action.chmod.was" : "repair.action.chmod", { "mode": mode, "path": path, "was": was })
+    return exposesMode(mode) && !exposesMode(was) ? copy("repair.action.readable_again", { "action": chmod }) : chmod
   }
   if (op === "write_file") {
+    var sized = typeof a.bytes === "number"
     if (typeof a.backup === "string" || pre.kind === "file") {
-      return "Rewrite " + path + " (" + (typeof a.bytes === "number" ? bytesText(a.bytes) + "; " : "")
-        + "the old file is kept for undo)"
+      return copy(sized ? "repair.action.rewrite.size" : "repair.action.rewrite", { "path": path, "size": sized ? bytesText(a.bytes) : "" })
     }
-    return "Create " + path + (typeof a.bytes === "number" && a.bytes > 0 ? " (" + bytesText(a.bytes) + ")" : "")
+    return sized && a.bytes > 0 ? copy("repair.action.create.size", { "path": path, "size": bytesText(a.bytes) })
+      : copy("repair.action.create", { "path": path })
   }
   if (op === "rename_noreplace") {
     var to = displayPath(a.to || a.to_rel, context, targets)
-    if (a.activation === true) return "Reactivate the interrupted change's journal (" + to + "); the next change finishes it"
-    return "Move " + path + " to " + to
+    if (a.activation === true) return copy("repair.action.reactivate", { "path": to })
+    return copy("repair.action.move", { "path": path, "to": to })
   }
   return op.replace(/_/g, " ") + " " + path
 }
@@ -6224,8 +6247,11 @@ function doctorPreviewDecision(spec, env, context, targets) {
   // A prune is no repair transaction: Undo last never brings snapshots back.
   if (result.actions.length > 0 || result.delegated.length > 0) effects.push(sheetEffect("undo_last", copy("sheet.effect.undo_last")))
   var label = str(spec && spec.label)
+  // The problem repairRequest's label names, after its own words.
+  var named = copy("activity.label.repair", { "problem": "" })
   decision.sheet = finishSheet({
-    "title": label.indexOf("Repair: ") === 0 && label.length > 8 ? copy("sheet.title.repair", { "problem": label.slice(8) })
+    "title": label.indexOf(named) === 0 && label.length > named.length
+      ? copy("sheet.title.repair", { "problem": label.slice(named.length) })
       : copy("sheet.title.repair.unnamed"),
     "items": items, "effects": effects, "confirmLabel": copy("sheet.confirm.repair")
   })
@@ -6236,21 +6262,20 @@ function doctorPreviewDecision(spec, env, context, targets) {
 function doctorResultLine(env, context, targets) {
   var r = doctorResult(env)
   if (!r) return ""
-  if (r.error) return str(r.error.message) || "The repair was refused"
+  if (r.error) return str(r.error.message) || copy("repair.refused")
   var after = r.summary.findingsAfter
-  var remains = plural(after, "finding") + (after === 1 ? " remains" : " remain")
-  if (r.state === "DONE_FAILED") return "The repair failed and was rolled back; nothing changed"
-  if (r.state === "DONE_PARTIAL") return "Partly repaired (" + plural(r.summary.actionsTaken, "change") + "); " + remains
+  var remains = copy("repair.remains", { "n": after })
+  if (r.state === "DONE_FAILED") return copy("repair.failed")
+  if (r.state === "DONE_PARTIAL") return copy("repair.partly", { "changes": plural(r.summary.actionsTaken, "change"), "remains": remains })
   if (r.summary.actionsTaken > 0 && r.actions.length > 0) {
-    var n = r.actions.length
-    return "Repaired: " + repairActionLine(r.actions[0], context, targets) + (n > 1 ? " (and " + (n - 1) + " more)" : "")
+    return andMore(copy("repair.done", { "action": repairActionLine(r.actions[0], context, targets) }), r.actions.length - 1)
   }
   var pruned = r.prunes.filter(function(p) { return p.outcome === "pruned" && Array.isArray(p.pruned) && p.pruned.length > 0 })
   if (pruned.length > 0) {
     return copy("result.snapshots_pruned", { "snapshots": plural(pruned[0].pruned.length, "undo snapshot"),
       "client": sheetClient(targets, str(pruned[0].target), str(pruned[0].key)) })
   }
-  return "Nothing was repaired" + (after > 0 ? "; " + remains + " (see Issues)" : "")
+  return after > 0 ? copy("repair.none.remains", { "remains": remains }) : copy("repair.none")
 }
 
 // One evidence value as text, or null to leave it out.
@@ -6260,7 +6285,7 @@ function evidenceText(value, context, targets) {
   if (typeof value === "number" && isFinite(value)) return String(value)
   if (Array.isArray(value) && value.length > 0 && value.every(function(v) { return typeof v === "string" })) {
     var shown = value.slice(0, 5).map(function(v) { return v.charAt(0) === "/" ? displayPath(v, context, targets) : v })
-    return shown.join(", ") + (value.length > 5 ? " and " + (value.length - 5) + " more" : "")
+    return value.length > 5 ? copy("list.and_more", { "items": shown.join(", "), "n": value.length - 5 }) : shown.join(", ")
   }
   return null
 }
@@ -6297,7 +6322,7 @@ function explainLines(env, context, targets) {
     var remediation = inst.remediation && typeof inst.remediation === "object" ? inst.remediation : {}
     if (remediation.command) lines.push("  In a terminal: " + str(remediation.command))
   }
-  if (instances.length > WIDGET_EXPLAIN_INSTANCES_MAX) lines.push("(and " + (instances.length - WIDGET_EXPLAIN_INSTANCES_MAX) + " more)")
+  if (instances.length > WIDGET_EXPLAIN_INSTANCES_MAX) lines.push(copy("list.more", { "n": instances.length - WIDGET_EXPLAIN_INSTANCES_MAX }))
   if (instances.length === 0) lines.push("No instance found now; it may be resolved")
   if (env.incomplete && typeof env.incomplete === "object" && env.incomplete.limit) {
     lines.push("The check was cut short (" + str(env.incomplete.limit).replace(/_/g, " ") + "); this may be incomplete")
@@ -6314,6 +6339,9 @@ function explainFor(explanation, row) {
 if (typeof module !== "undefined") {
   module.exports = {
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    SWITCH_ON: SWITCH_ON,
+    SWITCH_OFF: SWITCH_OFF,
+    andMore: andMore,
     SETTING_RULES: SETTING_RULES,
     setting: setting,
     intSetting: intSetting,

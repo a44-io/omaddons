@@ -60,7 +60,7 @@ Item {
     }
     if (name === "update") {
       if (row.updateAvailable && canChange) frame.report(svc.run("update_addon", { "target": row.target, "addon": row.addon },
-        "Update " + row.addon, Model.shownForAddon(svc.lists, row.target, row.addon)))
+        Model.copy("activity.label.update", { "addon": row.addon }), Model.shownForAddon(svc.lists, row.target, row.addon)))
       return true
     }
     if (name === "restore") {

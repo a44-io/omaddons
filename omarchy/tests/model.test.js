@@ -4889,7 +4889,8 @@ describe("changeLines", () => {
       ["channel", [shownItem()], [kept({ channel: "beta" })], ["Foo follows beta now"]],
       ["from_version", [shownItem()], [kept({ from_version: "v0" })], ["Foo on retail is at v0 now"]],
       ["missing_on_row", [shownItem({ release_id: null, asset: null })], [kept()], ["the view did not show Foo's release id and asset"]],
-      ["missing_on_plan", [shownItem()], [kept({ source: null })], ["the preview did not say Foo's source"]],
+      // In the glossary's words (§6.3, omad-8c50i.24): never "preview".
+      ["missing_on_plan", [shownItem()], [kept({ source: null })], ["omaddons did not say Foo's source"]],
       ["added", [shownItem()], [kept(), kept(bar)], ["Also: Update Bar v1 → v2 on era (not in the view)"]],
       ["dropped", [shownItem(), shownItem(bar)], [kept()], ["Bar on era is no longer part of it"]],
       ["equal", [shownItem()], [kept()], []],

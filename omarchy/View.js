@@ -931,8 +931,9 @@ function updateRequest(filter, rows, targets, auto) {
   // The automatic update (RG-63): every client's, as `update --auto`, which takes only
   // what has settled; what it is expected to take leaves out each row that waits.
   var unattended = auto === true && !filter
-  var request = filter ? { "template": "update_target", "slots": { "target": filter }, "label": "Update " + sheetClient(targets, filter, "") }
-    : { "template": unattended ? "update_all_auto" : "update_all", "slots": {}, "label": "Update all" }
+  var request = filter ? { "template": "update_target", "slots": { "target": filter },
+    "label": copy("activity.label.update_client", { "client": sheetClient(targets, filter, "") }) }
+    : { "template": unattended ? "update_all_auto" : "update_all", "slots": {}, "label": copy("activity.label.update_all") }
   if (Array.isArray(rows)) {
     request.shown = rows.filter(function(r) {
       return !!r && r.kind === "update" && (!filter || r.target === filter) && !(unattended && r.autoEligibleAt)
@@ -1686,7 +1687,8 @@ function dependencyInstall(line, name) {
   var ok = !!line && typeof line === "object" && line.installed === true && !line.kind && str(line.target) !== "" && dep !== ""
   if (!ok) return { "text": copy("page.needs.install.any"), "action": null, "note": copy("page.needs.choose") }
   return { "text": copy("page.needs.install", { "client": str(line.client) }),
-    "action": { "template": "install", "slots": { "target": line.target, "ref": dep }, "label": "Install " + dep, "shown": [] },
+    "action": { "template": "install", "slots": { "target": line.target, "ref": dep },
+      "label": copy("activity.label.install", { "addon": dep }), "shown": [] },
     "note": "" }
 }
 
@@ -2330,12 +2332,12 @@ function rawLines(rawErrors, row) {
 // A search result's popularity: "2.1M downloads", "412 stars", or "".
 function popularityText(row) {
   var compact = function(n) {
-    if (n >= 1000000) return (Math.round(n / 100000) / 10) + "M"
-    if (n >= 1000) return (Math.round(n / 100) / 10) + "k"
+    if (n >= 1000000) return copy("number.millions", { "n": Math.round(n / 100000) / 10 })
+    if (n >= 1000) return copy("number.thousands", { "n": Math.round(n / 100) / 10 })
     return String(n)
   }
-  if (row && typeof row.downloads === "number") return compact(row.downloads) + " downloads"
-  if (row && typeof row.stars === "number") return compact(row.stars) + " stars"
+  if (row && typeof row.downloads === "number") return copy("search.popularity.downloads", { "n": compact(row.downloads) })
+  if (row && typeof row.stars === "number") return copy("search.popularity.stars", { "n": compact(row.stars) })
   return ""
 }
 
@@ -2345,14 +2347,14 @@ function popularityText(row) {
 // manager shows them, with one decimal under 100.
 function bytesText(n) {
   var value = num(n)
-  if (value < 1000) return value + " B"
-  var units = ["kB", "MB", "GB", "TB"]
+  if (value < 1000) return copy("size.b", { "n": value })
+  var units = ["size.kb", "size.mb", "size.gb", "size.tb"]
   var at = -1
   while (value >= 999.5 && at < units.length - 1) {
     value /= 1000
     at++
   }
-  return (value < 99.95 ? (Math.round(value * 10) / 10).toFixed(1) : String(Math.round(value))) + " " + units[at]
+  return copy(units[at], { "n": value < 99.95 ? (Math.round(value * 10) / 10).toFixed(1) : String(Math.round(value)) })
 }
 
 // `parts` without the empty ones, joined by " · " (design doc §6.9: never a trailing

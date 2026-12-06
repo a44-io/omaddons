@@ -115,7 +115,7 @@ Item {
   // Omarchy's shell, and gone from this session at once.
   function putAwayTip() {
     if (!svc || !frame) return false
-    frame.settingRequested("keyHint", "Off")
+    frame.settingRequested("keyHint", Model.SWITCH_OFF)
     svc.keyTipPutAway = true
     return true
   }
@@ -169,7 +169,7 @@ Item {
       root.copiedText = Model.copyFlash(ok, Model.copy("issues.copied"))
       root.copied = key
       copiedTimer.restart()
-      if (ok && tip && root.frame) root.frame.settingRequested("keyHint", "Off")
+      if (ok && tip && root.frame) root.frame.settingRequested("keyHint", Model.SWITCH_OFF)
     })
   }
 

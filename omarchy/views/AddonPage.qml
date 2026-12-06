@@ -185,7 +185,7 @@ Item {
   // the list's or the read's, never a pasted link's text.
   function install(line) {
     if (!canChange || page.ref === "") return false
-    return frame.report(svc.run("install", { "target": line.target, "ref": page.ref }, "Install " + page.name, []))
+    return frame.report(svc.run("install", { "target": line.target, "ref": page.ref }, Model.copy("activity.label.install", { "addon": page.name }), []))
   }
 
   // Install it, beside a missing dependency (omad-z3ur): on the cursored client line's

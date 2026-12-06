@@ -46,8 +46,8 @@ Item {
     referenceItem: root
   }
   property string title: ""
-  property string cancelText: "Cancel"
-  property string confirmText: "Confirm"
+  property string cancelText: Model.copy("sheet.cancel")
+  property string confirmText: Model.copy("sheet.confirm.default")
   // The confirm button in the urgent colour with its glyph (removals, undos, restores).
   property bool destructive: false
   property string confirmGlyph: ""

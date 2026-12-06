@@ -77,8 +77,8 @@ Item {
 
   function update(row) {
     if (!canChange) return false
-    return frame.report(svc.run("update_addon", { "target": row.target, "addon": row.addon }, "Update " + row.addon,
-      Model.shownForAddon(svc.lists, row.target, row.addon)))
+    return frame.report(svc.run("update_addon", { "target": row.target, "addon": row.addon },
+      Model.copy("activity.label.update", { "addon": row.addon }), Model.shownForAddon(svc.lists, row.target, row.addon)))
   }
 
   // `y`: the report on the addon's errors, strict text only (Model.errorReport). Whether

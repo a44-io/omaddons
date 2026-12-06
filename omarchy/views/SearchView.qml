@@ -277,7 +277,7 @@ Item {
   function installInto(target, row) {
     if (!canChange) return false
     // The view shows no release for a search result: the dialog always opens (M4-D28).
-    return frame.report(svc.run("install", { "target": target, "ref": row.ref }, "Install " + row.name, []))
+    return frame.report(svc.run("install", { "target": target, "ref": row.ref }, Model.copy("activity.label.install", { "addon": row.name }), []))
   }
 
   // Every eligible client at once (omad-3rre): each client's preview in turn, one sheet
