@@ -2206,11 +2206,21 @@ var FULL_SCAN_MAX_AGE_MS = 10 * 60 * 1000
 
 // Whether a panel open asks for a full scan after its own reads: none was made yet, the
 // last is older than `maxAgeMs`, or the cached status itself asks for one (it offers
-// `status` when no discovery cache exists yet).
-function fullScanDue(lastAtMs, nowMs, maxAgeMs, commands) {
+// `status` when no discovery cache exists yet). Never within `maxAgeMs` of a scan that
+// ended with no answer (`failedAtMs`, omad-8c50i.31): one that took too long would only
+// take too long again.
+function fullScanDue(lastAtMs, nowMs, maxAgeMs, commands, failedAtMs) {
+  if (scanFailedRecently(failedAtMs, nowMs, maxAgeMs)) return false
   if (typeof lastAtMs !== "number" || lastAtMs <= 0) return true
   if (typeof nowMs === "number" && nowMs - lastAtMs > (typeof maxAgeMs === "number" ? maxAgeMs : FULL_SCAN_MAX_AGE_MS)) return true
   return scanHinted(commands)
+}
+
+// Whether a scan ended with no answer (`failedAtMs`, 0 for none) within `maxAgeMs` of
+// `nowMs`.
+function scanFailedRecently(failedAtMs, nowMs, maxAgeMs) {
+  if (typeof failedAtMs !== "number" || failedAtMs <= 0 || typeof nowMs !== "number") return false
+  return nowMs - failedAtMs <= (typeof maxAgeMs === "number" ? maxAgeMs : FULL_SCAN_MAX_AGE_MS)
 }
 
 // Whether a status's commands ask for a full `status`: `status --cached` offers it when
@@ -2224,9 +2234,12 @@ function scanHinted(commands) {
 // asks for `status`, so the bar would say "No World of Warcraft here yet" until the panel
 // was first opened. Never for a full status's own answer, and never while a full status
 // runs (`running`, the lanes' requests) or waits (`queues`): one hint, one scan. A scan
-// that fails leaves the cache missing, and the next cached status asks again.
-function scanAsked(template, commands, running, queues) {
+// that fails leaves the cache missing, and the next cached status would ask again: not
+// within `maxAgeMs` of a scan that ended with no answer (`failedAtMs` at `nowMs`,
+// omad-8c50i.31), so a scan that always takes too long never loops.
+function scanAsked(template, commands, running, queues, failedAtMs, nowMs, maxAgeMs) {
   if (template === "status_full" || !scanHinted(commands)) return false
+  if (scanFailedRecently(failedAtMs, nowMs, maxAgeMs)) return false
   var q = queues && typeof queues === "object" ? queues : {}
   var pending = (Array.isArray(running) ? running : []).concat(Array.isArray(q.local) ? q.local : [])
   return !pending.some(function(r) { return !!r && r.resource === "status" && r.template === "status_full" })
@@ -6685,6 +6698,7 @@ if (typeof module !== "undefined") {
     windowEventAction: windowEventAction,
     FULL_SCAN_MAX_AGE_MS: FULL_SCAN_MAX_AGE_MS,
     fullScanDue: fullScanDue,
+    scanFailedRecently: scanFailedRecently,
     scanHinted: scanHinted,
     scanAsked: scanAsked,
     LONG_LIST_ROWS: LONG_LIST_ROWS

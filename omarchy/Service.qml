@@ -248,6 +248,9 @@ Item {
   // The open's full scan (1n2p.38): when the last finished, and how old it may grow
   // before an open asks for another (Model.FULL_SCAN_MAX_AGE_MS).
   property double lastFullScanAt: 0
+  // When the last scan ended with no answer (0: none since one answered): no background
+  // scan for fullScanMaxAgeMs after it (omad-8c50i.31); Rescan clients still runs.
+  property double lastFullScanFailedAt: 0
   property int fullScanMaxAgeMs: Model.FULL_SCAN_MAX_AGE_MS
   // An open waits for a status to answer, then asks for the rest (afterOpen).
   property bool openFollowUp: false
@@ -384,7 +387,7 @@ Item {
     if (!lists && reading.indexOf("list") === -1) {
       request({ "resource": "list", "template": "list", "label": Model.copy("activity.read.list"), "priority": "background" })
     }
-    if (Model.fullScanDue(lastFullScanAt, Date.now(), fullScanMaxAgeMs, commandsNow)) {
+    if (Model.fullScanDue(lastFullScanAt, Date.now(), fullScanMaxAgeMs, commandsNow, lastFullScanFailedAt)) {
       request({ "resource": "status", "template": "status_full", "label": Model.copy("activity.read.scan"), "priority": "background" })
     }
   }
@@ -1577,7 +1580,10 @@ Item {
         lastResult = seen
       }
       refreshBar()
-      if (outcome === "ok" && r.template === "status_full") lastFullScanAt = Date.now()
+      if (outcome === "ok" && r.template === "status_full") {
+        lastFullScanAt = Date.now()
+        lastFullScanFailedAt = 0
+      }
       if (outcome === "ok") statusApplied()
       // The first status that answers after an open, whichever asked it: a refresh may
       // have taken the open's place in the queue, or answered while it waited.
@@ -1586,9 +1592,21 @@ Item {
       // a fresh install has no discovery cache, and the bar would say "No World of
       // Warcraft here yet" until the first open. After afterOpen, so an open's own scan
       // (queued there) is the one.
-      if (outcome === "ok" && Model.scanAsked(r.template, model.commands, [localLane.request], queues)) {
+      if (outcome === "ok" && Model.scanAsked(r.template, model.commands, [localLane.request], queues,
+          lastFullScanFailedAt, Date.now(), fullScanMaxAgeMs)) {
         request({ "resource": "status", "template": "status_full", "label": Model.copy("activity.read.scan"), "priority": "background" })
       }
+      return
+    }
+    // A scan (`status -v`, discovery's) that ended with no answer while the panel shows a
+    // good answer of this session keeps that answer and its views (omad-8c50i.31): the
+    // failure line says which read did not finish, no retry runs, and no background scan
+    // runs again for fullScanMaxAgeMs. A cached status that fails, or any failure with no
+    // answer behind it, is the card below.
+    if (r.template === "status_full" && phase === "ok" && lastRefreshMs > 0) {
+      lastFullScanFailedAt = Date.now()
+      lastError = failureOf(r, outcome, tail)
+      lastErrorResource = "status"
       return
     }
     // malformed, oversized, timeout, cancelled or stuck: no answer to show. The card says

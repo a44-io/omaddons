@@ -6231,10 +6231,16 @@ describe("the open", () => {
       ["older_than_its_own_max", [now - 5_000, now, 1_000, []], true],
       ["no_discovery_cache_yet", [now - 60_000, now, undefined, [{ action: "status" }]], true],
       ["other_recommendations", [now - 60_000, now, undefined, [{ action: "update" }]], false],
-    ], ([last, nowMs, max, commands]) => M.fullScanDue(last, nowMs, max, commands))
+      // omad-8c50i.31: within the max age of a scan that ended with no answer, none.
+      ["failed_a_minute_ago_never_made", [0, now, undefined, [], now - 60_000], false],
+      ["failed_a_minute_ago_hinted", [now - 60_000, now, undefined, [{ action: "status" }], now - 60_000], false],
+      ["failed_11_minutes_ago_hinted", [now - 11 * 60_000, now, undefined, [{ action: "status" }], now - 11 * 60_000], true],
+      ["failed_11_minutes_ago_old_scan", [now - M.FULL_SCAN_MAX_AGE_MS - 1, now, undefined, [], now - 11 * 60_000], true],
+    ], ([last, nowMs, max, commands, failed]) => M.fullScanDue(last, nowMs, max, commands, failed))
   })
 
   test("a status that asks for the scan gets it at once, open or not, and only once (omad-8c50i.5)", () => {
+    const NOW_MS = 1_000_000_000
     const hint = [{ action: "status" }]
     const cached = { resource: "status", template: "status" }
     const full = { resource: "status", template: "status_full" }
@@ -6247,7 +6253,12 @@ describe("the open", () => {
       ["a_scan_queued", ["status", hint, [cached], { local: [full], network: [] }], false],
       ["a_cached_status_queued", ["status", hint, [null], { local: [cached], network: [] }], true],
       ["another_resource_running", ["status", hint, [{ resource: "list", template: "list" }], {}], true],
-    ], ([template, commands, running, queues]) => M.scanAsked(template, commands, running, queues))
+      // omad-8c50i.31: a scan that ended with no answer a minute ago holds the hint back;
+      // 11 minutes ago it does not.
+      ["failed_a_minute_ago", ["status", hint, [cached], {}, NOW_MS - 60_000], false],
+      ["failed_11_minutes_ago", ["status", hint, [cached], {}, NOW_MS - 11 * 60_000], true],
+      ["failed_a_minute_ago_no_hint", ["status", [], [cached], {}, NOW_MS - 60_000], false],
+    ], ([template, commands, running, queues, failed]) => M.scanAsked(template, commands, running, queues, failed, NOW_MS))
   })
 })
 

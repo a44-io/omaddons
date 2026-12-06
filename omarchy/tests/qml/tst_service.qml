@@ -2007,6 +2007,67 @@ TestCase {
     compare(runs("status").length, statuses + 2, "no hint, no scan")
   }
 
+  // omad-8c50i.31: a background scan that takes too long while a good answer is on
+  // screen keeps that answer and its views: phase ok, no card, the client still listed,
+  // and the failure line says the scan didn't finish. Nothing loops: no retry, and no
+  // scan for a cached status that still asks for one. Rescan clients still runs at once,
+  // and its own timeout is the same failure line.
+  function test_a_scan_that_times_out_keeps_the_answer_and_never_loops() {
+    make({ "localDeadlineMs": 300, "retryDelaysMs": [60] })
+    var hint = { "commands": [{ "action": "status", "argv": ["omaddons", "status"] }] }
+    answer(lastRun("status"), statusEnvelope(0, hint))
+    compare(service.phase, "ok")
+    var listed = service.targets.length
+    verify(listed > 0)
+    var full = lastRun("status")
+    compare(words(full.command), ["status", "-v"])
+    tryVerify(function() { return service.outcomes.status === "timeout" }, 2000, "the silent scan times out")
+    compare([service.phase, service.phaseCard, service.targets.length], ["ok", null, listed])
+    compare(service.lastError.message, "Looking for clients didn't finish: omaddons took too long")
+    verify(service.lastFullScanFailedAt > 0)
+    var statuses = runs("status").length
+    wait(200)
+    compare(runs("status").length, statuses, "no retry")
+    // The widget start's checkpoint, and the cached status after it, which asks again.
+    answer(lastRun("backup"), envelope("backup create", { "targets": [] }))
+    var after = lastRun("status")
+    compare(words(after.command), ["status", "--cached", "-v"])
+    statuses = runs("status").length
+    answer(after, statusEnvelope(0, hint))
+    wait(50)
+    compare(runs("status").length, statuses, "no scan within the max age of the failed one")
+    // Rescan clients runs at once; it too times out into the failure line, never the card.
+    verify(service.rescan())
+    var rescan = lastRun("status")
+    compare(words(rescan.command), ["status", "-v"])
+    tryVerify(function() { return service.lastError !== null }, 2000, "the rescan times out")
+    compare([service.phase, service.phaseCard], ["ok", null])
+    compare(service.lastError.message, "Looking for clients didn't finish: omaddons took too long")
+  }
+
+  // omad-8c50i.31: with no answer yet, a scan that takes too long is the timeout card as
+  // before; so is a cached status that times out while an answer is held.
+  function test_a_scan_with_no_answer_behind_it_times_out_into_the_card() {
+    make({ "localDeadlineMs": 300, "retryDelaysMs": [60000] })
+    // The first cached status never answers: the card.
+    tryVerify(function() { return service.phase === "unreachable" }, 2000, "the first status times out")
+    compare(service.phaseCard.kind, "timeout")
+    // Rescan clients with nothing on screen: the card too.
+    verify(service.rescan())
+    compare(words(lastRun("status").command), ["status", "-v"])
+    tryVerify(function() { return service.outcomes.status === "timeout" && service.phase === "unreachable" }, 2000)
+    compare(service.phaseCard.kind, "timeout")
+    // An answer, then a cached status that times out: the card, as before.
+    service.refresh()
+    answer(lastRun("status"), statusEnvelope(0))
+    compare(service.phase, "ok")
+    answer(lastRun("backup"), envelope("backup create", { "targets": [] }))
+    var cached = lastRun("status")
+    compare(words(cached.command), ["status", "--cached", "-v"])
+    tryVerify(function() { return service.phase === "unreachable" }, 2000, "the cached status times out")
+    compare(service.phaseCard.kind, "timeout")
+  }
+
   // An open whose cached status waited behind a read, and which a refresh (the doorbell,
   // the poll) replaced in the queue: the first status that answers is still followed by
   // the open's quiet reads and its scan, once.
