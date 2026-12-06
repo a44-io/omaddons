@@ -51,9 +51,12 @@ Item {
   // The filter box has the keyboard: the frame's key catcher lets it type.
   readonly property bool typing: filterField.activeFocus
   readonly property bool filterShown: query !== "" || filterField.activeFocus
-  // The share header, once the list was read: a copy needs a managed addon in the scope.
-  readonly property bool canShare: !!svc && !!svc.lists
-  readonly property bool hasAddons: canShare && Model.installedRows(svc.lists, filter).length > 0
+  // The share header, once the list was read and with a client to act on: Paste needs a
+  // client on this computer in the scope, Copy a managed addon there too
+  // (Model.shareButtons, omad-8c50i.15). With neither, the header takes no room.
+  readonly property var share: svc ? Model.shareButtons(svc.lists, svc.targets, filter, svc.summary) : ({ "copy": false, "paste": false })
+  readonly property bool canShare: share.paste
+  readonly property bool hasAddons: share.copy
 
   readonly property color foreground: frame ? frame.foreground : Commons.Color.foreground
   readonly property color dim: frame ? frame.dim : Qt.darker(foreground, 1.55)
@@ -125,6 +128,9 @@ Item {
 
   // `y`: the scope's addon list on the clipboard. The corner toast's flash says what went
   // on it once wl-copy took it, or why nothing did (omad-92d5).
+  // With a client in scope and nothing managed, `y` still asks, so the player hears why
+  // nothing was copied (omad-8c50i.10); with no client to act on, it runs nothing
+  // (omad-8c50i.15).
   function copyList() {
     if (!canShare) return false
     var shown = frame
@@ -207,7 +213,7 @@ Item {
     Item {
       id: shareHeader
       objectName: "shareHeader"
-      visible: root.canShare
+      visible: root.canShare || root.hasAddons
       readonly property real natural: (copyButton.visible ? copyButton.width + Style.spacing.sm : 0) + pasteButton.width
       readonly property bool stacked: copyButton.visible && natural > width
       width: parent.width

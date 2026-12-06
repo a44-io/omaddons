@@ -1088,6 +1088,31 @@ TestCase {
     compare(header.height, 0)
   }
 
+  // omad-8c50i.15: a missing client's scope has no client to paste on. The missing card
+  // shows and no share button; Ctrl+V and y ask nothing. Back under All, with live
+  // clients beside it, both show again.
+  function test_a_missing_clients_scope_has_no_share_header() {
+    svc.lists = Model.reduceList(listing())
+    svc.targets = svc.targets.concat([{ "id": "classic", "displayName": "Mists of Pandaria Classic", "missing": true,
+      "running": false, "runningUnknown": false, "updates": null, "issues": [] }])
+    keyClick("2")
+    var header = findChild(content(), "shareHeader")
+    verify(header.visible, "under All, with live clients")
+    verify(findChild(header, "copyList").visible && findChild(header, "pasteList").visible)
+    findChild(view, "scope").choose("classic")
+    compare(view.filter, "classic")
+    var card = findChild(content(), "stateNotice")
+    verify(card !== null && card.visible, "the missing card")
+    verify(!header.visible, "no share header")
+    compare(header.height, 0)
+    keyClick(Qt.Key_V, Qt.ControlModifier)
+    keyClick("y")
+    compare(json(svc.sharePastes), json([]))
+    compare(json(svc.shareCopies), json([]))
+    findChild(view, "scope").choose("")
+    verify(header.visible)
+  }
+
   // The share buttons are on screen when Addons opens, whatever the list's length: above
   // the rows of a short list the frame scrolls (1 and 30 addons), and of a long one that
   // scrolls itself (60), which still fills the room left and no more (omad-8c50i.10).

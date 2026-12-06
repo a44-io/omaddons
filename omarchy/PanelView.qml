@@ -124,6 +124,9 @@ Item {
   readonly property var targets: svc && Array.isArray(svc.targets) ? svc.targets : []
   readonly property var machineIssues: svc && Array.isArray(svc.machineIssues) ? svc.machineIssues : []
   readonly property var selectedTarget: Model.targetById(targets, filter)
+  // No client on this computer (omad-8c50i.15): the welcome card's state, where Check for
+  // updates is dimmed and `c`, `U` and `b` run nothing; the card's own buttons act.
+  readonly property bool noClient: Model.noClient(summary, targets, filter)
   readonly property var lastChange: svc ? svc.lastChange : null
   readonly property var undo: Model.undoAction(lastChange)
   // `o`: the scoped client's AddOns, or under All the cursored row's (design doc §2.2).
@@ -638,7 +641,7 @@ Item {
   }
 
   function updateAll() {
-    if (busy) return false
+    if (busy || noClient) return false
     var request = Model.updateRequest(filter, Model.updateRows(svc.lists, filter, targets), targets)
     return report(svc.run(request.template, request.slots, request.label, request.shown))
   }
@@ -646,6 +649,7 @@ Item {
   // A check the full network lane could not take says so, never only on the console
   // (UX-42).
   function checkNow() {
+    if (noClient) return false
     if (svc.check() === false) laneFull()
     return true
   }
@@ -670,8 +674,9 @@ Item {
 
   function openAddOns() {
     if (!openArgv) {
-      // Under All with no row under the cursor: say how to choose one, never guess.
-      if (!filter) keyNote = Model.copy("client.choose")
+      // Under All with no row under the cursor: say how to choose one, never guess. With
+      // no client on this computer there is none to choose (omad-8c50i.15).
+      if (!filter && !noClient) keyNote = Model.copy("client.choose")
       return false
     }
     Quickshell.execDetached(Model.addonsDirArgv(Model.openTarget(targets, filter, cursorRowTarget())))
@@ -694,7 +699,7 @@ Item {
   // client was ever started there is nothing to back up: it says so and runs nothing
   // (Model.backupNothing, omad-8c50i.40).
   function backUp() {
-    if (busy || !svc) return false
+    if (busy || !svc || noClient) return false
     var nothing = Model.backupNothing(filter, targets)
     if (nothing !== "") return report(nothing)
     var request = Model.backupRequest(filter, targets)
@@ -1010,7 +1015,7 @@ Item {
                 Accessible.role: Accessible.Button
                 Accessible.name: tooltipText
                 readonly property bool spinning: !!root.svc && root.svc.checking === true
-                enabled: root.canAct
+                enabled: root.canAct && !root.noClient
                 opacity: enabled ? 1.0 : 0.4
                 foreground: root.foreground
                 fontFamily: root.fontFamily

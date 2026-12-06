@@ -1337,6 +1337,41 @@ describe("first run", () => {
     }
   })
 
+  // omad-8c50i.15: Paste list needs a client to act on, Copy list a managed addon too;
+  // with no client on this computer, Check for updates, U and b run nothing.
+  test("the share buttons need a client on this computer in the scope", () => {
+    const lists = M.reduceList(fixture("list"))
+    const summary = { targets: 2 }
+    const retail = { id: "retail" }
+    const era = { id: "era" }
+    const gone = { id: "wotlk", missing: true }
+    const empty = { id: "cata" }
+    const cases = [
+      ["no list read", null, [retail], "", summary, { copy: false, paste: false }],
+      ["no status yet: the list read alone", lists, [], "", null, { copy: true, paste: true }],
+      ["no client", lists, [], "", summary, { copy: false, paste: false }],
+      ["only a missing client", lists, [gone], "", summary, { copy: false, paste: false }],
+      ["live clients with addons", lists, [retail, era], "", summary, { copy: true, paste: true }],
+      ["one live client chosen", lists, [retail, era], "retail", summary, { copy: true, paste: true }],
+      ["a live client with no managed addon", lists, [retail, empty], "cata", summary, { copy: false, paste: true }],
+      ["a missing client chosen, another live", lists, [retail, gone], "wotlk", summary, { copy: false, paste: false }],
+      ["All with one live and one missing", lists, [retail, gone], "", summary, { copy: true, paste: true }],
+      ["clients listed, no summary: a missing one chosen", lists, [retail, gone], "wotlk", null, { copy: false, paste: false }],
+      ["clients listed, no summary: only missing ones", lists, [gone], "", null, { copy: false, paste: false }],
+    ]
+    for (const [label, l, targets, filter, s, expected] of cases) {
+      expect([label, M.shareButtons(l, targets, filter, s)]).toEqual([label, expected])
+    }
+    // The welcome card's state: no client, under All.
+    const model = noClients()
+    expect(M.noClient(model.summary, model.targets, "")).toBe(true)
+    expect(M.noClient(model.summary, [gone], "")).toBe(true)
+    expect(M.noClient(model.summary, [retail], "")).toBe(false)
+    expect(M.noClient(null, [], "")).toBe(false)
+    // A missing client chosen is the missing card's state, not this one.
+    expect(M.noClient(model.summary, [gone], "wotlk")).toBe(false)
+  })
+
   test("the path box takes a folder from / or ~/, one line, and says why when it cannot", () => {
     const home = CONTEXT.HOME
     const cases = [

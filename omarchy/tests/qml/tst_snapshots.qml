@@ -829,6 +829,19 @@ TestCase {
     shoot("phase-no-clients")
   }
 
+  // omad-8c50i.15: the Addons view with no client on this computer is the welcome card
+  // alone, with no share header above it and Check for updates dimmed.
+  function test_installed_no_clients() {
+    var scene = { "status": the("status-none"), "list": { "text": ok("list", { "targets": [] }) },
+      "errors": { "text": ok("errors", { "targets": [] }) }, "backups": { "text": ok("backup list", { "targets": [] }) } }
+    open(scene, "installed")
+    var header = findChild(frame.current, "shareHeader")
+    verify(header !== null && !header.visible, "no share header")
+    compare(header.height, 0)
+    verify(!findChild(frame, "checkButton").enabled)
+    shoot("installed-no-clients")
+  }
+
   // The welcome card's Add a client folder (1n2p.32): the page with its path box, a
   // relative path refused in words.
   function test_first_run_add_client() {

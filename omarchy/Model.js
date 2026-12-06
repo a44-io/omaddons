@@ -1276,6 +1276,28 @@ function syncRequest(filter, targets) {
   return { "template": "sync_all", "slots": {}, "label": copy("share.paste.label") }
 }
 
+// The Addons view's share buttons (omad-8c50i.15): `{copy, paste}`. Both need the list
+// read (`lists`) and a client on this computer to act on: under All, one client that
+// isn't missing; under one client (`filter`), that client present. Copy also needs a
+// managed addon in the scope (omad-8c50i.10). Before `status` answers (no summary and no
+// client listed: a first load or a failed read) no client is known missing, so only the
+// list read counts, as before.
+function shareButtons(lists, targets, filter, summary) {
+  if (!lists) return { "copy": false, "paste": false }
+  var f = str(filter)
+  var all = Array.isArray(targets) ? targets : []
+  var live = liveTargets(all)
+  var known = !!summary || all.length > 0
+  var present = !known || (f ? !!targetById(live, f) : live.length > 0)
+  return { "copy": present && installedRows(lists, f).length > 0, "paste": present }
+}
+
+// No client on this computer to act on (omad-8c50i.15): the welcome card's state
+// (Model.viewState), where every control outside the card runs nothing.
+function noClient(summary, targets, filter) {
+  return !str(filter) && welcomeCard(summary, targets) !== null
+}
+
 // An export's answer as what a copy puts on the clipboard: `{ok, text, entries, line}`,
 // `line` the flash's words before wl-copy answers (copyFlash says whether it took the
 // text). Nothing to copy, or an export that failed, is `ok: false` with why.
@@ -6339,6 +6361,8 @@ if (typeof module !== "undefined") {
     pasteArgv: pasteArgv,
     exportRequest: exportRequest,
     syncRequest: syncRequest,
+    shareButtons: shareButtons,
+    noClient: noClient,
     exportedList: exportedList,
     syncSheet: syncSheet,
     finishSheet: finishSheet,

@@ -181,6 +181,40 @@ TestCase {
     compare(Model.liveTargets(service.targets).length, 1)
   }
 
+  // omad-8c50i.15: with no client on this computer only the welcome card acts. The
+  // Addons view has no share header and it takes no room; Ctrl+V and y read no clipboard
+  // and preview nothing; Check for updates is dimmed; c, U and b run nothing; no notice.
+  function test_with_no_client_nothing_outside_the_card_acts() {
+    settle(scene("status-none"))
+    frame.showView("installed")
+    settle(scene("status-none"))
+    verify(welcome() !== null, "the Addons view welcomes")
+    verify(frame.noClient)
+    var header = child("shareHeader", frame.currentView)
+    verify(!header.visible, "no share header")
+    compare(header.height, 0)
+    verify(!child("checkButton").enabled, "Check for updates is dimmed")
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
+    var before = ProcessRegistry.launches.length
+    keyClick(Qt.Key_V, Qt.ControlModifier)
+    keyClick("y")
+    keyClick("c")
+    keyClick("U")
+    keyClick("b")
+    keyClick("o")
+    wait(30)
+    compare(ProcessRegistry.launches.slice(before).map(function(l) { return l.command.join(" ") }), [],
+      "no clipboard read, no preview, no check, no update, no backup")
+    compare(Quickshell.detachedCommands, [], "no folder opened")
+    compare(frame.notice, "")
+    compare(frame.keyNote, "", "o says nothing: there is no client to choose")
+    verify(!child("openButton").enabled)
+    compare(child("checkButton").enabled, false)
+    // The card's own Scan again still acts.
+    press(welcome(), "Scan again")
+    verify(runningOf("status") !== null)
+  }
+
   function test_a_client_is_added_by_its_folder_from_the_path_box_and_the_panel_moves_on() {
     settle(scene("status-none"))
     frame.showView("updates")
