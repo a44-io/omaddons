@@ -834,6 +834,37 @@ mod tests {
     use crate::error::{Error, Suggestion};
     use crate::inventory::FolderClass;
 
+    /// omad-8c50i.32: README's `doctor fix` refusals name every `doctor_refused` reason
+    /// the contract has, so the next one added can't be missed there.
+    #[test]
+    fn readme_names_every_doctor_refused_reason() {
+        let DetailSpec::Object(fields) = &DOCTOR_REFUSED else {
+            panic!("doctor_refused's details are an object");
+        };
+        let reasons = fields
+            .iter()
+            .find(|f| f.key == "reason")
+            .map(|f| f.spec)
+            .expect("doctor_refused has a reason");
+        let DetailSpec::Enum(reasons) = reasons else {
+            panic!("doctor_refused's reason is an enum");
+        };
+        let readme = include_str!("../../README.md");
+        let line = readme
+            .lines()
+            .find(|l| l.starts_with("- **Refusals** before anything changes are `doctor_refused`"))
+            .expect("README's doctor fix lists its refusals");
+        let missing: Vec<&str> = reasons
+            .iter()
+            .copied()
+            .filter(|reason| !line.contains(&format!("`{reason}`")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "README's doctor fix refusals miss {missing:?}"
+        );
+    }
+
     #[test]
     fn every_code_has_a_well_formed_object_spec() {
         assert_eq!(COMMON.well_formed(), Ok(()), "COMMON: {COMMON:?}");
