@@ -113,7 +113,6 @@ var keyScopes = View.keyScopes
 var keyRows = View.keyRows
 var keyRow = View.keyRow
 var panelKey = View.panelKey
-var onboardingKey = View.onboardingKey
 var dialogKey = View.dialogKey
 var helpKey = View.helpKey
 var actionRow = View.actionRow
@@ -1879,8 +1878,8 @@ function issueFix(action, targets) {
     return way("go", { "kind": "view", "view": "installed", "target": p.target },
       copy(p.target ? "issues.fix.addons" : "issues.fix.addons.all", { "owner": owner }))
   }
-  // `adopt -t <id>` alone is a report; the take-over flow is the frame's (first run,
-  // 1n2p.32): its preview, then the plan sheet.
+  // `adopt -t <id>` alone is a report; the take-over flow is the frame's (1n2p.32): its
+  // preview, then the plan sheet.
   if (p.path === "adopt" && plain && p.target) {
     return way("go", { "kind": "adopt", "view": "installed", "target": p.target }, copy("issues.fix.take_over", { "owner": owner }))
   }
@@ -1968,15 +1967,13 @@ function targetOf(target) {
     "runningUnknown": target.running === null,
     // Why it needs attention, typed (`journal_pending`: an interrupted change, 1n2p.34).
     "attention": stringList(target.attention),
-    // Folders omaddons does not manage there (the first run's take-over, 1n2p.32).
-    "unmanaged": target.folders && typeof target.folders === "object" ? num(target.folders.unmanaged) : 0,
     // From `status -v`: where `o` opens Interface/AddOns.
     "clientDir": str(target.client_dir),
     "missing": target.missing === true,
     "addons": target.addons && typeof target.addons === "object" ? num(target.addons.total) : null,
     // Unmanaged folders a take-over would adopt (the catalog's, and those their TOCs
     // identify, omad-3oru), and dependencies nothing needs: what the Issues view's
-    // suggestions and the first run's card count (1n2p.28).
+    // suggestions count (1n2p.28).
     "adoptable": num(target.adoptable),
     // The addons those folders make (omad-8c50i.8); null from a binary without it.
     "adoptableAddons": typeof target.adoptable_addons === "number" ? num(target.adoptable_addons) : null,
@@ -2609,64 +2606,26 @@ function keyHintLine(pluginId) {
     + JSON.stringify(str(pluginId)) + " })"
 }
 
-// The client a take-over offers next: the first live client in `filter`'s scope, in
-// order, that manages no addon and holds folders a take-over would adopt (`status`'s
-// `adoptable`, omad-3oru: an offer whose Take over finds nothing is never made), and
-// that `skip` (optional) passes over; null for none. The first run's card and the
-// Updates view's empty state both ask it, so they never name different clients
-// (omad-8c50i.4).
-function takeOverTarget(targets, filter, skip) {
+// The client the Updates view's empty state offers to take over (omad-8c50i.4): the first
+// live client in `filter`'s scope, in order, that manages no addon and holds folders a
+// take-over would adopt (`status`'s `adoptable`, omad-3oru: an offer whose Take over
+// finds nothing is never made); null for none.
+function takeOverTarget(targets, filter) {
   var live = liveTargets(scopeTargets(targets, filter))
   for (var i = 0; i < live.length; i++) {
     var t = live[i]
-    if (num(t.addons) === 0 && num(t.adoptable) > 0 && !(typeof skip === "function" && skip(t))) return t
+    if (num(t.addons) === 0 && num(t.adoptable) > 0) return t
   }
   return null
 }
 
-// What a take-over of `t` (a `targetOf` client) would adopt, as the first run's card and
-// the Issues view's suggestion both count it (omad-8c50i.8): `{n, addons}`, `status`'s
-// `adoptable_addons` in addons; from a binary without it, `adoptable`, which counts
-// folders, in folders, never called addons.
+// What a take-over of `t` (a `targetOf` client) would adopt, as the Issues view's
+// suggestion counts it (omad-8c50i.8): `{n, addons}`, `status`'s `adoptable_addons` in
+// addons; from a binary without it, `adoptable`, which counts folders, in folders, never
+// called addons.
 function takeOverCount(t) {
   if (t && typeof t.adoptableAddons === "number") return { "n": t.adoptableAddons, "addons": true }
   return { "n": t ? num(t.adoptable) : 0, "addons": false }
-}
-
-// The first run's card above the views (1n2p.32, design doc §6.4): take over the addons
-// already on a client that manages none, one client at a time. BugGrabber is offered
-// only where Lua errors are read, in the Errors view's own section for each client that
-// records none (omad-8c50i.20), and the keybinding tip is a suggestion in the Issues view
-// (issueSections, omad-8c50i.21), so no card comes and goes as reads land. With no
-// client here, the views' welcome card comes first and this one never shows. `input` is
-// `{summary, targets, dismissed ({kind: [client ids]}, "Not now" for the shell's
-// lifetime)}`. A card is `{kind, target, title, sentence, action, buttons: [{name, text,
-// tooltip}]}`; null when none is due.
-function onboardingCard(input) {
-  var i = input && typeof input === "object" ? input : {}
-  if (!i.summary) return null
-  var live = liveTargets(i.targets)
-  if (live.length === 0) return null
-  var dismissed = i.dismissed && typeof i.dismissed === "object" ? i.dismissed : {}
-  var skipped = function(kind, id) { return Array.isArray(dismissed[kind]) && dismissed[kind].indexOf(id) !== -1 }
-  // A button with the key that presses it (omad-0f54m): Enter the first, n Not now.
-  var button = function(name, text) {
-    return { "name": name, "text": text, "tooltip": withKey(text, name === "not_now" ? "not_now" : "onboard", "onboarding") }
-  }
-  var notNow = button("not_now", copy("onboard.not_now"))
-  var name = function(t) { return t.displayName || t.id }
-  var t = takeOverTarget(live, "", function(x) { return skipped("adopt", x.id) })
-  if (t) {
-    // What the take-over adopts, then the folders it leaves, in the plan sheet's words.
-    var count = takeOverCount(t)
-    var others = num(t.unmanaged) - num(t.adoptable)
-    var sentence = copy(count.addons ? "onboard.adopt.sentence" : "onboard.adopt.sentence.folders", { "n": count.n })
-    if (others > 0) sentence += " " + copy("onboard.adopt.others", { "n": others })
-    return { "kind": "adopt", "target": t.id, "title": copy("onboard.adopt.title", { "client": name(t) }),
-      "sentence": sentence, "action": null,
-      "buttons": [button("take_over", copy("installed.take_over")), notNow] }
-  }
-  return null
 }
 
 // The path a player typed into the path box, made usable: surrounding blanks gone, a
@@ -4100,8 +4059,7 @@ function viewState(view, input) {
   if (view === "updates") {
     if (!filter && targets.length === 0) set("empty", "")
     // Nothing managed in scope has nothing to check (omad-8c50i.4, design doc §2.1 "First
-    // run"): the addons already there to take over, else Search. The take-over names the
-    // client the first run's card does, and stays after its Not now.
+    // run"): the addons already there to take over (takeOverTarget), else Search.
     else if (managesNone(targets, filter)) {
       var adopt = takeOverTarget(targets, filter)
       if (adopt) set("empty", copy("state.empty.updates.adopt", { "client": adopt.displayName || adopt.id }), stateAction("take_over"))
@@ -4452,7 +4410,7 @@ function suggestionText(action, parts, targets) {
     return copy(target ? "issues.suggest.update" : "issues.suggest.update.clients", slots)
   }
   if (action === "adopt") {
-    // The first run's card's count and unit (omad-8c50i.8).
+    // The take-over's count and unit (omad-8c50i.8).
     var count = takeOverCount(target)
     slots.n = count.n
     if (slots.n === 0) return copy("issues.suggest.adopt.unknown", slots)
@@ -6155,7 +6113,6 @@ if (typeof module !== "undefined") {
     clientPath: clientPath,
     KEY_HINT_KEY: KEY_HINT_KEY,
     keyHintLine: keyHintLine,
-    onboardingCard: onboardingCard,
     managesNone: managesNone,
     takeOverTarget: takeOverTarget,
     takeOverCount: takeOverCount,
@@ -6203,7 +6160,6 @@ if (typeof module !== "undefined") {
     keyScopes: keyScopes,
     keyRow: keyRow,
     panelKey: panelKey,
-    onboardingKey: onboardingKey,
     dialogKey: dialogKey,
     helpKey: helpKey,
     keyHint: keyHint,

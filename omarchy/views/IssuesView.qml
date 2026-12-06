@@ -32,7 +32,7 @@ Item {
   // The keybinding tip (Model.keyTipRow): due while `keyHint` is On and the panel was
   // opened by mouse in this shell session. Not now leaves it at once (the session's own
   // put-off, before the shell saves the setting); a copy keeps it while its flash shows.
-  readonly property bool tipPutAway: !!svc && !!svc.onboardingDismissed && Array.isArray(svc.onboardingDismissed.keyhint)
+  readonly property bool tipPutAway: !!svc && svc.keyTipPutAway === true
   readonly property var tips: ({
     "keyHint": !!svc && !tipPutAway && (Model.boolSetting(svc.settings, "keyHint", true) || copied === "s/keyhint"),
     "openedByMouse": !!svc && svc.openedByMouse === true, "pluginId": Model.PLUGIN_ID })
@@ -93,13 +93,6 @@ Item {
     return false
   }
 
-  // Whether the row under the cursor takes `action` itself, before the first run's card
-  // above the views (PanelView.act): the key tip's n.
-  function rowOwns(action, cursor) {
-    var row = cursor >= 0 && cursor < rows.length ? rows[cursor] : null
-    return action === "not_now" && !!row && row.tip === "keyhint"
-  }
-
   // Enter: the row's fix, else its explanation; the key tip's line copied.
   function activate(row) {
     if (row.primary === "fix") return runFix(row)
@@ -123,7 +116,7 @@ Item {
   function putAwayTip() {
     if (!svc || !frame) return false
     frame.settingRequested("keyHint", "Off")
-    svc.dismissOnboarding("keyhint", "")
+    svc.keyTipPutAway = true
     return true
   }
 

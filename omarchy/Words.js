@@ -602,7 +602,6 @@ var COPY = {
   "installed.sort.name": "Sorted by name",
   "installed.sort.recent": "Sorted by recently updated",
   "installed.sort.source": "Sorted by source",
-  "installed.take_over": "Take over",
   "installed.take_over.label": "Take over the addons on {client}",
   // Sharing an addon set (1n2p.37): the Addons view's share line, the copy's and the
   // paste's labels and what each says, and the sheet of a pasted list.
@@ -851,15 +850,6 @@ var COPY = {
   "welcome.sentence": "omaddons looked where Battle.net, Steam, Lutris, Heroic and Bottles keep their games, in ~/Games and in ~/.wine. Install the game with one of them and scan again, or add the folder where it is.",
   "welcome.rescan": "Scan again",
   "welcome.add": "Add a client folder",
-  "onboard.not_now": "Not now",
-  "onboard.adopt.title": "Take over the addons already on {client}?",
-  // What a take-over adopts, in addons (omad-8c50i.8), in the owner's words (omad-8c50i.13);
-  // in folders from a binary that does not count addons; then the folders it leaves.
-  "onboard.adopt.sentence": { "one": "1 addon there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.",
-    "other": "{n} addons there came by hand or from another addon manager. omaddons can manage them safely as they are and nothing will be reinstalled or moved in the process." },
-  "onboard.adopt.sentence.folders": { "one": "1 folder there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.",
-    "other": "{n} folders there came by hand or from another addon manager. omaddons can manage them safely as they are and nothing will be reinstalled or moved in the process." },
-  "onboard.adopt.others": { "one": "1 other folder there stays as it is, unmanaged.", "other": "{n} other folders there stay as they are, unmanaged." },
   "addclient.title": "Add a client",
   "addclient.sentence": "The folder that holds the game: the one with Wow.exe (or WowClassic.exe) and its Interface folder, or the one above _retail_ and _classic_. Type it from / or ~/.",
   "addclient.placeholder": "~/Games/World of Warcraft",

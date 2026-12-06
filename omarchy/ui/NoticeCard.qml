@@ -103,7 +103,7 @@ BorderSurface {
           required property int index
           objectName: "noticeButton_" + index
           text: String(modelData.text || "")
-          // A button a key presses names it (the first run's card, omad-0f54m).
+          // A button a key presses names it in its tooltip (omad-0f54m).
           tooltipText: String(modelData.tooltip || "")
           bordered: true
           foreground: root.foreground

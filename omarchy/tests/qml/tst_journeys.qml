@@ -21,7 +21,7 @@ import "Fixtures.js" as Fixtures
 //      sheet naming the dependency it adds, each client's plan applied in turn.
 //   J4 undo yesterday: History, the change's page, its undo previewed and applied.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
-//      over, BugGrabber offered.
+//      over from Issues, BugGrabber offered in Errors (no card above the views).
 //   J6 an undone update stays away (RG-36): with automatic updates on, the update undone
 //      from History; the next background check starts nothing; Updates shows the release
 //      skipped, and Offer again makes it an update row.
@@ -735,15 +735,27 @@ TestCase {
     compare(resultLine(), "Added Wrath 3.3.5a private server")
     settle(quiet("status-added"))
     tryVerify(function() { return frame.topPage === null }, 1000, "the page goes back once the client is here")
-    // Its folders taken over (the first-run card, over the binary's take-over scene).
+    // Its folders taken over from Issues' suggestion for it, over the binary's take-over
+    // scene: no card above the views offers it (omad-8c50i.38).
     var adoptable = quiet("status-adoptable")
     adoptable.list = the("list-adoptable")
     service.refresh()
     settle(adoptable)
-    var onboarding = child("onboardingCard")
-    tryVerify(function() { return onboarding.visible }, 1000)
-    compare(onboarding.title, "Take over the addons already on Retail?")
-    press(onboarding, onboarding.buttons[0].text, mouse)
+    compare(findChild(frame, "onboardingCard"), null, "no first-run card")
+    frame.showView("issues")
+    settle(adoptable)
+    var issues = frame.currentView
+    var offers = issues.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
+    compare(offers.map(function(r) { return r.target }), ["retail"])
+    if (mouse) {
+      var fix = child("issueButton_fix", child("issueRow_" + offers[0].index, issues))
+      compare(fix.text, "Take over Retail's addons")
+      click(fix)
+    } else {
+      frame.cursor = offers[0].index
+      frame.cursorActive = true
+      keyClick(Qt.Key_Return)
+    }
     answerChange("adopt", "adopt-preview")
     compare(sheet().title, "Take over 2 addons on Retail?")
     confirmSheet(mouse)
@@ -767,7 +779,7 @@ TestCase {
       return capture !== null && capture.visible
     }, 2000, "Classic Era's section offers BugGrabber")
     compare(capture.title, "Lua errors aren't recorded on Classic Era: install BugGrabber to record them.")
-    verify(!onboarding.visible || onboarding.title.indexOf("Lua errors") === -1, "no card above the views offers it")
+    compare(findChild(frame, "onboardingCard"), null, "no card above the views offers it")
     press(capture, "Install BugGrabber", mouse)
     var install = null
     tryVerify(function() { install = runningOf("install"); return install !== null }, 2000)

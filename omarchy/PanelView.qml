@@ -156,11 +156,6 @@ Item {
   property string cardNote: ""
   // An interrupted change `status` reports (Model.interruptedChange), on a live answer.
   readonly property var interrupted: svc && phase === "ok" && svc.interrupted ? svc.interrupted : null
-  // The first run's card above the views (Model.onboardingCard, 1n2p.32): the take-over,
-  // never beside an interrupted change or over a page.
-  readonly property var onboarding: !svc || phase !== "ok" || !!interrupted || !!topPage ? null : Model.onboardingCard({
-    "summary": svc.summary, "targets": targets, "dismissed": svc.onboardingDismissed || {} })
-
   // A widget setting the panel changes (the keybinding tip copied or put away, a setting
   // in the sheet): the bar copy saves it through Omarchy's shell, so the widget writes
   // no file.
@@ -498,18 +493,7 @@ Item {
   // The key `name` (Model.keyName's) where the panel stands: its KEYMAP action run, its
   // note shown when it acts only in other views, or nothing.
   function act(name) {
-    // The first run's card, while it shows, before the view (omad-0f54m): Enter with no
-    // row highlighted presses its first button, as a click does; n its Not now, unless
-    // the highlighted row puts itself away with n (the key tip in Issues, omad-8c50i.21).
     var key = Model.panelKey(name, keyContext)
-    var highlighted = cursorActive && rowCount > 0
-    var owns = highlighted && !!key && !!key.action && !!current && typeof current.rowOwns === "function"
-      && current.rowOwns(key.action, cursor) === true
-    var onCard = Model.onboardingKey(name, !!onboarding && !cardMode, highlighted, owns)
-    if (onCard !== "") {
-      keyNote = ""
-      return runOnboarding(onCard === "not_now" ? "not_now" : String(onboarding.buttons[0].name))
-    }
     keyNote = ""
     if (!key) return false
     if (key.action === null) {
@@ -743,16 +727,6 @@ Item {
     return report(svc.run("adopt_target", { "target": target }, Model.copy("installed.take_over.label", { "client": client })))
   }
 
-  // The first run's card (1n2p.32): its take-over, or Not now (for the shell's lifetime).
-  function runOnboarding(name) {
-    var card = onboarding
-    if (!svc || !card) return false
-    if (name === "take_over") return takeOver(card.target)
-    if (name !== "not_now") return false
-    svc.dismissOnboarding(card.kind, card.target)
-    return true
-  }
-
   // The failure card's Copy details.
   function copyErrorDetails() {
     if (!svc || !lastError) return false
@@ -799,7 +773,7 @@ Item {
     }
     if (name === "backup") return backUp()
     // Updates with nothing managed (omad-8c50i.4): take over the client the view names,
-    // which is the one the first run's card names, through the card's own plan sheet.
+    // through the take-over's plan sheet, as Issues' suggestion does.
     if (name === "take_over") {
       var offer = Model.takeOverTarget(targets, filter)
       return !!offer && takeOver(offer.id)
@@ -1223,21 +1197,6 @@ Item {
             onClicked: function(name) { if (name === "show") root.showInterrupted() }
           }
 
-          // The first run's card (1n2p.32): take over a client's addons.
-          NoticeCard {
-            objectName: "onboardingCard"
-            visible: !!root.onboarding
-            width: parent.width
-            kind: "info"
-            title: root.onboarding ? root.onboarding.title : ""
-            body: root.onboarding ? root.onboarding.sentence : ""
-            buttons: root.onboarding ? root.onboarding.buttons : []
-            foreground: root.foreground
-            urgent: root.urgent
-            fontFamily: root.fontFamily
-            onClicked: function(name) { root.runOnboarding(name) }
-          }
-
           // ---------- A page: its back button, then the page itself ----------
           Button {
             objectName: "backButton"
@@ -1635,7 +1594,7 @@ Item {
 
       Repeater {
         objectName: "helpSections"
-        model: root.helpOpen ? Model.helpSections(root.keyContext, !!root.onboarding && !root.cardMode) : []
+        model: root.helpOpen ? Model.helpSections(root.keyContext) : []
 
         Column {
           required property var modelData

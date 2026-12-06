@@ -1307,7 +1307,7 @@ describe("first run", () => {
     gone.data.targets[0].missing = true
     const g = M.reduceStatus(gone)
     expect(M.welcomeCard(g.summary, g.targets).kind).toBe("welcome")
-    // No onboarding sentence names an omaddons command line.
+    // No sentence of the welcome card or the path box names an omaddons command line.
     const commandLine = /\bomaddons (install|update|remove|undo|status|targets|adopt|errors|backup|doctor|search|list|outdated|apply|config|omarchy)\b|(^|\s)--?[a-z]/
     for (const id of Object.keys(M.COPY).filter((k) => /^(welcome|addclient)\./.test(k))) {
       expect([id, commandLine.test(String(M.COPY[id]))]).toEqual([id, false])
@@ -1351,20 +1351,17 @@ describe("first run", () => {
     expect(M.welcomeCard(added.summary, added.targets)).toBeNull()
   })
 
-  test("the card and Updates offer the same take-over, and Updates keeps it after Not now (omad-8c50i.4)", () => {
+  test("Updates offers the take-over of the first client that manages nothing (omad-8c50i.4)", () => {
     const adoptable = M.reduceStatus(fixture("status-adoptable"))
-    const input = { summary: adoptable.summary, targets: adoptable.targets, dismissed: {} }
-    const card = M.onboardingCard(input)
-    expect(M.takeOverTarget(adoptable.targets, "").id).toBe(card.target)
-    expect(M.takeOverTarget(adoptable.targets, card.target).id).toBe(card.target)
-    expect(M.takeOverTarget(adoptable.targets, "", (t) => t.id === card.target)).toBeNull() // ubs:ignore — client ids, not secrets
+    expect(M.takeOverTarget(adoptable.targets, "").id).toBe("retail")
+    expect(M.takeOverTarget(adoptable.targets, "retail").id).toBe("retail")
     expect(M.takeOverTarget([], "")).toBeNull()
+    // Folders nothing identifies: no take-over, whose Take over… would find nothing (omad-3oru).
+    expect(M.takeOverTarget(adoptable.targets.map((t) => Object.assign({}, t, { adoptable: 0 })), "")).toBeNull()
     const service = { targets: adoptable.targets, lists: M.reduceList(fixture("list-adoptable")), reading: [], outcomes: {} }
     const view = M.viewState("updates", { service, filter: "", rows: 0, allRows: 0, nowMs: NOW })
     expect([view.state, view.sentence, view.action.name])
       .toEqual(["empty", "No addons managed yet. Take over the ones already on Retail, or find more in Search.", "take_over"])
-    // Not now hides the card for the shell's lifetime; Updates offers it still.
-    expect(M.onboardingCard(Object.assign({}, input, { dismissed: { adopt: [card.target] } }))).toBeNull()
     expect(M.managesNone(adoptable.targets, "")).toBe(true)
     // Once an addon is managed there, nothing is offered and the usual states come back.
     const adopted = M.reduceStatus(fixture("status-adopted"))
@@ -1372,88 +1369,60 @@ describe("first run", () => {
     expect(M.takeOverTarget(adopted.targets, "")).toBeNull()
   })
 
-  test("the take-over card and the Issues suggestion count the same addons, or folders from a binary that cannot (omad-8c50i.8)", () => {
-    // The QA scene: DBM's 8 folders and WeakAuras' 5 are 2 addons; 1 homemade folder stays.
+  test("the Issues suggestion counts the addons a take-over adopts, or folders from a binary that cannot (omad-8c50i.8)", () => {
+    // The QA scene: DBM's 8 folders and WeakAuras' 5 are 2 addons.
     const raw = (counts) => {
       const env = JSON.parse(JSON.stringify(fixture("status-adoptable")))
       const t = env.data.targets[0]
-      t.folders.unmanaged = counts.unmanaged
       t.adoptable = counts.adoptable
       if (counts.addons === undefined) delete t.adoptable_addons
       else t.adoptable_addons = counts.addons
       return M.reduceStatus(env)
     }
-    const told = (status) => {
-      const card = M.onboardingCard({ summary: status.summary, targets: status.targets, dismissed: {} })
-      const suggestion = M.suggestionText("adopt", M.argvParts(["omaddons", "adopt", "-t", "retail"]), status.targets)
-      return [card.sentence, suggestion]
-    }
-    const manage = "omaddons can manage them safely as they are and nothing will be reinstalled or moved in the process."
-    const qa = raw({ unmanaged: 14, adoptable: 13, addons: 2 })
+    const told = (status) => M.suggestionText("adopt", M.argvParts(["omaddons", "adopt", "-t", "retail"]), status.targets)
+    const qa = raw({ adoptable: 13, addons: 2 })
     expect(M.takeOverCount(M.targetById(qa.targets, "retail"))).toEqual({ n: 2, addons: true })
-    expect(told(qa)).toEqual([
-      "2 addons there came by hand or from another addon manager. " + manage + " 1 other folder there stays as it is, unmanaged.",
-      "2 addons on Retail were installed by hand or by another addon manager."])
-    // One addon, and nothing left over: the singular, and no line about other folders.
-    expect(told(raw({ unmanaged: 3, adoptable: 3, addons: 1 }))).toEqual([
-      "1 addon there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.",
-      "1 addon on Retail was installed by hand or by another addon manager."])
+    expect(told(qa)).toBe("2 addons on Retail were installed by hand or by another addon manager.")
+    expect(told(raw({ adoptable: 3, addons: 1 }))).toBe("1 addon on Retail was installed by hand or by another addon manager.")
     // A binary without `adoptable_addons`: the folders `adoptable` counts, never called addons.
-    const older = raw({ unmanaged: 14, adoptable: 13 })
+    const older = raw({ adoptable: 13 })
     expect(M.takeOverCount(M.targetById(older.targets, "retail"))).toEqual({ n: 13, addons: false })
-    expect(told(older)).toEqual([
-      "13 folders there came by hand or from another addon manager. " + manage + " 1 other folder there stays as it is, unmanaged.",
-      "13 folders on Retail were installed by hand or by another addon manager."])
-    expect(told(raw({ unmanaged: 1, adoptable: 1 }))[0])
-      .toBe("1 folder there came by hand or from another addon manager. omaddons can manage it safely as it is and nothing will be reinstalled or moved in the process.")
-    // Neither sentence has a colon (omad-8c50i.13).
-    for (const text of told(qa).concat(told(older))) expect(text).not.toContain(":")
+    expect(told(older)).toBe("13 folders on Retail were installed by hand or by another addon manager.")
+    // No colon (omad-8c50i.13).
+    for (const text of [told(qa), told(older)]) expect(text).not.toContain(":")
     expect(M.takeOverCount(null)).toEqual({ n: 0, addons: false })
   })
 
-  test("the first run's card is the take-over alone: never BugGrabber, never the key tip", () => {
-    const adoptable = M.reduceStatus(fixture("status-adoptable"))
-    // keyHint and openedByMouse as a first mouse open has them: the card never reads them
-    // (omad-8c50i.21).
-    const input = (status, extra) => Object.assign({ summary: status.summary, targets: status.targets,
-      dismissed: {}, keyHint: true, openedByMouse: true, pluginId: "a44.fixture" }, extra || {})
-    // Take over: a client that manages nothing, with folders there.
-    const adopt = M.onboardingCard(input(adoptable))
-    expect([adopt.kind, adopt.target, adopt.title, adopt.buttons.map((b) => b.name)])
-      .toEqual(["adopt", "retail", "Take over the addons already on Retail?", ["take_over", "not_now"]])
-    // Each button names the key that presses it (omad-0f54m).
-    expect(adopt.buttons.map((b) => b.tooltip)).toEqual(["Take over (Enter)", "Not now (n)"])
-    // Foo and Bar, one folder each: 2 addons. Loose and Curse stay (omad-8c50i.8, .13).
-    expect(adopt.sentence).toBe("2 addons there came by hand or from another addon manager. omaddons can manage them safely as they are " +
-      "and nothing will be reinstalled or moved in the process. 2 other folders there stay as they are, unmanaged.")
-    // Folders nothing identifies: no take-over card, whose Take over… would find nothing
-    // (omad-3oru), and no other card after it.
-    const unidentified = Object.assign({}, adoptable, { targets: adoptable.targets.map((t) => Object.assign({}, t, { adoptable: 0 })) })
-    expect(M.onboardingCard(input(unidentified))).toBeNull()
-    // Not now: nothing after it. The key tip is the Issues view's (omad-8c50i.21).
-    expect(M.onboardingCard(input(adoptable, { dismissed: { adopt: ["retail"] } }))).toBeNull()
-    // Classic Era records no Lua errors, and the errors read knows its BugGrabber build:
-    // still no card offers it (omad-8c50i.20). The Errors view's own section does, so an
-    // errors read landing never changes the card above the views.
-    const errs = M.reduceStatus(fixture("status-errors"))
-    expect(errs.targets.find((t) => t.id === "era").errors.capture).toBe("none")
-    const read = M.reduceErrors(fixture("errors"))
-    expect(M.onboardingCard(input(errs))).toBeNull()
-    expect(M.onboardingCard(input(errs, { errors: read }))).toBeNull()
+  // omad-8c50i.38: no first-run card. Every client with addons to take over has its own
+  // take-over in Issues' Suggested, as status recommends it; BugGrabber is the Errors
+  // view's (omad-8c50i.20) and the key tip Issues' (omad-8c50i.21).
+  test("no card above the views makes a first-run offer: each client's take-over is its own suggestion in Issues", () => {
+    expect(M.onboardingCard).toBeUndefined()
     expect(M.needsCaptureRead).toBeUndefined()
-    // The Errors view's section still offers that build.
-    const era = M.errorSections(read, errs.targets, "", Date.parse("2100-01-01T00:00:00Z")).find((s) => s.target === "era")
+    expect(Object.keys(M.COPY).filter((id) => /^onboard\./.test(id))).toEqual([])
+    // Every client of the clients fixture holds addons to take over and manages none.
+    const env = JSON.parse(JSON.stringify(fixture("status-clients")))
+    const live = env.data.targets.filter((t) => t.missing !== true)
+    expect(live.length).toBeGreaterThan(2)
+    for (const t of env.data.targets) {
+      t.adoptable = 2
+      t.adoptable_addons = 1
+      t.issues = []
+    }
+    env.commands = live.map((t) => {
+      const argv = ["omaddons", "adopt", "-t", t.id]
+      return { action: "adopt", argv, command: argv.join(" "), runnable: true, terminal: false }
+    })
+    const status = M.reduceStatus(env, NOW)
+    const rows = M.issueRows(M.issueSections(status.targets, [], "", [], status.commands))
+    expect(rows.map((r) => [r.kind, r.target, r.go])).toEqual(live.map((t) => ["suggestion", t.id, { kind: "adopt", view: "installed", target: t.id }]))
+    expect(rows.map((r) => r.title)).toEqual(live.map((t) =>
+      "1 addon on " + M.sheetClient(status.targets, t.id, "") + " was installed by hand or by another addon manager."))
+    // The Errors view's section still offers BugGrabber where nothing records Lua errors.
+    const errs = M.reduceStatus(fixture("status-errors"))
+    const era = M.errorSections(M.reduceErrors(fixture("errors")), errs.targets, "", Date.parse("2100-01-01T00:00:00Z")).find((s) => s.target === "era")
     expect([era.capture.text, era.capture.action.argv]).toEqual(["Lua errors aren't recorded on Classic Era: install BugGrabber to record them.",
       ["omaddons", "install", "buggrabber", "-t", "era"]])
-    // With no client here, the views' welcome card comes first: none of these.
-    const none = M.reduceStatus(fixture("status-none"))
-    expect(M.onboardingCard(input(none))).toBeNull()
-    expect(M.onboardingCard(input(adoptable, { summary: null }))).toBeNull()
-    // No onboarding sentence names an omaddons command line.
-    for (const id of Object.keys(M.COPY).filter((k) => /^onboard\./.test(k))) {
-      const words = typeof M.COPY[id] === "string" ? [M.COPY[id]] : Object.values(M.COPY[id])
-      for (const w of words) expect([id, /\bomaddons (install|adopt|targets|errors|status)\b/.test(w)]).toEqual([id, false])
-    }
   })
 
   test("targets add takes only an absolute path, after --", () => {
@@ -1894,22 +1863,15 @@ describe("the key map", () => {
 
   // omad-0f54m (design J5): the first run's card is looked up before the view, while it
   // shows: Enter presses its first button unless a row is highlighted, n its Not now.
-  test("the first run's card takes Enter with no row highlighted, and n for Not now", () => {
-    table([
-      ["enter_presses_its_first_button", ["Enter", true, false], "onboard"],
-      ["space_too", ["Space", true, false], "onboard"],
-      ["a_highlighted_row_keeps_enter", ["Enter", true, true], ""],
-      ["n_is_not_now", ["n", true, false], "not_now"],
-      ["n_with_a_row_highlighted_too", ["n", true, true], "not_now"],
-      // The key tip's row in Issues, highlighted, keeps its n (omad-8c50i.21).
-      ["a_highlighted_row_that_owns_n_keeps_it", ["n", true, true, true], ""],
-      ["owning_n_needs_the_highlight", ["n", true, false, true], "not_now"],
-      ["owning_n_never_takes_enter_from_an_unhighlighted_card", ["Enter", true, false, true], "onboard"],
-      ["no_card_no_enter", ["Enter", false, false], ""],
-      ["no_card_no_n", ["n", false, false], ""],
-      ["a_view_key_stays_the_views", ["u", true, false], ""],
-      ["nothing", ["", true, false], ""],
-    ], ([name, shows, highlighted, owns]) => M.onboardingKey(name, shows, highlighted, owns))
+  // omad-8c50i.38: no first-run card takes a key. Enter, Space and n are each view's own,
+  // as its rows say, highlighted row or not.
+  test("Enter, Space and n are the views' own: no card above the views takes them", () => {
+    expect(M.onboardingKey).toBeUndefined()
+    expect(M.KEYMAP.filter((r) => r.context === "onboarding")).toEqual([])
+    expect(M.KEY_CONTEXTS.map((c) => c.id)).not.toContain("onboarding")
+    for (const v of M.VIEWS) {
+      expect([v, M.panelKey("Enter", v).action, M.panelKey("Space", v).action]).toEqual([v, "enter", "enter"])
+    }
     // n is the Issues view's (the key tip put away, omad-8c50i.21), says it does nothing
     // in every other view, is no key of the frame, and the catcher never keeps it.
     for (const v of M.VIEWS) {
@@ -1918,8 +1880,7 @@ describe("the key map", () => {
     }
     expect(M.keyRow("n", "panel")).toBeNull()
     expect(CATCHER).not.toContain("n")
-    expect(M.withKey("Take over", "onboard", "onboarding")).toBe("Take over (Enter)")
-    expect(M.withKey("Not now", "not_now", "onboarding")).toBe("Not now (n)")
+    expect(M.withKey("Not now", "not_now", "issues")).toBe("Not now (n)")
   })
 
   test("no key is bound twice where one lookup reads", () => {
@@ -2059,10 +2020,8 @@ describe("the key map", () => {
     expect(titles("search")).toEqual(["Search", "Search box", "Every view", "Anywhere", "Dialog"])
     expect(titles("installed")).toEqual(["Addons", "Filter box", "Every view", "Anywhere", "Dialog"])
     expect(titles("card")).toEqual(["Problem card", "Anywhere", "Dialog"])
-    // While the first run's card shows, its keys come first, as it does (omad-0f54m).
-    const carded = M.helpSections("updates", true)
-    expect(carded.map((s) => s.title)).toEqual(["First-run card", "Updates", "Every view", "Anywhere", "Dialog"])
-    expect(carded[0].rows.map((r) => r.hint)).toEqual(["Enter", "n"])
+    // No first-run card, so no section of its own anywhere (omad-8c50i.38).
+    for (const v of M.VIEWS.concat(["page", "card"])) expect([v, titles(v).includes("First-run card")]).toEqual([v, false])
     const updates = M.helpSections("updates")[0]
     expect(updates.rows.map((r) => r.hint)).toEqual(["Enter", "u", "p", "e", "S", "/"])
     expect(updates.rows[0]).toEqual({ hint: "Enter", label: "open the addon's page" })

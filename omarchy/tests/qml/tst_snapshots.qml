@@ -990,12 +990,8 @@ TestCase {
     var scene = everyday()
     scene.list = the("list-markers")
     open(scene, "installed")
-    // At this zoom the first run's card would fill the panel: Not now, so the render
-    // shows the header.
-    frame.runOnboarding("not_now")
     frame.uiScale = 2.0
     settle(scene)
-    verify(!frame.onboarding)
     verify(findChild(frame.currentView, "copyList").visible)
     shoot("installed-short-400-text-zoom")
   }

@@ -11,7 +11,9 @@ import "Fixtures.js" as Fixtures
 // The first run (1n2p.32) on the real Service and frame, over envelopes the binary
 // wrote for a home where discovery finds no client (pipeline step 1's first-run scene):
 // the welcome card in every view, Scan again, and a client added by its folder from the
-// path box, with no terminal; the panel moves on once the scan lists it.
+// path box, with no terminal; the panel moves on once the scan lists it. Then a home
+// with addons to take over: no card above the views offers anything (omad-8c50i.20, .21,
+// .38); Issues suggests each take-over and the key tip, and Errors offers BugGrabber.
 TestCase {
   id: testCase
   name: "Onboarding"
@@ -268,12 +270,12 @@ TestCase {
     compare(service.targets[0].addons, 2, "Foo and Bar are managed now")
   }
 
-  // ---- the cards above the views (1n2p.32): one at a time, each with Not now
+  // ---- no card above the views (omad-8c50i.20, .21, .38)
 
-  function onboardingCard() { return child("onboardingCard") }
-
-  function pressCard(index) {
-    findChild(onboardingCard(), "noticeButton_" + index).clicked()
+  // No first-run card exists: nothing above the views offers a take-over, BugGrabber or
+  // the key tip.
+  function noCardAbove(where) {
+    compare(findChild(frame, "onboardingCard"), null, "no first-run card" + (where ? ": " + where : ""))
   }
 
   // The clipboard's launches (omad-phcg: each copy is a wl-copy process of its own).
@@ -281,65 +283,51 @@ TestCase {
     return ProcessRegistry.launches.filter(function(l) { return l.command[0] === "wl-copy" })
   }
 
-  function test_take_over_comes_first_and_not_now_puts_it_off() {
+  // omad-8c50i.38: a client with addons to take over and nothing managed. No card above
+  // any view offers it; Issues does, and Enter on its row previews the take-over. With
+  // no row highlighted, Enter, Space and n in Updates run nothing, and the key reference
+  // has no first-run section.
+  function test_the_take_over_is_an_issues_suggestion_and_no_card_offers_it() {
     var answers = scene("status-adoptable")
     answers.list = the("list-adoptable")
     settle(answers)
-    verify(onboardingCard().visible)
-    compare(onboardingCard().title, "Take over the addons already on Retail?")
     // Nothing managed, nothing running: the footer has nothing to say, no client count
     // and no "never checked" (omad-8c50i.9).
     compare(child("freshness").text, "")
-    // The addons the take-over adopts, as Issues and the plan sheet count them, then the
-    // folders it leaves, in the plan sheet's words (omad-8c50i.8, .13).
-    compare(onboardingCard().body, "2 addons there came by hand or from another addon manager. omaddons can manage them "
-      + "safely as they are and nothing will be reinstalled or moved in the process. 2 other folders there stay as they "
-      + "are, unmanaged.")
-    // Its action is the take-over's preview.
-    pressCard(0)
-    var preview = runningOf("adopt")
-    verify(preview !== null, "Take over previews")
-    compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
-    preview.process.finish(0, Fixtures.text("adopt-preview"), "streamFirst")
-    tryVerify(function() { return !!service.confirm }, 1000)
-    service.confirmNo()
-    // Not now: gone for the shell's lifetime, and nothing ran.
-    pressCard(1)
-    compare(JSON.stringify(service.onboardingDismissed), JSON.stringify({ "adopt": ["retail"] }))
-    verify(!onboardingCard().visible, "no other card is due")
-    compare(runningOf("apply"), null)
-  }
-
-  // omad-0f54m (design J5): the card takes keys. With no row highlighted, Enter presses
-  // its first button, the take-over's preview; n is Not now. The buttons and the key
-  // reference name them.
-  function test_enter_takes_over_and_n_is_not_now() {
-    var answers = scene("status-adoptable")
-    answers.list = the("list-adoptable")
-    settle(answers)
+    for (var v = 0; v < Model.VIEWS.length; v++) {
+      frame.showView(Model.VIEWS[v])
+      settle(answers)
+      noCardAbove(Model.VIEWS[v])
+    }
     frame.showView("updates")
     settle(answers)
-    verify(onboardingCard().visible)
-    compare([child("noticeButton_0", onboardingCard()).tooltipText, child("noticeButton_1", onboardingCard()).tooltipText],
-      ["Take over (Enter)", "Not now (n)"])
     frame.helpOpen = true
-    compare(child("helpSections").model[0].title, "First-run card")
+    compare(child("helpSections").model[0].title, "Updates")
     frame.helpOpen = false
     tryVerify(function() { return child("keyCatcher").activeFocus }, 1000, "the panel has the keys")
     verify(!frame.cursorActive, "no row is highlighted")
+    var before = ProcessRegistry.launches.length
+    keyClick(Qt.Key_Return)
+    keyClick(Qt.Key_Space)
+    keyClick("n")
+    compare(ProcessRegistry.launches.length, before, "Enter, Space and n ran nothing")
+    compare([frame.topPage, frame.view], [null, "updates"])
+    // Issues: the take-over is its own row, whose Enter previews it.
+    frame.showView("issues")
+    settle(answers)
+    var rows = frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
+    compare(rows.map(function(r) { return [r.title, r.target] }), [["2 addons on Retail were installed by hand or by another addon manager.", "retail"]])
+    frame.cursor = rows[0].index
+    frame.cursorActive = true
     keyClick(Qt.Key_Return)
     var preview = runningOf("adopt")
     verify(preview !== null, "Enter previews the take-over")
     compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
+    verify(preview.command.indexOf("--dry-run") !== -1)
     preview.process.finish(0, Fixtures.text("adopt-preview"), "streamFirst")
     tryVerify(function() { return !!service.confirm && !!service.confirm.sheet }, 1000, "the plan sheet opens")
     compare(service.confirm.sheet.title, "Take over 2 addons on Retail?")
     service.confirmNo()
-    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000, "the keys come back to the panel")
-    verify(onboardingCard().visible, "Cancel leaves the card")
-    keyClick("n")
-    verify(!onboardingCard().visible, "n is Not now")
-    compare(JSON.stringify(service.onboardingDismissed), JSON.stringify({ "adopt": ["retail"] }))
     compare(runningOf("apply"), null)
   }
 
@@ -355,17 +343,15 @@ TestCase {
     return child("issueRow_" + row.index, frame.currentView)
   }
 
-  // A highlighted row keeps its Enter while the card shows, and the key tip's row its n
-  // (omad-8c50i.21); once the panel opens again, highlighting nothing, Enter and n are
-  // the card's (omad-0f54m).
-  function test_a_highlighted_row_keeps_its_enter_and_n_while_the_card_shows() {
+  // Enter copies the highlighted tip's line; n during the Copied flash still puts it
+  // away at once, and the next open has no tip (omad-8c50i.21).
+  function test_n_during_the_copy_flash_puts_the_tip_away() {
     var answers = scene("status-adoptable")
     answers.list = the("list-adoptable")
     settle(answers)
     service.openedByMouse = true
     frame.showView("issues")
     settle(answers)
-    compare(onboardingCard().title, "Take over the addons already on Retail?")
     var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
     spy.target = frame
     tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
@@ -373,44 +359,29 @@ TestCase {
     frame.cursorActive = true
     keyClick(Qt.Key_Return)
     compare(copyLaunches().length, 1, "Enter copies the highlighted tip's line")
-    compare(runningOf("adopt"), null, "and presses nothing on the card")
+    compare(runningOf("adopt"), null, "and runs nothing else")
     copyLaunches()[0].process.exit(0)
     tryCompare(spy, "count", 1, 1000)
     verify(tipRow() !== null, "copied, the row stays while its flash shows")
-    // n during that flash: gone at once.
     keyClick("n")
     compare(tipRow(), null, "n puts the highlighted tip away")
-    verify(onboardingCard().visible, "and leaves the card")
-    compare(JSON.stringify(service.onboardingDismissed), JSON.stringify({ "keyhint": [""] }))
+    verify(service.keyTipPutAway, "for the shell's lifetime")
     compare([spy.count, spy.signalArguments[1][0], spy.signalArguments[1][1]], [2, "keyHint", "Off"])
     frame.opened = false
     frame.opened = true
     settle(answers)
-    verify(!frame.cursorActive, "an opening panel highlights nothing")
-    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
-    keyClick(Qt.Key_Return)
-    var preview = runningOf("adopt")
-    verify(preview !== null, "Enter presses Take over")
-    compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
-    preview.process.finish(0, Fixtures.text("adopt-preview"), "streamFirst")
-    tryVerify(function() { return !!service.confirm }, 1000)
-    service.confirmNo()
-    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
-    keyClick("n")
-    verify(!onboardingCard().visible, "n is the card's Not now")
+    compare(tipRow(), null, "not on the next open")
     spy.destroy()
   }
 
-  // omad-8c50i.4: with nothing managed, Updates offers the take-over the card does, and
-  // still offers it after the card's Not now; nothing there says to check for updates.
-  function test_updates_with_nothing_managed_offers_the_take_over_after_not_now() {
+  // omad-8c50i.4: with nothing managed, Updates offers the take-over; nothing there says
+  // to check for updates.
+  function test_updates_with_nothing_managed_offers_the_take_over() {
     var answers = scene("status-adoptable")
     answers.list = the("list-adoptable")
     settle(answers)
     frame.showView("updates")
     settle(answers)
-    pressCard(1)
-    verify(!onboardingCard().visible, "Not now hid the card")
     compare(child("viewState", frame.currentView).viewState.sentence,
       "No addons managed yet. Take over the ones already on Retail, or find more in Search.")
     var button = child("emptyAction", frame.currentView)
@@ -433,7 +404,7 @@ TestCase {
     settle(answers)
     frame.showView("updates")
     settle(answers)
-    verify(!onboardingCard().visible, "no take-over card: nothing to take over")
+    noCardAbove("nothing to take over")
     compare(child("viewState", frame.currentView).viewState.sentence, "No addons yet. Find some in Search.")
     var button = child("emptyAction", frame.currentView)
     compare(button.text, "Search")
@@ -442,9 +413,8 @@ TestCase {
   }
 
   // omad-8c50i.20: with a client that records no Lua errors, no card above the views
-  // offers BugGrabber, on any view, before or after the errors read lands, and opening
-  // Errors leaves the card above the views as it was. The Errors view's section for that
-  // client offers its own build, as a preview.
+  // offers BugGrabber, on any view, before or after the errors read lands. The Errors
+  // view's section for that client offers its own build, as a preview.
   function test_buggrabber_is_offered_in_the_errors_view_never_by_a_card() {
     var answers = scene("status-errors")
     answers.errors = the("errors")
@@ -455,7 +425,7 @@ TestCase {
     for (var i = 0; i < views.length; i++) {
       frame.showView(views[i])
       settle(answers)
-      verify(!onboardingCard().visible, views[i] + ": no card above the views, whatever was read")
+      noCardAbove(views[i] + ", whatever was read")
     }
     verify(service.errors !== null, "the errors were read")
     var card = child("captureCard", child("errorSection_era", frame.currentView))
@@ -478,7 +448,7 @@ TestCase {
     settle(answers)
     compare(tipRow(), null, "not before the panel was opened by mouse")
     service.openedByMouse = true
-    verify(!onboardingCard().visible, "never a card above the views")
+    noCardAbove("the tip is a row in Issues")
     var row = tipRow()
     verify(row !== null)
     compare(row.index, frame.currentView.rows.length - 1, "the last row")
