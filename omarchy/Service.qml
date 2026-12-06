@@ -60,9 +60,10 @@ Item {
   property var interrupted: null
   // The silent checkpoints held back while a change waits to be finished (afterStatus).
   property var heldCheckpoints: []
-  // The first run (1n2p.32): whether a bar copy's panel was opened by mouse (the
-  // keybinding tip follows it), and the cards put off with Not now, `{kind: [client
-  // ids]}`, both for the shell's lifetime (Model.onboardingCard).
+  // The first run (1n2p.32): whether a bar copy's panel was opened by mouse (the Issues
+  // view's keybinding tip follows it, omad-8c50i.21), and what was put off with Not now,
+  // `{kind: [client ids]}` (the take-over card's by client, the tip's as "keyhint"),
+  // both for the shell's lifetime (Model.onboardingCard, IssuesView.qml).
   property bool openedByMouse: false
   property var onboardingDismissed: ({})
   property var targets: []

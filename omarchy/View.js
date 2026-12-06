@@ -504,7 +504,7 @@ var KEYMAP = [
   { "keys": ["o"], "context": "view", "action": "open", "label": "open the chosen client's AddOns folder (under All, the row's client)", "hint": "o" },
   { "keys": ["b"], "context": "view", "action": "backup", "label": "back up the chosen client's settings now, or every client's", "hint": "b" },
   { "keys": ["d"], "context": "view", "action": "dismiss", "label": "mark the new Lua errors shown as seen", "hint": "d" },
-  { "keys": ["Enter", "Space"], "context": "onboarding", "action": "onboard", "label": "the card's first button (Take over, Copy the line), while no row is highlighted", "hint": "Enter" },
+  { "keys": ["Enter", "Space"], "context": "onboarding", "action": "onboard", "label": "the card's first button (Take over), while no row is highlighted", "hint": "Enter" },
   { "keys": ["n"], "context": "onboarding", "action": "not_now", "label": "the card's Not now", "hint": "n" },
   { "keys": ["Enter", "Space"], "context": "updates", "action": "enter", "label": "open the addon's page", "hint": "Enter" },
   { "keys": ["u"], "context": "updates", "action": "update", "label": "update this addon", "hint": "u", "nothing": "Nothing to update here" },
@@ -525,9 +525,10 @@ var KEYMAP = [
   { "keys": ["u"], "context": "errors", "action": "update", "label": "update the addon the errors come from, when one is waiting", "hint": "u", "nothing": "Nothing to update here" },
   { "keys": ["r"], "context": "errors", "action": "restore", "label": "restore the addon's settings from a backup", "hint": "r", "nothing": "No settings to restore here" },
   { "keys": ["y"], "context": "errors", "action": "copy", "label": "copy a report of its errors, to send its author", "hint": "y", "nothing": "Nothing to copy here" },
-  { "keys": ["Enter", "Space"], "context": "issues", "action": "enter", "label": "run the row's fix (a repair previews first), or read why", "hint": "Enter" },
+  { "keys": ["Enter", "Space"], "context": "issues", "action": "enter", "label": "run the row's fix (a repair previews first), or read why; on the key tip, copy its line", "hint": "Enter" },
   { "keys": ["e"], "context": "issues", "action": "explain", "label": "read why: the problem's page, with the doctor's explanation", "hint": "e", "nothing": "Nothing to explain here" },
   { "keys": ["y"], "context": "issues", "action": "copy", "label": "copy the command a row shows, to run in a terminal", "hint": "y", "nothing": "Nothing to copy here" },
+  { "keys": ["n"], "context": "issues", "action": "not_now", "label": "put away the suggestion the panel made itself (the key tip), for good", "hint": "n", "nothing": "Nothing to put away here" },
   { "keys": ["Enter", "Space"], "context": "backups", "action": "enter", "label": "open this backup's page: the addon settings it holds, restore, delete", "hint": "Enter" },
   { "keys": ["r"], "context": "backups", "action": "restore", "label": "restore from this backup: choose what", "hint": "r", "nothing": "No settings to restore here" },
   { "keys": ["x"], "context": "backups", "action": "remove", "label": "delete this backup, after a confirmation", "hint": "x", "nothing": "Nothing to remove here" },
@@ -648,11 +649,12 @@ function panelKey(name, context) {
 // What the key `name` does to the first run's card above the views while it `shows`
 // (omad-0f54m, design doc J5): "onboard", its first button, for Enter or Space while no
 // row is `highlighted`; "not_now" for n; "" for a key that stays the view's. The card
-// comes first, as it does on screen: a highlighted row keeps its Enter.
-function onboardingKey(name, shows, highlighted) {
+// comes first, as it does on screen: a highlighted row keeps its Enter, and its n when
+// it `owns` that key (the key tip's row in Issues, omad-8c50i.21).
+function onboardingKey(name, shows, highlighted, owns) {
   if (shows !== true) return ""
   var row = keyRow(name, "onboarding")
-  if (!row || (row.action === "onboard" && highlighted === true)) return ""
+  if (!row || (highlighted === true && (row.action === "onboard" || owns === true))) return ""
   return row.action
 }
 

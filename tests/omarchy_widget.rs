@@ -544,7 +544,7 @@ fn the_manifest_is_the_planned_one() {
           { "key": "notifyErrors", "type": "enum", "label": "Notify about Lua errors after a session", "options": ["On", "Off"], "defaultValue": "On", "description": "A notification once you quit, if the session left new Lua errors." },
           { "key": "notifyWhilePlaying", "type": "enum", "label": "Notify while a game runs", "options": ["On", "Off"], "defaultValue": "Off", "description": "Off keeps notifications quiet while a World of Warcraft client runs (or might), and says what came up in one notification when the last one stops." },
           { "key": "refreshIntervalSec", "type": "integer", "label": "Fallback refresh (seconds)", "min": 30, "max": 3600, "step": 30, "defaultValue": 300, "description": "Safety-net refresh behind the doorbell; 15 s while the panel is open." },
-          { "key": "keyHint", "type": "enum", "label": "Show the keybinding tip", "options": ["On", "Off"], "defaultValue": "On", "description": "After the panel is first opened by mouse, a card shows the line that binds a key to it. Seeing it turns this Off." }
+          { "key": "keyHint", "type": "enum", "label": "Show the keybinding tip", "options": ["On", "Off"], "defaultValue": "On", "description": "After the panel is first opened by mouse, the Issues view suggests the line that binds a key to it. Its Copy the line and Not now turn this Off." }
         ]
       },
       // The oldest contract the widget reads (omad-widget-plugin-3bcbh.4): Model.js's

@@ -1324,7 +1324,7 @@ mise upgrade github:a44-io/omaddons            # upgrade omaddons; the widget ke
 - **After play**, a stopped client gets its post-session checkpoint (`backup create --auto`) and its Lua errors read.
 - **Automatic updates** (`autoUpdate`, off by default). After a background check finds updates, while no client runs and no plan sheet is open, the widget previews [`update --auto`](#update-addon) and runs the plan only when it is exactly the Updates rows that have settled and needs nothing of you. A failure says so once and turns `autoUpdate` off.
 - **Notifications** of new Lua errors and updates wait while a client runs and carry names and counts only.
-- **Settings** (`,`). The panel's own (`panelWidth`, `refreshIntervalSec`, `autoCheck`, `autoUpdate`, `notifyErrors`, `notifyUpdates`, `notifyWhilePlaying`, `binary`, `keyHint`) live in Omarchy's `shell.json`, and omaddons' (`default_channel`, `running_policy`, `auto_backup`, `check_interval_hours`, `update_min_age_hours`, client names and families, the GitHub token's source) are read and set through `omaddons config`, `targets` and `auth github`. An empty `binary` runs `omaddons` from the desktop session's `PATH` until `status` names the path to run it by (`widget.binary`).
+- **Settings** (`,`). The panel's own (`panelWidth`, `refreshIntervalSec`, `autoCheck`, `autoUpdate`, `notifyErrors`, `notifyUpdates`, `notifyWhilePlaying`, `binary`) live in Omarchy's `shell.json`. So does `keyHint`, whether the Issues view suggests the line that binds a key to the panel after it is first opened by mouse. Its Copy the line and Not now turn it Off, and the sheet does not show it (`omarchy bar set a44.omaddons keyHint On` brings the tip back). omaddons' (`default_channel`, `running_policy`, `auto_backup`, `check_interval_hours`, `update_min_age_hours`, client names and families, the GitHub token's source) are read and set through `omaddons config`, `targets` and `auth github`. An empty `binary` runs `omaddons` from the desktop session's `PATH` until `status` names the path to run it by (`widget.binary`).
 - **IPC.** `omarchy-shell a44.omaddons state` prints the widget's state as one JSON object, and `refresh`, `check` and `show <view>` ask for a refresh, an update check, or the panel at a view (`updates`, `installed` for Addons, `search`, `errors`, `issues`, `backups` or `history`).
 - **Accessibility.** Every control has an accessible name and role, color never carries a state alone, text reaches 4.5:1 contrast on the supported themes, Esc leaves every layer, and with animations off, spinners stand still.
 
@@ -1354,7 +1354,7 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `o` | Every view | open the chosen client's AddOns folder (under All, the row's client) |
 | `b` | Every view | back up the chosen client's settings now, or every client's |
 | `d` | Every view | mark the new Lua errors shown as seen |
-| `Enter` `Space` | First-run card | the card's first button (Take over, Copy the line), while no row is highlighted |
+| `Enter` `Space` | First-run card | the card's first button (Take over), while no row is highlighted |
 | `n` | First-run card | the card's Not now |
 | `Enter` `Space` | Updates | open the addon's page |
 | `u` | Updates | update this addon |
@@ -1375,9 +1375,10 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `u` | Errors | update the addon the errors come from, when one is waiting |
 | `r` | Errors | restore the addon's settings from a backup |
 | `y` | Errors | copy a report of its errors, to send its author |
-| `Enter` `Space` | Issues | run the row's fix (a repair previews first), or read why |
+| `Enter` `Space` | Issues | run the row's fix (a repair previews first), or read why; on the key tip, copy its line |
 | `e` | Issues | read why: the problem's page, with the doctor's explanation |
 | `y` | Issues | copy the command a row shows, to run in a terminal |
+| `n` | Issues | put away the suggestion the panel made itself (the key tip), for good |
 | `Enter` `Space` | Backups | open this backup's page: the addon settings it holds, restore, delete |
 | `r` | Backups | restore from this backup: choose what |
 | `x` | Backups | delete this backup, after a confirmation |

@@ -156,17 +156,14 @@ Item {
   property string cardNote: ""
   // An interrupted change `status` reports (Model.interruptedChange), on a live answer.
   readonly property var interrupted: svc && phase === "ok" && svc.interrupted ? svc.interrupted : null
-  // The first run's card above the views (Model.onboardingCard, 1n2p.32): one at a time,
+  // The first run's card above the views (Model.onboardingCard, 1n2p.32): the take-over,
   // never beside an interrupted change or over a page.
   readonly property var onboarding: !svc || phase !== "ok" || !!interrupted || !!topPage ? null : Model.onboardingCard({
-    "summary": svc.summary, "targets": targets,
-    "dismissed": svc.onboardingDismissed || {}, "keyHint": Model.boolSetting(svc.settings, "keyHint", true),
-    "openedByMouse": svc.openedByMouse === true, "pluginId": Model.PLUGIN_ID })
-  // What the onboarding card's Copy said a moment ago.
-  property string onboardingNote: ""
+    "summary": svc.summary, "targets": targets, "dismissed": svc.onboardingDismissed || {} })
 
-  // A widget setting the panel changes (the keybinding tip seen): the bar copy saves it
-  // through Omarchy's shell, so the widget writes no file.
+  // A widget setting the panel changes (the keybinding tip copied or put away, a setting
+  // in the sheet): the bar copy saves it through Omarchy's shell, so the widget writes
+  // no file.
   signal settingRequested(string key, var value)
   // Where a key is looked up in KEYMAP: the card's rows, a page's, or the view's.
   readonly property string keyContext: cardMode ? "card" : (topPage ? "page" : view)
@@ -502,13 +499,17 @@ Item {
   // note shown when it acts only in other views, or nothing.
   function act(name) {
     // The first run's card, while it shows, before the view (omad-0f54m): Enter with no
-    // row highlighted presses its first button, as a click does; n its Not now.
-    var onCard = Model.onboardingKey(name, !!onboarding && !cardMode, cursorActive && rowCount > 0)
+    // row highlighted presses its first button, as a click does; n its Not now, unless
+    // the highlighted row puts itself away with n (the key tip in Issues, omad-8c50i.21).
+    var key = Model.panelKey(name, keyContext)
+    var highlighted = cursorActive && rowCount > 0
+    var owns = highlighted && !!key && !!key.action && !!current && typeof current.rowOwns === "function"
+      && current.rowOwns(key.action, cursor) === true
+    var onCard = Model.onboardingKey(name, !!onboarding && !cardMode, highlighted, owns)
     if (onCard !== "") {
       keyNote = ""
       return runOnboarding(onCard === "not_now" ? "not_now" : String(onboarding.buttons[0].name))
     }
-    var key = Model.panelKey(name, keyContext)
     keyNote = ""
     if (!key) return false
     if (key.action === null) {
@@ -742,23 +743,12 @@ Item {
     return report(svc.run("adopt_target", { "target": target }, Model.copy("installed.take_over.label", { "client": client })))
   }
 
-  // The first run's card (1n2p.32): its one action, or Not now (for the shell's
-  // lifetime; the keybinding tip, once seen, turns its setting Off for good).
+  // The first run's card (1n2p.32): its take-over, or Not now (for the shell's lifetime).
   function runOnboarding(name) {
     var card = onboarding
     if (!svc || !card) return false
     if (name === "take_over") return takeOver(card.target)
-    if (name === "copy") {
-      // A tip copied was seen: Off for good. One wl-copy did not take stays on the card
-      // to be read, with the words saying so.
-      return svc.copyCommand(card.line, function(ok) {
-        root.onboardingNote = Model.copyFlash(ok, Model.copy("card.copied"))
-        cardNoteTimer.restart()
-        if (ok) root.settingRequested("keyHint", "Off")
-      })
-    }
     if (name !== "not_now") return false
-    if (card.kind === "keyhint") settingRequested("keyHint", "Off")
     svc.dismissOnboarding(card.kind, card.target)
     return true
   }
@@ -787,10 +777,7 @@ Item {
   Timer {
     id: cardNoteTimer
     interval: 3000
-    onTriggered: {
-      root.cardNote = ""
-      root.onboardingNote = ""
-    }
+    onTriggered: root.cardNote = ""
   }
 
   // The corner toast's note leaves when its hold ends (showNote sets the interval).
@@ -1236,29 +1223,19 @@ Item {
             onClicked: function(name) { if (name === "show") root.showInterrupted() }
           }
 
-          // The first run's card (1n2p.32): take over, record Lua errors, or the key tip.
+          // The first run's card (1n2p.32): take over a client's addons.
           NoticeCard {
             objectName: "onboardingCard"
             visible: !!root.onboarding
             width: parent.width
             kind: "info"
             title: root.onboarding ? root.onboarding.title : ""
-            body: !root.onboarding ? "" : root.onboarding.line !== "" ? root.onboarding.sentence + "\n" + root.onboarding.line
-              : root.onboarding.sentence
+            body: root.onboarding ? root.onboarding.sentence : ""
             buttons: root.onboarding ? root.onboarding.buttons : []
             foreground: root.foreground
             urgent: root.urgent
             fontFamily: root.fontFamily
             onClicked: function(name) { root.runOnboarding(name) }
-          }
-
-          PlainLabel {
-            objectName: "onboardingCopied"
-            visible: !!root.onboarding && text !== ""
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            text: root.onboardingNote
           }
 
           // ---------- A page: its back button, then the page itself ----------

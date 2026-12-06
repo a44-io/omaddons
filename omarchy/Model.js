@@ -348,7 +348,8 @@ var DEFAULT_SETTINGS = {
   // Toasts while a game runs (1n2p.33): Off holds them for one digest after the session.
   "notifyWhilePlaying": "Off",
   "refreshIntervalSec": 300,
-  // The first run's keybinding tip (1n2p.32): On until the player has seen it.
+  // The keybinding tip, a suggestion in Issues (1n2p.32, omad-8c50i.21): On until the
+  // player copies its line or puts it away.
   "keyHint": "On",
   // Routine updates installed by themselves after a background check (1n2p.36): Off
   // until the player turns it on.
@@ -412,7 +413,8 @@ function boolSetting(settings, key, def) {
 // ------------------------------------------------------------- the settings sheet (1n2p.31)
 
 // The panel's own settings, in the sheet's order (design doc §2.7). `keyHint` is the
-// first run's tip, which seeing it turns off: never a setting a player picks.
+// Issues view's key tip, which its Copy the line and Not now turn Off: never a setting
+// a player picks (omad-8c50i.21).
 var PANEL_SETTING_KEYS = ["panelWidth", "refreshIntervalSec", "autoCheck", "autoUpdate", "notifyErrors", "notifyUpdates", "notifyWhilePlaying",
   "binary"]
 
@@ -2603,7 +2605,7 @@ function welcomeCard(summary, targets) {
 var KEY_HINT_KEY = "SUPER + ALT + W"
 
 function keyHintLine(pluginId) {
-  return "o.bind(" + JSON.stringify(KEY_HINT_KEY) + ", " + JSON.stringify(copy("onboard.keyhint.name")) + ", { panel = "
+  return "o.bind(" + JSON.stringify(KEY_HINT_KEY) + ", " + JSON.stringify(copy("issues.keyhint.name")) + ", { panel = "
     + JSON.stringify(str(pluginId)) + " })"
 }
 
@@ -2631,15 +2633,15 @@ function takeOverCount(t) {
   return { "n": t ? num(t.adoptable) : 0, "addons": false }
 }
 
-// The first run's cards above the views (1n2p.32, design doc §6.4), one at a time, in
-// order: take over the addons already on a client that manages none; then the
-// keybinding tip, after the panel was first opened by mouse, while the `keyHint` setting
-// is On. BugGrabber is offered only where Lua errors are read, in the Errors view's own
-// section for each client that records none (omad-8c50i.20). With no client here, the
-// views' welcome card comes first and none of these shows. `input` is `{summary,
-// targets, dismissed ({kind: [client ids]}, "Not now" for the shell's lifetime),
-// keyHint, openedByMouse, pluginId}`. A card is `{kind, target, title, sentence, line,
-// action, buttons: [{name, text, tooltip}]}`; null when none is due.
+// The first run's card above the views (1n2p.32, design doc §6.4): take over the addons
+// already on a client that manages none, one client at a time. BugGrabber is offered
+// only where Lua errors are read, in the Errors view's own section for each client that
+// records none (omad-8c50i.20), and the keybinding tip is a suggestion in the Issues view
+// (issueSections, omad-8c50i.21), so no card comes and goes as reads land. With no
+// client here, the views' welcome card comes first and this one never shows. `input` is
+// `{summary, targets, dismissed ({kind: [client ids]}, "Not now" for the shell's
+// lifetime)}`. A card is `{kind, target, title, sentence, action, buttons: [{name, text,
+// tooltip}]}`; null when none is due.
 function onboardingCard(input) {
   var i = input && typeof input === "object" ? input : {}
   if (!i.summary) return null
@@ -2661,13 +2663,8 @@ function onboardingCard(input) {
     var sentence = copy(count.addons ? "onboard.adopt.sentence" : "onboard.adopt.sentence.folders", { "n": count.n })
     if (others > 0) sentence += " " + copy("onboard.adopt.others", { "n": others })
     return { "kind": "adopt", "target": t.id, "title": copy("onboard.adopt.title", { "client": name(t) }),
-      "sentence": sentence, "line": "", "action": null,
+      "sentence": sentence, "action": null,
       "buttons": [button("take_over", copy("installed.take_over")), notNow] }
-  }
-  if (i.keyHint === true && i.openedByMouse === true && !skipped("keyhint", "")) {
-    return { "kind": "keyhint", "target": "", "title": copy("onboard.keyhint.title"), "sentence": copy("onboard.keyhint.sentence"),
-      "line": keyHintLine(i.pluginId), "action": null,
-      "buttons": [button("copy", copy("onboard.keyhint.copy")), button("not_now", copy("onboard.keyhint.done"))] }
   }
   return null
 }
@@ -4298,7 +4295,9 @@ var NOTE_ELSEWHERE = ["running_unknown", "widget_outdated", "tx_in_progress", "s
 //   - each client's problems under its player name, the client whose problem is most
 //     severe first, each by severity in the order `status` ranked them;
 //   - `status`'s recommendations (`commands`) that no problem row already runs
-//     ("Suggested"), a client's only when the scope is that client or All;
+//     ("Suggested"), a client's only when the scope is that client or All; then, under
+//     All only, the panel's own keybinding tip (keyTipRow, omad-8c50i.21) when `tips`
+//     (`{keyHint, openedByMouse, pluginId}`) says it is due;
 //   - the warnings of the last `status` the view shows ("Notes"), under All only.
 // A section is `{key, title, count, rows}`. A row is fixFields' and its `kind`
 // (problem, suggestion, note), a stable `key`, `target`, `client`, `severity` with its
@@ -4317,7 +4316,7 @@ function noteWords(warning, about, targets) {
   return COPY.hasOwnProperty("issues.note." + code) ? copy("issues.note." + code) : str(warning.message)
 }
 
-function issueSections(statusTargets, warnings, filter, machineIssues, commands) {
+function issueSections(statusTargets, warnings, filter, machineIssues, commands, tips) {
   var targets = Array.isArray(statusTargets) ? statusTargets : []
   var sections = []
   var offered = []
@@ -4377,6 +4376,11 @@ function issueSections(statusTargets, warnings, filter, machineIssues, commands)
       "title": suggestionText(str(cmd.action), parts, targets)
     }, fixFields(issueFix(cmd, targets), null, cmd, false, false)))
   }
+  var tip = !filter ? keyTipRow(tips) : null
+  if (tip) {
+    tip.key = keyOf(tip.key)
+    suggested.push(tip)
+  }
   if (suggested.length) sections.push({ "key": "suggested", "title": copy("issues.section.suggested"), "count": "", "rows": suggested })
 
   // The warnings this view shows, by code: a code this build has words for gets them,
@@ -4410,6 +4414,26 @@ function issueSections(statusTargets, warnings, filter, machineIssues, commands)
     for (var n = 0; n < sections[s].rows.length; n++) sections[s].rows[n].index = index++
   }
   return sections
+}
+
+// The keybinding tip as a Suggested row of the Issues view (omad-8c50i.21): due after the
+// panel was opened by mouse in this shell session while the `keyHint` setting is On.
+// Its sentence says where the line goes, the line is code-styled, and its buttons are
+// Copy the line (Enter, y) and Not now (n), both of which turn `keyHint` Off for good
+// (IssuesView.qml). It is a suggestion: no count, badge or state sees it. `tip` names
+// it for the view; null when it is not due.
+function keyTipRow(tips) {
+  var t = tips && typeof tips === "object" ? tips : {}
+  if (t.keyHint !== true || t.openedByMouse !== true) return null
+  var copyLine = copy("issues.keyhint.copy")
+  var notNow = copy("issues.keyhint.not_now")
+  return Object.assign(fixFields(null, null, null, false, false), {
+    "kind": "suggestion", "key": "s/keyhint", "tip": "keyhint", "target": "", "client": "", "severity": "", "severityWord": "",
+    "urgent": false, "band": "", "glyph": SUGGESTION_GLYPH, "title": copy("issues.suggest.keyhint"),
+    "prose": copy("issues.suggest.keyhint.sentence"), "text": keyHintLine(t.pluginId), "primary": "copy",
+    "buttons": [{ "name": "copy", "text": copyLine, "tooltip": withKey(copyLine, "copy", "issues") },
+      { "name": "not_now", "text": notNow, "tooltip": withKey(notNow, "not_now", "issues") }]
+  })
 }
 
 // What a `status` recommendation is about, in a sentence (design doc §6.5.1's actions),

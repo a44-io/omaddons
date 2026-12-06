@@ -16,7 +16,9 @@ import "../Model.js" as Model
 // opens the view that does it), Explain (the problem's page, ProblemPage.qml, with the
 // doctor's explanation) and Copy command for what the panel never runs (a forced
 // repair, a purge: §6.5.4, with why). Enter runs the fix, else explains; `e` explains;
-// `y` copies. The keys are Model.KEYMAP's issues rows.
+// `y` copies. Under All, Suggested ends with the panel's own keybinding tip after a
+// mouse open (omad-8c50i.21): Enter or `y` copies its line, `n` puts it away, and either
+// turns the `keyHint` setting Off for good. The keys are Model.KEYMAP's issues rows.
 Item {
   id: root
 
@@ -27,7 +29,14 @@ Item {
   readonly property var warnings: svc && Array.isArray(svc.statusWarnings) ? svc.statusWarnings : []
   readonly property var machineIssues: svc && Array.isArray(svc.machineIssues) ? svc.machineIssues : []
   readonly property var commands: svc && Array.isArray(svc.commands) ? svc.commands : []
-  readonly property var sections: Model.issueSections(statusTargets, warnings, filter, machineIssues, commands)
+  // The keybinding tip (Model.keyTipRow): due while `keyHint` is On and the panel was
+  // opened by mouse in this shell session. Not now leaves it at once (the session's own
+  // put-off, before the shell saves the setting); a copy keeps it while its flash shows.
+  readonly property bool tipPutAway: !!svc && !!svc.onboardingDismissed && Array.isArray(svc.onboardingDismissed.keyhint)
+  readonly property var tips: ({
+    "keyHint": !!svc && !tipPutAway && (Model.boolSetting(svc.settings, "keyHint", true) || copied === "s/keyhint"),
+    "openedByMouse": !!svc && svc.openedByMouse === true, "pluginId": Model.PLUGIN_ID })
+  readonly property var sections: Model.issueSections(statusTargets, warnings, filter, machineIssues, commands, tips)
   readonly property var rows: Model.issueRows(sections)
   // What the view says around its rows (design doc §7): checking, or nothing to fix. It
   // counts problems only: suggestions and notes stay listed under "Nothing needs fixing."
@@ -76,22 +85,46 @@ Item {
       if (row) copyRow(row)
       return true
     }
+    // `n`: the key tip put away; on any other row, nothing.
+    if (name === "not_now") {
+      if (row && row.tip === "keyhint") putAwayTip()
+      return true
+    }
     return false
   }
 
-  // Enter: the row's fix, else its explanation.
+  // Whether the row under the cursor takes `action` itself, before the first run's card
+  // above the views (PanelView.act): the key tip's n.
+  function rowOwns(action, cursor) {
+    var row = cursor >= 0 && cursor < rows.length ? rows[cursor] : null
+    return action === "not_now" && !!row && row.tip === "keyhint"
+  }
+
+  // Enter: the row's fix, else its explanation; the key tip's line copied.
   function activate(row) {
     if (row.primary === "fix") return runFix(row)
     if (row.primary === "explain") return openPage(row)
+    if (row.primary === "copy") return copyRow(row)
     return false
   }
 
-  // A button of a row, or of its page: its fix, its page, or its command copied.
+  // A button of a row, or of its page: its fix, its page, its command copied, or the key
+  // tip put away.
   function press(row, name) {
     if (name === "fix") return runFix(row)
     if (name === "explain") return openPage(row)
     if (name === "copy") return copyRow(row)
+    if (name === "not_now" && row.tip === "keyhint") return putAwayTip()
     return false
+  }
+
+  // Not now on the key tip: `keyHint` Off for good, which the bar copy saves through
+  // Omarchy's shell, and gone from this session at once.
+  function putAwayTip() {
+    if (!svc || !frame) return false
+    frame.settingRequested("keyHint", "Off")
+    svc.dismissOnboarding("keyhint", "")
+    return true
   }
 
   // The row's fix: a template (a repair the doctor makes, bound to its preview; a
@@ -132,14 +165,18 @@ Item {
     return frame.push({ "title": row.severityWord, "component": pageComponent, "props": { "rowKey": row.key, "initial": row, "owner": root } })
   }
 
-  // Whether there was a command to copy; the flash follows once wl-copy answers.
+  // Whether there was a command to copy; the flash follows once wl-copy answers. The key
+  // tip's line copied counts as seen: `keyHint` Off for good, the row kept until its
+  // flash ends. One wl-copy did not take stays, with the flash saying so.
   function copyRow(row) {
     if (!svc) return false
     var key = row.key
+    var tip = row.tip === "keyhint"
     return svc.copyCommand(Model.copyText(row), function(ok) {
       root.copiedText = Model.copyFlash(ok, Model.copy("issues.copied"))
       root.copied = key
       copiedTimer.restart()
+      if (ok && tip && root.frame) root.frame.settingRequested("keyHint", "Off")
     })
   }
 

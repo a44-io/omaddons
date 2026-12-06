@@ -312,6 +312,38 @@ TestCase {
     compare(frame.topPage, null, "the button's click is not the row's")
   }
 
+  // ---- the key tip in Issues (omad-8c50i.21)
+
+  // Its two buttons, by the pointer: Copy the line does what Enter does (wl-copy, then
+  // keyHint Off), Not now what n does (keyHint Off, the row gone at once).
+  function test_the_key_tips_buttons_copy_and_put_it_away_by_mouse() {
+    var answers = quiet("status-idle")
+    begin(answers)
+    service.openedByMouse = true
+    var view = show("issues", answers)
+    var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
+    spy.target = frame
+    var at = view.rows.length - 1
+    compare(view.rows[at].tip, "keyhint")
+    laidOut()
+    var copy = child("issueButton_copy", view.rowItem(at))
+    mouseClick(copy, copy.width / 2, copy.height / 2)
+    var copies = ProcessRegistry.launches.filter(function(l) { return l.command[0] === "wl-copy" })
+    compare(copies.length, 1, "one click on Copy the line copies it")
+    tryCompare(copies[0].process, "written", view.rows[at].text, 1000)
+    copies[0].process.exit(0)
+    tryCompare(spy, "count", 1, 1000)
+    compare([spy.signalArguments[0][0], spy.signalArguments[0][1]], ["keyHint", "Off"])
+    laidOut()
+    var notNow = child("issueButton_not_now", view.rowItem(at))
+    mouseClick(notNow, notNow.width / 2, notNow.height / 2)
+    compare(spy.count, 2, "one click on Not now")
+    compare([spy.signalArguments[1][0], spy.signalArguments[1][1]], ["keyHint", "Off"])
+    verify(!view.rows.some(function(r) { return r.tip === "keyhint" }), "the row is gone at once")
+    compare(frame.topPage, null, "the buttons' clicks are not the row's")
+    spy.destroy()
+  }
+
   // ---- Search's chooser
 
   function test_searchs_chooser_follows_the_pointer_and_installs_on_one_click() {

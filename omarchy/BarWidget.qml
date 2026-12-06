@@ -79,12 +79,12 @@ Panel {
       root.open()
       return
     }
-    // Opened by mouse: the first run's keybinding tip may follow (1n2p.32).
+    // Opened by mouse: the keybinding tip may follow, in Issues (1n2p.32, omad-8c50i.21).
     if (!root.opened && svc) svc.openedByMouse = true
     root.toggle()
   }
 
-  // A setting the panel changes (the keybinding tip seen, 1n2p.32): applied here first,
+  // A setting the panel changes (the keybinding tip copied or put away, 1n2p.32): applied here first,
   // then saved through Omarchy's shell (`updateEntryInline`, as the shell's own widgets
   // save theirs), which writes shell.json; the widget writes no file.
   function saveSetting(key, value) {

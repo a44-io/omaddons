@@ -1353,8 +1353,7 @@ describe("first run", () => {
 
   test("the card and Updates offer the same take-over, and Updates keeps it after Not now (omad-8c50i.4)", () => {
     const adoptable = M.reduceStatus(fixture("status-adoptable"))
-    const input = { summary: adoptable.summary, targets: adoptable.targets, errors: null, dismissed: {}, keyHint: false,
-      openedByMouse: false, pluginId: "a44.fixture" }
+    const input = { summary: adoptable.summary, targets: adoptable.targets, dismissed: {} }
     const card = M.onboardingCard(input)
     expect(M.takeOverTarget(adoptable.targets, "").id).toBe(card.target)
     expect(M.takeOverTarget(adoptable.targets, card.target).id).toBe(card.target)
@@ -1385,8 +1384,7 @@ describe("first run", () => {
       return M.reduceStatus(env)
     }
     const told = (status) => {
-      const card = M.onboardingCard({ summary: status.summary, targets: status.targets, errors: null, dismissed: {},
-        keyHint: false, openedByMouse: false, pluginId: "a44.fixture" })
+      const card = M.onboardingCard({ summary: status.summary, targets: status.targets, dismissed: {} })
       const suggestion = M.suggestionText("adopt", M.argvParts(["omaddons", "adopt", "-t", "retail"]), status.targets)
       return [card.sentence, suggestion]
     }
@@ -1413,8 +1411,10 @@ describe("first run", () => {
     expect(M.takeOverCount(null)).toEqual({ n: 0, addons: false })
   })
 
-  test("the first run's cards come one at a time: take over, then the key tip; never BugGrabber", () => {
+  test("the first run's card is the take-over alone: never BugGrabber, never the key tip", () => {
     const adoptable = M.reduceStatus(fixture("status-adoptable"))
+    // keyHint and openedByMouse as a first mouse open has them: the card never reads them
+    // (omad-8c50i.21).
     const input = (status, extra) => Object.assign({ summary: status.summary, targets: status.targets,
       dismissed: {}, keyHint: true, openedByMouse: true, pluginId: "a44.fixture" }, extra || {})
     // Take over: a client that manages nothing, with folders there.
@@ -1427,29 +1427,19 @@ describe("first run", () => {
     expect(adopt.sentence).toBe("2 addons there came by hand or from another addon manager. omaddons can manage them safely as they are " +
       "and nothing will be reinstalled or moved in the process. 2 other folders there stay as they are, unmanaged.")
     // Folders nothing identifies: no take-over card, whose Take over… would find nothing
-    // (omad-3oru); the next card instead.
+    // (omad-3oru), and no other card after it.
     const unidentified = Object.assign({}, adoptable, { targets: adoptable.targets.map((t) => Object.assign({}, t, { adoptable: 0 })) })
-    expect(M.onboardingCard(input(unidentified)).kind).toBe("keyhint")
-    // Not now: the next card (here the key tip; no client records nothing).
-    const keyhint = M.onboardingCard(input(adoptable, { dismissed: { adopt: ["retail"] } }))
-    expect([keyhint.kind, keyhint.buttons.map((b) => b.text)]).toEqual(["keyhint", ["Copy the line", "Got it"]])
-    expect(keyhint.buttons.map((b) => b.tooltip)).toEqual(["Copy the line (Enter)", "Got it (n)"])
-    expect(keyhint.line).toBe('o.bind("SUPER + ALT + W", "WoW addons", { panel = "a44.fixture" })')
-    // The key tip only after a mouse open, only while its setting is On, once dismissed gone.
-    const quiet = { dismissed: { adopt: ["retail"] } }
-    expect(M.onboardingCard(input(adoptable, Object.assign({ openedByMouse: false }, quiet)))).toBeNull()
-    expect(M.onboardingCard(input(adoptable, Object.assign({ keyHint: false }, quiet)))).toBeNull()
-    expect(M.onboardingCard(input(adoptable, { dismissed: { adopt: ["retail"], keyhint: [""] } }))).toBeNull()
+    expect(M.onboardingCard(input(unidentified))).toBeNull()
+    // Not now: nothing after it. The key tip is the Issues view's (omad-8c50i.21).
+    expect(M.onboardingCard(input(adoptable, { dismissed: { adopt: ["retail"] } }))).toBeNull()
     // Classic Era records no Lua errors, and the errors read knows its BugGrabber build:
     // still no card offers it (omad-8c50i.20). The Errors view's own section does, so an
     // errors read landing never changes the card above the views.
     const errs = M.reduceStatus(fixture("status-errors"))
     expect(errs.targets.find((t) => t.id === "era").errors.capture).toBe("none")
     const read = M.reduceErrors(fixture("errors"))
-    expect(M.onboardingCard(input(errs, { keyHint: false }))).toBeNull()
-    expect(M.onboardingCard(input(errs, { keyHint: false, errors: read }))).toBeNull()
-    expect(M.onboardingCard(input(errs)).kind).toBe("keyhint")
-    expect(M.onboardingCard(input(errs, { errors: read })).kind).toBe("keyhint")
+    expect(M.onboardingCard(input(errs))).toBeNull()
+    expect(M.onboardingCard(input(errs, { errors: read }))).toBeNull()
     expect(M.needsCaptureRead).toBeUndefined()
     // The Errors view's section still offers that build.
     const era = M.errorSections(read, errs.targets, "", Date.parse("2100-01-01T00:00:00Z")).find((s) => s.target === "era")
@@ -1911,14 +1901,22 @@ describe("the key map", () => {
       ["a_highlighted_row_keeps_enter", ["Enter", true, true], ""],
       ["n_is_not_now", ["n", true, false], "not_now"],
       ["n_with_a_row_highlighted_too", ["n", true, true], "not_now"],
+      // The key tip's row in Issues, highlighted, keeps its n (omad-8c50i.21).
+      ["a_highlighted_row_that_owns_n_keeps_it", ["n", true, true, true], ""],
+      ["owning_n_needs_the_highlight", ["n", true, false, true], "not_now"],
+      ["owning_n_never_takes_enter_from_an_unhighlighted_card", ["Enter", true, false, true], "onboard"],
       ["no_card_no_enter", ["Enter", false, false], ""],
       ["no_card_no_n", ["n", false, false], ""],
       ["a_view_key_stays_the_views", ["u", true, false], ""],
       ["nothing", ["", true, false], ""],
-    ], ([name, shows, highlighted]) => M.onboardingKey(name, shows, highlighted))
-    // n is no key of the frame or of any view, and the catcher never keeps it: the card
-    // hides none.
-    for (const v of M.VIEWS) expect([v, M.panelKey("n", v)]).toEqual([v, null])
+    ], ([name, shows, highlighted, owns]) => M.onboardingKey(name, shows, highlighted, owns))
+    // n is the Issues view's (the key tip put away, omad-8c50i.21), says it does nothing
+    // in every other view, is no key of the frame, and the catcher never keeps it.
+    for (const v of M.VIEWS) {
+      expect([v, M.panelKey("n", v)]).toEqual([v, v === "issues" ? { action: "not_now", step: M.panelKey("n", "issues").step }
+        : { action: null, note: "Nothing to put away here" }])
+    }
+    expect(M.keyRow("n", "panel")).toBeNull()
     expect(CATCHER).not.toContain("n")
     expect(M.withKey("Take over", "onboard", "onboarding")).toBe("Take over (Enter)")
     expect(M.withKey("Not now", "not_now", "onboarding")).toBe("Not now (n)")
@@ -3038,6 +3036,42 @@ describe("the Issues and Search views", () => {
       "Wrath 3.3.5a private server", "Suggested"])
     expect(M.issueRows(sections).filter((r) => r.kind === "problem").map((r) => r.severityWord)).toEqual(["Minor", "Broken", "Worth fixing", "Minor"])
     expect(M.problemCount(sections)).toBe(4)
+  })
+
+  // omad-8c50i.21: the keybinding tip is Suggested's last row under All, after a mouse
+  // open while keyHint is On; never under one client, never counted.
+  test("the key tip is the last suggestion under All, and only after a mouse open with keyHint On", () => {
+    const due = M.reduceStatus(fixture("status-check-due"), NOW)
+    const tips = (extra) => Object.assign({ keyHint: true, openedByMouse: true, pluginId: "a44.fixture" }, extra || {})
+    const sections = (filter, t) => M.issueSections(due.targets, due.warnings, filter, due.issues, due.commands, t)
+    const rows = M.issueRows(sections("", tips()))
+    const tip = rows[rows.length - 1]
+    expect([tip.kind, tip.key, tip.tip, tip.target, tip.title, tip.prose, tip.text, tip.primary]).toEqual([
+      "suggestion", "s/keyhint", "keyhint", "", "Open this panel with a key.",
+      "Add this line to ~/.config/hypr/bindings.lua. Any free key will do, and it opens and closes the panel.",
+      'o.bind("SUPER + ALT + W", "WoW addons", { panel = "a44.fixture" })', "copy"])
+    expect(tip.buttons.map((b) => [b.name, b.text, b.tooltip])).toEqual([
+      ["copy", "Copy the line", "Copy the line (y)"], ["not_now", "Not now", "Not now (n)"]])
+    // It is Suggested's, after status's own; nothing to run, explain or flag.
+    const suggested = sections("", tips()).find((s) => s.key === "suggested")
+    expect(suggested.rows.map((r) => r.key).slice(-1)).toEqual(["s/keyhint"])
+    expect(suggested.rows.length).toBe(4)
+    expect([tip.fix, tip.action, tip.go, tip.explain, tip.note, tip.severity, tip.urgent]).toEqual([null, null, null, null, "", "", false])
+    expect(M.copyText(tip)).toBe(tip.text)
+    // No colon in its words.
+    for (const text of [tip.title, tip.prose].concat(tip.buttons.map((b) => b.text))) expect(text).not.toContain(":")
+    // Counted nowhere: the same problems with it or without it.
+    expect(M.problemCount(sections("", tips()))).toBe(M.problemCount(sections("", null)))
+    // Under one client: never. Without a mouse open, with keyHint Off, or no tips: never.
+    expect(M.issueRows(sections("retail", tips())).some((r) => r.tip)).toBe(false)
+    expect(M.issueRows(sections("", tips({ openedByMouse: false }))).some((r) => r.tip)).toBe(false)
+    expect(M.issueRows(sections("", tips({ keyHint: false }))).some((r) => r.tip)).toBe(false)
+    expect(M.issueRows(sections("", undefined)).some((r) => r.tip)).toBe(false)
+    // With no other suggestion, Suggested holds it alone, and the view still says nothing
+    // needs fixing.
+    const alone = M.issueSections([], [], "", [], [], tips())
+    expect(alone.map((s) => [s.key, s.rows.map((r) => r.key)])).toEqual([["suggested", ["s/keyhint"]]])
+    expect(M.problemCount(alone)).toBe(0)
   })
 
   test("status's recommendations are suggestions in words, each with its named fix", () => {

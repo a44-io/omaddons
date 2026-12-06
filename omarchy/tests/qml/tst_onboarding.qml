@@ -343,34 +343,62 @@ TestCase {
     compare(runningOf("apply"), null)
   }
 
-  // A highlighted row keeps its Enter while the card shows; once the panel opens again,
-  // highlighting nothing, Enter is the card's (omad-0f54m): here the key tip's Copy the
-  // line, a wl-copy of its own.
-  function test_a_highlighted_row_keeps_its_enter_while_the_card_shows() {
-    var answers = scene("status-errors")
-    answers.errors = the("errors")
+  // The key tip's row in Issues (omad-8c50i.21), and its item.
+  function tipRow() {
+    var rows = frame.currentView.rows.filter(function(r) { return r.tip === "keyhint" })
+    return rows.length ? rows[0] : null
+  }
+
+  function tipItem() {
+    var row = tipRow()
+    verify(row !== null, "the key tip's row")
+    return child("issueRow_" + row.index, frame.currentView)
+  }
+
+  // A highlighted row keeps its Enter while the card shows, and the key tip's row its n
+  // (omad-8c50i.21); once the panel opens again, highlighting nothing, Enter and n are
+  // the card's (omad-0f54m).
+  function test_a_highlighted_row_keeps_its_enter_and_n_while_the_card_shows() {
+    var answers = scene("status-adoptable")
+    answers.list = the("list-adoptable")
     settle(answers)
     service.openedByMouse = true
-    compare(onboardingCard().title, "Open this panel with a key")
-    frame.showView("errors")
+    frame.showView("issues")
     settle(answers)
-    verify(frame.rowCount > 0, "the errors are rows")
+    compare(onboardingCard().title, "Take over the addons already on Retail?")
+    var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
+    spy.target = frame
     tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
-    keyClick("j")
-    verify(frame.cursorActive)
+    frame.cursor = tipRow().index
+    frame.cursorActive = true
     keyClick(Qt.Key_Return)
-    verify(frame.topPage !== null, "Enter opens the highlighted row's page")
-    compare(copyLaunches().length, 0, "and presses nothing on the card")
-    verify(!onboardingCard().visible, "a page hides the card")
-    frame.pop()
+    compare(copyLaunches().length, 1, "Enter copies the highlighted tip's line")
+    compare(runningOf("adopt"), null, "and presses nothing on the card")
+    copyLaunches()[0].process.exit(0)
+    tryCompare(spy, "count", 1, 1000)
+    verify(tipRow() !== null, "copied, the row stays while its flash shows")
+    // n during that flash: gone at once.
+    keyClick("n")
+    compare(tipRow(), null, "n puts the highlighted tip away")
+    verify(onboardingCard().visible, "and leaves the card")
+    compare(JSON.stringify(service.onboardingDismissed), JSON.stringify({ "keyhint": [""] }))
+    compare([spy.count, spy.signalArguments[1][0], spy.signalArguments[1][1]], [2, "keyHint", "Off"])
     frame.opened = false
     frame.opened = true
     settle(answers)
-    verify(onboardingCard().visible)
     verify(!frame.cursorActive, "an opening panel highlights nothing")
     tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
     keyClick(Qt.Key_Return)
-    compare(copyLaunches().length, 1, "Enter presses Copy the line")
+    var preview = runningOf("adopt")
+    verify(preview !== null, "Enter presses Take over")
+    compare(words(preview.command), ["adopt", "--apply", "-t", "retail"])
+    preview.process.finish(0, Fixtures.text("adopt-preview"), "streamFirst")
+    tryVerify(function() { return !!service.confirm }, 1000)
+    service.confirmNo()
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
+    keyClick("n")
+    verify(!onboardingCard().visible, "n is the card's Not now")
+    spy.destroy()
   }
 
   // omad-8c50i.4: with nothing managed, Updates offers the take-over the card does, and
@@ -421,15 +449,13 @@ TestCase {
     var answers = scene("status-errors")
     answers.errors = the("errors")
     settle(answers)
-    verify(!onboardingCard().visible, "no card: nothing to take over, and no mouse open for the tip")
+    // After a mouse open too: the key tip is the Issues view's (omad-8c50i.21).
     service.openedByMouse = true
-    compare(onboardingCard().title, "Open this panel with a key")
     var views = ["updates", "installed", "errors", "issues", "backups", "history", "errors"]
     for (var i = 0; i < views.length; i++) {
       frame.showView(views[i])
       settle(answers)
-      verify(onboardingCard().visible, views[i])
-      compare(onboardingCard().title, "Open this panel with a key", views[i] + ": the same card, whatever was read")
+      verify(!onboardingCard().visible, views[i] + ": no card above the views, whatever was read")
     }
     verify(service.errors !== null, "the errors were read")
     var card = child("captureCard", child("errorSection_era", frame.currentView))
@@ -442,18 +468,33 @@ TestCase {
     verify(install.command.indexOf("--dry-run") !== -1, "a preview first, never the install itself")
   }
 
-  function test_the_keybinding_tip_shows_once_after_a_mouse_open() {
-    settle(scene("status-idle"))
-    verify(!onboardingCard().visible, "not before the panel was opened by mouse")
+  // omad-8c50i.21: the keybinding tip is Suggested's last row in Issues, under All, after
+  // a mouse open; never a card above the views. Copy the line copies it and turns
+  // keyHint Off; the row stays while "Copied" shows, then goes.
+  function test_the_keybinding_tip_is_a_suggestion_in_issues_after_a_mouse_open() {
+    var answers = scene("status-idle")
+    settle(answers)
+    frame.showView("issues")
+    settle(answers)
+    compare(tipRow(), null, "not before the panel was opened by mouse")
     service.openedByMouse = true
-    verify(onboardingCard().visible)
-    compare(onboardingCard().title, "Open this panel with a key")
+    verify(!onboardingCard().visible, "never a card above the views")
+    var row = tipRow()
+    verify(row !== null)
+    compare(row.index, frame.currentView.rows.length - 1, "the last row")
+    var item = tipItem()
     var line = 'o.bind("SUPER + ALT + W", "WoW addons", { panel = "' + Model.PLUGIN_ID + '" })'
-    verify(onboardingCard().body.indexOf(line) !== -1, onboardingCard().body)
+    compare([child("headline", item).text, child("prose", item).text, child("commandText", item).text], ["Open this panel with a key.",
+      "Add this line to ~/.config/hypr/bindings.lua. Any free key will do, and it opens and closes the panel.", line])
+    compare(child("issuesSection", child("issuesSection_suggested", frame.currentView)).title, "Suggested")
+    // A suggestion: the view still says nothing needs fixing.
+    compare(frame.currentView.viewState.sentence, "Nothing needs fixing.")
     var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
     spy.target = frame
     Quickshell.resetDetachedCommands()
-    pressCard(0)
+    var copy = child("issueButton_copy", item)
+    compare([copy.text, copy.tooltipText, child("issueButton_not_now", item).text], ["Copy the line", "Copy the line (y)", "Not now"])
+    copy.clicked()
     // The line goes to wl-copy's standard input, never its argv (omad-widget-plugin-3bcbh.5),
     // in a process of its own whose exit says whether it was copied (omad-phcg); nothing
     // is said or turned Off before it answers.
@@ -465,31 +506,91 @@ TestCase {
     verify(copies[0].process.stdinClosed, "its input closed, so wl-copy reads it to its end")
     compare(spy.count, 0)
     copies[0].process.exit(0)
-    tryCompare(child("onboardingCopied"), "text", "Copied", 1000)
-    compare(spy.count, 1)
-    compare([spy.signalArguments[0][0], spy.signalArguments[0][1]], ["keyHint", "Off"])
-    // The bar copy saves it and pushes it back: the tip is gone for good.
+    tryCompare(copy, "text", "Copied", 1000)
+    compare([spy.count, spy.signalArguments[0][0], spy.signalArguments[0][1]], [1, "keyHint", "Off"])
+    // The bar copy saves it and pushes it back: the row stays while its flash shows, then
+    // the tip is gone for good.
     service.applySettings({ "keyHint": "Off" })
-    verify(!onboardingCard().visible)
+    verify(tipRow() !== null, "kept while Copied shows")
+    tryVerify(function() { return tipRow() === null }, 3000, "gone once the flash ends")
+    frame.opened = false
+    frame.opened = true
+    settle(answers)
+    compare(tipRow(), null, "and on the next open")
     spy.destroy()
   }
 
   // omad-phcg (UX-36): with wl-copy missing, the tip says nothing was copied and stays
-  // on the card to be read; it is not turned Off.
+  // to be read; it is not turned Off.
   function test_a_tip_wl_copy_could_not_take_says_so_and_stays() {
-    settle(scene("status-idle"))
+    var answers = scene("status-idle")
+    settle(answers)
     service.openedByMouse = true
-    verify(onboardingCard().visible)
+    frame.showView("issues")
+    settle(answers)
     var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
     spy.target = frame
     ProcessRegistry.missingBinary = true
-    pressCard(0)
-    compare(copyLaunches().length, 1)
-    tryCompare(child("onboardingCopied"), "text", "Couldn't copy (wl-copy is missing)", 1000)
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
+    frame.cursor = tipRow().index
+    frame.cursorActive = true
+    keyClick("y")
+    compare(copyLaunches().length, 1, "y copies the line")
+    var copy = child("issueButton_copy", tipItem())
+    tryCompare(copy, "text", "Couldn't copy (wl-copy is missing)", 1000)
     compare(spy.count, 0)
-    verify(onboardingCard().visible)
-    compare(onboardingCard().title, "Open this panel with a key")
+    tryCompare(copy, "text", "Copy the line", 3000)
+    verify(tipRow() !== null, "the row stays")
     ProcessRegistry.missingBinary = false
+    spy.destroy()
+  }
+
+  // n puts the tip away for good: Off, saved by the bar copy, and gone at once. n on any
+  // other row, or in another view, does nothing to it. Under one client, and after a
+  // panel opened only by its key, there is no tip.
+  function test_n_puts_the_tip_away_for_good_and_only_the_tip() {
+    var answers = scene("status-check-due")
+    settle(answers)
+    frame.showView("issues")
+    settle(answers)
+    compare(tipRow(), null, "opened only by its key: no tip")
+    service.openedByMouse = true
+    verify(tipRow() !== null)
+    var spy = Qt.createQmlObject('import QtTest; SignalSpy { signalName: "settingRequested" }', testCase)
+    spy.target = frame
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
+    // n on another row: nothing.
+    verify(tipRow().index > 0, "other rows come first")
+    frame.cursor = 0
+    frame.cursorActive = true
+    keyClick("n")
+    compare(spy.count, 0, "n on another row requests nothing")
+    verify(tipRow() !== null)
+    // Another view: n says it does nothing there.
+    frame.showView("updates")
+    settle(answers)
+    keyClick("n")
+    compare(spy.count, 0)
+    compare(frame.keyNote, "Nothing to put away here")
+    // One client's scope: no tip.
+    frame.showView("issues")
+    settle(answers)
+    frame.setFilter("retail")
+    compare(tipRow(), null, "never under one client")
+    frame.setFilter("")
+    verify(tipRow() !== null)
+    // Its row's n: gone at once, Off for good.
+    frame.cursor = tipRow().index
+    frame.cursorActive = true
+    keyClick("n")
+    compare(tipRow(), null, "gone at once")
+    compare([spy.count, spy.signalArguments[0][0], spy.signalArguments[0][1]], [1, "keyHint", "Off"])
+    compare(copyLaunches().length, 0, "nothing copied")
+    service.applySettings({ "keyHint": "Off" })
+    frame.opened = false
+    frame.opened = true
+    settle(answers)
+    compare(tipRow(), null, "not after the panel opens again")
     spy.destroy()
   }
 
