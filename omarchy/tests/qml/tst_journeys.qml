@@ -438,7 +438,7 @@ TestCase {
   // An addon page's Install it of the name a TOC requires (tst_views proves its click runs
   // exactly this) previews `install`; the binary answers not_found, whose fix searches.
   // The failure card offers Search for it as the fix and its other fix as an alternative,
-  // never "Fix: omaddons search …"; Search for it opens Search on that name, the box
+  // never a search command line; Search for it opens Search on that name, the box
   // holding it and the keys, and searches it at once, the card gone.
   function searchForAnUnknownName(width) {
     var answers = quiet("status-updates")
@@ -451,7 +451,9 @@ TestCase {
     laidOut()
     verify(offer.visible)
     compare(offer.text, "Search for it")
-    compare(child("fix_0").text, "omaddons help install", "an alternative, not the Fix")
+    // An alternative, named as one, never its command line (omad-8c50i.17).
+    compare(child("fix_0").text, "Try another way", "an alternative, not the Fix")
+    verify(!child("fix_0").bordered)
     verify(findChild(frame, "fix_1") === null, "the search command is no button of its own")
     compare(ran("search").length, 0, "nothing searched before the click")
     click(offer)

@@ -3601,8 +3601,8 @@ function syncResultLine(data, ctx) {
 }
 
 // The fixes of a partial result's failed items, as buttons when the classifier accepts
-// them (one per command).
-function itemFixes(env) {
+// them (one per command), each named for what it does (`label`, fixLabel).
+function itemFixes(env, targets) {
   var out = []
   var seen = {}
   var failed = failedItems(env)
@@ -3612,9 +3612,62 @@ function itemFixes(env) {
     var fix = cliAction(error.fix, error.fix_argv, false)
     if (!fix.runnable || seen[fix.command]) continue
     seen[fix.command] = true
+    fix.label = fixLabel(fix, targets, false)
     out.push(fix)
   }
   return out
+}
+
+// What an install's operand names, for its button: a GitHub or git repository's name, a
+// file's name, a source's own slug or a catalog name; "" for a number, which names
+// nothing a player knows (its source then says it).
+function installName(operand) {
+  var s = str(operand).replace(/@[^\/]*$/, "")
+  var ref = /^([a-z]+):(.*)$/.exec(s)
+  var tail = function(path) { return path.replace(/\/+$/, "").replace(/.*\//, "").replace(/\.git$/, "") }
+  if (!ref) return s.indexOf("/") !== -1 ? tail(s) : s
+  if (ref[1] === "gh" || ref[1] === "git" || ref[1] === "file") return tail(ref[2])
+  return /^\d+$/.test(ref[2]) ? "" : ref[2]
+}
+
+// A failure's or a failed item's fix, named for what it does (design doc §6.5,
+// omad-8c50i.17): from the omaddons command its argv runs, never its display text, with
+// clients by player name. The contract's `error.fix` carries no `action`, so the argv's
+// command chooses, in the Issues view's words where it has them. An argv this table does
+// not know is "Try the fix", or "Try another way" for an alternative.
+function fixLabel(action, targets, alternative) {
+  var fallback = copy(alternative === true ? "card.fix.try_another" : "card.fix.try")
+  if (!action || !Array.isArray(action.argv)) return fallback
+  var p = argvParts(action.argv)
+  var client = function(id) { return buttonName(sheetClient(targets, id, "")) }
+  var one = p.operands.length === 1 ? buttonName(p.operands[0]) : ""
+  if (p.path === "update" && p.operands.length === 1) return copy("issues.fix.update_addon", { "addon": one })
+  if (p.path === "update" && p.operands.length === 0) {
+    return p.target ? copy("issues.fix.update_client", { "client": client(p.target) }) : copy("issues.fix.update_all")
+  }
+  if (p.path === "install" && p.operands.length === 1) {
+    if (p.flags.indexOf("--reinstall") !== -1) return copy("issues.fix.reinstall", { "addon": one })
+    var name = installName(p.operands[0])
+    var source = refSource(p.operands[0])
+    if (name) return copy("card.fix.install", { "name": buttonName(name) })
+    if (source) return copy("card.fix.install.from", { "source": source })
+  }
+  if (p.path === "outdated") return copy("issues.fix.check")
+  if (p.path === "search" && one) return copy("card.fix.search", { "name": one })
+  if (p.path === "adopt") {
+    return p.target ? copy("issues.fix.take_over", { "owner": possessive(client(p.target)) }) : copy("card.fix.take_over")
+  }
+  if (p.path === "undo") return copy("card.fix.undo")
+  // (A repair, `doctor fix`, runs only in its bound flow: the classifier refuses it here,
+  // so it is never a fix button.)
+  if (p.path === "doctor explain") return copy("card.fix.explain")
+  if (p.path === "status") return copy("issues.fix.refresh")
+  if (p.path === "errors") return copy("issues.fix.errors")
+  if (p.path === "backup create") {
+    return p.target ? copy("issues.fix.backup_client", { "client": client(p.target) }) : copy("issues.fix.backup_all")
+  }
+  if (p.path === "targets rm" && one) return copy("state.action.forget", { "client": client(p.operands[0]) })
+  return fallback
 }
 
 // `asked` is what the request named, for what a failure acted on (errorWords):
@@ -3659,14 +3712,19 @@ function resultLine(env, context, targets, asked) {
 }
 
 // Buttons from a failure's `fix_argv` and alternatives, where the classifier accepts
-// them; the rest stay text.
-function fixButtons(env) {
+// them; the rest stay text. Each is named for what it does (`label`, fixLabel, with
+// `targets` for the clients' player names); an alternative is marked so.
+function fixButtons(env, targets) {
   var out = []
   var error = env && env.error && typeof env.error === "object" ? env.error : null
   if (!error) return out
   if (Array.isArray(error.fix_argv)) {
     var fix = cliAction(error.fix, error.fix_argv, false)
-    if (fix.runnable) out.push(fix)
+    if (fix.runnable) {
+      fix.alternative = false
+      fix.label = fixLabel(fix, targets, false)
+      out.push(fix)
+    }
   }
   if (Array.isArray(error.alternatives)) {
     for (var i = 0; i < error.alternatives.length; i++) {
@@ -3674,7 +3732,10 @@ function fixButtons(env) {
       if (!alt || !Array.isArray(alt.argv)) continue
       // An alternative is a suggestion: `{display, argv}`, its display shell-quoted.
       var action = cliAction(alt.display || alt.argv.join(" "), alt.argv, false)
-      if (action.runnable) out.push(action)
+      if (!action.runnable) continue
+      action.alternative = true
+      action.label = fixLabel(action, targets, true)
+      out.push(action)
     }
   }
   return out
@@ -3693,14 +3754,14 @@ function searchFixOf(env) {
 }
 
 // A failure's fix buttons, but the one Search for it stands for (omad-z5il): Search for it
-// is the fix then, so what is left is marked an alternative (never labelled "Fix").
-function fixButtonsBesideSearch(env) {
+// is the fix then, so what is left is marked an alternative, and named as one.
+function fixButtonsBesideSearch(env, targets) {
   var word = searchFixOf(env)
-  var fixes = fixButtons(env)
+  var fixes = fixButtons(env, targets)
   if (word === "") return fixes
   return fixes.filter(function(fix) {
     return !(fix.argv && fix.argv.length === 3 && fix.argv[1] === "search" && fix.argv[2] === word)
-  }).map(function(fix) { return Object.assign({}, fix, { "alternative": true }) })
+  }).map(function(fix) { return Object.assign({}, fix, { "alternative": true, "label": fixLabel(fix, targets, true) }) })
 }
 
 function warningMessages(env, code) {
@@ -6306,6 +6367,8 @@ if (typeof module !== "undefined") {
     itemFixes: itemFixes,
     isSafeUrl: isSafeUrl,
     fixButtons: fixButtons,
+    fixLabel: fixLabel,
+    installName: installName,
     searchFixOf: searchFixOf,
     fixButtonsBesideSearch: fixButtonsBesideSearch,
     staleText: staleText,

@@ -163,6 +163,8 @@ Item {
   readonly property var cardActions: card ? card.actions : []
   // What a card's Copy said a moment ago ("Copied"), "" otherwise.
   property string cardNote: ""
+  // The same, for a partial result's Copy command (omad-8c50i.17).
+  property string resultNote: ""
   // An interrupted change `status` reports (Model.interruptedChange), on a live answer.
   readonly property var interrupted: svc && phase === "ok" && svc.interrupted ? svc.interrupted : null
   // A widget setting the panel changes (the keybinding tip copied or put away, a setting
@@ -731,6 +733,23 @@ Item {
     cardNoteTimer.restart()
   }
 
+  // Copy command under a failure card (`where` "card") or a partial result ("result"):
+  // the first fix's command line, as the CLI wrote it, and the flash of what happened
+  // beside the button (omad-8c50i.17).
+  function copyFixCommand(fixes, where) {
+    if (!svc || !Array.isArray(fixes) || fixes.length === 0) return false
+    var text = String(fixes[0].command || "")
+    if (text === "") return false
+    return svc.copyCommand(text, function(ok) {
+      if (where === "result") {
+        root.resultNote = Model.copyFlash(ok, Model.copy("card.copied"))
+        cardNoteTimer.restart()
+      } else {
+        root.cardCopied(ok)
+      }
+    })
+  }
+
   // A client's take-over (1n2p.32): the folders already there brought under management
   // as they are. `adopt --apply -t <client>` runs as its preview, and the plan sheet
   // lists what it would adopt before anything is recorded.
@@ -808,7 +827,10 @@ Item {
   Timer {
     id: cardNoteTimer
     interval: 3000
-    onTriggered: root.cardNote = ""
+    onTriggered: {
+      root.cardNote = ""
+      root.resultNote = ""
+    }
   }
 
   // The corner toast's note leaves when its hold ends (showNote sets the interval).
@@ -1460,7 +1482,9 @@ Item {
                   objectName: "fix_" + index
                   enabled: root.canAct && !root.busy
                   opacity: enabled ? 1.0 : 0.4
-                  text: isFix ? "Fix: " + modelData.command : modelData.command
+                  // Named for what it does (Model.fixLabel, omad-8c50i.17), never its
+                  // command line, which only Copy command copies.
+                  text: String(modelData.label || "")
                   Accessible.role: Accessible.Button
                   Accessible.name: text
                   bordered: isFix
@@ -1468,9 +1492,23 @@ Item {
                   fontFamily: root.fontFamily
                   fontSize: Style.font.caption
                   // The failure's own fix, not `modelData`: the Repeater's copy turns its
-                  // argv into a list the classifier refuses.
-                  onClicked: root.runCli(root.lastError.fixes[index], isFix ? "Fix" : "Fix (alternative)")
+                  // argv into a list the classifier refuses. Its run says the same words.
+                  onClicked: root.runCli(root.lastError.fixes[index], text)
                 }
+              }
+
+              // The first fix's command line, for a terminal (design doc §6.1).
+              Button {
+                objectName: "copyFixCommand"
+                visible: !!root.lastError && Array.isArray(root.lastError.fixes) && root.lastError.fixes.length > 0
+                text: Model.copy("card.action.copy_command")
+                Accessible.role: Accessible.Button
+                Accessible.name: text
+                bordered: false
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.caption
+                onClicked: root.copyFixCommand(root.lastError.fixes, "card")
               }
 
               // Details: the CLI's own message, for a code with words (omad-8c50i.18).
@@ -1609,7 +1647,8 @@ Item {
               objectName: "itemFix_" + index
               enabled: root.canAct && !root.busy
               opacity: enabled ? 1.0 : 0.4
-              text: "Fix: " + modelData.command
+              // Named for what it does (Model.fixLabel, omad-8c50i.17).
+              text: String(modelData.label || "")
               Accessible.role: Accessible.Button
               Accessible.name: text
               bordered: true
@@ -1617,8 +1656,30 @@ Item {
               fontFamily: root.fontFamily
               fontSize: Style.font.caption
               // The result's own fix, not `modelData` (see the failure card's).
-              onClicked: root.runCli(root.lastResult.fixes[index], "Fix")
+              onClicked: root.runCli(root.lastResult.fixes[index], text)
             }
+          }
+
+          // The first fix's command line, for a terminal (design doc §6.1).
+          Button {
+            objectName: "itemFixCopy"
+            text: Model.copy("card.action.copy_command")
+            Accessible.role: Accessible.Button
+            Accessible.name: text
+            bordered: false
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            onClicked: root.copyFixCommand(root.lastResult.fixes, "result")
+          }
+
+          PlainLabel {
+            objectName: "itemFixCopied"
+            visible: text !== ""
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            text: root.resultNote
           }
         }
 

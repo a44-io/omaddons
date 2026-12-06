@@ -1010,12 +1010,22 @@ TestCase {
     compare(child("toastLine").text, "Updated 3 addons on 2 clients · /reload in game")
     child("toastUndo").clicked()
     compare(json(svc.cliRuns[0]), json([["omaddons", "undo"], "Undo"]))
+    // A fix is named for what it does (omad-8c50i.17), never its command line; its run
+    // says the same words, and Copy command copies the command line.
     svc.lastError = { "message": "no release of Foo loads on era", "code": "no_compatible_release",
-      "fixes": [{ "command": "omaddons outdated --refresh", "argv": ["omaddons", "outdated", "--refresh"], "runnable": true }],
+      "fixes": Model.fixButtons({ "ok": false, "error": { "code": "no_compatible_release", "message": "no release of Foo loads on era",
+        "fix": "omaddons outdated --refresh", "fix_argv": ["omaddons", "outdated", "--refresh"], "alternatives": [
+          { "display": "omaddons install ./Bar-2.1.0.zip -t retail", "argv": ["omaddons", "install", "./Bar-2.1.0.zip", "-t", "retail"] }] } },
+        svc.targets),
       "fixText": "" }
     compare(child("errorMessage").text, "no release of Foo loads on era")
+    compare([child("fix_0").text, child("fix_1").text], ["Check for updates", "Install Bar-2.1.0.zip"])
+    verify(child("fix_0").bordered && !child("fix_1").bordered, "the fix first, an alternative after it")
     child("fix_0").clicked()
-    compare(json(svc.cliRuns[1]), json([["omaddons", "outdated", "--refresh"], "Fix"]))
+    compare(json(svc.cliRuns[1]), json([["omaddons", "outdated", "--refresh"], "Check for updates"]))
+    child("copyFixCommand").clicked()
+    compare(svc.copies[svc.copies.length - 1], "omaddons outdated --refresh")
+    compare(child("errorCopied").text, "Copied")
     svc.lastError = { "message": "Omarchy is not installed here", "code": "not_found", "fixes": [],
       "fixText": "this needs the Omarchy desktop (omarchy.org); everything else works without it" }
     compare(child("fixText").text, "this needs the Omarchy desktop (omarchy.org); everything else works without it")
@@ -1217,12 +1227,22 @@ TestCase {
 
   function test_a_partial_result_offers_each_failed_items_fix() {
     svc.lastResult = { "ok": true, "line": "Updated 2 of 3; Plater failed: the download stopped", "partial": true, "commands": [],
-      "fixes": [{ "command": "omaddons update -t era -- Plater", "argv": ["omaddons", "update", "-t", "era", "--", "Plater"], "runnable": true }] }
+      "fixes": [{ "command": "omaddons update -t era -- Plater", "argv": ["omaddons", "update", "-t", "era", "--", "Plater"], "runnable": true,
+        "label": "Update Plater" }] }
     compare(child("toastLine").text, "Updated 2 of 3; Plater failed: the download stopped")
     verify(child("itemFixes").visible)
-    compare(child("itemFix_0").text, "Fix: omaddons update -t era -- Plater")
+    // Named for what it does, never its command line (omad-8c50i.17).
+    compare(child("itemFix_0").text, "Update Plater")
     child("itemFix_0").clicked()
-    compare(json(svc.cliRuns[0]), json([["omaddons", "update", "-t", "era", "--", "Plater"], "Fix"]))
+    compare(json(svc.cliRuns[0]), json([["omaddons", "update", "-t", "era", "--", "Plater"], "Update Plater"]))
+    // Copy command copies the command line, and says so beside it.
+    compare(child("itemFixCopied").text, "")
+    child("itemFixCopy").clicked()
+    compare(svc.copies[svc.copies.length - 1], "omaddons update -t era -- Plater")
+    compare(child("itemFixCopied").text, "Copied")
+    svc.copyOk = false
+    child("itemFixCopy").clicked()
+    compare(child("itemFixCopied").text, "Couldn't copy (wl-copy is missing)")
   }
 
   // ------------------------------------------------------------- the frame (design doc §2.1)

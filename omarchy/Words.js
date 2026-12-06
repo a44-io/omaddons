@@ -845,6 +845,17 @@ var COPY = {
   // A failure's fix that searches for a name nothing is known for (omad-z5il).
   "card.action.search_for": "Search for it",
   "card.copied": "Copied",
+  // A failure's or a failed item's fix, named from its argv's command (Model.fixLabel,
+  // omad-8c50i.17): never the command line, which only Copy command copies. The rest of
+  // the table is the Issues view's own words (issues.fix.*).
+  "card.fix.install": "Install {name}",
+  "card.fix.install.from": "Install from {source}",
+  "card.fix.search": "Search for {name}",
+  "card.fix.take_over": "Take over",
+  "card.fix.undo": "Undo",
+  "card.fix.explain": "Explain",
+  "card.fix.try": "Try the fix",
+  "card.fix.try_another": "Try another way",
 
   // A failure's details, for a bug report (Copy details).
   "details.what": "What: {what}",

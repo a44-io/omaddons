@@ -2332,6 +2332,74 @@ describe("the panel frame", () => {
   })
 })
 
+// omad-8c50i.17: a failure's and a failed item's fix is a button named for what it does,
+// from its argv's command, never its command line; clients by player name.
+describe("a fix named for what it does", () => {
+  const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+  const named = (argv, alternative) => M.fixLabel({ argv, command: argv.join(" ") }, targets, alternative)
+
+  test("each command its argv runs has its words", () => {
+    const rows = [
+      [["omaddons", "update", "-t", "era", "--", "Plater"], "Update Plater"],
+      [["omaddons", "update", "-t", "era"], "Update Classic Era"],
+      [["omaddons", "update"], "Update all"],
+      [["omaddons", "install", "-t", "retail", "--", "gh:WeakAuras/WeakAuras2"], "Install WeakAuras2"],
+      [["omaddons", "install", "-t", "retail", "--", "gh:WeakAuras/WeakAuras2@5.20.0"], "Install WeakAuras2"],
+      [["omaddons", "install", "./Bar-2.1.0.zip", "-t", "retail"], "Install Bar-2.1.0.zip"],
+      [["omaddons", "install", "-t", "era", "--", "wowi:12345"], "Install from WoWInterface"],
+      [["omaddons", "install", "-t", "era", "--", "tukui:elvui"], "Install elvui"],
+      [["omaddons", "install", "-t", "era", "--", "DBM"], "Install DBM"],
+      [["omaddons", "install", "--reinstall", "-t", "retail", "--", "DBM"], "Repair DBM"],
+      [["omaddons", "outdated", "--refresh"], "Check for updates"],
+      [["omaddons", "search", "LibNowhere"], "Search for LibNowhere"],
+      [["omaddons", "adopt", "-t", "retail"], "Take over Retail's addons"],
+      [["omaddons", "adopt"], "Take over"],
+      [["omaddons", "undo"], "Undo"],
+      [["omaddons", "doctor", "explain", "fm-state-corrupt"], "Explain"],
+      [["omaddons", "status"], "Refresh"],
+      [["omaddons", "errors", "-t", "retail"], "Read Lua errors"],
+      [["omaddons", "backup", "create", "-t", "retail"], "Back up Retail"],
+      [["omaddons", "backup", "create"], "Back up every client"],
+      [["omaddons", "targets", "rm", "era"], "Forget Classic Era"],
+      // A client no status names: its id is all there is.
+      [["omaddons", "backup", "create", "-t", "nosuch"], "Back up nosuch"],
+      // A command the table doesn't know.
+      [["omaddons", "help", "install"], "Try the fix"],
+      [["omaddons", "targets"], "Try the fix"]
+    ]
+    for (const [argv, words] of rows) expect([argv, named(argv)]).toEqual([argv, words])
+    expect(named(["omaddons", "help", "install"], true)).toBe("Try another way")
+    expect(named(["omaddons", "update", "-t", "era", "--", "Plater"], true)).toBe("Update Plater")
+    for (const action of [null, {}, { argv: null }]) expect(M.fixLabel(action, targets, false)).toBe("Try the fix")
+    // A repair runs only in its bound flow: never a fix button, so never named here.
+    const repair = { ok: false, error: { code: "x", message: "y", fix: "omaddons doctor fix --only=fm-state-corrupt",
+      fix_argv: ["omaddons", "doctor", "fix", "--only=fm-state-corrupt"], alternatives: [] } }
+    expect(M.fixButtons(repair, targets)).toEqual([])
+    // A name too long for the narrowest panel is cut.
+    expect(named(["omaddons", "update", "--", "A".repeat(40)])).toBe("Update " + "A".repeat(31) + "…")
+    // Never a command line, an argv token or a known client's id.
+    for (const [argv] of rows.slice(0, -3)) {
+      expect([argv, /omaddons|\s-t\b|--|\b(retail|era)\b|gh:|wowi:/.test(named(argv))]).toEqual([argv, false])
+    }
+  })
+
+  test("the failure card's and a partial result's fixes carry their names", () => {
+    const failure = fixture("failure")
+    expect(M.fixButtons(failure, targets).map((f) => [f.label, f.alternative])).toEqual(
+      M.fixButtons(failure, targets).map((f, i) => [named(f.argv, i > 0), i > 0]))
+    // Search for it stands for the fix: what is left is an alternative, named as one.
+    expect(M.fixButtonsBesideSearch(fixture("install-unknown-name"), targets).map((f) => [f.label, f.alternative]))
+      .toEqual([["Try another way", true]])
+    const partial = JSON.parse(JSON.stringify(fixture("update")))
+    partial.partial = true
+    const item = partial.data.targets[0].items[0]
+    Object.assign(item, { status: "failed", name: "Plater", error: { code: "download_failed", message: "the download stopped",
+      fix: "omaddons update -t era -- Plater", fix_argv: ["omaddons", "update", "-t", "era", "--", "Plater"], alternatives: [],
+      retryable: true, details: {} } })
+    expect(M.itemFixes(partial, targets).map((f) => [f.label, f.command])).toEqual([["Update Plater", "omaddons update -t era -- Plater"]])
+  })
+})
+
 // omad-z5il: an addon page's Install it of a name no source is known for fails not_found,
 // its fix a search; the failure card offers Search for it on that name instead.
 describe("a not_found whose fix searches", () => {
@@ -2368,7 +2436,7 @@ describe("a not_found whose fix searches", () => {
     const failure = fixture("failure")
     expect(M.searchFixOf(failure)).toBe("")
     expect(M.fixButtonsBesideSearch(failure)).toEqual(M.fixButtons(failure))
-    expect(M.fixButtonsBesideSearch(failure).some((f) => "alternative" in f)).toBe(false)
+    expect(M.fixButtonsBesideSearch(failure).some((f) => f.alternative === true)).toBe(false)
     const other = { ok: false, error: { code: "not_found", message: "no target named era", fix: "omaddons targets",
       fix_argv: ["omaddons", "targets"], alternatives: [{ display: "omaddons help install", argv: ["omaddons", "help", "install"] }] } }
     expect(M.searchFixOf(other)).toBe("")

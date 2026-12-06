@@ -2020,6 +2020,35 @@ TestCase {
     shoot("action-error-fix")
   }
 
+  // omad-8c50i.17: a partial result's fix is named for what it does, with Copy command
+  // beside it; its line is the toast's. `width` is the panel's.
+  function partialWithAFix(width) {
+    panelWidth = width
+    open(everyday(), "updates")
+    var partial = fixture("update")
+    partial.partial = true
+    var item = partial.data.targets[0].items[0]
+    item.status = "failed"
+    item.name = "Plater"
+    item.error = { "code": "download_failed", "message": "the download stopped", "fix": "omaddons update -t era -- Plater",
+      "fix_argv": ["omaddons", "update", "-t", "era", "--", "Plater"], "alternatives": [], "retryable": true, "details": {} }
+    service.lastResult = { "ok": true, "line": Model.resultLine(partial, null, service.targets), "partial": true, "commands": [],
+      "fixes": Model.itemFixes(partial, service.targets) }
+    service.resultShown = true
+    tryCompare(findChild(frame, "toast"), "opacity", 1, 1000)
+    compare(findChild(frame, "itemFix_0").text, "Update Plater")
+  }
+
+  function test_action_partial_with_a_fix() {
+    partialWithAFix(600)
+    shoot("action-partial-fix")
+  }
+
+  function test_action_partial_with_a_fix_400() {
+    partialWithAFix(400)
+    shoot("action-partial-fix-400")
+  }
+
   // ---------------------------------------------------------------- the components (§5)
 
   function shootGallery(component, width, name) {

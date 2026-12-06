@@ -1110,7 +1110,7 @@ const PLANTED = [
     plant(REAL, "Service.qml", "  function afterStatus() {\n", '    mutation({ "resource": "x", "plan": { "argv": ["omaddons"] }, "label": "x" })\n'),
     /plan not from Model\.planFrom/],
   ["3b. apply from its plan", checkApplyProvenance, "a fix that offers apply",
-    plant(REAL, "Model.js", "function fixButtons(env) {\n", '  var sneaky = ["omaddons", "apply"]\n'), /apply argv outside Model\.planFrom/],
+    plant(REAL, "Model.js", "function fixButtons(env, targets) {\n", '  var sneaky = ["omaddons", "apply"]\n'), /apply argv outside Model\.planFrom/],
   // omad-3rre: an install on several clients applies only the confirmation's own plans.
   ["3b. apply from its plan", checkApplyProvenance, "a next plan outside the install chain",
     plant(REAL, "Service.qml", "  function afterStatus() {\n", '    var next = { "plan": null }\n    runPlan(next.plan, {}, 0)\n'),
