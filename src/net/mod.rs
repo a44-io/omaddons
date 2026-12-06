@@ -446,6 +446,19 @@ fn strip_userinfo(authority: &str) -> &str {
         .map_or(authority, |(_, host)| host)
 }
 
+/// The host alone of a URL, for a message that names a server: no scheme, userinfo,
+/// port, path, query or fragment (an IPv6 literal without its brackets); `None` when
+/// there is none.
+pub(crate) fn host_of(url: &str) -> Option<&str> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = strip_userinfo(rest.split(['/', '?', '#']).next().unwrap_or(""));
+    let host = match authority.strip_prefix('[') {
+        Some(literal) => literal.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    };
+    (!host.is_empty()).then_some(host)
+}
+
 /// A URL path on `host` without its secret: a Tukui download token
 /// (`/v1/download/<slug>/<token>` on `api.tukui.org`) becomes `/v1/download/<slug>/…`.
 /// Messages ([`redact`]) and `net.log` both use it.

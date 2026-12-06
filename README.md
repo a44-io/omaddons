@@ -2333,7 +2333,7 @@ An archive in the download cache no longer hashes to its name, and could not be 
 
 ### `rate_limited`, `host_blocked`, `source_disabled`
 
-- **`rate_limited`** is usually the GitHub REST budget (60 an hour without a token). Wait for `details.reset_at`, or `echo "$TOKEN" | omaddons auth github set`.
+- **`rate_limited`** is usually the GitHub REST budget (60 an hour without a token). Wait for `details.reset_at`, or `echo "$TOKEN" | omaddons auth github set`. The message names the host. When the server said no time, the message says so, and `reset_at` is a minute after the failure: the longest wait omaddons honours, so no retry before it is worth trying.
 - **`host_blocked`** for a git host is fixed by adding it to `git_hosts`. `config set` replaces the whole list, so include the hosts already in it.
 - **`source_disabled`** means a source turned off in `config.toml` (the fix turns it back on), a CurseForge or Wago ref (M5, but many addons also publish GitHub releases), or `git` missing or older than 2.32.
 

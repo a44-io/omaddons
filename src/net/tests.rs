@@ -637,6 +637,25 @@ fn targets_and_redaction() {
     }
 }
 
+/// A message that names a server names its host alone (omad-8c50i.35).
+#[test]
+fn host_of_is_the_host_alone() {
+    for (url, host) in [
+        (
+            "https://api.github.com/repos/o/r/releases?per_page=5",
+            Some("api.github.com"),
+        ),
+        ("https://u:p@example.org:8443/x#f", Some("example.org")),
+        ("http://127.0.0.1:38211/v1/addons", Some("127.0.0.1")),
+        ("http://[::1]:8080/x", Some("::1")),
+        ("example.org/x", Some("example.org")),
+        ("https://", None),
+        ("", None),
+    ] {
+        assert_eq!(host_of(url), host, "{url}");
+    }
+}
+
 #[test]
 #[ignore = "live network probe: OMADDONS_LIVE=1 cargo test -- --ignored live_github_request"]
 fn live_github_request() {

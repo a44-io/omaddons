@@ -633,6 +633,14 @@ fn a_rate_limited_tukui_list_makes_the_run_partial() {
         texts.iter().any(|t| t.contains("the Tukui list: ")),
         "{texts:?}"
     );
+    // omad-8c50i.35: the server is named by its host alone, never its URL.
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("api.tukui.org is rate limiting requests until ")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().all(|t| !t.contains("://")), "{texts:?}");
 }
 
 /// The year a hit was updated, and when a rate limit lifts, are said where the player

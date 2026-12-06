@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use super::{Http, Request, Response, TimeoutKind, redact};
+use super::{Http, Request, Response, TimeoutKind, host_of, redact};
 use crate::error::{Error, ErrorCode, Result, Suggestion};
 use crate::politeness::{BACKOFF_BASE, BACKOFF_MAX, MAX_RETRIES, RETRY_AFTER_CAP};
 
@@ -184,11 +184,11 @@ impl Http for Retrying {
                     if let Some(wait) = wait
                         && wait > RETRY_AFTER_CAP
                     {
-                        return Err(limited(&resp, now, wait));
+                        return Err(limited(&resp, now, Some(wait)));
                     }
                     if attempt >= MAX_RETRIES {
                         return Err(if limit {
-                            limited(&resp, now, wait.unwrap_or_default())
+                            limited(&resp, now, wait)
                         } else {
                             Error::http_status(
                                 resp.status,
@@ -223,7 +223,7 @@ fn retries(err: &Error) -> bool {
 }
 
 /// `rate_limited` for a 403/429 carrying `X-RateLimit-Remaining: 0`, reset from
-/// `X-RateLimit-Reset` (epoch seconds).
+/// `X-RateLimit-Reset` (epoch seconds) when it can be read.
 fn primary_limit(resp: &Response, now: Timestamp) -> Option<Error> {
     if !matches!(resp.status, 403 | 429)
         || resp.header("x-ratelimit-remaining").map(str::trim) != Some("0")
@@ -233,26 +233,41 @@ fn primary_limit(resp: &Response, now: Timestamp) -> Option<Error> {
     let reset = resp
         .header("x-ratelimit-reset")
         .and_then(|v| v.trim().parse::<i64>().ok())
-        .and_then(|s| Timestamp::from_second(s).ok())
-        .unwrap_or(now);
-    Some(rate_limited(resp, reset))
+        .and_then(|s| Timestamp::from_second(s).ok());
+    Some(rate_limited(resp, reset, now))
 }
 
-fn limited(resp: &Response, now: Timestamp, wait: Duration) -> Error {
-    let reset = jiff::SignedDuration::try_from(wait)
-        .ok()
-        .and_then(|d| now.checked_add(d).ok())
-        .unwrap_or(now);
-    rate_limited(resp, reset)
+/// `rate_limited` after a `Retry-After` of `wait` from `now`; none, or no wait at all,
+/// is a reset the server did not name.
+fn limited(resp: &Response, now: Timestamp, wait: Option<Duration>) -> Error {
+    let reset = wait
+        .filter(|wait| !wait.is_zero())
+        .and_then(|wait| jiff::SignedDuration::try_from(wait).ok())
+        .and_then(|d| now.checked_add(d).ok());
+    rate_limited(resp, reset, now)
 }
 
-fn rate_limited(resp: &Response, reset: Timestamp) -> Error {
-    let host = redact(&resp.final_url);
-    Error::rate_limited(
-        reset,
-        format!("{host} is rate limiting requests until {reset}"),
-        Suggestion::text(format!("retry after {reset}")),
-    )
+/// The server's rate limit, named by its host alone (omad-8c50i.35). A reset it named
+/// is said; with none, `reset_at` is the longest wait omaddons would have honoured
+/// ([`RETRY_AFTER_CAP`]) from `now`, a "no sooner than", and the words never say to
+/// retry at once.
+fn rate_limited(resp: &Response, reset: Option<Timestamp>, now: Timestamp) -> Error {
+    let host = host_of(&resp.final_url).unwrap_or("the server");
+    match reset {
+        Some(reset) => Error::rate_limited(
+            reset,
+            format!("{host} is rate limiting requests until {reset}"),
+            Suggestion::text(format!("retry after {reset}")),
+        ),
+        None => Error::rate_limited(
+            jiff::SignedDuration::try_from(RETRY_AFTER_CAP)
+                .ok()
+                .and_then(|cap| now.checked_add(cap).ok())
+                .unwrap_or(now),
+            format!("{host} is rate limiting requests and did not say for how long"),
+            Suggestion::text("retry in a minute or two"),
+        ),
+    }
 }
 
 /// A `Retry-After` value (delta-seconds or an HTTP-date) as a delay from `now`; a date
@@ -405,11 +420,38 @@ mod tests {
             (ErrorCode::RateLimited, 1, 0)
         );
         assert_eq!(err.details["reset_at"], "2026-10-14T12:02:00Z");
-
-        let (result, _, attempts) = run(vec![Ok((429, vec![])); 4]);
         assert_eq!(
-            (result.unwrap_err().code, attempts),
-            (ErrorCode::RateLimited, 4)
+            (err.message.as_str(), err.fix.display()),
+            (
+                "example.org is rate limiting requests until 2026-10-14T12:02:00Z",
+                "retry after 2026-10-14T12:02:00Z"
+            )
+        );
+
+        // No reset named (omad-8c50i.35): no sooner than the longest wait honoured, and
+        // never "until" the time it failed.
+        let (result, _, attempts) = run(vec![Ok((429, vec![])); 4]);
+        let err = result.unwrap_err();
+        assert_eq!((err.code, attempts), (ErrorCode::RateLimited, 4));
+        assert_eq!(
+            (
+                err.message.as_str(),
+                err.fix.display(),
+                &err.details["reset_at"]
+            ),
+            (
+                "example.org is rate limiting requests and did not say for how long",
+                "retry in a minute or two",
+                &serde_json::json!("2026-10-14T12:01:00Z")
+            )
+        );
+        // A Retry-After of nothing at all names no reset either.
+        let (result, _, _) = run(vec![Ok((429, vec![("Retry-After", "0")])); 4]);
+        let err = result.unwrap_err();
+        assert!(
+            err.message.ends_with("did not say for how long"),
+            "{}",
+            err.message
         );
 
         // A 403 asking to come back later (GitHub's secondary limits) is a rate limit.
@@ -483,6 +525,24 @@ mod tests {
             (ErrorCode::RateLimited, 1, 0)
         );
         assert_eq!(err.details["reset_at"], "2026-10-16T12:00:00Z");
+        assert_eq!(
+            err.message,
+            "example.org is rate limiting requests until 2026-10-16T12:00:00Z"
+        );
+        // A reset that can't be read is none (omad-8c50i.35).
+        let headers = vec![
+            ("X-RateLimit-Remaining", "0"),
+            ("X-RateLimit-Reset", "soon"),
+        ];
+        let (result, _, _) = run(vec![Ok((403, headers))]);
+        let err = result.unwrap_err();
+        assert_eq!(
+            (err.message.as_str(), &err.details["reset_at"]),
+            (
+                "example.org is rate limiting requests and did not say for how long",
+                &serde_json::json!("2026-10-14T12:01:00Z")
+            )
+        );
         let (result, _, _) = run(vec![Ok((403, vec![("X-RateLimit-Remaining", "5")]))]);
         assert_eq!(
             result.unwrap().status,
