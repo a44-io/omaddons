@@ -1539,7 +1539,10 @@ function installedRow(t, a, client) {
   if (a.updateAvailable) actions.push({ "name": "update", "glyph": String.fromCodePoint(0xF0CE1), "tooltip": withKey(copy("installed.action.update"), "update", "installed") })
   actions.push({ "name": "pin", "glyph": String.fromCodePoint(a.pinned ? 0xF0404 : 0xF0403),
     "tooltip": withKey(copy(a.pinned ? "installed.action.unpin" : "installed.action.pin"), "pin", "installed") })
-  actions.push({ "name": "restore", "glyph": String.fromCodePoint(0xF006F), "tooltip": withKey(copy("installed.action.restore"), "restore", "installed") })
+  // Restore its settings only where a backup can put them back or clear them
+  // (omad-8c50i.74); `r` says why elsewhere.
+  var restore = restoreOffer(t, { "name": a.name, "managed": true, "kind": "addon" }, client)
+  if (restore.offered) actions.push({ "name": "restore", "glyph": String.fromCodePoint(0xF006F), "tooltip": withKey(copy("installed.action.restore"), "restore", "installed") })
   actions.push({ "name": "remove", "glyph": String.fromCodePoint(0xF01B4), "tooltip": withKey(copy("installed.action.remove"), "remove", "installed") })
   return {
     "key": t.id + "/" + a.name, "target": t.id, "client": client, "name": a.name, "ref": a.ref, "version": a.version, "source": a.source,
@@ -1548,7 +1551,7 @@ function installedRow(t, a, client) {
     "glyph": a.drift === "modified" ? 0xF0DC9 : a.drift === "missing" ? 0xF0258 : a.updateAvailable ? 0xF0CE1
       : a.pinned ? 0xF0403 : (a.dependency || a.orphan) ? 0xF0431 : 0,
     "pinned": a.pinned, "updateAvailable": a.updateAvailable === true, "primary": primary, "actions": actions,
-    "depth": 0, "group": "", "groupCount": "", "installedAt": a.installedAt, "requiredBy": a.requiredBy,
+    "restore": restore, "depth": 0, "group": "", "groupCount": "", "installedAt": a.installedAt, "requiredBy": a.requiredBy,
     "dependency": a.dependency, "targetKey": t.key, "latest": a.latest, "channel": a.channel,
     "latestSource": a.latestSource, "latestReleaseId": a.latestReleaseId, "latestAsset": a.latestAsset
   }
@@ -1742,7 +1745,8 @@ function addonPage(input) {
     if (row.problem) act("enter", "installed.action.repair", 0xF0DC9)
     if (row.updateAvailable) act("update", "installed.action.update", 0xF0CE1)
     act("pin", row.pinned ? "installed.action.unpin" : "installed.action.pin", row.pinned ? 0xF0404 : 0xF0403)
-    act("restore", "installed.action.restore", 0xF006F)
+    // As its Addons row offers it (omad-8c50i.74); the line keeps `row.restore` for `r`.
+    if (row.restore.offered) act("restore", "installed.action.restore", 0xF006F)
     act("remove", "installed.action.remove", 0xF01B4)
     // Versions, where they hold something to choose (omad-8c50i.49): releases its source
     // lists, the way back to stable from another channel, or the undo of an update; all
@@ -2144,9 +2148,11 @@ function ownFrame(frame, addon) {
 // card when it records no errors (Install BugGrabber where a build is known), each addon
 // with errors, the ones with new errors first, then the most recent; a read cut short
 // and the errors other players sent are lines. Each addon row has `index`, its cursor
-// position across sections.
-function errorSections(errors, statusTargets, filter, nowMs) {
+// position across sections, and `restore`, whether it offers Restore its settings
+// (restoreOffer over `lists`, the reduced `list` read; none read offers it, as rc.4 did).
+function errorSections(errors, statusTargets, filter, nowMs, lists) {
   var targets = errors && Array.isArray(errors.targets) ? errors.targets : []
+  var listTargets = lists && Array.isArray(lists.targets) ? lists.targets : []
   var sections = []
   var index = 0
   for (var i = 0; i < targets.length; i++) {
@@ -2174,13 +2180,14 @@ function errorSections(errors, statusTargets, filter, nowMs) {
       var actions = []
       if (a.updateAvailable) actions.push({ "name": "update", "glyph": String.fromCodePoint(0xF0CE1), "tooltip": withKey(copy("errors.action.update", { "addon": a.addon }), "update", "errors") })
       actions.push({ "name": "copy", "glyph": String.fromCodePoint(0xF018F), "tooltip": withKey(copy("errors.action.copy"), "copy", "errors") })
-      actions.push({ "name": "restore", "glyph": String.fromCodePoint(0xF006F), "tooltip": withKey(copy("installed.action.restore"), "restore", "errors") })
+      var restore = restoreOffer(targetById(listTargets, e.id), { "name": a.addon, "managed": a.managed, "kind": a.kind }, client)
+      if (restore.offered) actions.push({ "name": "restore", "glyph": String.fromCodePoint(0xF006F), "tooltip": withKey(copy("installed.action.restore"), "restore", "errors") })
       return {
         "kind": "addon", "key": "a/" + e.id + "/" + a.addon, "index": index++, "target": e.id, "client": client,
         "addon": a.addon, "version": a.version, "latest": a.latest, "updateAvailable": a.updateAvailable,
         "count": a.count, "new": a["new"], "source": errorSourceText(a), "meta": [errorSourceText(a)].concat(meta).join(" · "),
         "message": first ? errorMessageText(first) : "", "band": a["new"] > 0 ? "urgent" : "", "chips": chips,
-        "actions": actions, "entry": a
+        "actions": actions, "restore": restore, "entry": a
       }
     })
     var lines = []
@@ -3028,6 +3035,44 @@ function settingsSavedOn(lists, target, addon) {
     if (asciiLower(t.addons[i].name) === name) return typeof t.addons[i].settingsSaved === "boolean" ? t.addons[i].settingsSaved : undefined
   }
   return undefined
+}
+
+// Whether a row offers Restore its settings (omad-8c50i.74): exactly where the restore
+// chooser has something to run for that addon or folder, and otherwise why `r` opens
+// nothing. `listTarget` is the client's reduced `list` target (null: not read); `who`
+// is {name, managed, kind}, an Errors row's `addon`, `managed` and `kind` (an Addons row
+// is a managed addon); `client` the client's name. Returns {offered, folder (restore it
+// by `folder:<name>`), why}.
+// - `Blizzard` and `unknown` are no addon: nothing to restore.
+// - A managed addon: offered where a restorable backup holds its settings (put back) or
+//   the client has some (cleared); not where there is no restorable backup or no
+//   settings anywhere.
+// - A folder omaddons doesn't manage: offered where a backup holds its settings, by
+//   folder; never a clear (`--addon <F>` of a folder no backup holds is `not_found`).
+// A fact the CLI couldn't tell (a folder it couldn't list) or never printed (an older
+// binary) offers it, as rc.4 did: the chooser and the preview then say what is there.
+function restoreOffer(listTarget, who, client) {
+  var w = who && typeof who === "object" ? who : {}
+  var name = str(w.name)
+  var no = function(why) { return { "offered": false, "folder": false, "why": why } }
+  var yes = function(folder) { return { "offered": true, "folder": folder === true, "why": "" } }
+  if (w.kind === "blizzard") return no(copy("restore.not_addon.blizzard"))
+  if (w.kind === "unknown") return no(copy("restore.not_addon.unknown"))
+  var t = listTarget && typeof listTarget === "object" ? listTarget : null
+  if (!t) return yes(false)
+  var key = asciiLower(name)
+  if (w.managed === true) {
+    var addons = Array.isArray(t.addons) ? t.addons : []
+    var a = addons.filter(function(x) { return !!x && asciiLower(x.name) === key })[0] || null
+    if (a && a.settingsBackedUp === true) return yes(false)
+    if (t.restorableBackups === 0) return no(copy("restore.none", { "client": str(client) }))
+    // None now and, as far as anyone can tell, none in a backup.
+    if (a && a.settingsSaved === false && a.settingsBackedUp === false) return no(copy("restore.no_settings", { "addon": name }))
+    return yes(false)
+  }
+  if (!Array.isArray(t.backedUpFolders)) return yes(false)
+  var held = t.backedUpFolders.some(function(f) { return asciiLower(f) === key })
+  return held ? yes(true) : no(copy("restore.no_backup", { "owner": possessive(name) }))
 }
 
 // The restore chooser (design doc §2.4, 1n2p.29, omad-8c50i.62): which settings, from

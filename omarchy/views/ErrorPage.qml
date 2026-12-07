@@ -12,7 +12,8 @@ import "../Model.js" as Model
 // message only as its length, M3-D21), where, how often and when last, and its stack in
 // full, wrapped, the addon's own frames in bold. Show raw details reads them on demand
 // under the line that says what they may hold. `u` updates the addon when a release
-// waits, `r` restores its settings, `y` copies a report (never raw details). Its rows
+// waits, `r` restores its settings where there are some to put back or clear (else says
+// why, omad-8c50i.74), `y` copies a report (never raw details). Its rows
 // are read again from the service, so a doorbell refresh keeps the page open with what
 // is current. The keys are Model.KEYMAP's page rows.
 Item {
@@ -28,7 +29,7 @@ Item {
   readonly property double nowMs: frame ? frame.nowMs : Date.now()
   // The row now (it is re-read with every `errors` read), else as it opened.
   readonly property var row: {
-    var rows = Model.errorRows(Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs))
+    var rows = Model.errorRows(Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs, svc ? svc.lists : null))
     for (var i = 0; i < rows.length; i++) if (rows[i].key === rowKey) return rows[i]
     return initial
   }
@@ -64,7 +65,7 @@ Item {
       return true
     }
     if (name === "restore") {
-      frame.openChooser({ "target": row.target, "addon": row.addon })
+      frame.restoreFrom(row.target, row.addon, row.restore)
       return true
     }
     if (name === "copy") {
@@ -164,6 +165,9 @@ Item {
 
       Button {
         objectName: "pageRestore"
+        // Only where a backup can put the addon's settings back or clear them
+        // (omad-8c50i.74): `r` says why elsewhere.
+        visible: !root.row || !root.row.restore || root.row.restore.offered === true
         text: Model.copy("installed.action.restore")
         tooltipText: Model.withKey(text, "restore", "page")
         Accessible.role: Accessible.Button

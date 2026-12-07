@@ -3045,12 +3045,14 @@ describe("the Updates and Installed views", () => {
       [["!folder gone", "update ready"], "GitHub · its folder is gone", "urgent"],
       [["!changed on disk", "update ready"], "GitHub · 1 file changed on disk", "urgent"],
       [["pinned", "not needed"], "GitHub · nothing needs it any more", ""]])
-    // A problem's first button repairs; every row pins, restores and removes.
-    expect(rows[0].actions.map((a) => a.name)).toEqual(["repair", "update", "pin", "restore", "remove"])
+    // A problem's first button repairs; every row pins and removes. This home has no
+    // backup, so no row offers Restore its settings (omad-8c50i.74).
+    expect(rows[0].actions.map((a) => a.name)).toEqual(["repair", "update", "pin", "remove"])
     // Enter opens the addon's page (.23), so Repair is a button of its own.
     expect(rows[0].actions[0].tooltip).toBe("Repair")
-    expect(rows[2].actions.map((a) => [a.name, a.tooltip])).toEqual([["pin", "Unpin (p)"],
-      ["restore", "Restore its settings (r)"], ["remove", "Remove (x)"]])
+    expect(rows[2].actions.map((a) => [a.name, a.tooltip])).toEqual([["pin", "Unpin (p)"], ["remove", "Remove (x)"]])
+    const named = M.installedRows(M.reduceList(env), "", [{ id: "retail", key: "", displayName: "Retail" }])
+    expect(named[2].restore).toEqual({ offered: false, folder: false, why: "No backup of Retail can be restored." })
     const plain = M.installedRows(M.reduceList(fixture("list")), "retail")
     // Waiting updates before the rest.
     expect(plain.map((r) => [r.name, r.primary, r.band])).toEqual([["Bar", "update", "accent"], ["Foo", "update", "accent"], ["Baz", "", ""]])
@@ -4460,6 +4462,114 @@ describe("the Backups view and the restore chooser", () => {
     const nothing = JSON.parse(JSON.stringify(fixture("restore-addon-clear-preview")))
     nothing.data.addons[0].files.created_since = 0
     expect(sheetOf(nothing)[1]).toBe("Restore !BugGrabber's settings")
+  })
+
+  // omad-8c50i.74: where a row offers Restore its settings, from `list -v`'s settings
+  // facts (omad-8c50i.73), and why `r` opens nothing elsewhere.
+  test.each([
+    ["present", { restorable_backups: 2, backed_up_folders: ["Foo", "WeakAuras"] }, { settings_backed_up: true, settings_saved: false },
+      [2, ["Foo", "WeakAuras"], false], [true, false]],
+    ["null", { restorable_backups: null, backed_up_folders: null }, { settings_backed_up: null, settings_saved: null },
+      [null, null, true], [null, null]],
+    ["saved_unknown_only", { restorable_backups: 1, backed_up_folders: [] }, { settings_backed_up: false, settings_saved: null },
+      [1, [], true], [false, null]],
+    ["absent", {}, {}, [null, null, false], [null, null]],
+    ["not_their_shape", { restorable_backups: "1", backed_up_folders: "Foo" }, { settings_backed_up: 1, settings_saved: "yes" },
+      [null, null, false], [null, null]],
+  ])("reduceList's settings facts: %s", (_, target, addon, [count, folders, unknown], [backedUp, saved]) => {
+    const env = JSON.parse(JSON.stringify(fixture("list")))
+    const t = env.data.targets.find((x) => x.id === "retail")
+    delete t.restorable_backups
+    delete t.backed_up_folders
+    t.addons.forEach((a) => {
+      delete a.settings_backed_up
+      delete a.settings_saved
+    })
+    Object.assign(t, target)
+    Object.assign(t.addons[0], addon)
+    const r = M.reduceList(env).targets.find((x) => x.id === "retail")
+    expect([r.restorableBackups, r.backedUpFolders, r.settingsUnknown]).toEqual([count, folders, unknown])
+    expect([r.addons[0].settingsBackedUp, r.addons[0].settingsSaved]).toEqual([backedUp, saved])
+  })
+
+  // A client's reduced `list` target: `count` restorable backups, `folders` backed up, and
+  // WeakAuras with `backedUp` and `saved` (null: unknown, or an older binary).
+  const FACTS = (count, folders, backedUp, saved) => ({ id: "retail", restorableBackups: count, backedUpFolders: folders,
+    addons: [{ name: "WeakAuras", settingsBackedUp: backedUp, settingsSaved: saved }] })
+  const OFFERED = [true, false, ""]
+  const BY_FOLDER = [true, true, ""]
+  const MANAGED = { name: "WeakAuras", managed: true, kind: "addon" }
+  const FOO_FOLDER = { name: "Foo", managed: false, kind: "addon" }
+  test.each([
+    ["blizzard", FACTS(1, ["Foo"], true, true), { name: "Blizzard", managed: false, kind: "blizzard" },
+      [false, false, "This error is from the game's own code, so there are no addon settings to restore."]],
+    ["unknown", FACTS(1, ["Foo"], true, true), { name: "unknown", managed: false, kind: "unknown" },
+      [false, false, "omaddons can't tell which addon this error came from."]],
+    ["managed_old_binary", FACTS(null, null, null, null), MANAGED, OFFERED],
+    ["managed_backed_up", FACTS(1, ["WeakAuras"], true, false), MANAGED, OFFERED],
+    ["managed_no_backups", FACTS(0, [], false, true), MANAGED, [false, false, "No backup of Retail can be restored."]],
+    ["managed_nothing_anywhere", FACTS(1, [], false, false), MANAGED, [false, false, "WeakAuras has no saved settings yet."]],
+    ["managed_saved_only", FACTS(1, [], false, true), MANAGED, OFFERED],
+    ["managed_saved_unknown", FACTS(1, [], false, null), MANAGED, OFFERED],
+    ["managed_backups_unknown", FACTS(null, null, null, false), MANAGED, OFFERED],
+    ["managed_not_listed", FACTS(1, [], false, false), { name: "Plater", managed: true, kind: "addon" }, OFFERED],
+    ["managed_name_case", FACTS(1, [], false, false), { name: "weakauras", managed: true, kind: "addon" },
+      [false, false, "weakauras has no saved settings yet."]],
+    ["managed_library", FACTS(1, [], false, false), { name: "WeakAuras", managed: true, kind: "library" },
+      [false, false, "WeakAuras has no saved settings yet."]],
+    ["no_list_read", null, MANAGED, OFFERED],
+    ["folder_old_binary", FACTS(null, null, null, null), FOO_FOLDER, OFFERED],
+    ["folder_unknown", FACTS(null, null, false, false), FOO_FOLDER, OFFERED],
+    ["folder_held", FACTS(1, ["Foo", "WeakAuras"], true, true), FOO_FOLDER, BY_FOLDER],
+    ["folder_held_case", FACTS(1, ["foo"], false, false), FOO_FOLDER, BY_FOLDER],
+    ["folder_not_held", FACTS(1, ["WeakAuras"], true, true), { name: "Bar", managed: false, kind: "addon" },
+      [false, false, "No backup has Bar's settings."]],
+    ["folder_no_backups", FACTS(0, [], false, false), FOO_FOLDER, [false, false, "No backup has Foo's settings."]],
+  ])("restoreOffer: %s", (_, listed, who, [offered, folder, why]) => {
+    expect(M.restoreOffer(listed, who, "Retail")).toEqual({ offered: offered, folder: folder, why: why })
+  })
+
+  test("the rows offer Restore its settings where a backup holds the settings or there are some to clear", () => {
+    const lists = M.reduceList(fixture("list-restore"))
+    const retail = lists.targets.find((t) => t.id === "retail")
+    const names = (row) => row.actions.map((a) => a.name)
+    // The real `list -v`: WeakAuras backed up and saved, !BugGrabber neither.
+    const rows = M.installedRows(lists, "")
+    expect(rows.map((r) => [r.name, names(r), r.restore.why])).toEqual([
+      ["!BugGrabber", ["pin", "remove"], "!BugGrabber has no saved settings yet."],
+      ["WeakAuras", ["pin", "restore", "remove"], ""]])
+    // installedRow with each fact.
+    const wa = retail.addons.find((a) => a.name === "WeakAuras")
+    const row = (count, backedUp, saved) => {
+      const a = { ...wa, settingsBackedUp: backedUp, settingsSaved: saved }
+      return M.installedRow({ ...retail, restorableBackups: count, addons: [a] }, a, "Retail")
+    }
+    expect([row(1, true, false), row(1, false, true), row(1, false, false), row(0, false, true), row(null, null, null)]
+      .map((r) => names(r).includes("restore"))).toEqual([true, true, false, false, true])
+    // The addon page's client line, as its Addons row; the line keeps the row's offer for `r`.
+    const status = M.reduceStatus(fixture("restore-status"), NOW).targets
+    const line = (name) => M.addonPage({ name: name, lists: lists, statusTargets: status, nowMs: NOW }).clients.find((c) => c.installed)
+    expect([names(line("WeakAuras")), names(line("!BugGrabber")), line("!BugGrabber").row.restore.offered])
+      .toEqual([["pin", "restore", "remove", "versions"], ["pin", "remove", "versions"], false])
+  })
+
+  test("an Errors row offers it by what the error is attributed to", () => {
+    const lists = M.reduceList(fixture("list-restore"))
+    const status = M.reduceStatus(fixture("restore-status"), NOW).targets
+    const errors = M.reduceErrors(fixture("errors-restore"))
+    const offers = (read) => M.errorRows(M.errorSections(errors, status, "", NOW, read))
+      .map((r) => [r.addon, r.actions.some((a) => a.name === "restore"), r.restore.folder, r.restore.why])
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    // WeakAuras is managed and backed up; Foo is a folder the backup holds, restored by
+    // folder; no backup holds Bar; Blizzard is the game's own code.
+    expect(offers(lists)).toEqual([
+      ["Bar", false, false, "No backup has Bar's settings."],
+      ["Blizzard", false, false, "This error is from the game's own code, so there are no addon settings to restore."],
+      ["Foo", true, true, ""],
+      ["WeakAuras", true, false, ""]])
+    // No `list` read (or an rc.4 one): every addon's row offers it, as rc.4 did; the
+    // game's own code still has nothing to restore.
+    expect(offers(null).map((o) => o.slice(0, 2))).toEqual([["Bar", true], ["Blizzard", false], ["Foo", true], ["WeakAuras", true]])
   })
 
   test("the dry runs read as plan sheets, the version note included", () => {
@@ -6715,10 +6825,11 @@ describe("the addon page", () => {
     const p = page()
     expect([p.title, p.name, p.ref, p.source, p.homepage, p.state, p.why])
       .toEqual(["edited by hand", "Foo", "gh:o/foo", "GitHub", "https://github.com/o/foo", "", "Its source didn't answer."])
-    // Where it is installed first, each as an Addons row, so its actions run as there.
+    // Where it is installed first, each as an Addons row, so its actions run as there:
+    // neither client has a backup, so neither restores its settings (omad-8c50i.74).
     expect(p.clients.filter((c) => c.installed).map((c) => [c.client, c.meta, c.primary, c.actions.map((a) => a.name)])).toEqual([
-      ["Classic Era", "v1 installed · v2 available", "update", ["update", "pin", "restore", "remove", "versions"]],
-      ["Retail", "v1 installed · v2 available", "update", ["update", "pin", "restore", "remove", "versions"]],
+      ["Classic Era", "v1 installed · v2 available", "update", ["update", "pin", "remove", "versions"]],
+      ["Retail", "v1 installed · v2 available", "update", ["update", "pin", "remove", "versions"]],
     ])
     expect(M.rowAction(p.clients[1].row, "update")).toMatchObject({ template: "update_addon", slots: { target: "retail", addon: "Foo" } })
     expect(p.clients[0].actions[0].tooltip).toBe("Update (u)")
@@ -6915,8 +7026,9 @@ describe("the addon page", () => {
     const line = p.clients.find((c) => c.target === "retail")
     expect(line.installed).toBe(true)
     expect(line.actions.filter((a) => a.name === "versions").map((a) => a.tooltip)).toEqual(tooltip ? [tooltip] : [])
-    // Versions, when there, is the line's last button, after the row's own.
-    expect(line.actions.slice(0, 4).map((a) => a.name)).toEqual(["update", "pin", "restore", "remove"])
+    // Versions, when there, is the line's last button, after the row's own (no restore:
+    // this home has no backup, omad-8c50i.74).
+    expect(line.actions.slice(0, 3).map((a) => a.name)).toEqual(["update", "pin", "remove"])
   })
 
   // omad-8c50i.49: which refs `info --releases` lists (RELEASE_LISTINGS), as

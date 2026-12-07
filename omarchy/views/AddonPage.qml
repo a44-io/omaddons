@@ -143,7 +143,7 @@ Item {
       return true
     }
     if (name === "restore") {
-      if (line && line.installed) frame.openChooser({ "target": line.target, "addon": page.name })
+      if (line && line.installed) frame.restoreFrom(line.target, page.name, line.row ? line.row.restore : null)
       return true
     }
     // A key with nothing to act on here says why (UX-11, omad-8c50i.51).
@@ -251,7 +251,7 @@ Item {
 
   // A Lua error line: that client's error page, as the Errors view opens it.
   function openErrors(entry) {
-    var rows = Model.errorRows(Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs))
+    var rows = Model.errorRows(Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs, svc ? svc.lists : null))
     var row = rows.filter(function(r) { return r.key === entry.key })[0] || null
     if (!row) return false
     return frame.push({ "title": page.name, "component": errorPageComponent, "props": { "rowKey": row.key, "initial": row } })

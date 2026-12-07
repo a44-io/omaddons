@@ -737,6 +737,18 @@ Item {
     return true
   }
 
+  // `r` on an addon's row or line, an Errors row or its page (omad-8c50i.74), with its
+  // Model.restoreOffer `offer`: the restore chooser on `addon` (by folder where `offer`
+  // says), or, where it has nothing to run, why in the corner toast, as a key with
+  // nothing to act on says (design doc §3.3).
+  function restoreFrom(target, addon, offer) {
+    if (offer && offer.offered === false) {
+      keyNote = String(offer.why || "")
+      return false
+    }
+    return openChooser({ "target": target, "addon": addon, "folder": !!offer && offer.folder === true })
+  }
+
   function chooserClosed() {
     Qt.callLater(root.focusNow)
   }

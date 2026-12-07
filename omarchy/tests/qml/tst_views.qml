@@ -2044,6 +2044,69 @@ TestCase {
     compare(view.pages.length, 0)
   }
 
+  // omad-8c50i.74: Restore its settings only where there is something to restore, over
+  // the restore scene's real reads (WeakAuras backed up and saved, !BugGrabber neither;
+  // errors of WeakAuras, Foo, a folder the backup holds, Bar, one no backup holds, and
+  // the game's own code), and `r` saying why everywhere else.
+  function test_restore_is_offered_only_where_there_are_settings() {
+    var names = function(r) { return r.actions.map(function(a) { return a.name }) }
+    var restores = function(r) { return names(r).indexOf("restore") >= 0 }
+    svc.targets = Model.reduceStatus(JSON.parse(Fixtures.text("restore-status")), Date.now()).targets
+    svc.lists = Model.reduceList(JSON.parse(Fixtures.text("list-restore")))
+    svc.errors = Model.reduceErrors(JSON.parse(Fixtures.text("errors-restore")))
+    // Addons: WeakAuras' row has the button, !BugGrabber's none.
+    keyClick("2")
+    var bug = findChild(row("installedRow", 0), "addonRow")
+    var wa = findChild(row("installedRow", 1), "addonRow")
+    compare(json([[bug.title, names(bug)], [wa.title, names(wa)]]),
+      json([["!BugGrabber", ["pin", "remove"]], ["WeakAuras", ["pin", "restore", "remove"]]]))
+    // Each addon's page: its client line as its row; `r` on !BugGrabber's says why. The
+    // cursored row shows its buttons: the restore one on WeakAuras' only.
+    var lines = []
+    for (var i = 0; i < 2; i++) {
+      keyClick("j")
+      compare(view.cursor, i)
+      compare(findChild(i === 0 ? bug : wa, "action_restore") !== null, i === 1, "the restore button")
+      verify(findChild(i === 0 ? bug : wa, "action_remove") !== null, "the remove button")
+      keyClick(Qt.Key_Return)
+      var page = findChild(view, "page").item
+      lines.push([page.name, restores(page.rows[0])])
+      if (i === 0) {
+        keyClick("j")
+        keyClick("r")
+        verify(!findChild(view, "chooser").opened)
+        compare(view.keyNote, "!BugGrabber has no saved settings yet.")
+      }
+      keyClick(Qt.Key_Escape)
+      compare(view.cursor, i)
+    }
+    compare(json(lines), json([["!BugGrabber", false], ["WeakAuras", true]]))
+    // Errors: WeakAuras and Foo offer it, Bar and the game's own code don't; each error's
+    // page shows its Restore button only where its row offers it.
+    keyClick("4")
+    var rows = content().rows
+    var seen = []
+    // Another view keeps the cursor showing, on its first row.
+    verify(view.cursorActive)
+    for (var e = 0; e < rows.length; e++) {
+      var addonRow = findChild(row("errorRow", e), "addonRow")
+      if (e > 0) keyClick("j")
+      compare(view.cursor, e)
+      keyClick(Qt.Key_Return)
+      var errorPage = findChild(view, "page").item
+      seen.push([rows[e].addon, restores(addonRow), findChild(errorPage, "pageRestore").visible])
+      if (rows[e].addon === "Blizzard") {
+        keyClick("r")
+        verify(!findChild(view, "chooser").opened)
+        compare(view.keyNote, "This error is from the game's own code, so there are no addon settings to restore.")
+      }
+      keyClick(Qt.Key_Escape)
+    }
+    seen.sort(function(a, b) { return a[0] < b[0] ? -1 : 1 })
+    compare(json(seen), json([["Bar", false, false], ["Blizzard", false, false], ["Foo", true, true], ["WeakAuras", true, true]]))
+    compare(svc.runs.length, 0)
+  }
+
   // Raw details only behind their labelled button on the page, read for that addon only.
   function test_raw_details_are_on_the_page_behind_their_label_and_for_that_addon_only() {
     errorsReady(false)

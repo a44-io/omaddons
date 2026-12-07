@@ -205,6 +205,8 @@ Item {
   // A `-v` answer without `settings` (a binary older than the chooser, omad-8c50i.62) was
   // warned of: once a session.
   property bool detailWithoutSettingsWarned: false
+  // The clients whose `list -v` facts were unknown, each warned of once a session.
+  property var settingsUnknownWarned: []
   // The spec of the last preview the CLI refused (a restore's `ref_ambiguous` choices
   // rerun it for one folder).
   property var failedPreview: null
@@ -695,6 +697,22 @@ Item {
     if (!lacking) return
     detailWithoutSettingsWarned = true
     console.warn("omaddons: backup list -v for", target, "has no settings field; reading addons as rc.4 did")
+  }
+
+  // A `list -v` fact the CLI printed as null (a backups folder or a folder under WTF/ it
+  // couldn't list, omad-8c50i.73): the rows then offer Restore its settings as rc.4 did
+  // (omad-8c50i.74), which `qs log` explains. Said once a session per client.
+  function warnSettingsUnknown() {
+    var targets = lists && Array.isArray(lists.targets) ? lists.targets : []
+    var warned = settingsUnknownWarned
+    var more = false
+    targets.forEach(function(t) {
+      if (!t.settingsUnknown || warned.indexOf(t.id) !== -1) return
+      warned = warned.concat([t.id])
+      more = true
+      console.warn("omaddons: settings facts unknown for", t.id, "(a folder could not be listed); offering restore")
+    })
+    if (more) settingsUnknownWarned = warned
   }
 
   // The chooser closed: a late answer is dropped.
@@ -1693,6 +1711,7 @@ Item {
     } else if (r.resource === "list") {
       lists = Model.reduceList(env)
       listsAt = Date.now()
+      warnSettingsUnknown()
       if (autoUpdateStage === "list" && r.id >= autoUpdateListAfter) autoUpdatePreview()
     } else if (r.resource === "errors") {
       errors = Model.reduceErrors(env)

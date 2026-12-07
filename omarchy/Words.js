@@ -517,6 +517,12 @@ var COPY = {
   "restore.label.addon": "Restore {owner} settings",
   "restore.label.whole": "Restore all of {owner} settings",
   "restore.none": "No backup of {client} can be restored.",
+  // Why `r` opens nothing on a row (omad-8c50i.74): no backup could put its settings back
+  // or clear them.
+  "restore.no_settings": "{addon} has no saved settings yet.",
+  "restore.no_backup": "No backup has {owner} settings.",
+  "restore.not_addon.blizzard": "This error is from the game's own code, so there are no addon settings to restore.",
+  "restore.not_addon.unknown": "omaddons can't tell which addon this error came from.",
   "restore.reading": "Reading backups…",
   "restore.failed": "Couldn't read {owner} backups.",
   "restore.unrestorable": "This backup can't be restored.",

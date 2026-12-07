@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Fourteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Fifteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -36,6 +36,11 @@ import "JourneyLog.js" as JourneyLog
 //      offers one addon's settings, whose list is the backup's own (Foo's folder, said so,
 //      and WeakAuras 5.19.2, never !BugGrabber, which it only recorded); WeakAuras's
 //      restore previewed and applied.
+//   J15 one addon's settings, only where there are some (omad-8c50i.74): Addons offers
+//      Restore its settings on WeakAuras (backed up) and not on !BugGrabber (no settings
+//      anywhere), whose `r` says so in the toast; WeakAuras's restore previewed, then
+//      dismissed; Errors offers it on Foo (its folder in the backup), not on Bar (in none)
+//      or the game's own code, whose `r` says why; Foo's restore previewed by folder:.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
 //      over from Issues, where Updates' sentence leads; BugGrabber offered in Errors (no
 //      card above the views).
@@ -79,7 +84,7 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12, J13 and J14 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12, J13, J14 and J15 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -161,7 +166,8 @@ TestCase {
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
       function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) },
       function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) },
-      function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) }]
+      function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) },
+      function() { journeySettingsWhereThereAreSome(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -1176,6 +1182,159 @@ TestCase {
   function test_j14_from_a_backup_by_keys_400() { journeyFromABackup(400, false) }
   function test_j14_from_a_backup_by_mouse_540() { journeyFromABackup(540, true) }
   function test_j14_from_a_backup_by_mouse_400() { journeyFromABackup(400, true) }
+
+  // ---- J15 one addon's settings, only where there are some (omad-8c50i.74)
+
+  // The current view's row whose `field` is `value`, or -1.
+  function rowWhere(field, value) {
+    var rows = frame.currentView.rows
+    for (var i = 0; i < rows.length; i++) if (rows[i][field] === value) return i
+    return -1
+  }
+
+  // Whether row `at` offers Restore its settings: among all its buttons (a cursored row
+  // shows its first alone at 400 px, AddonRow's shownActions).
+  function offersRestore(at) {
+    return rowTarget(at).actions.some(function(a) { return a.name === "restore" })
+  }
+
+  // The cursor on row `at`: `j` and `k` walked to it, or the pointer over it.
+  function toRow(at, mouse) {
+    if (!mouse) {
+      walkTo(at)
+      return rowTarget(at)
+    }
+    var item = rowTarget(at)
+    wheelTo(item)
+    pointAt(item)
+    waitFor(function() { return frame.cursorActive && frame.cursor === at }, 2000, "the pointer puts the cursor on row " + at)
+    return item
+  }
+
+  // Restore its settings from row `at`: its button where the row shows it, else `r`
+  // (by mouse too: there is no button to click at 400 px).
+  function restoreFrom(at, mouse) {
+    var item = toRow(at, mouse)
+    if (mouse && !item.narrow) click(child("action_restore", item))
+    else key("r")
+  }
+
+  // `r` on row `at`, which offers no restore: the corner toast says `why`, and nothing
+  // opens, reads or runs.
+  function saysWhy(at, mouse, why) {
+    var launched = ProcessRegistry.launches.length
+    toRow(at, mouse)
+    key("r")
+    waitFor(function() { return child("toast").showing && child("toastLine").text === why }, 2000, "the toast says: " + why)
+    log.compare([child("chooser").opened, ProcessRegistry.launches.length], [false, launched], "no chooser, nothing read or run")
+  }
+
+  function journeySettingsWhereThereAreSome(width, mouse) {
+    journal("J15 one addon's settings, only where there are some", width, mouse)
+    log.step("the panel opens")
+    var answers = restoreScene("restore-status")
+    answers.list = the("list-restore")
+    answers.errors = the("errors-restore")
+    begin(width, answers)
+    var backup = JSON.parse(Fixtures.text("backups-detail")).data.targets[0].backups[0]
+    log.sees("the panel, opened")
+
+    log.step("Addons")
+    if (mouse) click(child("tab_installed"))
+    else key("2")
+    settle(answers)
+    var bug = rowWhere("name", "!BugGrabber")
+    var wa = rowWhere("name", "WeakAuras")
+    log.verify(bug >= 0 && wa >= 0, "both addons are listed")
+    log.compare([offersRestore(bug), offersRestore(wa)], [false, true], "WeakAuras offers Restore its settings; !BugGrabber, with none anywhere, doesn't")
+    if (mouse) {
+      // Each row's buttons as the pointer shows them.
+      var shown = [bug, wa].map(function(at) { return findChild(toRow(at, true), "action_restore") !== null })
+      log.compare(shown, [false, !rowTarget(wa).narrow], "the restore button on WeakAuras' row alone (the first button alone at 400 px)")
+    }
+    log.sees("Addons: WeakAuras with its restore button, !BugGrabber without")
+
+    log.step("r on BugGrabber")
+    saysWhy(bug, mouse, Model.copy("restore.no_settings", { "addon": "!BugGrabber" }))
+    log.sees("the toast: !BugGrabber has no saved settings yet.")
+
+    log.step("WeakAuras: Restore its settings")
+    restoreFrom(wa, mouse)
+    var chooser = child("chooser")
+    waitFor(function() { return chooser.opened }, 2000, "the chooser opens on WeakAuras")
+    settle(answers)
+    log.verify(ran("backup").some(function(l) { var w = words(l.command); return w[1] === "list" && w.indexOf("-v") !== -1 }),
+      "what the backups hold is read")
+    log.compare([chooser.title, chooser.choiceTexts, chooser.choice], [
+      Model.copy("restore.title.owner", { "owner": "WeakAuras'", "client": "Retail" }),
+      [Model.copy("restore.addon.written", { "owner": "WeakAuras'", "version": "5.19.2" }), Model.copy("restore.whole", { "owner": "Retail's" })], 0],
+      "WeakAuras' settings first, with the version that wrote them")
+    log.sees("the chooser on WeakAuras' settings")
+
+    log.step("previewed")
+    if (mouse) click(child("restoreChoice_0", chooser))
+    else key(Qt.Key_Return)
+    var preview = answerChange("backup", "restore-addon-preview")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), ["backup", "restore", "-t", "retail", "--addon=WeakAuras", "--", backup.id], "the preview is WeakAuras' restore")
+    var s = sheet()
+    noCommandLine(Model.dialogText(s))
+    log.compare([s.title, s.effects.map(function(e) { return e.text })], [
+      Model.copy("sheet.title.restore_addon", { "owner": "WeakAuras'", "client": "Retail", "date": Model.dateText(backup.captured_at) }),
+      ["Settings written by WeakAuras 5.19.2; installed now: 5.20.0."]], "the plan sheet and the version that wrote them")
+    log.sees("WeakAuras' plan sheet")
+
+    log.step("Esc")
+    var planSheet = child("planSheet")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 5000, "the plan sheet has the keys")
+      key(Qt.Key_Escape)
+    }
+    waitFor(function() { return !frame.confirming }, 2000, "the sheet closes")
+    log.compare(ran("apply").length, 0, "nothing ran beyond the preview")
+    log.sees("Addons, the sheet closed")
+
+    log.step("Errors")
+    if (mouse) click(child("tab_errors"))
+    else key("4")
+    settle(answers)
+    var names = ["Bar", "Blizzard", "Foo", "WeakAuras"]
+    var at = names.map(function(n) { return rowWhere("addon", n) })
+    log.verify(at.every(function(i) { return i >= 0 }), "the four errors are listed: " + JSON.stringify(at))
+    log.compare(at.map(offersRestore), [false, false, true, true],
+      "Foo (its folder in the backup) and WeakAuras offer Restore its settings; Bar and the game's own code don't")
+    if (mouse) {
+      var errorsShown = at.map(function(i) { return findChild(toRow(i, true), "action_restore") !== null })
+      var wide = !rowTarget(at[2]).narrow
+      log.compare(errorsShown.slice(0, 3), [false, false, wide], "the restore button on Foo's row, never on Bar's or Blizzard's")
+    }
+    log.sees("Errors: Foo's restore button, none on Bar's or Blizzard's")
+
+    log.step("r on Blizzard")
+    saysWhy(at[1], mouse, Model.copy("restore.not_addon.blizzard"))
+    log.sees("the toast: the game's own code has no addon settings")
+
+    log.step("Foo by folder")
+    restoreFrom(at[2], mouse)
+    waitFor(function() { return chooser.opened }, 2000, "the chooser opens on Foo")
+    settle(answers)
+    log.compare([chooser.title, chooser.choiceTexts], [Model.copy("restore.title.owner", { "owner": "Foo's", "client": "Retail" }),
+      [Model.copy("restore.addon", { "owner": "Foo's" }), Model.copy("restore.whole", { "owner": "Retail's" })]], "Foo's settings, or all of Retail's")
+    if (mouse) click(child("restoreChoice_0", chooser))
+    else key(Qt.Key_Return)
+    var folder = answerChange("backup", "restore-folder-preview")
+    log.compare(words(folder.command), ["backup", "restore", "-t", "retail", "--addon=folder:Foo", "--", backup.id], "Foo's folder, by folder:")
+    log.compare(sheet().title, Model.copy("sheet.title.restore_addon", { "owner": "Foo's", "client": "Retail", "date": Model.dateText(backup.captured_at) }),
+      "the plan sheet names Foo's settings")
+    log.compare(ran("apply").length, 0, "nothing restored before Yes")
+    log.sees("Foo's plan sheet")
+  }
+
+  function test_j15_settings_where_there_are_some_by_keys_540() { journeySettingsWhereThereAreSome(540, false) }
+  function test_j15_settings_where_there_are_some_by_keys_400() { journeySettingsWhereThereAreSome(400, false) }
+  function test_j15_settings_where_there_are_some_by_mouse_540() { journeySettingsWhereThereAreSome(540, true) }
+  function test_j15_settings_where_there_are_some_by_mouse_400() { journeySettingsWhereThereAreSome(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 

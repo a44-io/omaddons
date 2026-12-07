@@ -16,7 +16,8 @@ import "Fixtures.js" as Fixtures
 // the one it holds by name, and all of them straight to their preview when it holds no
 // addon's; "Quit Retail first" and nothing restored while the client runs; a failed read
 // keeping the chooser; Esc going back a step, then closing; and the footer's buttons for
-// a restore whose folders changed owner.
+// a restore whose folders changed owner. `r` opens it only where `list -v` says there is
+// something to restore, and otherwise says why (omad-8c50i.74).
 TestCase {
   id: testCase
   name: "Chooser"
@@ -66,6 +67,26 @@ TestCase {
 
   function fixture(name) {
     return JSON.parse(Fixtures.text(name))
+  }
+
+  // The restore scene's real `list -v` (omad-8c50i.74): WeakAuras backed up and saved,
+  // !BugGrabber neither, Foo's folder held by the backup.
+  function listRestore() {
+    svc.lists = Model.reduceList(fixture("list-restore"))
+  }
+
+  // The Errors view's cursor on the row of `addon`, from `errors-restore` (WeakAuras,
+  // Foo, Bar and the game's own code).
+  function onErrorOf(addon) {
+    listRestore()
+    svc.errors = Model.reduceErrors(fixture("errors-restore"))
+    keyClick("4")
+    var rows = findChild(view, "content").item.rows
+    var at = -1
+    for (var i = 0; i < rows.length; i++) if (rows[i].addon === addon) at = i
+    verify(at >= 0, addon + "'s error is listed")
+    for (var j = 0; j <= at; j++) keyClick("j")
+    compare(rows[view.cursor].addon, addon)
   }
 
   // The Addons view's cursor on WeakAuras (after Details by name, 1n2p.22: the first j
@@ -325,6 +346,7 @@ TestCase {
   // Design doc J6: `r` on the addon, Enter ("WeakAuras' settings", first), then `y`; on
   // the newest backup holding them, past a newer one that holds none.
   function test_installed_r_opens_on_the_newest_backup_with_the_addons_own_settings_first() {
+    listRestore()
     onWeakAuras()
     keyClick("r")
     var c = chooser()
@@ -430,8 +452,9 @@ TestCase {
   // `r` on an addon's page (its client line): the backups with the version that wrote
   // that addon's settings, from the client's -v read.
   function test_an_addon_pages_r_lists_backups_with_the_version_that_wrote_its_settings() {
+    listRestore()
     keyClick("2")
-    // WeakAuras, the second row after Details.
+    // WeakAuras, the second row after !BugGrabber.
     keyClick("j")
     keyClick("j")
     compare(view.cursor, 1)
@@ -454,6 +477,7 @@ TestCase {
 
   // `r` in the Errors view (4, 1n2p.27) on the erroring addon.
   function test_errors_r_opens_on_the_erroring_addon() {
+    listRestore()
     svc.errors = Model.reduceErrors({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "errors", "exit_code": 0,
       "partial": false, "warnings": [], "commands": [], "data": { "targets": [{ "target": { "id": "retail" }, "capture": "buggrabber",
         "coverage": "complete", "files": { "partial": 0 }, "databases": [], "summary": { "new": 1, "received": 0 }, "dismiss": null,
@@ -464,6 +488,68 @@ TestCase {
     var c = chooser()
     verify(c.opened)
     compare([c.target, c.addon, c.step, c.origin], ["retail", "WeakAuras", "scope", "addon"])
+  }
+
+  // omad-8c50i.74: an addon with no settings now and none in a backup has nothing to
+  // restore. Its row has no restore button, and `r` says why in the corner toast,
+  // reading nothing and running nothing.
+  function test_r_on_an_addon_with_no_settings_says_why() {
+    listRestore()
+    keyClick("2")
+    keyClick("j")
+    var row = findChild(view, "content").item.rows[view.cursor]
+    compare([row.name, row.actions.map(function(a) { return a.name }).indexOf("restore")], ["!BugGrabber", -1])
+    keyClick("r")
+    verify(!chooser().opened)
+    compare([view.keyNote, view.toastNote ? view.toastNote.text : ""],
+      ["!BugGrabber has no saved settings yet.", "!BugGrabber has no saved settings yet."])
+    compare([svc.detailReads.length, svc.runs.length], [0, 0])
+    // WeakAuras' row, next, opens the chooser as before.
+    keyClick("j")
+    keyClick("r")
+    verify(chooser().opened)
+    compare(chooser().addon, "WeakAuras")
+  }
+
+  // An error of a folder no addon owns, whose settings the backup holds: `r` restores
+  // that folder's settings by `folder:`, as the Backups view's choice does.
+  function test_errors_r_on_an_unmanaged_folder_restores_it_by_folder() {
+    svc.backups = Model.reduceBackups(fixture("backups"))
+    var b = svc.backups.targets[0].backups[0]
+    onErrorOf("Foo")
+    keyClick("r")
+    var c = chooser()
+    verify(c.opened)
+    compare([c.target, c.addon, c.origin], ["retail", "Foo", "addon"])
+    compare(json(svc.detailReads), json(["retail"]))
+    svc.backupsDetail = { "selection": { "target": "retail" }, "data": Model.reduceBackups(fixture("backups-detail")) }
+    // One restorable backup: said, not offered, so Foo's settings come first.
+    compare(json(c.choiceTexts), json(["Foo's settings", "All of Retail's settings"]))
+    compare(c.choice, 0)
+    keyClick(Qt.Key_Return)
+    compare(json(svc.runs[0]), json(["restore_addon", { "target": "retail", "addon": "folder:Foo", "backup": b.id }, "Restore Foo's settings"]))
+    var argv = Model.buildArgv(svc.runs[0][0], svc.runs[0][1], { "binary": "/opt/omaddons", "label": svc.runs[0][2], "preview": true }).argv
+    compare(json(argv.slice(argv.indexOf("--dry-run"))), json(["--dry-run", "backup", "restore", "-t", "retail", "--addon=folder:Foo", "--", b.id]))
+  }
+
+  // The game's own code has no addon settings, and no backup holds Bar's: `r` on either
+  // row says so and opens, reads and runs nothing.
+  function test_errors_r_on_blizzard_and_bar_says_why() {
+    var cases = [["Blizzard", "This error is from the game's own code, so there are no addon settings to restore."],
+      ["Bar", "No backup has Bar's settings."]]
+    for (var i = 0; i < cases.length; i++) {
+      if (i > 0) {
+        cleanup()
+        init()
+      }
+      onErrorOf(cases[i][0])
+      var row = findChild(view, "content").item.rows[view.cursor]
+      compare(row.actions.map(function(a) { return a.name }).indexOf("restore"), -1, cases[i][0])
+      keyClick("r")
+      verify(!chooser().opened, cases[i][0])
+      compare(view.keyNote, cases[i][1])
+      compare([svc.detailReads.length, svc.runs.length], [0, 0], cases[i][0])
+    }
   }
 
   // M3-D29: while the client runs, or nobody can tell, nothing restores; the way stays shown.

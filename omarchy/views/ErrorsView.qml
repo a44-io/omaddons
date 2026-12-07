@@ -14,7 +14,8 @@ import "../Model.js" as Model
 // last, and the first error's message as the widget may show it (an addon's own
 // message only as its length, M3-D21); errors other players sent are a count. Enter
 // opens the addon's error page (ErrorPage.qml) with every error and its stack; `u`
-// updates the addon when a release waits; `r` restores its settings; `y` copies a
+// updates the addon when a release waits; `r` restores its settings where there are some
+// to put back or clear, and says why elsewhere (omad-8c50i.74); `y` copies a
 // report (never raw details); `d` (frame-wide) marks what the panel shows as seen,
 // bound to that read (M3-D46). The keys are Model.KEYMAP's errors rows.
 Item {
@@ -25,13 +26,13 @@ Item {
   readonly property string filter: frame ? frame.filter : ""
   readonly property var statusTargets: svc && Array.isArray(svc.targets) ? svc.targets : []
   readonly property double nowMs: frame ? frame.nowMs : Date.now()
-  readonly property var sections: Model.errorSections(svc ? svc.errors : null, statusTargets, filter, nowMs)
+  readonly property var sections: Model.errorSections(svc ? svc.errors : null, statusTargets, filter, nowMs, svc ? svc.lists : null)
   readonly property var rows: Model.errorRows(sections)
   // What the view says around its sections (design doc §7): reading, a read that
   // failed, errors read only in part, no client recording errors. A client's card
   // counts as something shown, as Backups' cards do.
   readonly property var viewState: Model.viewState("errors", { "service": svc, "filter": filter, "rows": sections.length,
-    "allRows": filter ? Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs).length : sections.length, "nowMs": nowMs })
+    "allRows": filter ? Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs, svc ? svc.lists : null).length : sections.length, "nowMs": nowMs })
   readonly property int rowCount: rows.length
   readonly property bool typing: false
   readonly property var plan: Model.dismissPlan(svc ? svc.errors : null, filter)
@@ -65,7 +66,7 @@ Item {
       return true
     }
     if (name === "restore") {
-      if (row) frame.openChooser({ "target": row.target, "addon": row.addon })
+      if (row) frame.restoreFrom(row.target, row.addon, row.restore)
       return true
     }
     if (name === "copy") {

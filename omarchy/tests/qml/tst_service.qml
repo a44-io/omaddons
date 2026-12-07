@@ -2272,6 +2272,36 @@ TestCase {
     compare(runs("list").length, lists + 1)
   }
 
+  // omad-8c50i.74: a `list -v` whose settings facts a folder kept unknown (null) offers
+  // Restore its settings as rc.4 did, and the shell's log says so once per client in a
+  // session, so "Restore shows on an addon with no settings" can be told from a bug.
+  function test_unknown_settings_facts_are_logged_once_per_client() {
+    ready(0)
+    ignoreWarning(/^omaddons: settings facts unknown for retail \(a folder could not be listed\); offering restore$/)
+    failOnWarning(/settings facts unknown/)
+    var addon = { "name": "Foo", "version": "v1", "ref": "gh:o/foo", "pinned": false, "state": "ok", "reason": "explicit",
+      "required_by": [], "orphan": false, "latest": { "version": "v1", "status": "current" }, "folders": ["Foo"], "drift": { "state": "clean" },
+      "settings_backed_up": false, "settings_saved": null }
+    var unknown = function() {
+      return envelope("list", { "targets": [{ "id": "retail", "key": "01M8Q2RRRRRRRRRRRRRRRRRRRR", "label": "retail", "counts": { "unmanaged": 0 },
+        "restorable_backups": 1, "backed_up_folders": [], "addons": [addon] }] })
+    }
+    verify(service.readView("installed"))
+    answer(lastRun("list"), unknown())
+    compare([service.lists.targets[0].settingsUnknown, service.settingsUnknownWarned], [true, ["retail"]])
+    // Read again in the same session: nothing more is logged.
+    service.setPanelOpen("bar@DP-1", true)
+    answer(lastRun("status"), statusEnvelope(0))
+    answer(lastRun("errors"), envelope("errors", { "targets": [] }))
+    answer(lastRun("status"), statusEnvelope(0))
+    bell().process.emitStdout("doorbell.json")
+    wait(50)
+    answer(lastRun("status"), statusEnvelope(0))
+    answer(lastRun("list"), unknown())
+    compare(runs("list").length, 2)
+    compare(service.settingsUnknownWarned, ["retail"])
+  }
+
   function test_a_mutation_without_a_binary_says_so() {
     ready(0)
     ProcessRegistry.missingBinary = true

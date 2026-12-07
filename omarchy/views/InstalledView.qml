@@ -17,7 +17,9 @@ import "../Model.js" as Model
 // by source; the cursor stays on the same addon through both. Enter repairs a problem's
 // files or updates when a release waits (the addon page, .23, will open instead); `u`
 // updates; `p` pins or unpins; `x` removes, through the plan sheet; `r` restores its
-// settings (the restore chooser). The keys are Model.KEYMAP's installed and filter rows.
+// settings (the restore chooser) where a backup can put them back or clear them, and
+// says why elsewhere (omad-8c50i.74). The keys are Model.KEYMAP's installed and filter
+// rows.
 // Folders omaddons does not manage are not listed here: Issues suggests taking over
 // those a take-over would adopt (omad-3oru).
 // Sharing (1n2p.37) is the view's header, at the top right as Updates' and Backups'
@@ -102,9 +104,10 @@ Item {
       if (row) run(Model.rowAction(row, "pin"))
       return true
     }
-    // `r`: this addon's settings from a backup (the restore chooser).
+    // `r`: this addon's settings from a backup (the restore chooser), or why there are none
+    // to restore (omad-8c50i.74).
     if (name === "restore") {
-      if (row) frame.openChooser({ "target": row.target, "addon": row.name })
+      if (row) frame.restoreFrom(row.target, row.name, row.restore)
       return true
     }
     if (name === "filter") {

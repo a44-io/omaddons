@@ -1122,6 +1122,32 @@ TestCase {
     shoot("installed-long-400")
   }
 
+  // omad-8c50i.74, over the restore scene's real `list -v`: WeakAuras, backed up, offers
+  // Restore its settings among its buttons; !BugGrabber, with no settings anywhere, has
+  // no restore button, and `r` there says why in the corner toast. At 540 and at 400 px,
+  // where a cursored row shows its first button alone.
+  function test_installed_restore_mixed() {
+    var widths = [540, 400]
+    for (var i = 0; i < widths.length; i++) {
+      closePanel()
+      panelWidth = widths[i]
+      var scene = everyday()
+      scene.status = the("restore-status")
+      scene.list = the("list-restore")
+      open(scene, "installed")
+      compare(JSON.stringify(frame.currentView.rows.map(function(r) { return [r.name, r.restore.offered] })),
+        JSON.stringify([["!BugGrabber", false], ["WeakAuras", true]]))
+      frame.cursor = 1
+      frame.cursorActive = true
+      shoot("installed-restore-mixed-" + widths[i])
+      frame.cursor = 0
+      frame.act("r")
+      compare(frame.keyNote, "!BugGrabber has no saved settings yet.")
+      tryCompare(findChild(frame, "toast"), "opacity", 1, 1000)
+      shoot("installed-restore-none-" + widths[i])
+    }
+  }
+
   // One client: problems first, then waiting updates, a dependency under the addon that
   // needs it, the cursored row's buttons.
   function test_installed_one_client() {
@@ -1212,6 +1238,34 @@ TestCase {
     verify(errors.rows.length > 0)
     errors.openPage(errors.rows[0])
     shoot("errors-page")
+  }
+
+  // omad-8c50i.74, over the restore scene's real reads: Foo's error (its folder in the
+  // backup) offers Restore its settings; Bar's (a folder no backup holds) doesn't, its
+  // `r` saying why, and its page has no Restore button.
+  function test_errors_restore_mixed() {
+    var scene = everyday()
+    scene.status = the("restore-status")
+    scene.list = the("list-restore")
+    scene.errors = the("errors-restore")
+    open(scene, "errors")
+    var errors = frame.currentView
+    var at = function(addon) {
+      for (var i = 0; i < errors.rows.length; i++) if (errors.rows[i].addon === addon) return i
+      return -1
+    }
+    verify(at("Foo") >= 0 && at("Bar") >= 0)
+    frame.cursor = at("Foo")
+    frame.cursorActive = true
+    shoot("errors-restore-mixed")
+    frame.cursor = at("Bar")
+    frame.act("r")
+    compare(frame.keyNote, "No backup has Bar's settings.")
+    tryCompare(findChild(frame, "toast"), "opacity", 1, 1000)
+    shoot("errors-restore-none")
+    errors.openPage(errors.rows[at("Bar")])
+    verify(!findChild(frame, "pageRestore").visible)
+    shoot("errors-page-no-restore")
   }
 
   // RG-65, after an update broke something (journey J7's scene, from the real binary):

@@ -268,6 +268,7 @@ var backupAddons = View.backupAddons
 var backupPage = View.backupPage
 var restoreRequest = View.restoreRequest
 var settingsSavedOn = View.settingsSavedOn
+var restoreOffer = View.restoreOffer
 var restoreChooser = View.restoreChooser
 
 // -------------------------------------------------- the widget, and how it finds omaddons
@@ -2935,6 +2936,14 @@ function reduceList(env) {
         "label": str(t.label) || str(t.id),
         "counts": t.counts && typeof t.counts === "object" ? t.counts : {},
         "unmanaged": t.counts && typeof t.counts === "object" ? num(t.counts.unmanaged) : 0,
+        // `-v`'s settings facts (omad-8c50i.73): how many restorable backups the client has,
+        // and the folders whose settings one of them holds; null when its backups folder
+        // could not be listed, or from a binary that never printed them.
+        "restorableBackups": typeof t.restorable_backups === "number" ? t.restorable_backups : null,
+        "backedUpFolders": Array.isArray(t.backed_up_folders) ? stringList(t.backed_up_folders) : null,
+        // The CLI printed a fact as null: a folder it could not list (the Service logs it).
+        "settingsUnknown": t.restorable_backups === null
+          || addons.some(function(a) { return !!a && typeof a === "object" && a.settings_saved === null }),
         "addons": addons.map(function(a) {
           var latest = a.latest && typeof a.latest === "object" ? a.latest : {}
           var drift = a.drift && typeof a.drift === "object" ? a.drift : {}
@@ -2983,7 +2992,11 @@ function reduceList(env) {
             // When this machine first saw it, and when an automatic update would take it
             // (null: now, or no update) (RG-63): the Updates row's note.
             "firstSeenAt": strOrNull(latest.first_seen_at),
-            "autoEligibleAt": strOrNull(latest.auto_eligible_at)
+            "autoEligibleAt": strOrNull(latest.auto_eligible_at),
+            // Whether a restorable backup holds its settings, and whether the client has
+            // them now (omad-8c50i.73); null when the CLI couldn't tell or never said.
+            "settingsBackedUp": typeof a.settings_backed_up === "boolean" ? a.settings_backed_up : null,
+            "settingsSaved": typeof a.settings_saved === "boolean" ? a.settings_saved : null
           }
         })
       }
@@ -7133,6 +7146,7 @@ if (typeof module !== "undefined") {
     VIEW_RESOURCES: VIEW_RESOURCES,
     SOURCE_TROUBLE: SOURCE_TROUBLE,
     installedRows: installedRows,
+    installedRow: installedRow,
     installedCount: installedCount,
     filterMatches: filterMatches,
     nextSort: nextSort,
@@ -7206,6 +7220,7 @@ if (typeof module !== "undefined") {
     backupPage: backupPage,
     restoreRequest: restoreRequest,
     settingsSavedOn: settingsSavedOn,
+    restoreOffer: restoreOffer,
     restoreChooser: restoreChooser,
     ambiguityChoices: ambiguityChoices,
     backupFolderOf: backupFolderOf,

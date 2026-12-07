@@ -4381,6 +4381,59 @@ fn unreadable_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// `errors-restore` (omad-8c50i.74): `errors` of a fresh restore scene with a BugGrabber
+/// database planted, one error each of WeakAuras (managed), Foo (a folder no addon owns,
+/// whose settings the backup holds), Bar (one no backup holds) and the game's own code.
+/// A fresh home, so the other restore fixtures never see the database's file.
+#[cfg(test)]
+fn errors_restore_fixture(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use common::buggrabber::{self, BugDb, BugEntry, NOW, TimeKind, write_files};
+
+    let (home, wtf, _) = restore_scene(t);
+    let error = |folder: &str, age: i64| {
+        let at = buggrabber::stack_era_c(folder, &format!("{folder}.lua"), 12);
+        BugEntry::new(
+            &format!("{at} attempt to index a nil value"),
+            5,
+            (TimeKind::Unix, NOW - age),
+        )
+    };
+    let db = BugDb::new(buggrabber::Writer::Modern, 5)
+        .entry(error("WeakAuras", 40))
+        .entry(error("Foo", 30))
+        .entry(error("Bar", 20))
+        .entry(error("Blizzard_CombatLog", 10));
+    write_files(&wtf, &[db.file()]);
+    // A file written this instant is not trusted as a settled state.
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let now = [("OMADDONS_NOW", "2026-10-15T18:30:00Z")];
+    let errors = home.exec_with(&fill(t, "errors", &[]), &now);
+    let errors = write_fixture(dir, "errors-restore", &errors, 0);
+    let mut groups: Vec<(&str, bool, &str)> = errors["data"]["targets"][0]["addons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["addon"].as_str().unwrap(),
+                a["managed"].as_bool().unwrap(),
+                a["kind"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    groups.sort_unstable();
+    assert_eq!(
+        groups,
+        [
+            ("Bar", false, "addon"),
+            ("Blizzard", false, "blizzard"),
+            ("Foo", false, "addon"),
+            ("WeakAuras", true, "addon"),
+        ],
+        "{errors}"
+    );
+}
+
 /// WeakAuras updated to 5.20.0 and a session played. `backup list` (plain and `-v`), an
 /// `--addon` and a whole dry run, a stale token, a running client, and an ambiguous
 /// addon after WeakAurasOptions moved to another addon.
@@ -4397,6 +4450,34 @@ fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     write_fixture(dir, "backups", &home.exec(&fill(t, "backups", &[])), 0);
     let detail = fill(t, "backups_detail", &[("target", "retail")]);
     write_fixture(dir, "backups-detail", &home.exec(&detail), 0);
+    // The rows' Restore its settings (omad-8c50i.74): this scene's `list -v`, WeakAuras
+    // backed up and saved, !BugGrabber neither, Foo's folder held by the backup.
+    let list = write_fixture(dir, "list-restore", &home.exec(&fill(t, "list", &[])), 0);
+    let retail = &list["data"]["targets"][0];
+    let facts: Vec<(&str, &Value, &Value)> = retail["addons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["name"].as_str().unwrap(),
+                &a["settings_backed_up"],
+                &a["settings_saved"],
+            )
+        })
+        .collect();
+    let (yes, no) = (Value::Bool(true), Value::Bool(false));
+    assert_eq!(
+        facts,
+        [("!BugGrabber", &no, &no), ("WeakAuras", &yes, &yes)],
+        "{list}"
+    );
+    assert_eq!(
+        (&retail["restorable_backups"], &retail["backed_up_folders"]),
+        (&Value::from(1), &Value::from(vec!["Foo", "WeakAuras"])),
+        "{list}"
+    );
+    errors_restore_fixture(dir, t);
     let preview = |name: &str, slots: &[(&str, &str)]| {
         let mut argv = fill(t, name, slots);
         let at = argv.iter().position(|a| a == "backup").unwrap();
@@ -4409,6 +4490,24 @@ fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         ("backup", id.as_str()),
     ];
     let whole = [("target", "retail"), ("backup", id.as_str())];
+    // Foo's settings by its folder, which no addon owns (omad-8c50i.74's journey).
+    let folder = [
+        ("target", "retail"),
+        ("addon", "folder:Foo"),
+        ("backup", id.as_str()),
+    ];
+    let foo = write_fixture(
+        dir,
+        "restore-folder-preview",
+        &home.exec(&preview("restore_addon", &folder)),
+        0,
+    );
+    assert_eq!(foo["data"]["addons"][0]["addon"], "Foo", "{foo}");
+    assert_eq!(
+        foo["data"]["addons"][0]["folders"],
+        Value::from(vec!["Foo"]),
+        "{foo}"
+    );
     let done = write_fixture(
         dir,
         "restore-addon-preview",
