@@ -1570,6 +1570,26 @@ TestCase {
     shoot("addon-page-no-description")
   }
 
+  // Foo installed at its newest (omad-8c50i.52), over the binary's reads of that home:
+  // What's new says nothing is newer, in dim caption, then v2's own note, then More on
+  // GitHub, where the older notes are.
+  function test_addon_page_current() {
+    var scene = everyday()
+    scene.status = the("current-status")
+    scene.list = the("current-list")
+    scene.changelog = the("changelog-current")
+    open(scene, "installed")
+    frame.openAddon("Foo", "gh:o/foo")
+    settle(scene)
+    var page = findChild(frame, "page").item
+    compare([page.page.state, page.page.notesNone, page.page.notes.length, page.page.moreLink],
+      ["", "No release is newer than the one installed.", 1, "More on GitHub"])
+    var link = findChild(page, "notesLink")
+    verify(findChild(page, "notesNone").visible && link.visible, "the sentence and the link show")
+    frame.showItem(link)
+    shoot("addon-page-current")
+  }
+
   // ---------------------------------------------------------------- Backups
 
   function test_backups_loading() {

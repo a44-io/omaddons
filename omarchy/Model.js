@@ -190,6 +190,7 @@ var oldestCheck = View.oldestCheck
 // the Addons view's row
 var installedRow = View.installedRow
 // the addon page
+var reduceChangelog = View.reduceChangelog
 var reduceInfo = View.reduceInfo
 var buildsOf = View.buildsOf
 var COMPAT_WORDS = View.COMPAT_WORDS

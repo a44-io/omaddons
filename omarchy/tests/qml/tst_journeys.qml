@@ -63,12 +63,17 @@ import "JourneyLog.js" as JourneyLog
 //      for, to look for an older release; Classic Era's finds v1, previewed and declined,
 //      and closes again; BugGrabber's page on WowAce, which looks back for no client,
 //      offers nothing on the 4.3.4 client, where `v` says there are no versions to choose.
+//   J13 What's new says what it has (omad-8c50i.52): Foo installed at its newest reads "No
+//      release is newer than the one installed.", then v2's own notes, then More on GitHub,
+//      whose click opens v2's release page; the note folds and shows all again; read as
+//      when Foo was behind, the newer notes alone; BugGrabber's page from WowAce says its
+//      source has no release notes, with no link.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11 and J12 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12 and J13 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -149,7 +154,8 @@ TestCase {
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
       function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) },
-      function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) }]
+      function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) },
+      function() { journeyWhatsNew(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -2291,4 +2297,154 @@ TestCase {
   function test_j12_versions_where_they_hold_something_by_keys_400() { journeyVersionsWhereTheyHoldSomething(400, false) }
   function test_j12_versions_where_they_hold_something_by_mouse_540() { journeyVersionsWhereTheyHoldSomething(540, true) }
   function test_j12_versions_where_they_hold_something_by_mouse_400() { journeyVersionsWhereTheyHoldSomething(400, true) }
+
+  // ---- J13: What's new says what it has (omad-8c50i.52)
+
+  // An addon page's What's new as shown, top to bottom: its sentence (or ""), each note
+  // line's title and whether it is folded, and the link's words (or ""), logged as a note;
+  // `order` is whether they show in that order.
+  function whatsNew(page) {
+    laidOut()
+    var shown = function(item) { return item && item.visible ? item : null }
+    var none = shown(findChild(page, "notesNone"))
+    var link = shown(findChild(page, "notesLink"))
+    var notes = page.page.notes.map(function(n) { return [n.title.split(" · ")[0], n.folded] })
+    var items = [none].concat(page.page.notes.map(function(n) { return shown(findChild(page, "note_" + n.key)) })).concat([link])
+      .filter(function(item) { return item !== null })
+    var tops = items.map(function(item) { return item.mapToItem(page, 0, 0).y })
+    var out = { "sentence": none ? none.text : "", "notes": notes, "link": link ? link.text : "",
+      "order": tops.every(function(top, i) { return i === 0 || top > tops[i - 1] }) }
+    log.note("What's new: \"" + out.sentence + "\" / " + notes.map(function(n) { return n[0] + (n[1] ? " (folded)" : "") }).join(", ")
+      + " / \"" + out.link + "\"")
+    return out
+  }
+
+  // The page of the Addons view's row `name`, opened by a click or by the cursor and Enter.
+  function openAddon(name, mouse) {
+    var view = frame.currentView
+    var at = -1
+    for (var i = 0; i < view.rows.length; i++) if (view.rows[i].name === name) { at = i; break }
+    log.verify(at >= 0, name + " has a row")
+    if (mouse) click(rowTarget(at))
+    else {
+      for (var presses = 0; (!frame.cursorActive || frame.cursor !== at) && presses <= view.rows.length; presses++) key("j")
+      log.compare([frame.cursorActive, frame.cursor], [true, at], "the cursor on " + name + "'s row")
+      key(Qt.Key_Return)
+    }
+    waitFor(function() { return frame.topPage !== null }, 2000, name + "'s page opens")
+    return frame.current
+  }
+
+  function journeyWhatsNew(width, mouse) {
+    journal("J13 What's new says what it has", width, mouse)
+    log.step("Addons: Foo, installed at its newest")
+    var answers = quiet("current-status")
+    answers.list = the("current-list")
+    answers.info = the("changelog-current")
+    begin(width, answers)
+    // As BarWidget does: the frame's close request closes the panel.
+    var closed = 0
+    frame.closeRequested.connect(function() {
+      closed++
+      frame.opened = false
+      service.setPanelOpen("journeys", false)
+    })
+    if (mouse) click(child("tab_installed"))
+    else key("2")
+    settle(answers)
+    var foo = frame.currentView.rows.filter(function(r) { return r.name === "Foo" })
+    log.note("Foo's row: " + foo.map(function(r) { return r.meta }).join("; "))
+    log.compare(foo.length, 1, "Foo's one row")
+    log.sees("the Addons view")
+
+    log.step("its page: nothing newer, then v2's own notes and More on GitHub")
+    var page = openAddon("Foo", mouse)
+    var read = null
+    waitFor(function() { read = runningOf("info"); return read !== null }, 2000, "the page reads about it")
+    log.compare(words(read.command), ["info", "--changelog", "--", "gh:o/foo"], "the page's own read")
+    settle(answers)
+    waitFor(function() { return page.page.state === "" && page.page.notesNone !== "" }, 2000, "the read lands")
+    var shown = whatsNew(page)
+    log.compare([shown.sentence, shown.notes, shown.link, shown.order],
+      ["No release is newer than the one installed.", [["v2", false]], "More on GitHub", true],
+      "the sentence, v2's own note unfolded, then the release page, in that order")
+    var note = child("note_n/0", page)
+    log.compare(child("noteText", note).text, "Fixes the pull timer.\nBars load faster.", "v2's notes, whole")
+    log.sees("Foo's page, What's new")
+
+    log.step("More on GitHub: v2's page in the browser")
+    var link = child("notesLink", page)
+    if (mouse) {
+      wheelTo(link)
+      var detached = Quickshell.detachedCommands.length
+      click(link)
+      log.compare(Quickshell.detachedCommands.slice(detached), [["omarchy-launch-browser", "https://github.com/o/foo/releases/tag/v2"]],
+        "the browser, on the release's page")
+      log.compare([closed, frame.opened], [1, false], "the panel closed for the browser")
+      reopen(answers)
+      log.compare([frame.topPage !== null, frame.current.page.name], [true, "Foo"], "Foo's page again")
+      page = frame.current
+    } else {
+      // The link has no key (omad-8c50i.42): the mouse pass clicks it.
+      log.verify(link.visible, "the link shows; the mouse pass proves its click")
+      log.note("no key opens More on GitHub; the by-mouse journeys click it")
+    }
+    log.sees("Foo's page, its release page link")
+
+    log.step("v2's note folds, then shows all again")
+    note = child("note_n/0", page)
+    if (mouse) {
+      wheelTo(note)
+      click(note)
+    } else {
+      walkTo(page.page.notes[0].index)
+      key(Qt.Key_Return)
+    }
+    waitFor(function() { return page.page.notes[0].folded }, 2000, "folded")
+    log.compare(whatsNew(page).notes, [["v2", true]], "v2 folded to its first line")
+    if (mouse) click(child("note_n/0", page))
+    else key(Qt.Key_Return)
+    waitFor(function() { return !page.page.notes[0].folded }, 2000, "shown all")
+    log.compare(whatsNew(page).notes, [["v2", false]], "v2 whole again")
+    log.compare(ran("apply").length + ran("install").length, 0, "a note runs nothing")
+    log.sees("Foo's page, v2's note")
+
+    log.step("Foo behind: the newer release's notes, no sentence")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Addons")
+    log.note("Foo's page read again, answered as when Foo was behind (the changelog fixture)")
+    answers.info = the("changelog")
+    page = openAddon("Foo", mouse)
+    settle(answers)
+    waitFor(function() { return page.page.state === "" && page.page.notes.length > 0 }, 2000, "the read lands")
+    shown = whatsNew(page)
+    log.compare([shown.sentence, shown.notes, shown.link], ["", [["v2", false]], "More on GitHub"],
+      "v2's notes, newer than the installed release, then the releases page")
+    log.sees("Foo's page, behind")
+
+    log.step("Search: BugGrabber's page, from WowAce, says why it has no notes")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Addons")
+    if (mouse) click(child("tab_search"))
+    else key("3")
+    settle(answers)
+    answers.search = the("search-catalog")
+    answers.info = the("info-wowace")
+    searchFor("bug", mouse, answers)
+    page = openResult("BugGrabber", mouse)
+    settle(answers)
+    waitFor(function() { return page.page.state === "" && page.page.notesNone !== "" }, 2000, "the read lands")
+    shown = whatsNew(page)
+    log.compare([shown.sentence, shown.notes, shown.link], ["Its source has no release notes.", [], ""],
+      "why there are none, and no link")
+    log.compare(closed, mouse ? 1 : 0, "the panel stayed open after the browser")
+    log.sees("BugGrabber's page, What's new")
+  }
+
+  function test_j13_whats_new_by_keys_540() { journeyWhatsNew(540, false) }
+  function test_j13_whats_new_by_keys_400() { journeyWhatsNew(400, false) }
+  function test_j13_whats_new_by_mouse_540() { journeyWhatsNew(540, true) }
+  function test_j13_whats_new_by_mouse_400() { journeyWhatsNew(400, true) }
 }

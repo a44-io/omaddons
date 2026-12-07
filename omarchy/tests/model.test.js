@@ -2988,6 +2988,38 @@ describe("the Updates and Installed views", () => {
     expect([cut.behind, cut.url, cut.link]).toEqual(["2+ releases behind", "", ""])
   })
 
+  // omad-8c50i.52: with no changelog at all, the row's notes say the CLI's reason in the
+  // page's words; with one, `why` is "" and the entries are as before.
+  test("an update's notes say why there are none", () => {
+    const row = { target: "retail", name: "Foo" }
+    const at = Date.parse("2026-11-08T12:00:00Z")
+    const read = (data) => {
+      const n = M.releaseNotes({ selection: { target: "retail", addon: "Foo" }, data }, row, at)
+      return [n.state, n.entries.length, n.why, n.behind, n.link]
+    }
+    table([
+      ["not_supported", { changelog: null, changelog_unavailable: "not_supported" },
+        ["ready", 0, "Its source has no release notes.", "", ""]],
+      ["fetch_failed", { changelog: null, changelog_unavailable: "fetch_failed" }, ["ready", 0, "Its source didn't answer.", "", ""]],
+      ["offline", { changelog: null, changelog_unavailable: "offline" }, ["ready", 0, "Not read: omaddons is offline.", "", ""]],
+      ["no_releases", { changelog: null, changelog_unavailable: "no_releases" }, ["ready", 0, "Its source lists no releases.", "", ""]],
+      ["unknown", { changelog: null, changelog_unavailable: "wat" }, ["ready", 0, "No release notes.", "", ""]],
+      ["no_reason", { changelog: null }, ["ready", 0, "No release notes.", "", ""]],
+      ["an_object_reason", { changelog: null, changelog_unavailable: { reason: "not_supported" } }, ["ready", 0, "No release notes.", "", ""]],
+      ["no_data", null, ["ready", 0, "No release notes.", "", ""]],
+      // A changelog with no entries (the list said an update was waiting; the read found
+      // none newer): no reason, so the view keeps "No newer release notes".
+      ["no_entries", { changelog: { entries: [], truncated: false, more_url: "https://github.com/o/foo/releases" } },
+        ["ready", 0, "", "", "More on GitHub"]],
+      ["entries", { changelog: { entries: [{ version: "v2", text: "Fixes." }], truncated: false, more_url: "" } },
+        ["ready", 1, "", "1 release behind", ""]],
+    ], read)
+    const failed = M.releaseNotes({ selection: { target: "retail", addon: "Foo" }, data: null, failed: "timeout" }, row, at)
+    expect([failed.state, failed.why]).toEqual(["failed", ""])
+    // The real read of a WowAce addon.
+    expect(read(fixture("info-wowace").data)).toEqual(["ready", 0, "Its source has no release notes.", "", ""])
+  })
+
   test("nothing to update says when it was checked", () => {
     const targets = M.reduceStatus(fixture("status-running"), NOW).targets
     const oldest = M.oldestCheck(targets, "")
@@ -6424,6 +6456,39 @@ describe("the addon page", () => {
     expect(M.reduceInfo(fixture("failure"))).toBeNull()
   })
 
+  // omad-8c50i.52: `changelog_unavailable` is a bare reason, as the contract sends it;
+  // `installed_changelog` is the installed release's own notes when nothing is newer.
+  test("info keeps why no notes came, and the installed release's own", () => {
+    const read = (data, drop) => {
+      const env = fixture("changelog")
+      Object.assign(env.data, data)
+      for (const key of drop || []) delete env.data[key]
+      return M.reduceInfo(env)
+    }
+    expect([
+      read({ changelog: null, changelog_unavailable: "not_supported" }).changelogWhy,
+      read({ changelog: null }, ["changelog_unavailable"]).changelogWhy,
+      read({ changelog: null, changelog_unavailable: { reason: "not_supported" } }).changelogWhy,
+    ]).toEqual(["not_supported", "", ""])
+    const own = read({ installed_changelog: {
+      entries: [{ version: "v2", text: "Fixes." }], more_url: "https://github.com/o/foo/releases/tag/v2" } }).installedChangelog
+    expect([own.entries.map((e) => [e.version, e.text]), own.moreUrl, own.truncated])
+      .toEqual([[["v2", "Fixes."]], "https://github.com/o/foo/releases/tag/v2", false])
+    expect(read({ installed_changelog: { entries: [{ version: "v2", text: "Fixes." }], more_url: "https://example.com/v2" } })
+      .installedChangelog.moreUrl).toBe("")
+    expect([read({}, ["installed_changelog"]).installedChangelog, read({ installed_changelog: null }).installedChangelog,
+      read({ installed_changelog: "v2" }).installedChangelog]).toEqual([null, null, null])
+    // The real reads: Foo behind (no installed notes), and Foo at its newest.
+    expect(M.reduceInfo(fixture("changelog")).installedChangelog).toBeNull()
+    const current = M.reduceInfo(fixture("changelog-current"))
+    expect([current.changelog.entries, current.changelog.moreUrl, current.changelogWhy,
+      current.installedChangelog.entries.map((e) => [e.version, e.text]), current.installedChangelog.moreUrl])
+      .toEqual([[], "https://github.com/o/foo/releases/tag/v2", "",
+        [["v2", "Fixes the pull timer.\nBars load faster."]], "https://github.com/o/foo/releases"])
+    const wowace = M.reduceInfo(fixture("info-wowace"))
+    expect([wowace.changelog, wowace.changelogWhy, wowace.installedChangelog]).toEqual([null, "not_supported", null])
+  })
+
   test("the page: what it is, each client, its notes, folders and errors", () => {
     const p = page()
     expect([p.title, p.name, p.ref, p.source, p.homepage, p.state, p.why])
@@ -6762,6 +6827,50 @@ describe("the addon page", () => {
     expect(more("https://github.com/o/foo/releases")).toBe("More on GitHub")
     expect(more("https://example.org/foo/releases")).toBe("More on the web")
     expect(more("")).toBe("")
+  })
+
+  // omad-8c50i.52: What's new says what the read says. Each row: the read's changelog, its
+  // reason for none and the installed release's own notes; then the sentence over What's
+  // new, the note lines (version, folded) and the link's words.
+  const CURRENT = "No release is newer than the one installed."
+  const GH = "https://github.com/o/foo/releases"
+  const WOWI = "https://www.wowinterface.com/downloads/info5995"
+  const log = (versions, moreUrl) => ({ truncated: false, moreUrl,
+    entries: versions.map((v) => ({ version: v, publishedAt: "", text: "Fixes " + v + ".\n- and more" })) })
+  test.each([
+    ["newer notes", log(["v2"], GH), "", null, "", [["v2", false]], "More on GitHub"],
+    ["at its newest, with its own notes", log([], GH + "/tag/v2"), "", log(["v2"], GH), CURRENT, [["v2", false]], "More on GitHub"],
+    ["at its newest, from a binary that sends none", log([], GH + "/tag/v2"), "", null, CURRENT, [], "More on GitHub"],
+    ["Tukui at its newest, its page refused", log([], ""), "", log(["1.2"], ""), CURRENT, [["1.2", false]], ""],
+    ["WoWInterface at its newest", log([], WOWI), "", log(["1.0"], WOWI), CURRENT, [["1.0", false]], "More on WoWInterface"],
+    ["at its newest, the page only with the installed notes", log([], ""), "", log(["v2"], GH), CURRENT, [["v2", false]], "More on GitHub"],
+    ["no notes from its source", null, "not_supported", null, "Its source has no release notes.", [], ""],
+    ["no releases", null, "no_releases", null, "Its source lists no releases.", [], ""],
+    ["offline", null, "offline", null, "Not read: omaddons is offline.", [], ""],
+    ["its source didn't answer", null, "fetch_failed", null, "Its source didn't answer.", [], ""],
+    ["no reason", null, "", null, "No release notes.", [], ""],
+    ["a reason this build doesn't know", null, "wat", null, "No release notes.", [], ""],
+    // The CLI sends installed notes only beside a changelog with no entries.
+    ["installed notes without a changelog", null, "fetch_failed", log(["v2"], GH), "Its source didn't answer.", [], ""],
+  ])("What's new: %s", (_, changelog, why, installed, sentence, notes, link) => {
+    const info = M.reduceInfo(fixture("changelog"))
+    Object.assign(info, { changelog, changelogWhy: why, installedChangelog: installed })
+    const p = page({ info })
+    expect([p.notesNone, p.notes.map((n) => [n.version, n.folded]), p.moreLink]).toEqual([sentence, notes, link])
+  })
+
+  test("What's new on the real reads: at its newest, behind, and from WowAce", () => {
+    const current = page({ info: M.reduceInfo(fixture("changelog-current")) })
+    expect([current.notesNone, current.notes.map((n) => [n.version, n.when !== "", n.folded, n.text]), current.moreUrl, current.moreLink])
+      .toEqual([CURRENT, [["v2", true, false, "Fixes the pull timer.\nBars load faster."]], GH + "/tag/v2", "More on GitHub"])
+    // The installed release's note is a line the cursor walks, after the client lines.
+    expect(current.lines.map((l) => l.key).slice(-1)).toEqual(["n/0"])
+    const behind = page({ info: M.reduceInfo(fixture("changelog")) })
+    expect([behind.notesNone, behind.notes.map((n) => n.version), behind.moreLink]).toEqual(["", ["v2"], "More on GitHub"])
+    const wowace = page({ name: "BugGrabber", info: M.reduceInfo(fixture("info-wowace")) })
+    expect([wowace.notesNone, wowace.notes, wowace.moreLink]).toEqual(["Its source has no release notes.", [], ""])
+    // No read yet: no sentence.
+    expect(page({ info: null }).notesNone).toBe("")
   })
 
   test("the page's read is info of its ref, on the network lane", () => {

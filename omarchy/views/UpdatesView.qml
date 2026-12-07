@@ -410,7 +410,8 @@ Item {
             fontFamily: root.fontFamily
             text: !entry.notes || entry.notes.state === "reading" ? Model.copy("updates.notes.reading")
               : (entry.notes.state === "failed" ? entry.notes.failed
-                : (entry.notes.entries.length === 0 ? Model.copy("updates.notes.none") : entry.notes.behind))
+                : (entry.notes.why ? entry.notes.why
+                  : (entry.notes.entries.length === 0 ? Model.copy("updates.notes.none") : entry.notes.behind)))
           }
 
           Repeater {

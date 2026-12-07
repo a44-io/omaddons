@@ -3410,6 +3410,73 @@ fn addon_info_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// An addon page's What's new with nothing newer (omad-8c50i.52): Foo installed at v2, its
+/// newest release, on Retail, read as the page reads it (`addon_info`). `changelog` has no
+/// entries and v2's tag page; `installed_changelog` holds v2's own notes, from the feed.
+/// The same home's status and list (`current-status`, `current-list`) show Foo up to date.
+#[cfg(test)]
+fn current_notes_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    let home = Home::new(&["wow"]);
+    gh_release(
+        &home.http,
+        support::FOO,
+        "v2",
+        &Rel::new("Foo", "v2").assets(),
+    );
+    gh_latest(&home.http, support::FOO, "v2");
+    home.run(&["install", "gh:o/foo", "-t", "retail"]).expect(0);
+    write_fixture(
+        dir,
+        "current-status",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let list = write_fixture(dir, "current-list", &home.exec(&fill(t, "list", &[])), 0);
+    let foo = &list["data"]["targets"][0]["addons"][0];
+    assert_eq!(
+        (&foo["name"], &foo["version"], &foo["latest"]["status"]),
+        (
+            &serde_json::json!("Foo"),
+            &serde_json::json!("v2"),
+            &serde_json::json!("current"),
+        ),
+        "{list}"
+    );
+    // Two paragraphs, so the page folds v2's note to its first line.
+    gh_feed(
+        &home.http,
+        support::FOO,
+        &[
+            (
+                "v2",
+                "<p>Fixes the <b>pull</b> timer.</p><p>Bars load faster.</p>",
+            ),
+            ("v1", "<p>First.</p>"),
+        ],
+        None,
+    );
+    let read = fill(t, "addon_info", &[("ref", "gh:o/foo")]);
+    let info = write_fixture(dir, "changelog-current", &home.exec(&read), 0);
+    let d = &info["data"];
+    assert_eq!(
+        (
+            &d["changelog"]["entries"],
+            &d["installed_changelog"]["entries"][0]["version"],
+            &d["installed_changelog"]["entries"][0]["text"],
+            &d["changelog"]["more_url"],
+            &d["installed_changelog"]["more_url"],
+        ),
+        (
+            &serde_json::json!([]),
+            &serde_json::json!("v2"),
+            &serde_json::json!("Fixes the pull timer.\nBars load faster."),
+            &serde_json::json!("https://github.com/o/foo/releases/tag/v2"),
+            &serde_json::json!("https://github.com/o/foo/releases"),
+        ),
+        "{info}"
+    );
+}
+
 /// An undo's sheet (omad-8c50i.65): History right after an install of Foo v1 on a fresh
 /// home with one client, as the panel reads it, and the preview of that install's undo,
 /// which removes Foo's folder.
@@ -5958,6 +6025,7 @@ fn write_widget_fixtures() {
     let changelog = fill(&t, "changelog", &[("target", "retail"), ("addon", "Foo")]);
     write_fixture(&dir, "changelog", &home.exec(&changelog), 0);
     addon_info_fixtures(&dir, &t);
+    current_notes_fixtures(&dir, &t);
     variant_fixtures(&dir, &t);
     per_client_fixtures(&dir, &t);
 

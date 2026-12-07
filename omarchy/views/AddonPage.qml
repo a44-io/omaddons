@@ -468,14 +468,16 @@ Item {
       fontFamily: root.fontFamily
     }
 
+    // Without newer notes, why (omad-8c50i.52): nothing newer than the installed release,
+    // or the CLI's reason for none ("Its source has no release notes.").
     PlainLabel {
       objectName: "notesNone"
-      visible: root.page.notes.length === 0 && root.page.state === "" && !!root.info
+      visible: root.page.notesNone !== "" && root.page.state === "" && !!root.info
       width: parent.width
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
-      text: Model.copy("page.notes.none")
+      text: root.page.notesNone
     }
 
     // Each release a line the cursor walks (omad-z3ur): folded to its first line but the
@@ -569,10 +571,11 @@ Item {
     }
 
     // What's new ends with the release page, for what the CLI itself cut: "More on
-    // GitHub" (omad-8c50i.42), as the Updates row's notes do.
+    // GitHub" (omad-8c50i.42), as the Updates row's notes do. With nothing newer it is
+    // where the older notes are (omad-8c50i.52), so it shows under the sentence too.
     Button {
       objectName: "notesLink"
-      visible: !!root.page.moreLink && root.page.notes.length > 0
+      visible: !!root.page.moreLink && (root.page.notes.length > 0 || root.page.state === "")
       text: root.page.moreLink || ""
       Accessible.role: Accessible.Link
       Accessible.name: text

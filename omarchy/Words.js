@@ -1329,8 +1329,18 @@ var COPY = {
   "page.section.needs": "Needs",
   "page.section.needed_by": "Needed by",
   "page.section.errors": "Lua errors",
-  "page.notes.none": "No newer release notes.",
+  // What's new with nothing newer than the installed release (omad-8c50i.52): "newer"
+  // only against the installed version; that release's own notes follow when the CLI
+  // sends them.
+  "page.notes.current": "No release is newer than the one installed.",
   "page.notes.more": "More on {host}",
+  // Why there are no release notes at all, by `changelog_unavailable` (omad-8c50i.52):
+  // the addon page's What's new and an Updates row's notes say the same.
+  "notes.why.not_supported": "Its source has no release notes.",
+  "notes.why.no_releases": "Its source lists no releases.",
+  "notes.why.offline": "Not read: omaddons is offline.",
+  "notes.why.fetch_failed": "Its source didn't answer.",
+  "notes.why.other": "No release notes.",
   "page.needs.missing": "{name} (not installed)",
   // Install it, beside a missing dependency (omad-z3ur): on the cursored client line's client.
   "page.needs.install": "Install it on {client}",

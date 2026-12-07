@@ -1422,13 +1422,14 @@ function groupUpdateRequest(target, rows, targets) {
 
 // The pending release notes of `row` (`e`, 1n2p.21): every release newer than the one
 // installed, from the service's view-bound changelog (`info -t <client> --changelog`):
-// `{state, entries: [{version, date, text}], behind, url, link, failed}`. `state` is
+// `{state, entries: [{version, date, text}], behind, url, link, failed, why}`. `state` is
 // `reading` until the answer for this row arrives (a late one for another row never
 // matches), `failed` when it could not be read, else `ready`. `behind` is how many
 // releases the row is behind ("3 releases behind"; "10+" when the feed cut the list);
-// the link shows only when isSafeUrl accepts it.
+// the link shows only when isSafeUrl accepts it. `why` is the reason for no changelog at
+// all (`changelog_unavailable`: "Its source has no release notes."), "" with one.
 function releaseNotes(changelog, row, nowMs) {
-  var out = { "state": "reading", "entries": [], "behind": "", "url": "", "link": "", "failed": "" }
+  var out = { "state": "reading", "entries": [], "behind": "", "url": "", "link": "", "failed": "", "why": "" }
   if (!changelog || !changelog.selection || !row) return out
   if (changelog.selection.target !== row.target || changelog.selection.addon !== row.name) return out
   if (changelog.failed) {
@@ -1437,7 +1438,14 @@ function releaseNotes(changelog, row, nowMs) {
     return out
   }
   out.state = "ready"
-  var log = changelog.data && changelog.data.changelog && typeof changelog.data.changelog === "object" ? changelog.data.changelog : {}
+  var data = changelog.data && typeof changelog.data === "object" ? changelog.data : {}
+  var log = data.changelog && typeof data.changelog === "object" ? data.changelog : null
+  if (!log) {
+    // No changelog: the CLI's reason for none, in the page's words (omad-8c50i.52).
+    var reason = typeof data.changelog_unavailable === "string" ? data.changelog_unavailable : ""
+    out.why = reason && COPY.hasOwnProperty("notes.why." + reason) ? copy("notes.why." + reason) : copy("notes.why.other")
+    return out
+  }
   var entries = Array.isArray(log.entries) ? log.entries.filter(function(e) { return !!e && typeof e === "object" }) : []
   out.entries = entries.map(function(e) {
     var age = releaseAge(e.published_at, nowMs)
@@ -1548,11 +1556,27 @@ function installedRow(t, a, client) {
 
 // -------------------------------------------------------------- the addon page (1n2p.23)
 
+// A changelog object of `info --changelog` (`changelog`, `installed_changelog`): its
+// entries, whether the CLI cut the list, and its release page only when isSafeUrl allows
+// it; null for anything but an object.
+function reduceChangelog(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return null
+  return {
+    "entries": (Array.isArray(c.entries) ? c.entries : []).filter(function(e) { return !!e && typeof e === "object" })
+      .map(function(e) {
+        return { "version": str(e.version), "publishedAt": str(e.published_at), "text": str(e.text) }
+      }),
+    "truncated": c.truncated === true,
+    "moreUrl": isSafeUrl(c.more_url) ? c.more_url : ""
+  }
+}
+
 // `info --changelog`'s answer as the addon page reads it: what the source says of the
 // addon (`about`, its page only when isSafeUrl allows it), why it says nothing
 // (`aboutWhy`, `about_unavailable.reason`), the newest release and how likely it loads
 // on each client (`compat`), each installed record's folders, the folders it leaves out
-// and its TOC, and the release notes (null when there are none, `changelogWhy` why).
+// and its TOC, the release notes (null when there are none, `changelogWhy` why), and
+// with nothing newer, the installed release's own (`installedChangelog`).
 function reduceInfo(env) {
   if (!envelopeOk(env) || !env.ok || !env.data || typeof env.data !== "object") return null
   var d = env.data
@@ -1560,7 +1584,6 @@ function reduceInfo(env) {
   var popularity = about && about.popularity && typeof about.popularity === "object" ? about.popularity : {}
   var latest = d.latest && typeof d.latest === "object" ? d.latest : null
   var compat = latest && latest.compat && typeof latest.compat === "object" ? latest.compat : {}
-  var changelog = d.changelog && typeof d.changelog === "object" ? d.changelog : null
   return {
     "name": str(d.name),
     "ref": str(d.ref),
@@ -1586,14 +1609,13 @@ function reduceInfo(env) {
         } : null
       }
     }),
-    "changelog": changelog ? {
-      "entries": (Array.isArray(changelog.entries) ? changelog.entries : []).map(function(e) {
-        return { "version": str(e.version), "publishedAt": str(e.published_at), "text": str(e.text) }
-      }),
-      "truncated": changelog.truncated === true,
-      "moreUrl": isSafeUrl(changelog.more_url) ? changelog.more_url : ""
-    } : null,
-    "changelogWhy": d.changelog_unavailable && typeof d.changelog_unavailable === "object" ? str(d.changelog_unavailable.reason) : "",
+    "changelog": reduceChangelog(d.changelog),
+    // `changelog_unavailable` is a bare reason (`not_supported`, `offline`, ...), not an
+    // object as `about_unavailable` is (omad-8c50i.52).
+    "changelogWhy": typeof d.changelog_unavailable === "string" ? d.changelog_unavailable : "",
+    // With nothing newer installed, the installed release's own notes (omad-8c50i.72's
+    // `installed_changelog`); null when absent (an older binary) or null.
+    "installedChangelog": reduceChangelog(d.installed_changelog),
     // `--releases` (an addon page's Versions, 1n2p.24): newest first, each with its
     // date, channel and a hint per client; null when the source listed none
     // (`releasesWhy` says why) or the read did not ask.
@@ -1769,7 +1791,13 @@ function addonPage(input) {
     })
   })
 
-  var moreUrl = info && info.changelog ? info.changelog.moreUrl : ""
+  // What's new (omad-8c50i.52): the newer releases' notes; with none newer, the installed
+  // release's own, which the CLI sends only beside a changelog with no entries.
+  var changelog = info && info.changelog ? info.changelog : null
+  var newer = changelog && changelog.entries.length > 0
+  var installedNotes = changelog && !newer && info.installedChangelog ? info.installedChangelog : null
+  var shownNotes = newer ? changelog.entries : (installedNotes ? installedNotes.entries : [])
+  var moreUrl = changelog ? (changelog.moreUrl || (installedNotes ? installedNotes.moreUrl : "")) : ""
 
   // The clients sharing `id`'s AddOns folder, by their names: status's warning about
   // each group names its clients typed (`targets`), never in its message.
@@ -1855,7 +1883,7 @@ function addonPage(input) {
   // a click changed it (`notesOpen`, by version).
   var notesOpen = i.notesOpen && typeof i.notesOpen === "object" ? i.notesOpen : {}
   var notesFirst = clients.length + versions.lines.length
-  var notes = info && info.changelog ? info.changelog.entries.map(function(e, n) {
+  var notes = shownNotes.map(function(e, n) {
     var age = e.publishedAt ? (sinceText(e.publishedAt, nowMs) || dateText(e.publishedAt)) : ""
     var text = e.text
     var first = noteFirstLine(text)
@@ -1865,12 +1893,20 @@ function addonPage(input) {
       "title": [e.version, age].filter(function(p) { return p !== "" }).join(" · "),
       "foldable": foldable, "folded": foldable && !open, "shown": foldable && !open ? first + " …" : text,
       "hint": foldable ? withKey(copy(open ? "page.notes.fold" : "page.notes.unfold"), "enter", "page") : "" }
-  }) : []
+  })
 
   var state = i.reading === true ? "reading" : (str(i.failed) !== "" ? "failed" : "")
   var why = ""
   if (state === "" && info && info.aboutWhy) {
     why = COPY.hasOwnProperty("page.why." + info.aboutWhy) ? copy("page.why." + info.aboutWhy) : copy("page.why.other")
+  }
+  // What's new without newer notes says why (omad-8c50i.52): "newer" only against the
+  // installed version, a changelog with no entries; else the CLI's reason for none.
+  var notesNone = ""
+  if (info && !newer) {
+    var notesWhy = "notes.why." + info.changelogWhy
+    notesNone = changelog ? copy("page.notes.current")
+      : (info.changelogWhy && COPY.hasOwnProperty(notesWhy) ? copy(notesWhy) : copy("notes.why.other"))
   }
   return {
     "name": name,
@@ -1887,9 +1923,12 @@ function addonPage(input) {
     // What the cursor walks: the client lines, then the Versions' lines, then the notes.
     "lines": clients.concat(versions.lines).concat(notes),
     "notes": notes,
+    // The sentence over What's new when no newer notes came: "" with them.
+    "notesNone": notesNone,
     "moreUrl": moreUrl,
-    // What's new ends with the release page, for what the CLI itself cut: "More on
-    // GitHub", or "More on the web" for another safe host; "" with none (omad-8c50i.42).
+    // What's new ends with the release page, for what the CLI itself cut or the older
+    // notes: "More on GitHub", or "More on the web" for another safe host; "" with none
+    // (omad-8c50i.42). It comes only with a changelog, so never beside a reason for none.
     "moreLink": moreUrl ? copy("page.notes.more", { "host": MORE_HOSTS[moreUrl.split("/")[2].toLowerCase()] || "the web" }) : "",
     "folders": folders,
     "needs": needs,

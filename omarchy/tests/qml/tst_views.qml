@@ -703,6 +703,27 @@ TestCase {
     verify(!findChild(entry, "notes").visible)
   }
 
+  // omad-8c50i.52: a row whose read sent no changelog says the CLI's reason, never "No
+  // newer release notes", which is false on a row with an update waiting.
+  function test_e_on_a_row_with_no_notes_says_why() {
+    keyClick("j")
+    keyClick("j")
+    keyClick("j")
+    keyClick("e")
+    var entry = row("updateRow", 2)
+    var answer = function(reason) {
+      svc.changelog = { "selection": { "target": "retail", "addon": "DBM" },
+        "data": { "changelog": null, "changelog_unavailable": reason } }
+      return [findChild(entry, "notesStatus").text, findChild(entry, "noteEntries").count, findChild(entry, "notesLink").visible]
+    }
+    compare(json(answer("not_supported")), json(["Its source has no release notes.", 0, false]))
+    compare(json(answer("fetch_failed")), json(["Its source didn't answer.", 0, false]))
+    verify(!findChild(entry, "notesStatus").marked, "a reason is no failed read")
+    // A changelog with no entries keeps the sentence that is true there.
+    svc.changelog = { "selection": { "target": "retail", "addon": "DBM" }, "data": { "changelog": { "entries": [] } } }
+    compare(findChild(entry, "notesStatus").text, "No newer release notes")
+  }
+
   // One client behind under All (omad-sj3y): its header's Update {client} is the one bulk
   // button; an Update all beside it would do exactly the same, so the view's header and
   // its room go. The other client's failed check still offers Check again.
@@ -2196,6 +2217,10 @@ TestCase {
         "stars": null, "downloads": 515870 }, "aboutWhy": "", "latest": { "version": "1.0", "compat": { "retail": "likely", "era": "unlikely" } },
       "installed": [], "changelog": null, "changelogWhy": "not_supported" } }
     compare(findChild(page, "pageSummary").text, "A damage meter")
+    // What's new says why it has no notes, with no link (omad-8c50i.52).
+    var none = findChild(page, "notesNone")
+    compare([none.visible, none.text], [true, "Its source has no release notes."])
+    verify(!findChild(page, "notesLink").visible, "no release page beside a source with no notes")
     // Under the name, where it comes from and who made it, then what it is (omad-8c50i.53).
     compare(findChild(page, "pageFacts").text, "WoWInterface by Tercio · 515.9k downloads")
     verify(waitForPolish(testCase.Window.window), "the window's layout settles")
@@ -2704,6 +2729,42 @@ TestCase {
     // No release page: no link.
     svc.addonInfo = info("")
     verify(!findChild(page, "notesLink").visible)
+    compare(svc.runs.length, 0)
+  }
+
+  // omad-8c50i.52: installed at its newest, What's new says nothing is newer, shows that
+  // release's own notes as a note line, and ends with its release page, where the older
+  // notes are; from a binary that sends no installed notes, the sentence and the link.
+  function test_whats_new_at_the_newest_shows_the_installed_release_and_its_page() {
+    keyClick("2")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    var tag = "https://github.com/o/bar/releases/tag/v2"
+    var info = function(installed) {
+      return { "selection": { "ref": "gh:o/bar" }, "failed": "", "data": { "name": "Bar", "ref": "gh:o/bar", "about": null,
+        "aboutWhy": "", "latest": null, "installed": [], "changelog": { "entries": [], "truncated": false, "moreUrl": tag },
+        "changelogWhy": "", "installedChangelog": installed } }
+    }
+    svc.addonInfo = info({ "entries": [{ "version": "v2", "publishedAt": "", "text": "Fixes the pull timer.\n- and the bar" }],
+      "truncated": false, "moreUrl": "https://github.com/o/bar/releases" })
+    var none = findChild(page, "notesNone")
+    compare([none.visible, none.text], [true, "No release is newer than the one installed."])
+    compare(page.page.notes.length, 1)
+    var note = findChild(page, "note_n/0")
+    verify(note.visible)
+    compare(findChild(note, "noteText").text, "Fixes the pull timer.\n- and the bar", "the installed release's note, unfolded")
+    var link = findChild(page, "notesLink")
+    compare([link.visible, link.text], [true, "More on GitHub"])
+    verify(waitForPolish(testCase.Window.window), "the page is laid out")
+    var top = function(item) { return item.mapToItem(page, 0, 0).y }
+    verify(top(none) < top(note) && top(note) < top(link), "the sentence, the note, then the link: " + [top(none), top(note), top(link)])
+    var before = Quickshell.detachedCommands.length
+    link.clicked()
+    compare(json(Quickshell.detachedCommands.slice(before)), json([["omarchy-launch-browser", tag]]))
+    // A binary that sends no installed notes: the sentence and the link, no note line.
+    svc.addonInfo = info(null)
+    compare([findChild(page, "notesNone").text, page.page.notes.length, findChild(page, "notesLink").visible],
+      ["No release is newer than the one installed.", 0, true])
     compare(svc.runs.length, 0)
   }
 
