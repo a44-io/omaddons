@@ -320,7 +320,7 @@ pub fn read_target(cx: &Observe<'_>, budget: &mut u64) -> Observation {
             });
         }
         mark_new(
-            &mut observation.entries[first..],
+            observation.entries.get_mut(first..).unwrap_or_default(),
             &state_of,
             ack.as_ref(),
             cx.now,
@@ -648,6 +648,9 @@ pub fn group<'o>(entries: &[&'o Observed]) -> Vec<AddonErrors<'o>> {
             });
             addons.len() - 1
         });
+        // `a` is a position in `addons`: found in `addon_at`, which holds only positions
+        // already pushed, or the one just pushed.
+        #[allow(clippy::indexing_slicing)]
         let addon = &mut addons[a];
         if let Some(folder) = &e.folder
             && !addon.folders.iter().any(|f| f.eq_ignore_ascii_case(folder))
@@ -661,6 +664,9 @@ pub fn group<'o>(entries: &[&'o Observed]) -> Vec<AddonErrors<'o>> {
         addon.last_seen = TimeEvidence::weakest(&addon.last_seen, &e.evidence);
         match error_at.get(&(a, e.database, e.fingerprint.as_str())) {
             Some(&g) => {
+                // `error_at` names a group of this addon's `errors` as it is pushed, and
+                // groups are only sorted after the loop.
+                #[allow(clippy::indexing_slicing)]
                 let g = &mut addon.errors[g];
                 g.count += counter;
                 g.entries += 1;

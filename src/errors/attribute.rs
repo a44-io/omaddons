@@ -258,16 +258,17 @@ fn strip_addons_tail(rest: &str) -> Option<&str> {
     const DIR: &[u8] = b"interface/addons/";
     let bytes = rest.as_bytes();
     (1..=DIR.len()).rev().find_map(|len| {
-        let tail = &DIR[DIR.len() - len..];
-        let matches = bytes.len() >= len
-            && bytes[..len].iter().zip(tail).all(|(b, t)| {
+        let tail = DIR.get(DIR.len() - len..)?;
+        let matches = bytes.get(..len).is_some_and(|head| {
+            head.iter().zip(tail).all(|(b, t)| {
                 let b = if *b == b'\\' {
                     b'/'
                 } else {
                     b.to_ascii_lowercase()
                 };
                 b == *t
-            });
+            })
+        });
         matches.then(|| &rest[len..])
     })
 }
@@ -348,7 +349,9 @@ fn is_library_segment(segment: &str) -> bool {
 fn blizzard_ui(path: &str) -> bool {
     let segments: Vec<&str> = path.split(['/', '\\']).collect();
     segments.windows(2).any(|pair| {
-        let (first, second) = (pair[0], pair[1]);
+        let &[first, second] = pair else {
+            return false;
+        };
         let ui = ["FrameXML", "SharedXML", "GlueXML"]
             .iter()
             .any(|dir| second.eq_ignore_ascii_case(dir));

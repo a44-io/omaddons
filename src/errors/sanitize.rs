@@ -533,7 +533,9 @@ fn after_line(raw: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(at) = raw[from..].find(':') {
         let colon = from + at;
-        let digits = bytes[colon + 1..]
+        let digits = bytes
+            .get(colon + 1..)
+            .unwrap_or_default()
             .iter()
             .take_while(|b| b.is_ascii_digit())
             .count();
@@ -574,10 +576,20 @@ pub fn normalized(message: &str) -> String {
 
 /// At `i`, a `Name-1.0-13` library version: where its `-13` starts and ends.
 fn version_suffix(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
-    if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+    if i.checked_sub(1)
+        .and_then(|before| bytes.get(before))
+        .is_some_and(u8::is_ascii_alphanumeric)
+    {
         return None;
     }
-    let count = |from: usize, f: fn(&u8) -> bool| bytes[from..].iter().take_while(|b| f(b)).count();
+    let count = |from: usize, f: fn(&u8) -> bool| {
+        bytes
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|b| f(b))
+            .count()
+    };
     let letters = count(i, u8::is_ascii_alphabetic);
     let mut at = i + letters;
     if letters == 0 || bytes.get(at) != Some(&b'-') {
@@ -688,15 +700,17 @@ fn family_text(normalized_message: &str) -> String {
 fn blank_addresses(text: &str) -> String {
     let bytes = text.as_bytes();
     let hex_run = |from: usize| {
-        bytes[from..]
+        bytes
+            .get(from..)
+            .unwrap_or_default()
             .iter()
             .take_while(|b| b.is_ascii_hexdigit())
             .count()
     };
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'0' && matches!(bytes.get(i + 1), Some(b'x' | b'X')) {
+    while let Some(&byte) = bytes.get(i) {
+        if byte == b'0' && matches!(bytes.get(i + 1), Some(b'x' | b'X')) {
             let digits = hex_run(i + 2);
             if digits > 0 {
                 out.push('#');
@@ -704,7 +718,11 @@ fn blank_addresses(text: &str) -> String {
                 continue;
             }
         }
-        if i == 0 || !bytes[i - 1].is_ascii_hexdigit() {
+        let after_hex = i
+            .checked_sub(1)
+            .and_then(|before| bytes.get(before))
+            .is_some_and(u8::is_ascii_hexdigit);
+        if !after_hex {
             let digits = hex_run(i);
             if digits >= ADDRESS_MIN_HEX_DIGITS {
                 out.push('#');

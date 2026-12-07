@@ -73,7 +73,9 @@ pub(crate) fn location(first: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(at) = first[from..].find(':') {
         let colon = from + at;
-        let digits = bytes[colon + 1..]
+        let digits = bytes
+            .get(colon + 1..)
+            .unwrap_or_default()
             .iter()
             .take_while(|b| b.is_ascii_digit())
             .count();

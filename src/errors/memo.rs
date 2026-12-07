@@ -235,6 +235,8 @@ pub fn target_memo(
                 memo.entries += 1;
                 memo.occurrences += occurrences;
                 add(&mut memo.sessions, session, occurrences, e.evidence);
+                // The position just found in `memo.addons`, or its last, just pushed.
+                #[allow(clippy::indexing_slicing)]
                 let addon = match memo
                     .addons
                     .iter_mut()
