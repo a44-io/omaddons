@@ -1151,7 +1151,7 @@ WeakAuras  gh:WeakAuras/WeakAuras2
 - **Each installed record** carries `drift`, `reason`, `required_by`, `orphan`, `any_flavor`, `skipped_releases`, `left_out` (folders of the release this client does not load) and `toc`, the TOC its own folder loads on that client. For a catalog name with a build per client family, the records of every build are listed, whichever build or name was asked.
 - **A client whose `Interface/AddOns` cannot be read** keeps the record its state gives it, with `addons_unreadable: true` and `toc` `null`. Nothing there is compared, so no folder is called missing and `drift` reports no change. Read `addons_unreadable` before `drift`. One warning about the client carries the `io` error and its fix, and `partial` is `true`, as in `status`.
 - **The newest release** comes through the release memo (15 minutes, `--refresh` checks again, and `--offline` answers from it whatever its age).
-- **`--changelog`** adds the release notes of every release newer than the oldest one installed, as in `outdated --changelog`.
+- **`--changelog`** adds the release notes of every release newer than the oldest one installed, as in `outdated --changelog`. When every installed copy is the newest release, there are none, and `installed_changelog` holds that release's own notes instead (at most one request: GitHub's feed or Tukui's changelog; WoWInterface's come with the release; `null` otherwise).
 - **`--releases`** adds the source's recent releases, newest first (`--limit N`, 10 by default, at most 20), and `omaddons install <ref> --version <version>` installs any of them, pinned. It costs one request, made only when asked. WoWInterface, Tukui, `url:`, `git:` and local refs list only their latest.
 
 ### `doctor`

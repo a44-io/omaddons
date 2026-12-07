@@ -83,6 +83,16 @@ impl Notes {
             asked,
         }
     }
+
+    /// No notes, and nothing asked: there is nothing to explain.
+    fn none() -> Self {
+        Self {
+            changelog: None,
+            unavailable: None,
+            diagnostic: None,
+            asked: false,
+        }
+    }
 }
 
 /// The identity a `release_id` ends with: what follows its ref (a GitHub tag, a git sha,
@@ -103,6 +113,13 @@ pub fn same_version(a: &str, b: &str) -> bool {
     a == b || (sha(&a) && sha(&b) && (a.starts_with(&b) || b.starts_with(&a)))
 }
 
+/// Whether `v` (a version, tag or release identity) names `latest`: by its version, or by
+/// the identity its `release_id` ends with. The one test of "newest" that
+/// [`changelog_for`] and [`installed_changelog_for`] share.
+fn names_latest(latest: &Release, v: &str) -> bool {
+    same_version(v, &latest.version) || same_version(v, identity(&latest.release_id))
+}
+
 /// The notes of `set`'s releases newer than `since` (an installed release's identity;
 /// `None`: the latest only), newest first, at most `CHANGELOG_MAX_ENTRIES`, never above
 /// `latest` (a stable record's feed may list newer prereleases). `since` equal to
@@ -115,8 +132,7 @@ pub fn changelog_for(
     http: &dyn Http,
 ) -> Notes {
     let source = SourceId::of(&set.r#ref);
-    let latest_id = identity(&latest.release_id);
-    let is_latest = |v: &str| same_version(v, &latest.version) || same_version(v, latest_id);
+    let is_latest = |v: &str| names_latest(latest, v);
     let limit = if since.is_some() {
         CHANGELOG_MAX_ENTRIES
     } else {
@@ -191,6 +207,24 @@ pub fn changelog_for(
             Notes::found(changelog, true)
         }
     }
+}
+
+/// The installed release's own notes, for `info --changelog`'s `installed_changelog`: when
+/// `since` (the oldest installed release's identity) is `latest`, so [`changelog_for`]
+/// lists none, `latest`'s notes as [`changelog_for`] gives them with no `since` (its own
+/// `notes` with no request, else at most one changelog request); else none, and no
+/// request. A failure is quiet, as [`changelog_for`]'s: no notes, and a diagnostic.
+pub fn installed_changelog_for(
+    registry: &SourceRegistry,
+    set: &ReleaseSet,
+    latest: &Release,
+    since: Option<&str>,
+    http: &dyn Http,
+) -> Notes {
+    if !since.is_some_and(|v| names_latest(latest, v)) {
+        return Notes::none();
+    }
+    changelog_for(registry, set, latest, None, http)
 }
 
 /// One installed release, for [`oldest_since`].
@@ -464,6 +498,149 @@ mod tests {
         };
         let none = changelog_for(&registry, &set, &release("1", None), None, &NoHttp);
         assert_eq!(none.unavailable, Some(ChangelogUnavailable::NotSupported));
+    }
+
+    /// A [`Fake`] that counts its changelog requests.
+    struct Counted(Fake, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Source for Counted {
+        fn id(&self) -> SourceId {
+            SourceId::Github
+        }
+
+        fn fetch(&self, _: &[Wanted], _: &dyn Http) -> Vec<Result<ReleaseSet>> {
+            Vec::new()
+        }
+
+        fn changelog(
+            &self,
+            r: &Ref,
+            latest: &Release,
+            since: Option<&str>,
+            limit: usize,
+            http: &dyn Http,
+        ) -> Option<Result<Changelog>> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.changelog(r, latest, since, limit, http)
+        }
+    }
+
+    #[test]
+    fn the_installed_notes_are_the_newest_releases_own_only_when_it_is_installed() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // v3 is the newest stable release, named "3.0" with the tag release-3; a beta is
+        // newer.
+        let latest = |notes: Option<&str>| Release {
+            release_id: "gh:o/a@release-3".to_owned(),
+            ..release("3.0", notes)
+        };
+        let beta = Release {
+            channel: Channel::Beta,
+            ..release("4.0-beta", None)
+        };
+        // (since, the latest's own notes, the feed's answer) → (versions, the first
+        // entry's text, the feed's requests, a diagnostic).
+        type Row = (
+            &'static str,
+            (Option<&'static str>, Option<&'static str>, Fake),
+            (Vec<&'static str>, Option<&'static str>, usize, bool),
+        );
+        let feed = || Fake(Ok(vec!["release-3", "release-2"]));
+        let rows: Vec<Row> = vec![
+            (
+                "installed nowhere",
+                (None, None, feed()),
+                (vec![], None, 0, false),
+            ),
+            (
+                "installed behind",
+                (Some("1.0"), None, feed()),
+                (vec![], None, 0, false),
+            ),
+            (
+                "installed at the newest, by its version",
+                (Some("3.0"), None, feed()),
+                (vec!["release-3"], Some("notes of release-3"), 1, false),
+            ),
+            (
+                "installed at the newest, by its release id",
+                (Some("release-3"), None, feed()),
+                (vec!["release-3"], Some("notes of release-3"), 1, false),
+            ),
+            (
+                "the release's own notes",
+                (
+                    Some("3.0"),
+                    Some("Fixed it."),
+                    Fake(Err(ErrorCode::Network)),
+                ),
+                (vec!["3.0"], Some("Fixed it."), 0, false),
+            ),
+            (
+                "installed at a newer prerelease",
+                (Some("4.0-beta"), None, feed()),
+                (vec![], None, 0, false),
+            ),
+            (
+                "offline",
+                (Some("3.0"), None, Fake(Err(ErrorCode::Offline))),
+                (vec![], None, 1, false),
+            ),
+            (
+                "the feed fails",
+                (Some("3.0"), None, Fake(Err(ErrorCode::Network))),
+                (vec![], None, 1, true),
+            ),
+        ];
+        for (name, (since, own, fake), (want, text, requests, diagnostic)) in rows {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut registry = SourceRegistry::new();
+            registry.register(Box::new(Counted(fake, Arc::clone(&calls))));
+            let newest = latest(own);
+            let set = ReleaseSet {
+                r#ref: "gh:o/a".parse().unwrap(),
+                releases: vec![
+                    beta.clone(),
+                    newest.clone(),
+                    release("2.0", None),
+                    release("1.0", None),
+                ],
+            };
+            let notes = installed_changelog_for(&registry, &set, &newest, since, &NoHttp);
+            let first = notes
+                .changelog
+                .as_ref()
+                .and_then(|c| c.entries.first())
+                .map(|e| e.text.as_str());
+            assert_eq!(
+                (versions(&notes), first, calls.load(Ordering::SeqCst)),
+                (want, text, requests),
+                "{name}"
+            );
+            assert_eq!(
+                notes.diagnostic.is_some_and(|d| d.contains("gh:o/a")),
+                diagnostic,
+                "{name}: the diagnostic names the ref"
+            );
+            assert!(
+                notes.unavailable.is_none() || notes.changelog.is_none(),
+                "{name}"
+            );
+        }
+        // A source with no changelog: none, and nothing to ask.
+        let set = ReleaseSet {
+            r#ref: "url:https://x.org/a.zip".parse().unwrap(),
+            releases: Vec::new(),
+        };
+        let none = installed_changelog_for(
+            &SourceRegistry::new(),
+            &set,
+            &release("1", None),
+            Some("1"),
+            &NoHttp,
+        );
+        assert_eq!((none.changelog, none.diagnostic), (None, None));
     }
 
     #[test]

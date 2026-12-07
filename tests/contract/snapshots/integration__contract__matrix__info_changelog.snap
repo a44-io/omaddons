@@ -135,6 +135,7 @@ expression: s.stable(&c.envelope)
         "version_confidence": "release"
       }
     ],
+    "installed_changelog": null,
     "latest": {
       "channel": "stable",
       "compat": {

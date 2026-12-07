@@ -1144,6 +1144,7 @@ enum info data.installed[].reason dependency,explicit
 enum info data.installed[].skipped_releases[].origin manual,rollback,undo
 enum info data.installed[].state degraded,ok
 enum info data.installed[].version_confidence release,toc
+enum info data.installed_changelog.source curseforge,git,github,local,tukui,url,wago,wowace,wowi
 enum info data.latest.channel alpha,beta,stable
 enum info data.latest.compat{} blocked,declared,likely,unlikely,verified
 enum info data.releases[].channel alpha,beta,stable
@@ -9077,6 +9078,15 @@ output info data.installed[].toc.website string?!
 output info data.installed[].tx string!
 output info data.installed[].version string!
 output info data.installed[].version_confidence string!
+output info data.installed_changelog object?
+output info data.installed_changelog.entries array!
+output info data.installed_changelog.entries[] object
+output info data.installed_changelog.entries[].published_at string?!
+output info data.installed_changelog.entries[].text string!
+output info data.installed_changelog.entries[].version string!
+output info data.installed_changelog.more_url string?!
+output info data.installed_changelog.source string!
+output info data.installed_changelog.truncated boolean!
 output info data.latest object?!
 output info data.latest.asset_urls array?
 output info data.latest.asset_urls[] string

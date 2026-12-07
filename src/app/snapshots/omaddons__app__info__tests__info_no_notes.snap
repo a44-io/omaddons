@@ -1,0 +1,8 @@
+---
+source: src/app/info.rs
+expression: "rendered(outcome(Some(None), Some(ChangelogUnavailable::NotSupported),\nSome(None),))"
+---
+Foo  gh:o/foo
+  latest: unavailable
+  changelog:
+    no changelog (its source has none)

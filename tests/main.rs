@@ -112,6 +112,7 @@ mod history;
 mod history_items;
 mod history_transitions;
 mod info_about;
+mod info_installed_notes;
 mod info_netlog;
 mod info_releases;
 mod inspect;

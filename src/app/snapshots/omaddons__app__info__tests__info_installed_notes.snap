@@ -1,0 +1,12 @@
+---
+source: src/app/info.rs
+expression: "rendered(outcome(Some(Some(changelog(Vec::new()))), None,\nSome(Some(changelog(vec![own]))),))"
+---
+Foo  gh:o/foo
+  latest: unavailable
+  changelog:
+    no newer release notes
+    installed:
+      v2 (2026-11-02)
+        Fixed the bar.
+        Faster.

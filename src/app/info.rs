@@ -3,7 +3,8 @@
 //! release with how likely it is to load on each target (what plans proved, its
 //! metadata, the catalog's families: nothing is downloaded or verified; `install`
 //! verifies). `--changelog` adds the release notes of
-//! every release newer than the oldest installed one (`sources::changelog`).
+//! every release newer than the oldest installed one (`sources::changelog`), and, when
+//! every installed copy is the newest, that release's own notes.
 //!
 //! Release metadata comes through the release memo: a check from the last 15 minutes is
 //! reused (`--refresh` fetches anyway). `--offline` answers from the memo whatever its
@@ -47,7 +48,8 @@ use crate::resolve::updates::{Confidence, rank_confidence, same_release};
 use crate::rules::Family;
 use crate::sources::about::{self, Project};
 use crate::sources::changelog::{
-    Changelog, ChangelogUnavailable, Installed, changelog_for, human_lines, oldest_since,
+    Changelog, ChangelogUnavailable, Installed, changelog_for, human_lines,
+    installed_changelog_for, oldest_since,
 };
 use crate::sources::git_hosts::GitRunner;
 use crate::sources::{SourceId, SourceRegistry, Wanted};
@@ -110,6 +112,11 @@ pub struct InfoData {
     /// Why `changelog` is `null`; omitted when `changelog` is absent or holds notes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changelog_unavailable: Option<ChangelogUnavailable>,
+    /// `--changelog` only: the installed release's own notes when every installed copy is
+    /// the newest stable release (so `changelog` lists none), else `null`. Omitted
+    /// without `--changelog`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_changelog: Option<Option<Changelog>>,
     /// `--releases` only: the source's recent releases, newest first, at most `--limit`,
     /// from one listing request; `null` when it lists none (`releases_unavailable` says
     /// why). Omitted without `--releases`.
@@ -697,6 +704,15 @@ impl Outcome for InfoOutcome {
             for line in human_lines(changelog.as_ref(), d.changelog_unavailable) {
                 writeln!(w, "    {line}")?;
             }
+            // Nothing newer: the installed release's own notes, when it is the newest.
+            if let Some(Some(own)) = &d.installed_changelog
+                && !own.entries.is_empty()
+            {
+                writeln!(w, "    installed:")?;
+                for line in human_lines(Some(own), None) {
+                    writeln!(w, "      {line}")?;
+                }
+            }
         }
         Ok(())
     }
@@ -1017,8 +1033,9 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
     } else {
         (None, None)
     };
-    // `--changelog`: the releases newer than the oldest installed one.
-    let (changelog, changelog_unavailable) = if args.changelog {
+    // `--changelog`: the releases newer than the oldest installed one, and the installed
+    // release's own notes when that is the newest (so the first lists none).
+    let (changelog, changelog_unavailable, installed_changelog) = if args.changelog {
         let newest_stable = set
             .as_ref()
             .and_then(|s| newest(s, Channel::Stable).map(|r| (s, r)));
@@ -1027,14 +1044,34 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
                 let since = oldest_since(&releases, set);
                 let found = changelog_for(&registry, set, release, since.as_deref(), http.as_ref());
                 notes.extend(found.diagnostic);
-                (Some(found.changelog), found.unavailable)
+                let own = installed_changelog_for(
+                    &registry,
+                    set,
+                    release,
+                    since.as_deref(),
+                    http.as_ref(),
+                );
+                notes.extend(own.diagnostic);
+                (
+                    Some(found.changelog),
+                    found.unavailable,
+                    Some(own.changelog),
+                )
             }
-            None if ctx.offline => (Some(None), Some(ChangelogUnavailable::Offline)),
-            None if partial => (Some(None), Some(ChangelogUnavailable::FetchFailed)),
-            None => (Some(None), Some(ChangelogUnavailable::NoReleases)),
+            None if ctx.offline => (Some(None), Some(ChangelogUnavailable::Offline), Some(None)),
+            None if partial => (
+                Some(None),
+                Some(ChangelogUnavailable::FetchFailed),
+                Some(None),
+            ),
+            None => (
+                Some(None),
+                Some(ChangelogUnavailable::NoReleases),
+                Some(None),
+            ),
         }
     } else {
-        (None, None)
+        (None, None, None)
     };
     let asked = AboutAsk {
         offline: ctx.offline,
@@ -1062,6 +1099,7 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
             offline: ctx.offline,
             changelog,
             changelog_unavailable,
+            installed_changelog,
             releases: listed,
             releases_unavailable: listed_unavailable,
         },
@@ -1417,6 +1455,68 @@ fn latest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--changelog` with nothing newer: "no newer release notes", then the installed
+    /// release's own notes under "installed:"; with no notes at all, as before.
+    #[test]
+    fn the_human_view_names_the_installed_notes() {
+        use crate::sources::SourceId;
+        use crate::sources::changelog::ChangelogEntry;
+        let changelog = |entries: Vec<ChangelogEntry>| Changelog {
+            source: SourceId::Github,
+            entries,
+            truncated: false,
+            more_url: Some("https://github.com/o/foo/releases/tag/v2".to_owned()),
+        };
+        let outcome = |changelog, changelog_unavailable, installed_changelog| InfoOutcome {
+            data: InfoData {
+                query: "foo".to_owned(),
+                r#ref: "gh:o/foo".parse().unwrap(),
+                name: Some("Foo".to_owned()),
+                catalog: None,
+                installed: Vec::new(),
+                latest: None,
+                builds: None,
+                about: None,
+                about_unavailable: None,
+                offline: false,
+                changelog,
+                changelog_unavailable,
+                installed_changelog,
+                releases: None,
+                releases_unavailable: None,
+            },
+            warnings: Vec::new(),
+            partial: false,
+            notes: Vec::new(),
+        };
+        let rendered = |o: InfoOutcome| {
+            let mut out = Vec::new();
+            o.render_human(&mut out, &Style::default()).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let own = ChangelogEntry {
+            version: "v2".to_owned(),
+            published_at: Some("2026-11-02T00:00:00Z".parse().unwrap()),
+            text: "Fixed the bar.\nFaster.".to_owned(),
+        };
+        insta::assert_snapshot!(
+            "info_installed_notes",
+            rendered(outcome(
+                Some(Some(changelog(Vec::new()))),
+                None,
+                Some(Some(changelog(vec![own]))),
+            ))
+        );
+        insta::assert_snapshot!(
+            "info_no_notes",
+            rendered(outcome(
+                Some(None),
+                Some(ChangelogUnavailable::NotSupported),
+                Some(None),
+            ))
+        );
+    }
 
     /// A TOC field is the author's text: one safe line, its UI escapes, controls and
     /// hidden characters gone, cut at the cap, and nothing when nothing is left.
