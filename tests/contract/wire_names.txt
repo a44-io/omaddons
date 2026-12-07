@@ -1132,6 +1132,7 @@ enum history data.entries[].repairs[].pre<untagged=path,to>.path.kind absent,dir
 enum history data.entries[].repairs[].pre<untagged=path,to>.to.kind absent,dir,file,symlink
 enum history data.entries[].result committed
 enum info data.about_unavailable.reason fetch_failed,not_found,not_supported,offline,rate_limited,source_disabled,source_has_no_metadata
+enum info data.builds{}.compat blocked,declared,likely,unlikely,verified
 enum info data.catalog.families[] cata,cata-legacy,forever,mainline,mists,mists-legacy,tbc,tbc-legacy,titan,unknown,vanilla,vanilla-legacy,wrath,wrath-legacy
 enum info data.catalog.variants[].families[] cata,cata-legacy,forever,mainline,mists,mists-legacy,tbc,tbc-legacy,titan,unknown,vanilla,vanilla-legacy,wrath,wrath-legacy
 enum info data.changelog.source curseforge,git,github,local,tukui,url,wago,wowace,wowi
@@ -8983,6 +8984,10 @@ output info data.about.summary string?!
 output info data.about.updated_at string?!
 output info data.about_unavailable object?!
 output info data.about_unavailable.reason string!
+output info data.builds object?!
+output info data.builds{} object
+output info data.builds{}.compat string?!
+output info data.builds{}.ref string!
 output info data.catalog object?!
 output info data.catalog.aliases array!
 output info data.catalog.aliases[] string
@@ -9846,6 +9851,8 @@ output search data.query string!
 output search data.results array!
 output search data.results[] object
 output search data.results[].author string?!
+output search data.results[].builds object?!
+output search data.results[].builds{} string
 output search data.results[].compat object!
 output search data.results[].compat{} string
 output search data.results[].name string!

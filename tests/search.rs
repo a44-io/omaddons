@@ -181,6 +181,14 @@ fn damage_meter_ranks_by_tier_and_popularity_and_never_suggests_the_abandoned() 
             &json!({"retail": "unknown"})
         ]
     );
+    // A WoWInterface or GitHub hit has no build per client: the key is there, null
+    // (omad-8c50i.58).
+    for row in results(&envelope) {
+        assert!(
+            row.as_object().unwrap().contains_key("builds") && row["builds"].is_null(),
+            "{row}"
+        );
+    }
     let skada = &results(&envelope)[2];
     assert_eq!(
         (&skada["popularity"], &skada["summary"], &skada["author"]),
@@ -1022,6 +1030,48 @@ fn catalog_names_each_clients_own_build_and_lists_what_fits_it() {
     // What fits 3.3.5a: its two builds, nothing else.
     let listing = home.run(&["search", "--catalog", "-t", "wotlk"]).expect(0);
     assert_eq!(names(&listing), ["BugGrabber", "GroupBulletinBoard"]);
+}
+
+// Under every client a row carries one ref, so `builds` says which build each client
+// gets (omad-8c50i.58): the ref `install <name> -t <id>` resolves to there. A name with
+// one build for all has none to tell apart.
+#[test]
+fn catalog_names_each_clients_build_under_every_client() {
+    let home = catalog_home();
+    let run = home.run(&["search", "--catalog"]);
+    let all = run.expect(0);
+    let row = |name: &str| {
+        results(&all)
+            .iter()
+            .find(|r| r["name"] == name)
+            .unwrap_or_else(|| panic!("no row {name}: {}", run.context()))
+    };
+    let bug = row("BugGrabber");
+    assert_eq!(
+        (&bug["ref"], &bug["builds"]),
+        (
+            &json!("wowace:bug-grabber"),
+            &json!({
+                "wotlk": "wowace:bug-grabber#r152",
+                "retail": "wowace:bug-grabber",
+                "era": "wowace:bug-grabber"
+            })
+        ),
+        "{}",
+        run.context()
+    );
+    assert_eq!(row("Foo")["builds"], Value::Null, "{}", run.context());
+    // A plain search's catalog hit carries them too.
+    let plain = home.run(&["search", "buggrabber", "--offline"]).expect(0);
+    assert_eq!(results(&plain)[0]["builds"], bug["builds"]);
+    // One client selected: its build alone.
+    let one = home
+        .run(&["search", "--catalog", "-t", "wotlk", "buggrabber"])
+        .expect(0);
+    assert_eq!(
+        results(&one)[0]["builds"],
+        json!({"wotlk": "wowace:bug-grabber#r152"})
+    );
 }
 
 // A row's ref, on a client whose hint is `yes`, installs: its preview plans it cleanly.

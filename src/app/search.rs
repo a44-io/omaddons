@@ -103,6 +103,10 @@ pub struct SearchResult {
     pub updated_at: Option<Timestamp>,
     /// A hint per selected client, by target id; `install` verifies.
     pub compat: BTreeMap<String, Compat>,
+    /// For a catalog name with a build per client family (M3-D16), the build each
+    /// selected client installs, by target id: the ref `install <name> -t <id>` resolves
+    /// to. A client no build covers is left out. `null` for every other result.
+    pub builds: Option<BTreeMap<String, Ref>>,
 }
 
 /// `search`'s outcome.
@@ -401,6 +405,9 @@ pub fn run(ctx: &Context, args: &SearchArgs) -> Result<SearchOutcome> {
     let mut hits: Vec<Hit> = Vec::new();
     // Catalog names with a build per family: an install hint names them, not one ref.
     let mut variants: BTreeSet<String> = BTreeSet::new();
+    // Each such name's build on each selected client, by target id, with its variant
+    // (omad-8c50i.58): one hit stands for them all, so its result says which is whose.
+    let mut own_builds: BTreeMap<String, BTreeMap<String, (Ref, Option<String>)>> = BTreeMap::new();
 
     // The catalog: offline, built in (with catalog.d).
     if wants(SourceFilter::Catalog) {
@@ -420,6 +427,18 @@ pub fn run(ctx: &Context, args: &SearchArgs) -> Result<SearchOutcome> {
                 .filter(|name| catalog.has_variants(name))
                 .map(|name| (*name).to_owned()),
         );
+        for name in &variants {
+            let clients = targets
+                .iter()
+                .map(|d| (d.target.id.as_str(), d.target.family));
+            if let Some(builds) = catalog.builds(name, clients) {
+                let builds = builds
+                    .into_iter()
+                    .map(|(id, e)| (id, (e.r#ref.clone(), e.variant.clone())))
+                    .collect();
+                own_builds.insert(name.clone(), builds);
+            }
+        }
         // One client selected: a name with variants is that client's build, as `install
         // <name>` resolves it (M3-D16); else (or when no build is that client's) the
         // default one.
@@ -604,6 +623,17 @@ pub fn run(ctx: &Context, args: &SearchArgs) -> Result<SearchOutcome> {
                 (d.target.id.clone(), judged)
             })
             .collect();
+        // Only the catalog's own hit is a name: another source's hit of the same name
+        // is one ref, whatever the client.
+        let builds = (hit.source == HitSource::Catalog)
+            .then(|| own_builds.get(&hit.name))
+            .flatten()
+            .map(|builds| {
+                builds
+                    .iter()
+                    .map(|(id, (r, _))| (id.clone(), r.clone()))
+                    .collect()
+            });
         SearchResult {
             name: hit.name,
             r#ref: hit.r#ref,
@@ -613,6 +643,7 @@ pub fn run(ctx: &Context, args: &SearchArgs) -> Result<SearchOutcome> {
             popularity: hit.popularity,
             updated_at: hit.updated_at,
             compat,
+            builds,
         }
     };
     // `--catalog` lists what fits: an entry no selected client could load (every hint
@@ -627,6 +658,18 @@ pub fn run(ctx: &Context, args: &SearchArgs) -> Result<SearchOutcome> {
     } else {
         ordered.into_iter().take(limit).map(judge).collect()
     };
+    // For `-v`: each client given another build than the result's ref.
+    for r in results.iter().filter(|r| r.builds.is_some()) {
+        let Some(builds) = own_builds.get(&r.name) else {
+            continue;
+        };
+        notes.extend(
+            builds
+                .iter()
+                .filter(|(_, (own, _))| *own != r.r#ref)
+                .map(|(id, (own, variant))| own_build_note(&r.name, id, own, variant.as_deref())),
+        );
+    }
     let commands = install_hints(&results, &hint_preference(ctx, &world, &targets), &variants);
     sources_skipped.sort_by_key(|s| s.source);
     // One memo write per command: the Tukui list it fetched, for the next run.
@@ -644,6 +687,14 @@ pub fn run(ctx: &Context, args: &SearchArgs) -> Result<SearchOutcome> {
         partial,
         notes,
     })
+}
+
+/// The `-v` note for a client whose build of the catalog name `name` is another than the
+/// one a result or `info` shows (omad-8c50i.58): "BugGrabber: wotlk's own build is
+/// wowace:bug-grabber#r152 (variant r152)".
+pub(crate) fn own_build_note(name: &str, target: &str, own: &Ref, variant: Option<&str>) -> String {
+    let variant = variant.map_or_else(String::new, |v| format!(" (variant {v})"));
+    format!("{name}: {target}'s own build is {own}{variant}")
 }
 
 /// What the release memo remembers of `r` for `target`, without a request: its newest
@@ -821,6 +872,7 @@ mod tests {
                 .iter()
                 .map(|(id, c)| ((*id).to_owned(), *c))
                 .collect(),
+            builds: None,
         }
     }
 

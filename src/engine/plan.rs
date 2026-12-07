@@ -7247,6 +7247,11 @@ impl TargetPlanner<'_> {
         )
     }
 
+    /// The refusal of `wanted` on this client, with what was `tried` and `why` none of it
+    /// loads. Its fix is prose, unless `wanted` is one build of a catalog name with a
+    /// build per client family and another build is this client's (omad-8c50i.58): then
+    /// the fix installs that build, the one `install <name>` picks here. `info` on the
+    /// asked ref stays its first alternative.
     fn no_release(&self, wanted: &Wanted, tried: &[Value], why: &str) -> Error {
         Error::new(
             ErrorCode::NoCompatibleRelease,
@@ -7256,9 +7261,7 @@ impl TargetPlanner<'_> {
                 self.target.id,
                 family_name(self.target)
             ),
-            Suggestion::text(
-                "check that the addon supports this client, or pin another release with --version",
-            ),
+            no_release_fix(self.ctx.catalog, &wanted.r#ref, self.target),
         )
         // What the addon says it supports, read-only.
         .alternative(Suggestion::command([
@@ -7271,6 +7274,29 @@ impl TargetPlanner<'_> {
         .details(
             json!({ "ref": wanted.r#ref.to_string(), "target": self.target.id, "tried": tried }),
         )
+    }
+}
+
+/// The fix of a `no_compatible_release` refusal of `wanted` on `target`. Prose, unless
+/// `wanted` is one build of a catalog name with a build per client family and another
+/// build is this client's (omad-8c50i.58): then the command that installs that build,
+/// the one `install <name>` picks there. A client no build covers, a build asked for on
+/// its own client and every other ref keep the prose.
+fn no_release_fix(catalog: &Catalog, wanted: &Ref, target: &Target) -> Suggestion {
+    let own_build = catalog
+        .build_for(wanted, target.family)
+        .filter(|entry| &entry.r#ref != wanted);
+    match own_build {
+        Some(entry) => Suggestion::command([
+            "omaddons".to_owned(),
+            "install".to_owned(),
+            entry.r#ref.to_string(),
+            "-t".to_owned(),
+            target.id.clone(),
+        ]),
+        None => Suggestion::text(
+            "check that the addon supports this client, or pin another release with --version",
+        ),
     }
 }
 
@@ -7715,6 +7741,97 @@ mod tests {
         }
         assert_eq!(admitted, ADMITTED_BY_ANY_FLAVOR.len());
         assert!(!left_out_admissible(&foo()), "nothing left out");
+    }
+
+    /// omad-8c50i.58: a refused build of a catalog name with a build per client family
+    /// names this client's own build as its fix; every other refusal keeps the prose.
+    #[test]
+    fn a_refused_catalog_build_names_the_clients_own_build_as_its_fix() {
+        const MODERN: &str = "wowace:bug-grabber";
+        const R152: &str = "wowace:bug-grabber#r152";
+        const R43: &str = "wowace:bug-grabber#r43:tmp/trunk/!BugGrabber";
+        let catalog = Catalog::builtin().unwrap();
+        // (case, the ref asked for, the client's id and family, the build its fix installs)
+        let cases: [(&str, &str, &str, Family, Option<&str>); 8] = [
+            (
+                "modern_on_wrath_legacy",
+                MODERN,
+                "wotlk",
+                Family::WrathLegacy,
+                Some(R152),
+            ),
+            (
+                "modern_on_vanilla_legacy",
+                MODERN,
+                "vanilla",
+                Family::VanillaLegacy,
+                Some(R43),
+            ),
+            (
+                "r152_on_mainline",
+                R152,
+                "retail",
+                Family::Mainline,
+                Some(MODERN),
+            ),
+            (
+                "r152_on_tbc_legacy",
+                R152,
+                "tbc",
+                Family::TbcLegacy,
+                Some("wowace:bug-grabber#r130"),
+            ),
+            (
+                "r152_on_its_own_client",
+                R152,
+                "wotlk",
+                Family::WrathLegacy,
+                None,
+            ),
+            (
+                "modern_on_a_client_no_build_covers",
+                MODERN,
+                "cata",
+                Family::CataLegacy,
+                None,
+            ),
+            (
+                "a_catalog_ref_without_variants",
+                "gh:WeakAuras/WeakAuras2",
+                "wotlk",
+                Family::WrathLegacy,
+                None,
+            ),
+            (
+                "a_ref_the_catalog_does_not_know",
+                "gh:o/qux",
+                "wotlk",
+                Family::WrathLegacy,
+                None,
+            ),
+        ];
+        for (case, asked, id, family, own) in cases {
+            let mut target = crate::engine::testing::target(std::path::Path::new("/c/client"));
+            target.id = id.to_owned();
+            target.family = family;
+            let fix = no_release_fix(&catalog, &asked.parse().unwrap(), &target);
+            let argv = fix.argv().map(<[String]>::to_vec);
+            let expected = own.map(|own| {
+                ["omaddons", "install", own, "-t", id]
+                    .map(str::to_owned)
+                    .to_vec()
+            });
+            assert_eq!(argv, expected, "{case}");
+            if own.is_none() {
+                assert_eq!(
+                    fix,
+                    Suggestion::text(
+                        "check that the addon supports this client, or pin another release with --version"
+                    ),
+                    "{case}: the prose, as before"
+                );
+            }
+        }
     }
 
     /// A release id keeps the spelling of the request that fetched it, and one fetch

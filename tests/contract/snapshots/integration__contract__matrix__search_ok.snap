@@ -23,6 +23,7 @@ expression: s.stable(&c.envelope)
     "results": [
       {
         "author": null,
+        "builds": null,
         "compat": {
           "classic": "yes",
           "retail": "no"

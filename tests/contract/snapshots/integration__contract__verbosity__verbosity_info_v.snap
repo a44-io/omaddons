@@ -16,6 +16,7 @@ expression: s.stable(&checked.envelope)
       "updated_at": "<time>"
     },
     "about_unavailable": null,
+    "builds": null,
     "catalog": {
       "aliases": [
         "wa",

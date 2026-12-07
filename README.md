@@ -520,7 +520,7 @@ A **ref** names where an addon comes from. Everything that works today is keyles
 
 Each entry declares the **families** its publisher builds for. That list gives `search`'s `yes` or `no` and orders lookups (a dependency or adopted folder matches entries declaring the client's family first), but for a name without variants it never refuses an install. TOC verification decides.
 
-**Variants.** One name can have a build per set of client families, so `omaddons install buggrabber` installs the newest WowAce tag on modern clients, trunk r152 on 3.3.5a, r130 on 2.4.3 and the 1.12-era tree at r43 on 1.12.1. A client no variant covers gets `not_found`, never another family's build.
+**Variants.** One name can have a build per set of client families, so `omaddons install buggrabber` installs the newest WowAce tag on modern clients, trunk r152 on 3.3.5a, r130 on 2.4.3 and the 1.12-era tree at r43 on 1.12.1. A client no variant covers gets `not_found`, never another family's build. `search` and `info` report each client's own build (`builds`). Installing one variant's ref on a client another variant covers is refused with `no_compatible_release`, whose fix installs that client's own build.
 
 **Your own entries.** Files in `~/.config/omaddons/catalog.d/*.toml` are applied in file-name order, in the same format. They can add an entry, replace one (whole, fields are not merged) or drop one with `remove = true`. An entry's keys are `name`, `variant`, `aliases`, `summary`, `ref`, `families`, `folders` and `notes`. Only `folders` makes an entry findable as a dependency or claimable by `adopt`. A file that does not parse or holds an invalid entry is skipped whole, with `catalog_override_invalid`.
 
@@ -1076,6 +1076,7 @@ Install: omaddons install wowi:7000 -t retail        (a hint: install verifies e
 
 - **Ranking.** Exact names first, then names starting with the query, then every word in the name or folders, then every word anywhere. Within a rank, the catalog, then popularity, then the newest.
 - **A hint per client.** Each result says whether it is likely to load on every selected client: `yes` or `no` from the catalog's families, `likely` or `unlikely` from Tukui's patches or the release memo, `likely` or `unknown` from WoWInterface's declared versions, `abandoned` for a WoWInterface project not updated in two years, `unknown` for GitHub. It is a hint, and `install` verifies every TOC.
+- **A build per client.** For a catalog name with [variants](#the-built-in-catalog) (BugGrabber), `builds` maps each selected client to the ref `install <name> -t <id>` resolves to there, and leaves out a client no build covers. With several clients selected the result's `ref` is the default build's, so read `builds` before installing on a client of another family. Every other result has `builds: null`.
 - **Privacy.** Only GitHub receives what you search for, and the other lists are searched on this machine.
 - A source not consulted is listed in `sources_skipped` (`offline`, `rate_limited`, `disabled`, `no_index`). `--offline` searches the catalog, the stored index and the remembered Tukui list.
 
@@ -1146,7 +1147,8 @@ WeakAuras  gh:WeakAuras/WeakAuras2
 
 - **`about`** is `{summary, author, homepage, updated_at, popularity}` as the source describes the project (GitHub's repository description costs one REST request, remembered for a day). `homepage` is built from the ref alone, never from a TOC.
 - **`latest.compat`** says, for each selected client, `verified`, `blocked`, `declared`, `likely` or `unlikely`. It is a hint, and `install` verifies every TOC.
-- **Each installed record** carries `drift`, `reason`, `required_by`, `orphan`, `any_flavor`, `skipped_releases`, `left_out` (folders of the release this client does not load) and `toc`, the TOC its own folder loads on that client.
+- **`builds`**, for a catalog name with a build per client family (BugGrabber), gives each selected client its own build as `{ref, compat}`, whichever build or name was asked. A client no build covers is left out, and `compat` is `null` for a build that could not be read: offline with nothing remembered it says nothing more, and a failed fetch is a warning with `partial` `true`. The human view adds a line for each client whose build is another (`on wotlk: its own build wowace:bug-grabber#r152 · likely`). Every other addon has `builds: null`.
+- **Each installed record** carries `drift`, `reason`, `required_by`, `orphan`, `any_flavor`, `skipped_releases`, `left_out` (folders of the release this client does not load) and `toc`, the TOC its own folder loads on that client. For a catalog name with a build per client family, the records of every build are listed, whichever build or name was asked.
 - **A client whose `Interface/AddOns` cannot be read** keeps the record its state gives it, with `addons_unreadable: true` and `toc` `null`. Nothing there is compared, so no folder is called missing and `drift` reports no change. Read `addons_unreadable` before `drift`. One warning about the client carries the `io` error and its fix, and `partial` is `true`, as in `status`.
 - **The newest release** comes through the release memo (15 minutes, `--refresh` checks again, and `--offline` answers from it whatever its age).
 - **`--changelog`** adds the release notes of every release newer than the oldest one installed, as in `outdated --changelog`.
@@ -2310,7 +2312,7 @@ Add `-t`, or for `install` set a default once with `omaddons targets default ret
 
 ### `no_compatible_release` or `wrong_flavor`
 
-The addon has no build this client loads, or its publisher labels its files for other clients only. The message says what decided the best-ranked file, and `error.details.tried` lists each asset and why it was rejected. Check the catalog's families (`omaddons info <name>`), try `--channel beta`, or pin a release with `--version`.
+The addon has no build this client loads, or its publisher labels its files for other clients only. The message says what decided the best-ranked file, and `error.details.tried` lists each asset and why it was rejected. Check the catalog's families (`omaddons info <name>`), try `--channel beta`, or pin a release with `--version`. For a catalog name with a build per client (BugGrabber), the fix names this client's own build: run it.
 
 ### `game_running`
 

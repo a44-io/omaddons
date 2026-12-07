@@ -1,0 +1,14 @@
+---
+source: tests/e2e_catalog_builds.rs
+expression: ran.stdout()
+---
+BugGrabber  wowace:bug-grabber
+  https://www.wowace.com/projects/bug-grabber
+  catalog (modern): folders !BugGrabber · families mainline, vanilla, tbc, wrath, titan, cata, mists, forever
+  other build (r152): families wrath-legacy
+  other build (r130): families tbc-legacy
+  other build (r43): families vanilla-legacy
+  latest: v12.1.1 · likely to load on retail · not on cata, tbc, vanilla, wotlk
+  on tbc: its own build wowace:bug-grabber#r130 · likely
+  on vanilla: its own build wowace:bug-grabber#r43:tmp/trunk/!BugGrabber · likely
+  on wotlk: its own build wowace:bug-grabber#r152 · likely

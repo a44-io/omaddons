@@ -23,6 +23,8 @@
 //! a variant replaces or removes that one; one naming only the name replaces or removes
 //! them all. `folders` feeds the folder index used by adoption and dependencies.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -304,6 +306,42 @@ impl Catalog {
                 modern.or_else(|| all.iter().copied().min_by_key(order))
             }
         }
+    }
+
+    /// The variant whose ref `r#ref` is: an entry of a name with a build per client
+    /// family (M3-D16). `None` for any other ref, in the catalog or not.
+    pub fn variant_of(&self, r#ref: &Ref) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .find(|e| e.variant.is_some() && &e.r#ref == r#ref)
+    }
+
+    /// The build a client of `family` gets of the catalog name `r#ref` is a variant of,
+    /// as `install <name>` resolves it there (omad-8c50i.58): the variant declaring
+    /// `family`, which may be `r#ref`'s own entry. `None` when `r#ref` is no variant's
+    /// ref ([`Catalog::variant_of`] tells), and when no variant covers `family`.
+    pub fn build_for(&self, r#ref: &Ref, family: Family) -> Option<&Entry> {
+        let asked = self.variant_of(r#ref)?;
+        self.resolve(&asked.name, Some(family))
+    }
+
+    /// For a name with a build per client family, the build each of `clients` (target
+    /// id, family) gets, by target id; a client no variant covers is left out. `None`
+    /// for a name without variants, and for one the catalog does not know.
+    pub fn builds<'c>(
+        &self,
+        name: &str,
+        clients: impl IntoIterator<Item = (&'c str, Family)>,
+    ) -> Option<BTreeMap<String, &Entry>> {
+        if !self.has_variants(name) {
+            return None;
+        }
+        Some(
+            clients
+                .into_iter()
+                .filter_map(|(id, family)| Some((id.to_owned(), self.resolve(name, Some(family))?)))
+                .collect(),
+        )
     }
 
     /// The entries that ship `folder`, in file order.
@@ -983,6 +1021,161 @@ mod tests {
             warnings[0].message
         );
         assert_eq!(kept, builtin, "an overlapping file is skipped whole");
+    }
+
+    /// omad-8c50i.58: the build a client gets of the name a ref is a variant of.
+    #[test]
+    fn build_for_maps_a_variants_ref_to_the_clients_own_build() {
+        const MODERN: &str = "wowace:bug-grabber";
+        const R152: &str = "wowace:bug-grabber#r152";
+        const R43: &str = "wowace:bug-grabber#r43:tmp/trunk/!BugGrabber";
+        let builtin = Catalog::builtin().unwrap();
+        // The r152 build dropped by an override, as catalog.d does it.
+        let without_r152 = {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = paths(dir.path());
+            write(
+                &paths,
+                "10.toml",
+                &format!(
+                    "{HEADER}[[addon]]\nname = \"BugGrabber\"\nvariant = \"r152\"\nremove = true\n"
+                ),
+            );
+            let (catalog, warnings) = Catalog::load(&paths);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            catalog
+        };
+        let cases: [(&str, &Catalog, &str, Family, Option<&str>); 9] = [
+            (
+                "modern_on_wrath_legacy",
+                &builtin,
+                MODERN,
+                Family::WrathLegacy,
+                Some(R152),
+            ),
+            (
+                "r152_on_mainline",
+                &builtin,
+                R152,
+                Family::Mainline,
+                Some(MODERN),
+            ),
+            (
+                "r152_on_wrath_legacy",
+                &builtin,
+                R152,
+                Family::WrathLegacy,
+                Some(R152),
+            ),
+            (
+                "r43_on_vanilla_legacy",
+                &builtin,
+                R43,
+                Family::VanillaLegacy,
+                Some(R43),
+            ),
+            (
+                "modern_on_cata_legacy",
+                &builtin,
+                MODERN,
+                Family::CataLegacy,
+                None,
+            ),
+            (
+                "no_variants",
+                &builtin,
+                "gh:WeakAuras/WeakAuras2",
+                Family::Mainline,
+                None,
+            ),
+            (
+                "not_in_catalog",
+                &builtin,
+                "gh:o/qux",
+                Family::Mainline,
+                None,
+            ),
+            (
+                "variant_removed_by_override",
+                &without_r152,
+                MODERN,
+                Family::WrathLegacy,
+                None,
+            ),
+            (
+                "the_override_keeps_the_other_builds",
+                &without_r152,
+                R43,
+                Family::Mainline,
+                Some(MODERN),
+            ),
+        ];
+        for (case, catalog, asked, family, expected) in cases {
+            let asked: Ref = asked.parse().unwrap();
+            let build = catalog
+                .build_for(&asked, family)
+                .map(|e| e.r#ref.to_string());
+            assert_eq!(build.as_deref(), expected, "{case}");
+        }
+        // Only a variant's ref has a name with builds; any other is told apart.
+        let weakauras: Ref = "gh:WeakAuras/WeakAuras2".parse().unwrap();
+        assert!(builtin.variant_of(&weakauras).is_none());
+        assert_eq!(
+            builtin
+                .variant_of(&R152.parse().unwrap())
+                .map(Entry::identity),
+            Some("BugGrabber#r152".to_owned())
+        );
+    }
+
+    /// omad-8c50i.58: each client's build of a name with variants, by target id.
+    #[test]
+    fn builds_names_each_clients_build_and_leaves_out_a_client_none_covers() {
+        let catalog = Catalog::builtin().unwrap();
+        let clients = [
+            ("retail", Family::Mainline),
+            ("wotlk", Family::WrathLegacy),
+            ("tbc", Family::TbcLegacy),
+            ("vanilla", Family::VanillaLegacy),
+            ("cata", Family::CataLegacy),
+        ];
+        let refs = |name: &str, clients: &[(&str, Family)]| {
+            catalog.builds(name, clients.iter().copied()).map(|builds| {
+                builds
+                    .into_iter()
+                    .map(|(id, entry)| (id, entry.r#ref.to_string()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let pair = |id: &str, r: &str| (id.to_owned(), r.to_owned());
+        assert_eq!(
+            refs("bug-grabber", &clients),
+            Some(vec![
+                pair("retail", "wowace:bug-grabber"),
+                pair("tbc", "wowace:bug-grabber#r130"),
+                pair("vanilla", "wowace:bug-grabber#r43:tmp/trunk/!BugGrabber"),
+                pair("wotlk", "wowace:bug-grabber#r152"),
+            ]),
+            "by target id, the 4.3.4 client left out"
+        );
+        assert_eq!(
+            refs("BugGrabber", &clients[1..2]),
+            Some(vec![pair("wotlk", "wowace:bug-grabber#r152")]),
+            "one client, one entry"
+        );
+        assert_eq!(
+            refs("BugGrabber", &clients[4..]),
+            Some(Vec::new()),
+            "a name with builds, none for this client"
+        );
+        let plain = &catalog
+            .entries()
+            .iter()
+            .find(|e| e.variant.is_none())
+            .unwrap()
+            .name;
+        assert_eq!(refs(plain, &clients), None, "a name without variants");
+        assert_eq!(refs("no-such-addon", &clients), None);
     }
 
     #[test]

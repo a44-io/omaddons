@@ -70,6 +70,7 @@ mod doctor_view;
 mod doorbell;
 mod drift;
 mod drift_surfaces;
+mod e2e_catalog_builds;
 mod e2e_manifest;
 mod e2e_misplaced_clients;
 mod e2e_plan_retention;

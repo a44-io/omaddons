@@ -327,6 +327,28 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// Registers a custom client of `version` (major, minor, patch, build) in `home`, built
+/// at `dir` under its root: a 3.3.5a, 2.4.3, 1.12.1 or 4.3.4 private-server client by
+/// its version. Returns its target id.
+pub fn legacy(home: &mut Home, dir: &str, version: (u16, u16, u16, u16)) -> String {
+    let (major, minor, patch, build) = version;
+    let root = CustomRoot::at(home.env.root().join(dir)).version(major, minor, patch, build);
+    let client = home.with_custom(root);
+    let targets = home.run(&["targets"]).expect(0);
+    targets["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            t["client_dir"]
+                .as_str()
+                .is_some_and(|d| Path::new(d) == client)
+        })
+        .and_then(|t| t["id"].as_str())
+        .unwrap()
+        .to_owned()
+}
+
 /// The finished background run of [`Home::spawn`].
 pub fn wait(child: std::process::Child, argv: &[&str]) -> Run {
     let output = child.wait_with_output().unwrap();

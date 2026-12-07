@@ -248,14 +248,10 @@ pub fn run(ctx: &Context, args: &CopyArgs) -> Result<CopyOutcome> {
     for s in &scope {
         let a = s.record;
         // A catalog name with a build per family: the destination's own build, as
-        // `install <name>` picks it; none where no variant covers its family.
-        let variant = catalog
-            .entries()
-            .iter()
-            .find(|e| e.variant.is_some() && e.r#ref == a.r#ref)
-            .map(|e| e.name.clone());
-        let wanted = match &variant {
-            Some(name) => match catalog.resolve(name, Some(to.target.family)) {
+        // `install <name>` picks it (`Catalog::build_for`); none where no variant covers
+        // its family.
+        let wanted = match catalog.variant_of(&a.r#ref) {
+            Some(_) => match catalog.build_for(&a.r#ref, to.target.family) {
                 Some(entry) => entry.r#ref.clone(),
                 None => {
                     pushed.push(skipped(s, SkipReason::NoBuildForTarget));

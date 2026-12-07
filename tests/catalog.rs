@@ -6,7 +6,7 @@ use crate::common;
 
 use common::addons::{toc, unpack};
 use common::env::TestEnv;
-use common::home::Home;
+use common::home::{Home, legacy};
 use common::http::{record, replay, scenario};
 use common::netlog::{assert_each_url_once, assert_no_github_rest, read_net_log};
 use common::state::record as target_record;
@@ -14,11 +14,10 @@ use omaddons::model::Ref;
 use omaddons::resolve::catalog::Catalog;
 use omaddons::sources::{SourceConfigView, SourceRegistry, Wanted, fetch_once};
 use serde_json::{Value, json};
-use support::{legacy, wanted};
+use support::wanted;
 
 #[cfg(test)]
 mod support {
-    use super::common::trees::CustomRoot;
     use super::*;
 
     /// A stable fetch of every catalog entry whose ref `keep` accepts.
@@ -30,27 +29,6 @@ mod support {
             .filter(|e| keep(&e.r#ref))
             .map(|e| Wanted::stable(e.r#ref.clone()))
             .collect()
-    }
-
-    /// Registers a custom client of `version` (major, minor, patch, build) in `home`;
-    /// returns its target id.
-    pub fn legacy(home: &mut Home, dir: &str, version: (u16, u16, u16, u16)) -> String {
-        let (major, minor, patch, build) = version;
-        let root = CustomRoot::at(home.env.root().join(dir)).version(major, minor, patch, build);
-        let client = home.with_custom(root);
-        let targets = home.run(&["targets"]).expect(0);
-        targets["data"]["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| {
-                t["client_dir"]
-                    .as_str()
-                    .is_some_and(|d| std::path::Path::new(d) == client)
-            })
-            .and_then(|t| t["id"].as_str())
-            .unwrap()
-            .to_owned()
     }
 }
 

@@ -17,6 +17,7 @@
 //! client mirrors the `io` error and its fix, and the answer is partial, as in `status`
 //! (omad-gs0pr).
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -86,8 +87,14 @@ pub struct InfoData {
     pub r#ref: Ref,
     pub name: Option<String>,
     pub catalog: Option<CatalogInfo>,
+    /// Where it is installed. For a catalog name with a build per client family, every
+    /// build's records, whichever build or name was asked.
     pub installed: Vec<InstalledInfo>,
     pub latest: Option<Latest>,
+    /// For a catalog name with a build per client family (M3-D16), each selected
+    /// client's own build, by target id, whichever build or name was asked; a client no
+    /// build covers is left out. `null` for every other addon.
+    pub builds: Option<BTreeMap<String, ClientBuild>>,
     /// What the addon is, as its source describes it, with its project page; `null` when
     /// the ref names no project on GitHub, WoWInterface, Tukui or WowAce.
     pub about: Option<About>,
@@ -111,6 +118,19 @@ pub struct InfoData {
     /// Why `releases` is `null`; omitted when `releases` is absent or lists releases.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub releases_unavailable: Option<ReleasesUnavailable>,
+}
+
+/// One client's own build of a catalog name with a build per client family.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ClientBuild {
+    /// The ref `install <name> -t <id>` resolves to on this client.
+    #[serde(rename = "ref")]
+    pub r#ref: Ref,
+    /// How likely this build's newest stable release is to load on this client, judged
+    /// as `latest.compat` is, with this build's own catalog families. `null` when its
+    /// releases could not be read: offline with nothing remembered, or a failed fetch,
+    /// which `warnings` reports.
+    pub compat: Option<LoadHint>,
 }
 
 /// One release `--releases` lists: what `install --version <version>` installs.
@@ -638,6 +658,24 @@ impl Outcome for InfoOutcome {
             (None, true) => writeln!(w, "  latest: not checked (offline)")?,
             (None, false) => writeln!(w, "  latest: unavailable")?,
         }
+        // A client whose build of this name is another one: `on wotlk: its own build
+        // wowace:bug-grabber#r152 · likely`.
+        for (id, build) in d
+            .builds
+            .iter()
+            .flatten()
+            .filter(|(_, b)| b.r#ref != d.r#ref)
+        {
+            let hint = match build.compat {
+                Some(hint) => serde_json::to_value(hint)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+                None if d.offline => "not checked (offline)".to_owned(),
+                None => "unavailable".to_owned(),
+            };
+            writeln!(w, "  on {id}: its own build {} · {hint}", build.r#ref)?;
+        }
         match (&d.releases, d.releases_unavailable) {
             (Some(Some(list)), _) if list.is_empty() => writeln!(w, "  releases: none")?,
             (Some(Some(list)), _) => {
@@ -719,8 +757,21 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
         None => parsed,
     };
     let r = parsed.r#ref.clone();
+    // The catalog name with a build per client family this addon is, asked by its name
+    // or by any of its builds' refs (omad-8c50i.58).
+    let variant_name: Option<String> = parsed
+        .catalog_variants
+        .clone()
+        .or_else(|| catalog.variant_of(&r).map(|e| e.name.clone()));
+    // Each selected client's own build of it, by target id.
+    let own_builds = variant_name.as_deref().and_then(|name| {
+        let clients = targets
+            .iter()
+            .map(|d| (d.target.id.as_str(), d.target.family));
+        catalog.builds(name, clients)
+    });
     // Every installed build of a name with variants is this addon, on every target.
-    let refs: Vec<Ref> = match &parsed.catalog_variants {
+    let refs: Vec<Ref> = match &variant_name {
         Some(name) => catalog
             .variants(name)
             .iter()
@@ -872,13 +923,28 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
         ctx.actor,
     );
     let wanted = Wanted::stable(r.clone());
-    let fetched = cache
-        .get(std::slice::from_ref(&wanted))
-        .remove(&wanted)
-        .map_or_else(
+    // The other builds the selected clients get, read in the asked ref's batch: the
+    // freshness window and `--offline` apply to them as to it.
+    let mut asks = vec![wanted.clone()];
+    for entry in own_builds.iter().flat_map(BTreeMap::values) {
+        let other = Wanted::stable(entry.r#ref.clone());
+        if !asks.contains(&other) {
+            asks.push(other);
+        }
+    }
+    let mut answers = cache.get(&asks);
+    let mut answer = |w: &Wanted| {
+        answers.remove(w).map_or_else(
             || Err(Error::internal("the fetch returned nothing for the ref")),
             |f| f.set,
-        );
+        )
+    };
+    let fetched = answer(&wanted);
+    let other_sets: BTreeMap<Ref, Result<ReleaseSet>> = asks
+        .iter()
+        .skip(1)
+        .map(|w| (w.r#ref.clone(), answer(w)))
+        .collect();
     // What plans learned, for judging each client (taken before the cache is spent).
     let facts = cache.facts().clone();
     // Before any error return: a remembered failure is worth keeping too.
@@ -902,6 +968,28 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
     };
     let latest = latest.flatten();
     let mut notes = remembered.notes;
+    // Another build's failure never fails the command: its clients' `compat` is `null`,
+    // and (unless offline, where `latest` says nothing either) a warning says why.
+    let mut builds_unread = false;
+    let builds = own_builds.as_ref().map(|own| {
+        let read = ReadBuilds {
+            asked: &r,
+            latest: latest.as_ref(),
+            others: &other_sets,
+            facts: &facts,
+        };
+        if !ctx.offline {
+            let unread = read.unread(own);
+            builds_unread = !unread.is_empty();
+            warnings.extend(unread);
+        }
+        if let Some(name) = &variant_name {
+            notes.extend(own.iter().filter(|(_, e)| e.r#ref != r).map(|(id, e)| {
+                super::search::own_build_note(name, id, &e.r#ref, e.variant.as_deref())
+            }));
+        }
+        read.builds(own, &targets)
+    });
     // `--releases`: one listing request, judged client by client as `latest` is.
     let (listed, listed_unavailable) = if args.releases {
         let judged = Judged {
@@ -968,6 +1056,7 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
             catalog: catalog_info,
             installed,
             latest,
+            builds,
             about,
             about_unavailable,
             offline: ctx.offline,
@@ -977,9 +1066,74 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
             releases_unavailable: listed_unavailable,
         },
         warnings,
-        partial,
+        partial: partial || builds_unread,
         notes,
     })
+}
+
+/// What `info` read of a catalog name's builds, for `builds` (omad-8c50i.58): the asked
+/// build's `latest`, and the release sets of the other builds its clients get.
+struct ReadBuilds<'a> {
+    asked: &'a Ref,
+    latest: Option<&'a Latest>,
+    others: &'a BTreeMap<Ref, Result<ReleaseSet>>,
+    facts: &'a FactIndex,
+}
+
+impl ReadBuilds<'_> {
+    /// Each of `targets` with a build in `own`, by target id: its build's ref, and how
+    /// likely that build's newest stable release is to load there. The asked build's
+    /// clients keep `latest.compat`'s judgment; another build is judged the same way
+    /// from its own release set and its own catalog families. `compat` is `None` for a
+    /// build that could not be read, or that has no stable release.
+    fn builds(
+        &self,
+        own: &BTreeMap<String, &crate::resolve::catalog::Entry>,
+        targets: &[&DiscoveredTarget],
+    ) -> BTreeMap<String, ClientBuild> {
+        targets
+            .iter()
+            .filter_map(|d| {
+                let id = &d.target.id;
+                let entry = own.get(id)?;
+                let compat = if &entry.r#ref == self.asked {
+                    self.latest.and_then(|l| l.compat.get(id).copied())
+                } else {
+                    match self.others.get(&entry.r#ref) {
+                        Some(Ok(set)) => newest(set, Channel::Stable)
+                            .map(|_| judge(set, &d.target, self.facts, &entry.families)),
+                        _ => None,
+                    }
+                };
+                let build = ClientBuild {
+                    r#ref: entry.r#ref.clone(),
+                    compat,
+                };
+                Some((id.clone(), build))
+            })
+            .collect()
+    }
+
+    /// One warning for each other build whose fetch failed, about the clients it is for:
+    /// the fetch's own error, as `latest`'s failure is reported.
+    fn unread(&self, own: &BTreeMap<String, &crate::resolve::catalog::Entry>) -> Vec<Warning> {
+        self.others
+            .iter()
+            .filter_map(|(build, set)| {
+                let error = set.as_ref().err()?;
+                let about: Vec<String> = own
+                    .iter()
+                    .filter(|(_, e)| &e.r#ref == build)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let mut warning = Warning::item(error).about(about);
+                if !warning.message.contains(&build.to_string()) {
+                    warning.message = format!("{build}: {}", warning.message);
+                }
+                Some(warning)
+            })
+            .collect()
+    }
 }
 
 /// One listed release in the human view: its version, day, channel and where it is
@@ -1286,6 +1440,207 @@ mod tests {
             assert_eq!(toc_text(Some(raw)).as_deref(), *want, "{raw:?}");
         }
         assert_eq!(toc_text(None), None);
+    }
+
+    /// omad-8c50i.58: `builds` over fixed release sets. The asked build's clients keep
+    /// `latest.compat`; another build is judged from its own set with its own families;
+    /// a build that could not be read is `None` with one warning about its clients; a
+    /// client no build covers is left out.
+    #[test]
+    fn builds_judges_each_client_by_its_own_build() {
+        use crate::model::{Asset, AssetLocation};
+        use crate::resolve::catalog::Catalog;
+
+        const MODERN: &str = "wowace:bug-grabber";
+        const R152: &str = "wowace:bug-grabber#r152";
+        const R130: &str = "wowace:bug-grabber#r130";
+        let client = |id: &str, family: Family| {
+            let mut target = crate::engine::testing::target(&PathBuf::from(format!("/c/{id}")));
+            target.id = id.to_owned();
+            target.family = family;
+            DiscoveredTarget {
+                target,
+                default_id: id.to_owned(),
+                qualifier: "test".into(),
+                source: crate::discover::DiscoverySource::Scan,
+                not_launched_since: None,
+            }
+        };
+        let clients = [
+            client("retail", Family::Mainline),
+            client("wotlk", Family::WrathLegacy),
+            client("tbc", Family::TbcLegacy),
+            client("cata", Family::CataLegacy),
+        ];
+        let targets: Vec<&DiscoveredTarget> = clients.iter().collect();
+        let catalog = Catalog::builtin().unwrap();
+        let own = catalog
+            .builds(
+                "buggrabber",
+                targets
+                    .iter()
+                    .map(|d| (d.target.id.as_str(), d.target.family)),
+            )
+            .unwrap();
+        // One stable release with one archive that says nothing of its clients.
+        let set = |r: &str| ReleaseSet {
+            r#ref: r.parse().unwrap(),
+            releases: vec![Release {
+                release_id: format!("{r}@1"),
+                version: "1".into(),
+                channel: Channel::Stable,
+                published_at: None,
+                assets: vec![Asset {
+                    filename: "tree.zip".into(),
+                    location: AssetLocation::Url("https://example.invalid/tree.zip".into()),
+                    size: None,
+                    expected_hash: None,
+                    flavors: Vec::new(),
+                    name_flavors: Vec::new(),
+                    nolib: false,
+                }],
+                changelog_url: None,
+                notes: None,
+                name_hint: None,
+                revision: None,
+            }],
+        };
+        let no_releases = |r: &str| ReleaseSet {
+            r#ref: r.parse().unwrap(),
+            releases: Vec::new(),
+        };
+        let failed = || Error::new(ErrorCode::Network, "HTTP 500", Suggestion::text("retry"));
+        let facts = FactIndex::default();
+        let latest = Latest {
+            version: "v12".into(),
+            release_id: format!("{MODERN}@v12"),
+            channel: Channel::Stable,
+            flavors: Vec::new(),
+            targets: vec!["retail".into()],
+            compat: [
+                ("retail".to_owned(), LoadHint::Verified),
+                ("wotlk".to_owned(), LoadHint::Unlikely),
+                ("tbc".to_owned(), LoadHint::Unlikely),
+                ("cata".to_owned(), LoadHint::Unlikely),
+            ]
+            .into(),
+            asset_urls: None,
+        };
+        let build = |r: &str, compat: Option<LoadHint>| ClientBuild {
+            r#ref: r.parse().unwrap(),
+            compat,
+        };
+        let key = |r: &str| -> Ref { r.parse().unwrap() };
+        // (case, the ref asked, latest, the other builds' sets, each client's build, the
+        // clients warned about)
+        type Others = BTreeMap<Ref, Result<ReleaseSet>>;
+        type Case<'a> = (
+            &'a str,
+            &'a str,
+            Option<&'a Latest>,
+            Others,
+            Vec<(&'a str, ClientBuild)>,
+            Vec<Vec<&'a str>>,
+        );
+        let cases: Vec<Case<'_>> = vec![
+            (
+                "asked_by_the_modern_build",
+                MODERN,
+                Some(&latest),
+                [(key(R152), Ok(set(R152))), (key(R130), Ok(set(R130)))].into(),
+                vec![
+                    ("retail", build(MODERN, Some(LoadHint::Verified))),
+                    ("tbc", build(R130, Some(LoadHint::Likely))),
+                    ("wotlk", build(R152, Some(LoadHint::Likely))),
+                ],
+                Vec::new(),
+            ),
+            (
+                "a_build_whose_fetch_failed",
+                MODERN,
+                Some(&latest),
+                [(key(R152), Err(failed())), (key(R130), Ok(set(R130)))].into(),
+                vec![
+                    ("retail", build(MODERN, Some(LoadHint::Verified))),
+                    ("tbc", build(R130, Some(LoadHint::Likely))),
+                    ("wotlk", build(R152, None)),
+                ],
+                vec![vec!["wotlk"]],
+            ),
+            (
+                "a_build_with_no_stable_release",
+                MODERN,
+                Some(&latest),
+                [
+                    (key(R152), Ok(no_releases(R152))),
+                    (key(R130), Ok(set(R130))),
+                ]
+                .into(),
+                vec![
+                    ("retail", build(MODERN, Some(LoadHint::Verified))),
+                    ("tbc", build(R130, Some(LoadHint::Likely))),
+                    ("wotlk", build(R152, None)),
+                ],
+                Vec::new(),
+            ),
+            (
+                "the_asked_build_unread",
+                MODERN,
+                None,
+                [(key(R152), Ok(set(R152))), (key(R130), Ok(set(R130)))].into(),
+                vec![
+                    ("retail", build(MODERN, None)),
+                    ("tbc", build(R130, Some(LoadHint::Likely))),
+                    ("wotlk", build(R152, Some(LoadHint::Likely))),
+                ],
+                Vec::new(),
+            ),
+        ];
+        for (case, asked, latest, others, expected, warned) in cases {
+            let asked = key(asked);
+            let read = ReadBuilds {
+                asked: &asked,
+                latest,
+                others: &others,
+                facts: &facts,
+            };
+            let expected: BTreeMap<String, ClientBuild> = expected
+                .into_iter()
+                .map(|(id, b)| (id.to_owned(), b))
+                .collect();
+            assert_eq!(read.builds(&own, &targets), expected, "{case}");
+            let warnings = read.unread(&own);
+            let about: Vec<Vec<&str>> = warnings
+                .iter()
+                .map(|w| w.targets.iter().map(String::as_str).collect())
+                .collect();
+            assert_eq!(about, warned, "{case}");
+            for w in &warnings {
+                assert!(w.message.starts_with(R152), "{case}: {}", w.message);
+            }
+        }
+        // Asked by the 3.3.5a build: its client keeps `latest`'s word, retail is judged
+        // from the modern build's own set.
+        let asked = key(R152);
+        let latest_r152 = Latest {
+            release_id: format!("{R152}@r152"),
+            compat: [("wotlk".to_owned(), LoadHint::Declared)].into(),
+            ..latest.clone()
+        };
+        let others: Others = [(key(MODERN), Ok(set(MODERN))), (key(R130), Ok(set(R130)))].into();
+        let read = ReadBuilds {
+            asked: &asked,
+            latest: Some(&latest_r152),
+            others: &others,
+            facts: &facts,
+        };
+        let builds = read.builds(&own, &targets);
+        assert_eq!(
+            (builds["wotlk"].compat, builds["retail"].compat),
+            (Some(LoadHint::Declared), Some(LoadHint::Likely))
+        );
+        assert_eq!(builds["retail"].r#ref.to_string(), MODERN);
+        assert!(!builds.contains_key("cata"), "no build covers 4.3.4");
     }
 
     /// `--limit` is 1 to `INFO_RELEASES_MAX`, 10 when absent; out of range it is

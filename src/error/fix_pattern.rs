@@ -38,7 +38,7 @@ impl ErrorCode {
                 "`omaddons help apply`, or prose: preview the change again with its command's `--dry-run`"
             }
             Self::NoCompatibleRelease => {
-                "`omaddons install <ref>` (other channel, version or `git:` ref), `omaddons targets`, or prose: pin or use a local file"
+                "`omaddons install <ref>` (other channel, version, `git:` ref, client's own catalog build), `omaddons targets`, or prose"
             }
             Self::GameRunning => {
                 "the same command with `--while-running` for a policy refusal, else prose: quit the game first"

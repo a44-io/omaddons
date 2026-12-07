@@ -3280,6 +3280,99 @@ fn addon_info_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// A catalog name with a build per client family (omad-8c50i.58), on a retail client and
+/// a 3.3.5a one with the recorded WowAce answers: the catalog and the addon page say
+/// which build each client gets (`builds`), and the modern build's install on the 3.3.5a
+/// client is refused with that client's own build as its fix. Written for the Search
+/// page and the addon page of omad-8c50i.59.
+#[cfg(test)]
+fn variant_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use serde_json::json;
+
+    const MODERN: &str = "wowace:bug-grabber";
+    const R152: &str = "wowace:bug-grabber#r152";
+    let mut home = Home::new(&["wow"]);
+    let wotlk = common::home::legacy(&mut home, "wow-335", (3, 3, 5, 12_340));
+    common::wowace::serve_recorded(&home);
+    let own = json!({ "retail": MODERN, &wotlk: R152 });
+
+    let catalog = write_fixture(
+        dir,
+        "search-catalog-variants",
+        &home.exec(&fill(t, "catalog", &[])),
+        0,
+    );
+    let bug = catalog["data"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "BugGrabber")
+        .unwrap_or_else(|| panic!("no BugGrabber: {catalog}"));
+    assert_eq!(
+        (&bug["ref"], &bug["builds"]),
+        (&json!(MODERN), &own),
+        "{catalog}"
+    );
+
+    for (name, asked, version) in [
+        ("info-variants", MODERN, "v12.1.1"),
+        ("info-variants-r152", R152, "r152"),
+    ] {
+        let read = fill(t, "addon_info", &[("ref", asked)]);
+        let info = write_fixture(dir, name, &home.exec(&read), 0);
+        let d = &info["data"];
+        assert_eq!(
+            (
+                &d["ref"],
+                &d["latest"]["version"],
+                &d["builds"]["retail"]["ref"],
+                &d["builds"][&wotlk]["ref"]
+            ),
+            (&json!(asked), &json!(version), &json!(MODERN), &json!(R152)),
+            "{info}"
+        );
+        assert!(
+            d["builds"]["retail"]["compat"].is_string()
+                && d["builds"][&wotlk]["compat"].is_string(),
+            "each client's own build is judged: {info}"
+        );
+    }
+
+    let refused = write_fixture(
+        dir,
+        "install-variant-refused",
+        &home.exec(&support::preview_of(fill(
+            t,
+            "install",
+            &[("target", &wotlk), ("ref", MODERN)],
+        ))),
+        3,
+    );
+    let error = &refused["error"];
+    let alternatives: Vec<&Value> = error["alternatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["argv"])
+        .collect();
+    assert_eq!(
+        (&error["code"], &error["fix_argv"]),
+        (
+            &json!("no_compatible_release"),
+            &json!(["omaddons", "install", R152, "-t", wotlk])
+        ),
+        "{refused}"
+    );
+    assert_eq!(
+        alternatives,
+        [
+            &json!(["omaddons", "info", MODERN, "-t", wotlk]),
+            &json!(["omaddons", "install", MODERN, "-t", wotlk, "--any-flavor"])
+        ],
+        "{refused}"
+    );
+}
+
 /// The player names of the clients a `status` or `targets add` envelope lists, with
 /// whether each is missing, in the envelope's order.
 #[cfg(test)]
@@ -5293,6 +5386,7 @@ fn write_widget_fixtures() {
     let changelog = fill(&t, "changelog", &[("target", "retail"), ("addon", "Foo")]);
     write_fixture(&dir, "changelog", &home.exec(&changelog), 0);
     addon_info_fixtures(&dir, &t);
+    variant_fixtures(&dir, &t);
 
     errors_fixtures(&dir, &t);
     error_link_fixtures(&dir, &t);
