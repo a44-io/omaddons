@@ -4125,31 +4125,61 @@ describe("the Backups view and the restore chooser", () => {
     // itself whether the run keeps a backup first: the fixture's home cannot clone files,
     // so the binary's dry run warns it would keep none, and the sheet never promises one.
     expect(fixture("restore-preview").warnings.map((w) => w.code)).toEqual(["before_restore_skipped"])
-    expect(whole.effects.map((e) => [e.kind, e.severity, e.text])).toEqual([
-      // The same list the Backups view's header names (omad-8c50i.40).
-      ["restore_scope", "urgent", "Also restores your game options, keybindings, macros, chat and every other addon's settings."],
-      ["note", "normal", "Today's settings won't be backed up first (this drive can't share files); undo still brings them back."],
-      ["note", "normal", "Then restart the game."]])
+    // No restore runs while its client does, so the binary reports nothing to reload or
+    // restart and the sheet ends at what it keeps (omad-8c50i.57).
+    expect(fixture("restore-preview").data.reload_required).toBe("none")
+    // The same list the Backups view's header names (omad-8c50i.40).
+    const scope = ["restore_scope", "urgent", "Also restores your game options, keybindings, macros, chat and every other addon's settings."]
+    const notKept = ["note", "normal", "Today's settings won't be backed up first (this drive can't share files); undo still brings them back."]
+    const keptFirst = ["kept_backup", "normal", "Your current settings are kept as a backup first."]
+    // Each case is the binary's preview with what one filesystem or backup changes in it:
+    // where the filesystem clones the preview carries no warning and a backup is kept,
+    // and a backup that holds hashes is checked against them.
+    const sheets = [
+      { name: "not kept", warnings: null, integrity: null, effects: [scope, notKept] },
+      { name: "kept", warnings: [], integrity: null, effects: [scope, keptFirst] },
+      { name: "kept, verified", warnings: [], integrity: "verified",
+        effects: [scope, keptFirst, ["verified", "normal", "Checked against the backup's checksums."]] },
+    ]
+    for (const c of sheets) {
+      const preview = JSON.parse(JSON.stringify(fixture("restore-preview")))
+      if (c.warnings) preview.warnings = c.warnings
+      if (c.integrity) preview.data.backup.integrity = c.integrity
+      const sheet = M.confirmSheet("restore", preview, CONTEXT, targets)
+      expect([c.name, sheet.effects.map((e) => [e.kind, e.severity, e.text])]).toEqual([c.name, c.effects])
+      expect([c.name, M.dialogText(sheet).includes("restart")]).toEqual([c.name, false])
+    }
+    expect(whole.effects.map((e) => e.text)).toEqual([scope[2], notKept[2]])
     // The warning's code decides the line, never its text.
     expect(M.dialogText(whole)).not.toContain("undo snapshot")
-    // Where the filesystem clones, the preview carries no such warning: a backup is kept.
-    const kept = JSON.parse(JSON.stringify(fixture("restore-preview")))
-    kept.warnings = []
-    expect(M.confirmSheet("restore", kept, CONTEXT, targets).effects.map((e) => [e.kind, e.severity, e.text])).toEqual([
-      ["restore_scope", "urgent", "Also restores your game options, keybindings, macros, chat and every other addon's settings."],
-      ["kept_backup", "normal", "Your current settings are kept as a backup first."],
-      ["note", "normal", "Then restart the game."]])
-    const verified = JSON.parse(JSON.stringify(fixture("restore-preview")))
-    verified.data.backup.integrity = "verified"
-    expect(M.dialogText(M.confirmSheet("restore", verified))).toContain("Checked against the backup's checksums.")
     const prune = M.confirmSheet("prune_backup", fixture("prune-preview"), CONTEXT, targets)
     expect([prune.title, prune.confirmLabel, prune.items.map((i) => i.text)]).toEqual(["Delete a backup on Retail?", "Delete", ["made by you, 1.2 kB"]])
     // An owner as possessive() writes it, the client by player name (omad-8c50i.22); no
     // status, its id.
     expect(M.resultLine(Object.assign({}, fixture("restore-addon-preview")), null, targets)).toBe("Restored WeakAuras' settings on Retail")
     expect(M.resultLine(Object.assign({}, fixture("restore-addon-preview")))).toBe("Restored WeakAuras' settings on retail")
-    // A whole restore says what WTF/ holds, never WTF/.
-    expect(M.resultLine(Object.assign({}, fixture("restore-preview")), null, targets)).toBe("Restored Retail's game settings · restart the game")
+    // A whole restore says what WTF/ holds, never WTF/, and nothing after it: there is
+    // no game to restart (omad-8c50i.57).
+    expect(M.resultLine(Object.assign({}, fixture("restore-preview")), null, targets)).toBe("Restored Retail's game settings")
+    expect(M.resultLine(M.applyResult(fixture("restore-apply")), null, targets)).toBe("Restored Retail's game settings")
+  })
+
+  // omad-8c50i.57: the undo of a restore is refused while the client runs, as the restore
+  // is, so its sheet and its result name no restart either, from the result's Undo
+  // (`restore-undo-*`) or from History (`history-undo-restore-*`).
+  test("the undo of a whole restore asks for no restart, in its sheet or its result", () => {
+    const targets = [{ id: "retail", key: "", displayName: "Retail" }]
+    for (const name of ["restore-undo", "history-undo-restore"]) {
+      const preview = fixture(name + "-preview")
+      expect([name, preview.data.reverted.kind, preview.data.reload_required]).toEqual([name, "restore", "none"])
+      const sheet = M.confirmSheet("undo", preview, CONTEXT, targets)
+      expect([name, sheet.title]).toEqual([name, expect.stringMatching(/^Undo the restore on Retail from \d{4}-\d\d-\d\d \d\d:\d\d\?$/)])
+      expect([name, sheet.effects.filter((e) => e.text.includes("restart") || e.text.includes("/reload"))]).toEqual([name, []])
+      expect([name, M.dialogText(sheet).includes("restart")]).toEqual([name, false])
+      const applied = M.applyResult(fixture(name + "-apply"))
+      expect([name, applied.data.reload_required]).toEqual([name, "none"])
+      expect([name, M.resultLine(applied, null, targets)]).toEqual([name, "Undid the restore on Retail"])
+    }
   })
 
   test("an ambiguous addon offers its folders; refusals keep their prose fix and folder", () => {

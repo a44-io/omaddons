@@ -190,7 +190,8 @@ fn a_restore_puts_the_whole_backup_back_and_undo_returns_each_state() {
     let tx = data["tx"].as_str().unwrap().to_owned();
     assert_eq!(
         (&data["mode"], &data["exchange"], &data["reload_required"]),
-        (&json!("whole"), &json!("verified"), &json!("restart"))
+        (&json!("whole"), &json!("verified"), &json!("none")),
+        "no restore runs while its client does, so nothing is to be restarted"
     );
     assert_eq!(
         data["backup"]["integrity"], "verified",

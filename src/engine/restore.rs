@@ -1211,9 +1211,10 @@ pub(super) fn undo_whole(
                 dry_run: tx.is_none(),
                 changes: Vec::new(),
                 atomic_swap: true,
-                // Informational: the client reads `WTF/` at startup, and this never runs
-                // while it does.
-                reload_required: ReloadRequired::Restart,
+                // `refuse_running` above refuses a running client before this plans, and
+                // the commit window refuses it again: there is no game to reload or
+                // restart, and its next start reads the `WTF/` put back.
+                reload_required: ReloadRequired::None,
                 warnings,
                 creates_addons_dir: false,
                 lock_held_ms: held,
@@ -2133,9 +2134,9 @@ mod tests {
                 Some(WtfUndo {
                     changed_since: Some(0)
                 }),
-                ReloadRequired::Restart
+                ReloadRequired::None
             ),
-            "no play since the restore"
+            "no play since the restore, and no game running to restart"
         );
         let line = r.line_of(Some(u));
         assert_eq!((line.kind, line.reverts), (TxKind::Undo, Some(restored)));

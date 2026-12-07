@@ -21,6 +21,9 @@ import "JourneyLog.js" as JourneyLog
 //   J3 find and install: Search, a result's verdict, Every client it works on, one plan
 //      sheet naming the dependency it adds, each client's plan applied in turn.
 //   J4 undo yesterday: History, the change's page, its undo previewed and applied.
+//   J4b restore all settings, then undo it (omad-8c50i.57): Backups, a backup's Restore
+//      settings, all of them; the plan sheet and the result say nothing of restarting the
+//      game (no restore runs while it does), and neither do the undo's.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
 //      over from Issues, where Updates' sentence leads; BugGrabber offered in Errors (no
 //      card above the views).
@@ -50,7 +53,7 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J4, J8, J9 and J10 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J4, J4b, J8, J9 and J10 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -125,6 +128,7 @@ TestCase {
   function test_every_journey_at_400_with_the_text_zoomed() {
     var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyAfterSession(400, false) },
       function() { journeyFindAndInstall(400, false) }, function() { journeyUndoYesterday(400, false) },
+      function() { journeyRestoreThenUndo(400, false) },
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
       function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) }]
@@ -222,8 +226,9 @@ TestCase {
   }
 
   // Answers every running read from `answers` (status with or without its scan, the
-  // after-play checkpoint, the catalog apart from a search) until none is left; a
-  // change (a preview, an apply) is answered by the journey itself.
+  // after-play checkpoint, the catalog apart from a search, one client's backups with
+  // what each holds apart from the list when `answers` has a `backup_detail`) until none
+  // is left; a change (a preview, an apply) is answered by the journey itself.
   function settle(answers) {
     for (var round = 0; round < 40; round++) {
       var answered = 0
@@ -232,6 +237,7 @@ TestCase {
         var w = words(running[i].command)
         var slot = w[0] === "status" ? (w.indexOf("--cached") !== -1 ? "status" : "status_full")
           : w[0] === "backup" && w[1] === "create" && w.indexOf("--auto") !== -1 ? "auto"
+          : w[0] === "backup" && w[1] === "list" && w.indexOf("-v") !== -1 && answers.hasOwnProperty("backup_detail") ? "backup_detail"
           : w[0] === "search" && w.indexOf("--catalog") !== -1 ? "catalog" : w[0]
         if (!answers.hasOwnProperty(slot)) continue
         running[i].process.finish(answers[slot].code || 0, answers[slot].text, "streamFirst")
@@ -607,6 +613,110 @@ TestCase {
   function test_j4_undo_yesterday_by_keys_400() { journeyUndoYesterday(400, false) }
   function test_j4_undo_yesterday_by_mouse_540() { journeyUndoYesterday(540, true) }
   function test_j4_undo_yesterday_by_mouse_400() { journeyUndoYesterday(400, true) }
+
+  // ---- J4b restore all settings, then undo it (omad-8c50i.57)
+
+  // The reads of the scene whose backup the restore is from, over `status`.
+  function restoreScene(status) {
+    var answers = quiet(status)
+    answers.backup = the("backups")
+    answers.backup_detail = the("backups-detail")
+    return answers
+  }
+
+  // The plan sheet's lines under its title: its items, then its effects.
+  function sheetLines(s) {
+    return Model.dialogText(s).split("\n").slice(1)
+  }
+
+  function journeyRestoreThenUndo(width, mouse) {
+    journal("J4b restore all settings, then undo it", width, mouse)
+    log.step("the panel opens")
+    var answers = restoreScene("restore-status")
+    begin(width, answers)
+    log.sees("the panel, opened")
+    log.step("Backups")
+    if (mouse) click(child("tab_backups"))
+    else key("6")
+    settle(answers)
+    log.sees("the Backups view")
+    var backups = frame.currentView
+    var previewed = JSON.parse(Fixtures.text("restore-preview")).data
+    var at = -1
+    for (var i = 0; i < backups.rows.length; i++) if (backups.rows[i].id === previewed.backup.id) at = i
+    log.verify(at >= 0, "the backup the restore is from is listed")
+    log.step("Restore settings: all of them")
+    if (mouse) {
+      var row = rowTarget(at)
+      wheelTo(row)
+      pointAt(row)
+      click(child("action_restore", row))
+    } else {
+      log.note("the cursor put on row " + at)
+      frame.cursor = at
+      frame.cursorActive = true
+      key("r")
+    }
+    var chooser = child("chooser")
+    waitFor(function() { return chooser.opened }, 2000, "the restore chooser opens")
+    settle(answers)
+    log.compare(chooser.choices.map(function(c) { return c.key }), ["one", "whole"], "one addon's settings, or all of them")
+    log.sees("the restore chooser")
+    if (mouse) click(child("restoreChoice_1", chooser))
+    else {
+      key("j")
+      key(Qt.Key_Return)
+    }
+    log.step("the restore, previewed in the plan sheet")
+    var preview = answerChange("backup", "restore-preview")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), ["backup", "restore", "-t", "retail", "--", previewed.backup.id], "the preview is the whole restore")
+    var s = sheet()
+    log.sees("the plan sheet")
+    noCommandLine(s.title)
+    // What else it restores, then whether today's settings are kept first (this scene's
+    // drive cannot share files): the sheet ends there.
+    log.compare(sheetLines(s).slice(1), [Model.copy("sheet.effect.restore_scope"), Model.copy("sheet.effect.before_restore_skipped")],
+      "the sheet's lines after what it puts back")
+    log.verify(Model.dialogText(s).indexOf("restart") === -1, "no line says to restart the game")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.step("Yes: the restore applied")
+    confirmSheet(mouse)
+    var apply = answerChange("apply", "restore-apply")
+    log.compare(words(apply.command), ["apply", previewed.plan_id], "the preview's plan applied")
+    var restored = resultLine()
+    log.compare(restored, "Restored Retail's game settings", "the result, with nothing after it")
+    settle(restoreScene("restore-applied-status"))
+    log.sees("the result")
+    log.step("its undo, previewed in the plan sheet")
+    // The result's Undo is the restore's own; Ctrl+Z is the last change's, which the
+    // status read after the restore names.
+    if (mouse) click(child("toastUndo"))
+    else keys("Ctrl+Z")
+    var undo = answerChange("undo", "restore-undo-preview")
+    log.verify(undo.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(undo.command), mouse ? ["undo", JSON.parse(Fixtures.text("restore-apply")).data.result.tx]
+      : ["undo", "--run", JSON.parse(Fixtures.text("restore-applied-status")).data.last_change.run], "the preview is the restore's undo")
+    waitFor(function() { return !!service.confirm && !!service.confirm.sheet && service.confirm.sheet !== s }, 2000, "the undo's plan sheet opens")
+    var u = sheet()
+    log.sees("the undo's plan sheet")
+    noCommandLine(u.title)
+    log.verify(u.title.indexOf("Undo the restore on Retail from ") === 0, "the sheet asks to undo the restore: " + u.title)
+    log.verify(Model.dialogText(u).indexOf("restart") === -1, "no line says to restart the game")
+    log.compare(ran("apply").length, 1, "the undo runs only after Yes")
+    log.step("Yes: the undo applied")
+    confirmSheet(mouse)
+    var undone = answerChange("apply", "restore-undo-apply")
+    log.compare(words(undone.command), ["apply", JSON.parse(Fixtures.text("restore-undo-preview")).data.plan_id], "the undo's plan applied")
+    waitFor(function() { return child("toastLine").text !== restored }, 2000, "the undo's result takes the restore's place")
+    log.compare(resultLine(), "Undid the restore on Retail", "the undo's result, with nothing after it")
+    log.sees("the undo's result")
+  }
+
+  function test_j4b_restore_then_undo_by_keys_540() { journeyRestoreThenUndo(540, false) }
+  function test_j4b_restore_then_undo_by_keys_400() { journeyRestoreThenUndo(400, false) }
+  function test_j4b_restore_then_undo_by_mouse_540() { journeyRestoreThenUndo(540, true) }
+  function test_j4b_restore_then_undo_by_mouse_400() { journeyRestoreThenUndo(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 

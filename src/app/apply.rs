@@ -1306,7 +1306,7 @@ mod tests {
             },
             files: None,
             before_restore: None,
-            reload_required: ReloadRequired::Restart,
+            reload_required: ReloadRequired::None,
             precondition: dry_run.then(|| "pc1:restore".to_owned()),
             plan_id: None,
             plan_expires_at: None,

@@ -71,7 +71,7 @@ expression: s.stable(&c.envelope)
     "plan_expires_at": "<time>",
     "plan_id": "<ulid>",
     "precondition": "<precondition>",
-    "reload_required": "restart",
+    "reload_required": "none",
     "target": {
       "id": "retail",
       "key": null

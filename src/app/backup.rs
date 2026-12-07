@@ -1952,8 +1952,8 @@ pub struct BackupRestoreData {
     /// The current `WTF/`, kept as a backup first; `null` under `--dry-run`, when none
     /// was made (`before_restore_skipped`), and for `--addon`.
     pub before_restore: Option<KeptBackup>,
-    /// `restart` for a whole restore (the client reads `WTF/` when it starts); `none`
-    /// for `--addon` (the next login reads the files).
+    /// `none`: a restore is refused while the client runs, so nothing needs a reload or a
+    /// restart (the client reads `WTF/` when it starts).
     pub reload_required: ReloadRequired,
     /// `--dry-run`: the token `--if-match` takes to restore exactly this (M3-D46); `null`
     /// for a real run.
@@ -2297,7 +2297,9 @@ pub fn restore_backup(ctx: &Context, args: &BackupRestoreArgs) -> Result<BackupR
         },
         files: Some(plan.files),
         before_restore: None,
-        reload_required: ReloadRequired::Restart,
+        // No restore runs while its client does (`refuse_restore` above, and the commit
+        // window again), so there is no game to reload or restart.
+        reload_required: ReloadRequired::None,
         precondition: None,
         plan_id: None,
         plan_expires_at: None,

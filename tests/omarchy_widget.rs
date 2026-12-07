@@ -3640,6 +3640,13 @@ fn unreadable_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
 #[cfg(test)]
 fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     let (mut home, _wtf, id) = restore_scene(t);
+    // The status the panel shows this scene's Backups view over (journey J4b).
+    write_fixture(
+        dir,
+        "restore-status",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
     write_fixture(dir, "backups", &home.exec(&fill(t, "backups", &[])), 0);
     let detail = fill(t, "backups_detail", &[("target", "retail")]);
     write_fixture(dir, "backups-detail", &home.exec(&detail), 0);
@@ -3669,6 +3676,56 @@ fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         0,
     );
     assert!(done["data"]["precondition"].is_string(), "{done}");
+    // No restore runs while its client does, so neither the restore nor its undo has a
+    // game to restart (omad-8c50i.57): the preview, its plan applied, the status the
+    // panel reads after it (its last change is the restore), then that restore's undo
+    // previewed and applied, as the result's Undo and Ctrl+Z make it (journey J4b). The
+    // undo leaves `WTF/` as the preview found it, for the scenes below.
+    assert_eq!(done["data"]["reload_required"], "none", "{done}");
+    let applied = write_fixture(
+        dir,
+        "restore-apply",
+        &home.exec(&support::apply_of(&support::planned(&done))),
+        0,
+    );
+    assert_eq!(
+        applied["data"]["outcomes"][0]["status"], "committed",
+        "{applied}"
+    );
+    assert_eq!(
+        applied["data"]["result"]["reload_required"], "none",
+        "{applied}"
+    );
+    let status = write_fixture(
+        dir,
+        "restore-applied-status",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let last = &status["data"]["last_change"];
+    assert_eq!(last["kind"], "restore", "{status}");
+    let run = last["run"].as_str().unwrap().to_owned();
+    let undo = write_fixture(
+        dir,
+        "restore-undo-preview",
+        &home.exec(&support::preview_of(fill(t, "undo_run", &[("run", &run)]))),
+        0,
+    );
+    assert_eq!(undo["data"]["reload_required"], "none", "{undo}");
+    let undone = write_fixture(
+        dir,
+        "restore-undo-apply",
+        &home.exec(&support::apply_of(&support::planned(&undo))),
+        0,
+    );
+    assert_eq!(
+        undone["data"]["outcomes"][0]["status"], "committed",
+        "{undone}"
+    );
+    assert_eq!(
+        undone["data"]["result"]["reload_required"], "none",
+        "{undone}"
+    );
     // The newest checkpoint is never pruned: a newer backup first.
     home.exec(&fill(t, "backup_target", &[("target", "retail")]))
         .expect(0);
@@ -3856,6 +3913,12 @@ fn history_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         assert_eq!(
             applied["data"]["outcomes"][0]["status"], "committed",
             "{applied}"
+        );
+        // Nothing here runs while a client does, the undo of the restore least of all
+        // (omad-8c50i.57): no game to reload or restart.
+        assert_eq!(
+            applied["data"]["result"]["reload_required"], "none",
+            "{name}: {applied}"
         );
     }
     preview(

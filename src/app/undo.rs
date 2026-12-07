@@ -1367,6 +1367,111 @@ mod tests {
             .map_err(|e| e.code)
     }
 
+    /// An undone restore that moved nothing else, committed as `tx` (`None`: a dry run or
+    /// a failure) and needing `reload`.
+    fn undone_needing(tx: Option<&str>, reload: ReloadRequired) -> Undone {
+        Undone {
+            reverted: Reverted {
+                tx: "01M6Q2VA000000000000000001".parse().unwrap(),
+                kind: TxKind::Restore,
+                at: "2026-10-14T12:00:00Z".parse().unwrap(),
+                target: None,
+                targets: Vec::new(),
+                actor: Actor::Human,
+                argv: vec!["omaddons".into()],
+                reason: None,
+            },
+            tx: tx.map(|tx| tx.parse().unwrap()),
+            folders: UndoFolders::default(),
+            sv: SavedVariables {
+                policy: SvPolicy::Auto,
+                restored: 0,
+                unchanged: 0,
+                deferred: 0,
+                kept: 0,
+            },
+            reload,
+            atomic_swap: None,
+            wtf: None,
+            repair: None,
+            skips_marked: Vec::new(),
+            skips_cleared: Vec::new(),
+        }
+    }
+
+    /// The last line of an undone block (omad-8c50i.57). The undo of a restore needs no
+    /// reload, because no restore runs while its client does, so its line is the tx and
+    /// its own undo alone. An undo of a change made while a client ran still says what
+    /// that client needs.
+    #[test]
+    fn the_tail_names_a_reload_only_where_the_undo_needs_one() {
+        use ReloadRequired::{None as Nothing, Reload, Restart};
+        const TX: &str = "01M6Q2VA000000000000000002";
+        let cases: [(&str, Option<&str>, ReloadRequired, bool, String); 8] = [
+            (
+                "a restore's undo, with its hint",
+                Some(TX),
+                Nothing,
+                true,
+                format!("tx {TX} · undo this: omaddons undo {TX}\n"),
+            ),
+            (
+                "a restore's undo, without the hint",
+                Some(TX),
+                Nothing,
+                false,
+                format!("tx {TX}\n"),
+            ),
+            (
+                "an undo the running client must reload for",
+                Some(TX),
+                Reload,
+                true,
+                format!("tx {TX} · /reload in game · undo this: omaddons undo {TX}\n"),
+            ),
+            (
+                "an undo the running client must restart for",
+                Some(TX),
+                Restart,
+                true,
+                format!("tx {TX} · restart the game client · undo this: omaddons undo {TX}\n"),
+            ),
+            (
+                "a restart, without the hint",
+                Some(TX),
+                Restart,
+                false,
+                format!("tx {TX} · restart the game client\n"),
+            ),
+            (
+                "a dry run that would need a reload",
+                None,
+                Reload,
+                true,
+                "/reload in game\n".to_owned(),
+            ),
+            (
+                "a dry run that would need a restart",
+                None,
+                Restart,
+                true,
+                "restart the game client\n".to_owned(),
+            ),
+            (
+                "no tx and nothing to reload: no line at all",
+                None,
+                Nothing,
+                true,
+                String::new(),
+            ),
+        ];
+        for (name, tx, reload, hint, expected) in cases {
+            let mut out = Vec::new();
+            render_tail(&mut out, &undone_needing(tx, reload), hint).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), expected, "{name}");
+        }
+    }
+
     #[test]
     fn an_undo_preview_resolves_its_selection() {
         let target = TargetRef {
