@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import Quickshell
 import Quickshell.Io
+import qs.Commons
 import "../.."
 import "../../Model.js" as Model
 import "Versions.js" as Versions
@@ -2166,7 +2167,13 @@ TestCase {
         "stars": null, "downloads": 515870 }, "aboutWhy": "", "latest": { "version": "1.0", "compat": { "retail": "likely", "era": "unlikely" } },
       "installed": [], "changelog": null, "changelogWhy": "not_supported" } }
     compare(findChild(page, "pageSummary").text, "A damage meter")
-    compare(findChild(page, "pageFacts").text, "WoWInterface · by Tercio · 515.9k downloads")
+    // Under the name, where it comes from and who made it, then what it is (omad-8c50i.53).
+    compare(findChild(page, "pageFacts").text, "WoWInterface by Tercio · 515.9k downloads")
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+    var top = function(name) { return findChild(page, name).mapToItem(page, 0, 0).y }
+    verify(top("pageTitle") < top("pageFacts") && top("pageFacts") < top("pageSummary"),
+      "the title, the byline, then the description: " + [top("pageTitle"), top("pageFacts"), top("pageSummary")])
+    verify(!findChild(page, "pageState").visible, "a source that describes it has no note")
     compare(json(page.rows.map(function(l) { return [l.client, l.meta, l.primary] })), json([
       ["Classic Era", "not installed · not made for this client", ""], ["Retail", "not installed · probably works here", "install"]]))
     // `i` on Retail's line: Install here, as Search's install runs.
@@ -2188,6 +2195,86 @@ TestCase {
     keyClick("y")
     compare(svc.copies.length, 2)
     compare(findChild(page, "pageCopy").text, "Couldn't copy (wl-copy is missing)")
+  }
+
+  // The Search result's page, its read answered with `about` (`summary`, `author`) and
+  // `aboutWhy`, or failed with `failed`.
+  function answerDetails(page, about, aboutWhy, failed) {
+    svc.addonInfo = { "selection": { "ref": "wowi:23056" }, "failed": failed || "", "data": failed ? null : { "name": "Details!",
+      "ref": "wowi:23056", "about": about ? { "summary": about.summary || "", "author": about.author || "", "updatedAt": "",
+        "homepage": "", "stars": null, "downloads": null } : null, "aboutWhy": aboutWhy || "", "latest": null,
+      "installed": [], "changelog": null, "changelogWhy": "not_supported" } }
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+  }
+
+  // How far below the line above it the page's note sits, from that line's bottom.
+  function noteGap(page, above) {
+    var line = findChild(page, above)
+    var note = findChild(page, "pageState")
+    return note.mapToItem(page, 0, 0).y - line.mapToItem(page, 0, line.height).y
+  }
+
+  // omad-8c50i.53: the source's note sits a paragraph below the line before it, dim and
+  // upright, so it never runs on from the dim byline; a failed read keeps the foreground
+  // beside the alert glyph.
+  function test_the_page_s_note_sits_a_paragraph_below_the_line_before_it() {
+    searchReady({ "retail": "likely" })
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    var note = findChild(page, "pageState")
+    var words = findChild(note, "alertText")
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+    // Reading: its source alone above it, then the note a paragraph below.
+    compare([findChild(page, "pageFacts").text, note.text], ["WoWInterface", "Reading about it…"])
+    verify(!findChild(page, "pageSummary").visible)
+    verify(noteGap(page, "pageFacts") >= Style.spacing.md, "a paragraph below the byline: " + noteGap(page, "pageFacts"))
+    compare([words.color, words.font.italic, findChild(note, "alertGlyph").visible], [page.dim, false, false])
+    // Its source says nothing more, and nothing describes it: two dim lines a paragraph apart.
+    answerDetails(page, { "author": "Tercio" }, "not_supported")
+    compare([findChild(page, "pageFacts").text, note.text], ["WoWInterface by Tercio", "Its source says nothing more about it."])
+    verify(noteGap(page, "pageFacts") >= Style.spacing.md, "a paragraph below the byline: " + noteGap(page, "pageFacts"))
+    compare([words.color, words.font.italic, findChild(note, "alertGlyph").visible], [page.dim, false, false])
+    verify(findChild(page, "pageStateGap").visible)
+    // A description between them: the note a paragraph below it.
+    answerDetails(page, { "author": "Tercio", "summary": "A damage meter" }, "not_supported")
+    verify(noteGap(page, "pageSummary") >= Style.spacing.md, "a paragraph below the description: " + noteGap(page, "pageSummary"))
+    compare(words.color, page.dim)
+    // A source that describes it: no note, and no gap held for one.
+    answerDetails(page, { "author": "Tercio", "summary": "A damage meter" }, "")
+    verify(!note.visible && !findChild(page, "pageStateGap").visible, "no note, no gap")
+    // A failed read: the foreground beside the alert glyph, in the same place.
+    answerDetails(page, null, "", "omaddons info: network")
+    compare(note.text, "Couldn't read more about it: omaddons info: network")
+    verify(noteGap(page, "pageFacts") >= Style.spacing.md, "a paragraph below the byline: " + noteGap(page, "pageFacts"))
+    compare([words.color, findChild(note, "alertGlyph").visible], [page.foreground, true])
+  }
+
+  // omad-8c50i.53: a long byline wraps inside the panel at 400 px and zoomed.
+  function test_the_page_header_fits_at_400_and_zoomed() {
+    var author = "Tercio"
+    while (author.length < 120) author += " and the guild who helped"
+    verify(author.length >= 120)
+    for (var size of [[400, 1.0], [540, 1.5]]) {
+      view.width = size[0]
+      view.uiScale = size[1]
+      if (view.pages.length === 0) {
+        searchReady({ "retail": "likely" })
+        keyClick(Qt.Key_Return)
+      }
+      var page = findChild(view, "page").item
+      answerDetails(page, { "author": author, "summary": "A damage meter" }, "not_supported")
+      var what = size[0] + " px at zoom " + size[1]
+      for (var name of ["pageTitle", "pageFacts", "pageSummary", "pageState"]) {
+        var label = findChild(page, name)
+        verify(label.visible, what + ": " + name + " shows")
+        var right = label.mapToItem(page, label.width, 0).x
+        verify(right <= page.width + 0.5, what + ": " + name + " ends inside the page (" + right + " of " + page.width + ")")
+      }
+      var facts = findChild(page, "pageFacts").children[0]
+      verify(facts.contentWidth <= facts.width + 0.5, what + ": the byline's text inside its line (" + facts.contentWidth + " of " + facts.width + ")")
+      verify(facts.lineCount > 1, what + ": the byline wraps (" + facts.lineCount + " lines)")
+      compare(findChild(page, "pageFacts").text, "WoWInterface by " + author)
+    }
   }
 
   // A late answer for another addon never lands on this page; a dependency's page goes

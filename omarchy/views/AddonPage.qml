@@ -9,7 +9,9 @@ import "../Model.js" as Model
 
 // An addon's page (1n2p.23, design doc §2.4), pushed on the navigation stack by
 // frame.openAddon from a list (Updates, Addons, Search) or from another page (a
-// dependency): what it is (its TOC's title, what its source says of it, its web page),
+// dependency): what it is (its TOC's title; its name when that is another; where it
+// comes from and who made it, "WowAce by Funkeh"; what its source says of it; then, a
+// paragraph below, why its source says nothing more, omad-8c50i.53; its web page),
 // one line per client (the version installed there and what is waiting, else whether
 // the newest release loads there), its release notes, the folders it owns, what it
 // needs and what needs it (each a page of its own), and its Lua errors (each client's
@@ -282,6 +284,19 @@ Item {
         text: root.page.name
       }
 
+      // Where it comes from and who made it, then popularity and its last change
+      // ("WowAce by Funkeh", "GitHub by Tercio · 12 stars · updated 2 days ago").
+      PlainLabel {
+        objectName: "pageFacts"
+        visible: text !== ""
+        width: parent.width
+        wrapMode: Text.WordWrap
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        text: [root.page.byline, root.page.facts].filter(function(p) { return p !== "" }).join(" · ")
+      }
+
       PlainLabel {
         objectName: "pageSummary"
         visible: root.page.summary !== ""
@@ -293,20 +308,20 @@ Item {
         text: root.page.summary
       }
 
-      PlainLabel {
-        objectName: "pageFacts"
-        visible: text !== ""
-        width: parent.width
-        wrapMode: Text.WordWrap
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        text: [root.page.source, root.page.facts].filter(function(p) { return p !== "" }).join(" · ")
+      // A paragraph before the note below (the header's own xs either side, and md
+      // between), so it never runs on from the dim byline when there is no description
+      // between them (omad-8c50i.53).
+      Item {
+        objectName: "pageStateGap"
+        visible: pageState.visible
+        width: 1
+        height: Style.spacing.md
       }
 
       // Reading about it, why that failed, or why its source says nothing more.
       // A failed read beside the alert glyph; reading, or why nothing more, dim.
       AlertLine {
+        id: pageState
         objectName: "pageState"
         visible: text !== ""
         width: parent.width

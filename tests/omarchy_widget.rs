@@ -3146,6 +3146,39 @@ fn settings_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     }
 }
 
+/// A WowAce addon's page, read as the panel reads it (`addon_info`) before anything
+/// installs it (omad-8c50i.53): WowAce describes no project, so `about` holds only what
+/// the ref gives (its project page) and says why (`not_supported`), and no installed TOC
+/// gives a description or an author.
+#[cfg(test)]
+fn addon_info_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    let home = Home::new(&["wow"]);
+    common::wowace::serve_recorded(&home);
+    let read = fill(t, "addon_info", &[("ref", "wowace:bug-grabber")]);
+    let info = write_fixture(dir, "info-wowace", &home.exec(&read), 0);
+    let d = &info["data"];
+    assert_eq!(
+        (
+            &d["name"],
+            &d["ref"],
+            &d["about"]["summary"],
+            &d["about"]["author"]
+        ),
+        (
+            &serde_json::json!("BugGrabber"),
+            &serde_json::json!("wowace:bug-grabber"),
+            &Value::Null,
+            &Value::Null
+        ),
+        "{info}"
+    );
+    assert_eq!(
+        (&d["about_unavailable"]["reason"], &d["installed"]),
+        (&serde_json::json!("not_supported"), &serde_json::json!([])),
+        "{info}"
+    );
+}
+
 /// The first run (1n2p.32): a home where discovery finds no client, `targets add` refused
 /// for a folder that holds none, then accepted for a 3.3.5a private server discovery does
 /// not reach, and `status` with its scan once it is added.
@@ -4727,6 +4760,7 @@ fn write_widget_fixtures() {
     );
     let changelog = fill(&t, "changelog", &[("target", "retail"), ("addon", "Foo")]);
     write_fixture(&dir, "changelog", &home.exec(&changelog), 0);
+    addon_info_fixtures(&dir, &t);
 
     errors_fixtures(&dir, &t);
     error_link_fixtures(&dir, &t);

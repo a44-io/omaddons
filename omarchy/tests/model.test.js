@@ -6079,6 +6079,35 @@ describe("the addon page", () => {
     expect(p.errors.map((e) => [e.key, e.text])).toEqual([["a/retail/Foo", "5 errors on Retail · 2 new"]])
   })
 
+  // omad-8c50i.53: under the name, where it comes from and who made it ("WowAce by
+  // Funkeh"), the source word starting the line in sentence case; popularity and its last
+  // change stay in `facts`, which never names the author.
+  test.each([
+    // [ref, about.author, the TOC's author, popularity and updated, byline, facts]
+    ["gh:o/foo", "Tercio", "Someone", { stars: 12, days: 2 }, "GitHub by Tercio", "12 stars · updated 2 days ago"],
+    ["wowace:bug-grabber", "", "Funkeh", null, "WowAce by Funkeh", ""],
+    ["wowace:bug-grabber", "", "", null, "WowAce", ""],
+    ["wowi:23056", "Tercio", "", { downloads: 515870 }, "WoWInterface by Tercio", "515.9k downloads"],
+    ["tukui:elvui", "", "Elv", null, "Tukui by Elv", ""],
+    ["git:https://codeberg.org/o/r", "", "Someone", null, "A git repository by Someone", ""],
+    ["url:https://example.org/a.zip", "", "", null, "A file", ""],
+    ["", "", "Funkeh", null, "by Funkeh", ""],
+    ["", "", "", null, "", ""],
+  ])("the byline of %p, by %p (its TOC: %p)", (ref, author, tocAuthor, popular, byline, facts) => {
+    const info = M.reduceInfo(fixture("changelog"))
+    info.ref = ref
+    info.about = { summary: "", author: author, homepage: "", stars: popular && popular.stars !== undefined ? popular.stars : null,
+      downloads: popular && popular.downloads !== undefined ? popular.downloads : null,
+      updatedAt: popular && popular.days ? new Date(NOW - popular.days * 86400000).toISOString() : "" }
+    info.installed[0].toc.author = tocAuthor
+    // No installed record of the name, so a page without a ref takes none from a list.
+    const p = page({ name: "Nobody", ref: ref, info: info })
+    expect([p.ref, p.byline, p.facts]).toEqual([ref, byline, facts])
+    expect(p.facts).not.toContain("by ")
+    // `source` keeps its word for the code that reads it.
+    expect(p.source).toBe(ref ? { "gh": "GitHub", "wowi": "WoWInterface", "tukui": "Tukui", "wowace": "WowAce", "git": "git" }[ref.split(":")[0]] || "a file" : "")
+  })
+
   test("before its read answers, the local facts; a failed read says so", () => {
     const reading = page({ info: null, reading: true })
     expect([reading.title, reading.ref, reading.state, reading.notes, reading.clients.filter((c) => c.installed).length])

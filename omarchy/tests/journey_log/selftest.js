@@ -44,6 +44,9 @@ const J4 = ["the panel opens", "History", "the change's page", "its undo, previe
 const J8 = ["the panel opens on Updates", "Settings: Open config.toml", "the panel reopens on its view",
   "the editor's launcher missing: the panel stays to say so", "an addon's page: its web page in the browser",
   "the panel reopens on the same page", "back to Updates: its client's AddOns folder"]
+// omad-8c50i.53.
+const J9 = ["Search: bug", "BugGrabber's page, while it reads about it", "the read lands: WowAce says nothing more",
+  "back to Search: an author still ends a result's line"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")
@@ -309,7 +312,8 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j1_/, 4, [J1]],
     [/^Journeys\.test_j4_/, 4, [J4]],
     [/^Journeys\.test_j8_/, 4, [J8]],
-    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J4, J8]],
+    [/^Journeys\.test_j9_/, 4, [J9]],
+    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J4, J8, J9]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

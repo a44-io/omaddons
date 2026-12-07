@@ -1114,6 +1114,15 @@ var COPY = {
 
   // The addon page (1n2p.23, design doc §2.4, §6.3).
   "page.by": "by {author}",
+  // Its byline under the name (omad-8c50i.53): the source, which starts the line, in
+  // sentence case and in the glossary's words (never "git by …").
+  "page.byline": "{source} by {author}",
+  "page.source.gh": "GitHub",
+  "page.source.wowi": "WoWInterface",
+  "page.source.tukui": "Tukui",
+  "page.source.wowace": "WowAce",
+  "page.source.git": "A git repository",
+  "page.source.file": "A file",
   "page.updated": "updated {age}",
   "page.installed": "{version} installed",
   "page.installed.unknown": "installed",

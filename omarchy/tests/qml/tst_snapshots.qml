@@ -1446,6 +1446,20 @@ TestCase {
     shoot("addon-page-reading")
   }
 
+  // A WowAce addon installed nowhere (omad-8c50i.53), over the binary's read of it: no
+  // description, so its byline "WowAce" and why its source says nothing more are two dim
+  // lines, set a paragraph apart.
+  function test_addon_page_no_description() {
+    var scene = everyday()
+    scene.changelog = the("info-wowace")
+    open(scene, "installed")
+    frame.openAddon("BugGrabber", "wowace:bug-grabber")
+    settle(scene)
+    var page = findChild(frame, "page").item
+    compare([page.page.byline, page.page.summary, page.page.why], ["WowAce", "", "Its source says nothing more about it."])
+    shoot("addon-page-no-description")
+  }
+
   // ---------------------------------------------------------------- Backups
 
   function test_backups_loading() {

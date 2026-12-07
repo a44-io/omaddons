@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Eight player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Nine player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -34,12 +34,15 @@ import "JourneyLog.js" as JourneyLog
 //      control that opens a window of its own (the editor once its launcher started, the
 //      browser, the file manager) closes the panel, which reopens where it was; a launcher
 //      that never started keeps it open to say so.
+//   J9 an addon page from Search: what it is, then who made it (omad-8c50i.53): BugGrabber's
+//      page reads its name, "WowAce", then, a paragraph below, "Reading about it…" and
+//      why its source says nothing more; Search's results still end with their authors.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J4 and J8 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J4, J8 and J9 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -115,7 +118,8 @@ TestCase {
     var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyAfterSession(400, false) },
       function() { journeyFindAndInstall(400, false) }, function() { journeyUndoYesterday(400, false) },
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
-      function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) }]
+      function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
+      function() { journeyPageHeader(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -1039,4 +1043,122 @@ TestCase {
   function test_j8_edit_config_then_browse_by_keys_400() { journeyEditConfigThenBrowse(400, false) }
   function test_j8_edit_config_then_browse_by_mouse_540() { journeyEditConfigThenBrowse(540, true) }
   function test_j8_edit_config_then_browse_by_mouse_400() { journeyEditConfigThenBrowse(400, true) }
+
+  // ---- J9 an addon page from Search: what it is, then who made it (omad-8c50i.53)
+
+  // The addon page's header as shown, top to bottom: each line's text, its colour role
+  // (dim or foreground) and where it starts and ends, logged as a note.
+  function headerLines(page) {
+    laidOut()
+    var lines = []
+    for (var name of ["pageTitle", "pageName", "pageFacts", "pageSummary", "pageState"]) {
+      var item = findChild(page, name)
+      if (!item || !item.visible) continue
+      var colour = name === "pageState" ? findChild(item, "alertText").color : item.color
+      var role = Qt.colorEqual(colour, page.dim) ? "dim" : (Qt.colorEqual(colour, page.foreground) ? "foreground" : String(colour))
+      var top = item.mapToItem(page, 0, 0).y
+      lines.push({ "name": name, "text": item.text, "role": role, "top": top, "bottom": top + item.height })
+    }
+    log.note("the header: " + lines.map(function(l) { return l.name + " \"" + l.text + "\" (" + l.role + ")" }).join(" / "))
+    return lines
+  }
+
+  // The wheel over a long list that builds its rows as they show (`rowList`, a long
+  // Search), down until row `at` is built, then until it shows whole.
+  function wheelToRow(at) {
+    var list = child("rowList", frame.currentView)
+    for (var tick = 0; tick < 80 && frame.currentView.rowItem(at) === null; tick++) {
+      laidOut()
+      var centre = list.mapToItem(testCase, list.width / 2, list.height / 2)
+      log.input("wheel", "rowList", "down")
+      mouseWheel(testCase, centre.x, centre.y, 0, -120)
+      tryVerify(function() { return !list.moving }, 2000)
+    }
+    wheelTo(rowTarget(at), list)
+  }
+
+  // Searches for `query` from the Search view, by its field, answered with `answers`.
+  function searchFor(query, mouse, answers) {
+    var field = child("searchField", frame.currentView)
+    if (mouse) click(field)
+    else key("s")
+    waitFor(function() { return field.activeFocus }, 2000, "the search field has the keys")
+    log.input("type", "searchField", query)
+    field.text = query
+    // By keys, Enter searches now; by mouse, the search runs as the name is typed.
+    if (!mouse) key(Qt.Key_Return)
+    waitFor(function() { return ran("search").some(function(l) { return words(l.command).indexOf(query) !== -1 }) }, 2000,
+      "the search for \"" + query + "\" runs")
+    settle(answers)
+    var search = frame.currentView
+    waitFor(function() { return search.rowCount > 0 }, 2000, "results")
+    log.note("results: " + search.rows.map(function(r) { return r.name + " (" + r.meta + ")" }).join("; "))
+    return search
+  }
+
+  function journeyPageHeader(width, mouse) {
+    journal("J9 an addon page from Search: what it is, then who made it", width, mouse)
+    log.step("Search: bug")
+    var answers = quiet("status-updates")
+    answers.search = the("search-catalog")
+    begin(width, answers)
+    if (mouse) click(child("tab_search"))
+    else key("3")
+    settle(answers)
+    var search = searchFor("bug", mouse, answers)
+    var at = -1
+    for (var i = 0; i < search.rows.length; i++) if (search.rows[i].name === "BugGrabber") at = i
+    log.verify(at >= 0, "BugGrabber is a result")
+    log.sees("Search's results")
+
+    log.step("BugGrabber's page, while it reads about it")
+    if (mouse) {
+      if (frame.currentView.scrollsItself) wheelToRow(at)
+      click(rowTarget(at))
+    } else {
+      log.note("the cursor put on row " + at)
+      frame.cursor = at
+      frame.cursorActive = true
+      key(Qt.Key_Return)
+    }
+    waitFor(function() { return frame.topPage !== null }, 2000, "BugGrabber's page opens")
+    var page = frame.current
+    var read = null
+    waitFor(function() { read = runningOf("info"); return read !== null }, 2000, "the page reads about it")
+    log.compare(words(read.command), ["info", "--changelog", "--", "wowace:bug-grabber"], "the page's own read")
+    var lines = headerLines(page)
+    log.compare(lines.map(function(l) { return [l.text, l.role] }),
+      [["BugGrabber", "foreground"], ["WowAce", "dim"], ["Reading about it…", "dim"]], "the name, its source, then the read")
+    log.verify(lines[2].top - lines[1].bottom >= Style.spacing.md, "the read a paragraph below its source: "
+      + (lines[2].top - lines[1].bottom) + " px")
+    log.sees("BugGrabber's page, reading")
+
+    log.step("the read lands: WowAce says nothing more")
+    answerChange("info", "info-wowace")
+    waitFor(function() { return child("pageState", page).text !== Model.copy("page.reading") }, 2000, "the read lands")
+    lines = headerLines(page)
+    log.compare(lines.map(function(l) { return [l.text, l.role] }),
+      [["BugGrabber", "foreground"], ["WowAce", "dim"], ["Its source says nothing more about it.", "dim"]],
+      "the name, its source, then why its source says nothing more")
+    log.verify(lines[2].top - lines[1].bottom >= Style.spacing.md, "the note a paragraph below its source, two dim lines apart: "
+      + (lines[2].top - lines[1].bottom) + " px")
+    log.compare(child("alertText", child("pageState", page)).font.italic, false, "the note upright")
+    log.sees("BugGrabber's page")
+
+    log.step("back to Search: an author still ends a result's line")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Search")
+    answers.search = the("search")
+    search = searchFor("damage meter", mouse, answers)
+    var authored = search.rows.filter(function(r) { return String(r.meta).indexOf(" · by ") !== -1 })
+    log.verify(authored.length > 0, "results that name their authors")
+    for (var r of authored) log.verify(/ · by [^·]+$/.test(r.meta), "the author ends " + r.name + "'s line: " + r.meta)
+    log.sees("Search's results")
+  }
+
+  function test_j9_page_header_by_keys_540() { journeyPageHeader(540, false) }
+  function test_j9_page_header_by_keys_400() { journeyPageHeader(400, false) }
+  function test_j9_page_header_by_mouse_540() { journeyPageHeader(540, true) }
+  function test_j9_page_header_by_mouse_400() { journeyPageHeader(400, true) }
 }

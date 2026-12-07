@@ -1438,9 +1438,10 @@ var COMPAT_WORDS = { "verified": "page.compat.works", "declared": "page.compat.w
 // answers), `reading` and `failed` (that read's state), `errors` (`errors`, reduced),
 // `statusTargets` (`status`'s clients, for their names), `nowMs`, and for its Versions
 // (1n2p.24) `versionsFor` (the client they are open on) and `releasesRead`. The answer:
-//   - the header: `title` (its TOC's title, else its name), `name`, `summary`, `facts`
-//     ("by …", popularity, when it last changed), `source` (a word), `homepage` (a safe
-//     URL or "");
+//   - the header: `title` (its TOC's title, else its name), `name`, `byline` ("WowAce by
+//     Funkeh": its source and who made it, omad-8c50i.53), `summary`, `facts`
+//     (popularity, when it last changed), `source` (a word), `homepage` (a safe URL or
+//     "");
 //   - `clients`: one line per client, where it is installed first (each an Addons-view
 //     row, `row`, so every action runs as it does there), then where it is not, with how
 //     likely the newest release loads there; each line's `actions` (named, with their
@@ -1484,9 +1485,14 @@ function addonPage(input) {
   var firstToc = (info ? info.installed : []).map(function(r) { return r.toc }).filter(function(t) { return !!t })[0] || null
   var about = info && info.about ? info.about : null
 
+  // The byline under the name (omad-8c50i.53): where it comes from, then who made it
+  // ("WowAce by Funkeh"), the source word in sentence case as it starts the line; the
+  // source alone with no author, and "by {author}" (or nothing) with no ref.
+  var author = about && about.author ? str(about.author) : (firstToc && firstToc.author ? str(firstToc.author) : "")
+  var sourceWord = ref ? copy("page.source." + sourceKind(ref)) : ""
+  var byline = sourceWord && author ? copy("page.byline", { "source": sourceWord, "author": author })
+    : (sourceWord || (author ? copy("page.by", { "author": author }) : ""))
   var facts = []
-  if (about && about.author) facts.push(copy("page.by", { "author": about.author }))
-  else if (firstToc && firstToc.author) facts.push(copy("page.by", { "author": firstToc.author }))
   var popularity = about ? popularityText({ "downloads": about.downloads, "stars": about.stars }) : ""
   if (popularity) facts.push(popularity)
   if (about && about.updatedAt) facts.push(copy("page.updated", { "age": sinceText(about.updatedAt, nowMs) || dateText(about.updatedAt) }))
@@ -1642,6 +1648,7 @@ function addonPage(input) {
     "link": link,
     "title": firstToc && firstToc.title ? firstToc.title : (name || link),
     "summary": about && about.summary ? about.summary : (firstToc && firstToc.notes ? firstToc.notes : ""),
+    "byline": byline,
     "facts": facts.join(" · "),
     "source": ref ? (SOURCE_WORDS[sourceKind(ref)] || copy("installed.source.unknown")) : "",
     "homepage": about ? about.homepage : "",
