@@ -10,7 +10,7 @@ set -euo pipefail
 
 # @cmd Run the full local gate: TOML spacing, fmt, clippy, tests, the widget pipeline, ubs on changed files, cargo deny on dependency changes
 # @flag --all  Run cargo deny even when Cargo.toml, Cargo.lock and deny.toml are unchanged, and the widget's QML step when omarchy/ is
-# @meta require-tools ubs,cargo-deny,bun
+# @meta require-tools ubs,jq,cargo-deny,bun
 gate() {
     scripts/gate.sh ${argc_all:+--all}
 }
@@ -22,6 +22,13 @@ gate() {
 # @arg paths+  Files or directories to land
 land() {
     scripts/land.sh -m "$argc_message" ${argc_all:+--all} ${argc_no_push:+--no-push} -- "${argc_paths[@]}"
+}
+
+# @cmd Scan paths with ubs under the project's policy (.ubs.json, --exclude-tests, the baseline in .ubs/): only findings in code a change wrote or edited; exit as ubs's. --rebaseline rewrites the baseline from a complete whole-project scan
+# @arg args~  Paths from the repository root and ubs options (--name=value), or --rebaseline alone
+# @meta require-tools ubs,jq
+ubs() {
+    scripts/ubs.sh ${argc_args[@]+"${argc_args[@]}"}
 }
 
 # @cmd Run the widget pipeline as the gate does, QML step included: envelopes from the binary, bun test, the argv check, qmltestrunner

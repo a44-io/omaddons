@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "exclude": ["omarchy/tests/**", "fuzz/**"],
+  "skip_by_lang": {
+    "rust": [5, 9, 12, 13, 14, 24],
+    "js": [13]
+  }
+}

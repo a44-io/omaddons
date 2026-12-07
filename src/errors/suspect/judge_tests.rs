@@ -2,6 +2,7 @@
 //! 7.2.5 and its three adjustments, the acceptance rows, the examples of 7.2.7, and two
 //! properties over generated inputs: `high` needs every fact known, and taking one fact
 //! away never raises a grade (principle 1).
+#![cfg(test)]
 
 use std::collections::BTreeSet;
 

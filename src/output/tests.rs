@@ -1,4 +1,5 @@
 //! `emit` and the envelope, with in-memory stdout and stderr.
+#![cfg(test)]
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};

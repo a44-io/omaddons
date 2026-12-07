@@ -90,7 +90,7 @@ if ((${#scan[@]})); then
     # gate says so and goes on (CLAUDE.md); every other non-zero exit fails it. The exit is
     # read, never hidden with UBS_ALLOW_NO_SCAN.
     ubs_exit=0
-    ubs "${scan[@]}" || ubs_exit=$?
+    scripts/ubs.sh "${scan[@]}" || ubs_exit=$?
     case $ubs_exit in
         0) ;;
         3) echo "ubs: no file in a language UBS scans (exit 3: nothing scanned, nothing to fix)" >&2 ;;

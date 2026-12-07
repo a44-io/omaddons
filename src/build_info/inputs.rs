@@ -98,6 +98,14 @@ pub const BUILD_ID_EXCLUDED: &[(&str, &str)] = &[
         "Markdown lint and format policy: how prose is committed, never the binary's bytes",
     ),
     (".gitignore", "the repository's ignore list"),
+    (
+        ".ubs.json",
+        "bug scanner policy: what ubs reports, never the binary's bytes",
+    ),
+    (
+        ".ubs",
+        "the bug scanner's baseline of findings already reviewed",
+    ),
     (".claude", "agent settings"),
     (".rumdl_cache", "a Markdown linter's cache"),
     ("lcov.info", "coverage output"),
