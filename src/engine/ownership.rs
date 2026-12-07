@@ -31,6 +31,10 @@
 //! most serious one: protected > linked > case_collision > ownership_conflict >
 //! unmanaged.
 
+// The folders judged are what the AddOns directory holds: no index or slice here may
+// panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -548,6 +552,8 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
     let Some(top) = violations.first() else {
         return Error::internal("an ownership refusal without violations");
     };
+    // A string fact of the top violation, none when it has no such fact.
+    let extra = |key: &str| top.extra.get(key).and_then(Value::as_str);
     let forced = || {
         // Runnable as is: without the failing run's presentation flags.
         let mut retry = crate::cli::fix_argv(argv);
@@ -573,7 +579,7 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
             Vec::new(),
         ),
         (ErrorCode::UnmanagedFolder, "not_a_folder") => {
-            let existing = top.extra["existing"].as_str().unwrap_or(&top.folder);
+            let existing = extra("existing").unwrap_or(&top.folder);
             (
                 format!(
                     "{existing} in AddOns is not a folder, and {} needs its name",
@@ -588,8 +594,9 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
         (ErrorCode::CaseCollision, "case_duplicates") => (
             format!(
                 "AddOns holds folders that differ only in case ({}); the client sees one of them",
-                top.extra["spellings"]
-                    .as_array()
+                top.extra
+                    .get("spellings")
+                    .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
                     .filter_map(serde_json::Value::as_str)
@@ -600,8 +607,8 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
             Vec::new(),
         ),
         (ErrorCode::CaseCollision, _) => {
-            let existing = top.extra["existing"].as_str().unwrap_or_default();
-            match top.extra["owner"].as_str() {
+            let existing = extra("existing").unwrap_or_default();
+            match extra("owner") {
                 Some(owner) => (
                     format!(
                         "{} would install beside {existing}, which {owner} owns",
@@ -624,11 +631,8 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
             let shared = owned_on_shared(
                 &top.folder,
                 &OwnedOn {
-                    target: top.extra["owner_target"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    addon: top.extra["owner"].as_str().unwrap_or_default().to_owned(),
+                    target: extra("owner_target").unwrap_or_default().to_owned(),
+                    addon: extra("owner").unwrap_or_default().to_owned(),
                 },
                 argv,
             );
@@ -639,7 +643,7 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
             )
         }
         (ErrorCode::OwnershipConflict, _) => {
-            let owner = top.extra["owner"].as_str().unwrap_or_default();
+            let owner = extra("owner").unwrap_or_default();
             (
                 format!("{} belongs to {owner}", top.folder),
                 forced(),
@@ -652,7 +656,7 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
             let message = format!("{} is not managed by omaddons", top.folder);
             match adopt {
                 Some(adopt) => {
-                    let existing = top.extra["existing"].as_str().unwrap_or(&top.folder);
+                    let existing = extra("existing").unwrap_or(&top.folder);
                     let fix = Suggestion::command([
                         "omaddons".to_owned(),
                         "adopt".to_owned(),
@@ -681,14 +685,11 @@ fn refusal(violations: &[Violation], argv: &[String], adopt: Option<AdoptFix<'_>
         .collect();
     let mut error = Error::new(
         top.code,
-        if names.len() > 1 {
-            format!(
-                "{message} (and {} more: {})",
-                names.len() - 1,
-                names[1..].join(", ")
-            )
-        } else {
-            message
+        match names.as_slice() {
+            [_, rest @ ..] if !rest.is_empty() => {
+                format!("{message} (and {} more: {})", rest.len(), rest.join(", "))
+            }
+            _ => message,
         },
         fix,
     )
