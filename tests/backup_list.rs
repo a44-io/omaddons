@@ -186,6 +186,18 @@ fn backups_list_newest_first_with_what_each_proves() {
         targets(&verbose)[0]["backups"][0]["addons"],
         json!([{"name": "WeakAuras", "folders": ["WeakAuras", "WeakAurasOptions"], "version": "5.19.2"}])
     );
+    // And whose settings each holds: the seeded files are `Addon<n>.lua`, folders no
+    // addon owns, and none of the recorded WeakAuras's.
+    for backup in targets(&verbose)[0]["backups"].as_array().unwrap() {
+        let files = backup["files"].as_u64().unwrap();
+        let expected: Vec<Value> = (0..files)
+            .map(|n| {
+                json!({"addon": format!("Addon{n}"), "folders": [format!("Addon{n}")], "folders_from": "folder", "captured_version": null})
+            })
+            .collect();
+        assert_eq!(backup["settings"], json!(expected), "{}", backup["id"]);
+    }
+    assert!(b(&auto).get("settings").is_none(), "settings only with -v");
 }
 
 #[test]
@@ -498,6 +510,9 @@ fn listing_two_hundred_backups_reads_only_their_metadata() {
         "listed from backup.json and the manifests' presence"
     );
     assert_eq!(ids.first().unwrap().to_string(), t["backups"][0]["id"]);
+    // Whose settings each holds is `-v`'s: a plain listing writes no settings cache.
+    let settings_cache = home.env.cache().join("omaddons/backup_settings.json");
+    assert!(!settings_cache.exists(), "{}", settings_cache.display());
     for id in &ids {
         let dir = backup_dir(&retail, id);
         fs::set_permissions(dir.join("manifest.json"), fs::Permissions::from_mode(0o644)).unwrap();

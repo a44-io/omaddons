@@ -30,6 +30,7 @@ mod backup_folder_unreadable;
 mod backup_import;
 mod backup_list;
 mod backup_prune;
+mod backup_settings;
 mod backup_unreadable;
 mod backup_verify;
 mod barrier_crash;

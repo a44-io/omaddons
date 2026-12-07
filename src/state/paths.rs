@@ -531,6 +531,12 @@ impl Paths {
         self.cache.join("backups.json")
     }
 
+    /// Which SavedVariables folders each backup holds, read from its manifest once
+    /// (`backup list -v`'s `settings`).
+    pub fn backup_settings(&self) -> PathBuf {
+        self.cache.join("backup_settings.json")
+    }
+
     /// The history projection `status --cached` reads its last change from.
     pub fn history_tail(&self) -> PathBuf {
         self.cache.join("history_tail.json")

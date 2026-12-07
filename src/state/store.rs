@@ -152,6 +152,7 @@ pub const KINDS: &[KindRow] = &[
     KindRow::of::<crate::backup::export::ExportedMeta>(),
     KindRow::of::<crate::backup::AddonsFile>(),
     KindRow::of::<crate::backup::inventory::InventoryFile>(),
+    KindRow::of::<crate::backup::settings::HeldFile>(),
     KindRow::of::<super::history_tail::HistoryTail>(),
     KindRow::of::<crate::errors::memo::ErrorsMemo>(),
     KindRow::of::<crate::errors::ledger::ErrorsLedger>(),

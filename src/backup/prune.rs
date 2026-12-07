@@ -521,6 +521,7 @@ mod tests {
             dir: std::path::PathBuf::from(format!("/backups/{id}")),
             restorable: true,
             busy: false,
+            manifest_stamp: None,
         }
     }
 

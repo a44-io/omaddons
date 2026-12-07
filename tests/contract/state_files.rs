@@ -58,6 +58,7 @@ fn kind_of(file: &Path, paths: &Paths, clients: &[ClientPaths]) -> Option<&'stat
         (paths.wowi_index(), "wowi_index"),
         (paths.export_memo(), "export_memo"),
         (paths.backup_inventory(), "backup_inventory"),
+        (paths.backup_settings(), "backup_settings"),
         (paths.history_tail(), "history_tail"),
         (paths.errors_memo(), "errors_memo"),
         (paths.errors_ledger(), "errors_ledger"),

@@ -844,6 +844,8 @@ fn publish(
             actor: req.actor,
         },
     );
+    // Whose settings it holds, from the manifest it just wrote.
+    super::settings::record(paths, &key, id, &scanned.manifest, &dir);
     Ok(Created {
         meta,
         dir,

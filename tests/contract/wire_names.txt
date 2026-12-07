@@ -609,6 +609,7 @@ enum backup create data.targets[].backup.consistency best_effort,stable
 enum backup create data.targets[].backup.integrity damaged,metadata_only,verified
 enum backup create data.targets[].backup.kind auto,before_restore,imported,manual,recovered
 enum backup create data.targets[].backup.reflinked all,none,some
+enum backup create data.targets[].backup.settings[].folders_from backup,folder,installed
 enum backup create data.targets[].backup.trigger post_session,pre_change
 enum backup create data.targets[].error.code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
 enum backup create data.targets[].skipped.reason done_today,in_progress,no_reflink,no_wtf,off,running,space_low,unchanged
@@ -622,6 +623,7 @@ enum backup data.targets[].backups[].consistency best_effort,stable
 enum backup data.targets[].backups[].integrity damaged,metadata_only,verified
 enum backup data.targets[].backups[].kind auto,before_restore,imported,manual,recovered
 enum backup data.targets[].backups[].reflinked all,none,some
+enum backup data.targets[].backups[].settings[].folders_from backup,folder,installed
 enum backup data.targets[].backups[].trigger post_session,pre_change
 enum backup data.targets[].error.code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
 enum backup export data.backup.actor agent,human,widget
@@ -630,6 +632,7 @@ enum backup export data.backup.consistency best_effort,stable
 enum backup export data.backup.integrity damaged,metadata_only,verified
 enum backup export data.backup.kind auto,before_restore,imported,manual,recovered
 enum backup export data.backup.reflinked all,none,some
+enum backup export data.backup.settings[].folders_from backup,folder,installed
 enum backup export data.backup.trigger post_session,pre_change
 enum backup export data.verified_against capture,computed_at_export,import,later
 enum backup import data.backup.actor agent,human,widget
@@ -638,6 +641,7 @@ enum backup import data.backup.consistency best_effort,stable
 enum backup import data.backup.integrity damaged,metadata_only,verified
 enum backup import data.backup.kind auto,before_restore,imported,manual,recovered
 enum backup import data.backup.reflinked all,none,some
+enum backup import data.backup.settings[].folders_from backup,folder,installed
 enum backup import data.backup.trigger post_session,pre_change
 enum backup import data.source.family cata,cata-legacy,forever,mainline,mists,mists-legacy,tbc,tbc-legacy,titan,unknown,vanilla,vanilla-legacy,wrath,wrath-legacy
 enum backup list data.targets[].auto.capability supported,unknown,unsupported
@@ -649,6 +653,7 @@ enum backup list data.targets[].backups[].consistency best_effort,stable
 enum backup list data.targets[].backups[].integrity damaged,metadata_only,verified
 enum backup list data.targets[].backups[].kind auto,before_restore,imported,manual,recovered
 enum backup list data.targets[].backups[].reflinked all,none,some
+enum backup list data.targets[].backups[].settings[].folders_from backup,folder,installed
 enum backup list data.targets[].backups[].trigger post_session,pre_change
 enum backup list data.targets[].error.code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
 enum backup prune data.approval.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
@@ -1605,6 +1610,16 @@ file backup_manifest entries[].path string!
 file backup_manifest entries[].sha256 string?!
 file backup_manifest entries[].size integer! minimum=0
 file backup_manifest schema_version string!
+file backup_settings . object
+file backup_settings 1.0
+file backup_settings schema_version string!
+file backup_settings targets object!
+file backup_settings targets{} object
+file backup_settings targets{}{} object
+file backup_settings targets{}{}.folders array!
+file backup_settings targets{}{}.folders[] string
+file backup_settings targets{}{}.manifest_bytes integer! minimum=0
+file backup_settings targets{}{}.manifest_mtime_ns integer!
 file discovery_cache . object
 file discovery_cache 1.4
 file discovery_cache basis string!
@@ -6612,6 +6627,13 @@ output backup create data.targets[].backup.qualifying boolean!
 output backup create data.targets[].backup.reason string?! max_length=200
 output backup create data.targets[].backup.reflinked string?!
 output backup create data.targets[].backup.restorable boolean!
+output backup create data.targets[].backup.settings array?
+output backup create data.targets[].backup.settings[] object
+output backup create data.targets[].backup.settings[].addon string!
+output backup create data.targets[].backup.settings[].captured_version string?!
+output backup create data.targets[].backup.settings[].folders array!
+output backup create data.targets[].backup.settings[].folders[] string
+output backup create data.targets[].backup.settings[].folders_from string!
 output backup create data.targets[].backup.trigger string?!
 output backup create data.targets[].backup.unsettled integer?! minimum=0
 output backup create data.targets[].backup.verified_at string?!
@@ -6671,6 +6693,13 @@ output backup data.targets[].backups[].qualifying boolean!
 output backup data.targets[].backups[].reason string?! max_length=200
 output backup data.targets[].backups[].reflinked string?!
 output backup data.targets[].backups[].restorable boolean!
+output backup data.targets[].backups[].settings array?
+output backup data.targets[].backups[].settings[] object
+output backup data.targets[].backups[].settings[].addon string!
+output backup data.targets[].backups[].settings[].captured_version string?!
+output backup data.targets[].backups[].settings[].folders array!
+output backup data.targets[].backups[].settings[].folders[] string
+output backup data.targets[].backups[].settings[].folders_from string!
 output backup data.targets[].backups[].trigger string?!
 output backup data.targets[].backups[].unsettled integer?! minimum=0
 output backup data.targets[].backups[].verified_at string?!
@@ -6718,6 +6747,13 @@ output backup export data.backup.qualifying boolean!
 output backup export data.backup.reason string?! max_length=200
 output backup export data.backup.reflinked string?!
 output backup export data.backup.restorable boolean!
+output backup export data.backup.settings array?
+output backup export data.backup.settings[] object
+output backup export data.backup.settings[].addon string!
+output backup export data.backup.settings[].captured_version string?!
+output backup export data.backup.settings[].folders array!
+output backup export data.backup.settings[].folders[] string
+output backup export data.backup.settings[].folders_from string!
 output backup export data.backup.trigger string?!
 output backup export data.backup.unsettled integer?! minimum=0
 output backup export data.backup.verified_at string?!
@@ -6760,6 +6796,13 @@ output backup import data.backup.qualifying boolean!
 output backup import data.backup.reason string?! max_length=200
 output backup import data.backup.reflinked string?!
 output backup import data.backup.restorable boolean!
+output backup import data.backup.settings array?
+output backup import data.backup.settings[] object
+output backup import data.backup.settings[].addon string!
+output backup import data.backup.settings[].captured_version string?!
+output backup import data.backup.settings[].folders array!
+output backup import data.backup.settings[].folders[] string
+output backup import data.backup.settings[].folders_from string!
 output backup import data.backup.trigger string?!
 output backup import data.backup.unsettled integer?! minimum=0
 output backup import data.backup.verified_at string?!
@@ -6814,6 +6857,13 @@ output backup list data.targets[].backups[].qualifying boolean!
 output backup list data.targets[].backups[].reason string?! max_length=200
 output backup list data.targets[].backups[].reflinked string?!
 output backup list data.targets[].backups[].restorable boolean!
+output backup list data.targets[].backups[].settings array?
+output backup list data.targets[].backups[].settings[] object
+output backup list data.targets[].backups[].settings[].addon string!
+output backup list data.targets[].backups[].settings[].captured_version string?!
+output backup list data.targets[].backups[].settings[].folders array!
+output backup list data.targets[].backups[].settings[].folders[] string
+output backup list data.targets[].backups[].settings[].folders_from string!
 output backup list data.targets[].backups[].trigger string?!
 output backup list data.targets[].backups[].unsettled integer?! minimum=0
 output backup list data.targets[].backups[].verified_at string?!

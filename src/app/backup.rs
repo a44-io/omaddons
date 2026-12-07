@@ -38,6 +38,7 @@ use crate::backup::fs::CloneHint;
 use crate::backup::import;
 use crate::backup::inventory::{self, AutoLast, Capability, Inventory, Ring};
 use crate::backup::prune::{self, PruneOpts, PruneReport, Pruned};
+use crate::backup::settings::Held;
 use crate::backup::{
     self, BackupKind, BackupMeta, BackupRef, Baseline, Consistency, ID_PREFIX_MIN, ImportSource,
     Integrity, Reflinked, Trigger,
@@ -66,6 +67,7 @@ use crate::state::config::AutoBackup;
 use crate::state::doorbell;
 use crate::state::history::{self, BackupNote, HistoryEntry, TxResult};
 use crate::state::paths::{ClientPaths, Paths};
+use crate::state::records::load_record;
 use crate::state::registry::RegistryEntry;
 
 /// `backup`'s actions.
@@ -244,7 +246,7 @@ const LIST_HELP: &str = "\
 Examples:
   omaddons backup list
   omaddons backup list -t retail --limit 5
-  omaddons backup list 01M6Q2VA -v      one backup, with the addon versions it holds
+  omaddons backup list 01M6Q2VA -v      one backup, with whose settings it holds
 
 Sizes are apparent: on btrfs and xfs a backup initially shares its data with the
 live WTF/, so the free space beside them says what is really left. -t naming a client
@@ -359,9 +361,14 @@ pub struct BackupItem {
     pub qualifying: bool,
     /// A restore, export or verify held it when listed.
     pub busy: bool,
-    /// With `-v`: the managed addons when it was captured.
+    /// With `-v`: the addons omaddons managed when it was captured, whether or not it
+    /// holds their settings (`settings` says whose it holds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub addons: Option<Vec<AddonView>>,
+    /// With `-v`: whose SavedVariables it holds, every addon and folder, each as `backup
+    /// restore --addon` resolves its name; `null` when its manifest cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Option<Vec<SettingsView>>>,
 }
 
 /// An addon a backup's capture recorded.
@@ -370,6 +377,25 @@ pub struct AddonView {
     pub name: String,
     pub folders: Vec<FolderName>,
     pub version: Option<String>,
+}
+
+/// An addon or folder whose SavedVariables a backup holds (omad-8c50i.61): `backup
+/// restore <id> --addon <addon>` puts them back, with `folder:` before the name when
+/// `folders_from` is `folder`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SettingsView {
+    /// The name `--addon` resolves to: the addon's, or a folder's own name for a folder
+    /// listed alone.
+    pub addon: String,
+    /// The folders that name resolves to whose SavedVariables files the backup holds.
+    pub folders: Vec<FolderName>,
+    /// Where those folders came from: `backup` (the addon as the backup recorded it),
+    /// `installed` (managed now, not in the backup's record), or `folder` (a folder
+    /// listed alone).
+    pub folders_from: FoldersFrom,
+    /// The version that wrote them, when the backup recorded that addon (for a folder
+    /// listed alone, its recorded owner's).
+    pub captured_version: Option<String>,
 }
 
 /// `backup list`'s outcome.
@@ -458,19 +484,25 @@ impl Outcome for BackupListOutcome {
                 )?;
             }
             for item in &target.backups {
-                let Some(addons) = &item.addons else {
-                    continue;
-                };
-                let names: Vec<String> = addons
-                    .iter()
-                    .map(|a| match &a.version {
-                        Some(v) => format!("{} {v}", a.name),
-                        None => a.name.clone(),
-                    })
-                    .collect();
-                if !names.is_empty() {
-                    let id = super::history::short_id(&item.id.to_string());
-                    writeln!(w, "  {id} addons: {}", names.join(", "))?;
+                let id = super::history::short_id(&item.id.to_string());
+                if let Some(addons) = &item.addons {
+                    let names: Vec<String> = addons
+                        .iter()
+                        .map(|a| match &a.version {
+                            Some(v) => format!("{} {v}", a.name),
+                            None => a.name.clone(),
+                        })
+                        .collect();
+                    if !names.is_empty() {
+                        writeln!(w, "  {id} addons: {}", names.join(", "))?;
+                    }
+                }
+                if let Some(settings) = &item.settings {
+                    writeln!(
+                        w,
+                        "  {id} addon settings: {}",
+                        settings_line(settings.as_deref())
+                    )?;
                 }
             }
         }
@@ -671,6 +703,9 @@ pub fn list(ctx: &Context, args: &BackupListArgs) -> Result<BackupListOutcome> {
         command: ctx.command,
         actor: ctx.actor,
     };
+    // `-v` alone reads and writes the settings cache: a plain listing opens no manifest
+    // (M3-D47).
+    let mut held = verbose.then(|| Held::load(&world.paths));
     for (owner, backups) in listed {
         labels.push(owner.label());
         let backups = match backups {
@@ -692,7 +727,14 @@ pub fn list(ctx: &Context, args: &BackupListArgs) -> Result<BackupListOutcome> {
             show,
             verbose,
         };
-        targets.push(target(&world.paths, owner, &backups, &view, ring));
+        targets.push(target(
+            &world.paths,
+            owner,
+            &backups,
+            &view,
+            ring,
+            held.as_mut(),
+        ));
         // A client no longer installed takes no new backup.
         if let Owner::Found(d) = owner
             && stale(d, &backups, crate::clock::now())
@@ -702,6 +744,9 @@ pub fn list(ctx: &Context, args: &BackupListArgs) -> Result<BackupListOutcome> {
                 ["omaddons", "backup", "create", "-t", d.target.id.as_str()],
             ));
         }
+    }
+    if let Some(held) = held {
+        held.write(&world.paths);
     }
     Ok(BackupListOutcome {
         data: BackupListData { targets },
@@ -907,13 +952,15 @@ struct View {
 }
 
 /// One target's listing; `snapshot_bytes` and `auto` from the validated inventory
-/// projection (rebuilt when stale, which rings the doorbell for `ring`).
+/// projection (rebuilt when stale, which rings the doorbell for `ring`). With `-v`,
+/// `held` (the settings cache) gives each shown backup's `settings`.
 fn target(
     paths: &Paths,
     owner: Owner<'_>,
     backups: &[BackupRef],
     view: &View,
     ring: Ring<'_>,
+    held: Option<&mut Held>,
 ) -> BackupTarget {
     let client = ClientPaths::new(owner.client_dir());
     let projection = owner.key().map(
@@ -929,13 +976,36 @@ fn target(
         .iter()
         .filter_map(|b| b.meta.as_ref().map(|m| m.bytes))
         .sum();
-    let shown: Vec<BackupItem> = backups
+    let mut shown: Vec<BackupItem> = Vec::new();
+    let mut held = held;
+    let key = owner.key();
+    // Whose settings `--addon` resolves against: the client's record now.
+    let record = held
+        .is_some()
+        .then(|| key.and_then(|k| load_record(paths, &k).ok()))
+        .flatten()
+        .map(|loaded| loaded.value);
+    for b in backups
         .iter()
         // ubs:ignore — comparing backup ids, not secrets
         .filter(|b| view.show.is_none_or(|id| id == b.id))
         .take(view.limit.unwrap_or(usize::MAX))
-        .map(|b| item(b, view.verbose))
-        .collect();
+    {
+        let mut entry = item(b);
+        if view.verbose {
+            let captured = b.addons();
+            entry.addons = Some(addon_views(captured.as_ref()));
+            if let Some(held) = held.as_deref_mut() {
+                entry.settings = Some(held.of(key.as_ref(), b).map(|folders| {
+                    super::restore_addons::settings_of(captured, folders, record.as_ref())
+                }));
+            }
+        }
+        shown.push(entry);
+    }
+    if let (Some(held), Some(key)) = (held, key) {
+        held.listed(key, backups.iter().map(|b| b.id));
+    }
     let auto = projection
         .as_ref()
         .map(|p| p.auto.clone())
@@ -957,22 +1027,24 @@ fn target(
     }
 }
 
-fn item(b: &BackupRef, verbose: bool) -> BackupItem {
-    let m = b.meta.as_ref();
-    let addons = verbose.then(|| {
-        b.addons()
-            .map(|file| {
-                file.addons
-                    .into_iter()
-                    .map(|a| AddonView {
-                        name: a.name,
-                        folders: a.folders,
-                        version: a.version,
-                    })
-                    .collect()
+/// The addons a backup's record names (`-v`'s `addons`); none when it has no record.
+fn addon_views(file: Option<&backup::AddonsFile>) -> Vec<AddonView> {
+    file.map(|file| {
+        file.addons
+            .iter()
+            .map(|a| AddonView {
+                name: a.name.clone(),
+                folders: a.folders.clone(),
+                version: a.version.clone(),
             })
-            .unwrap_or_default()
-    });
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// A backup as `backup list` shows it without `-v`.
+fn item(b: &BackupRef) -> BackupItem {
+    let m = b.meta.as_ref();
     BackupItem {
         id: b.id,
         created_at: m.map(|m| m.created_at),
@@ -993,7 +1065,27 @@ fn item(b: &BackupRef, verbose: bool) -> BackupItem {
         restorable: b.restorable,
         qualifying: b.qualifying,
         busy: b.busy,
-        addons,
+        addons: None,
+        settings: None,
+    }
+}
+
+/// A backup's `settings` in the human view: each name (a folder listed alone marked
+/// "(folder)", an addon with the version that wrote them), `none`, or `unreadable` when
+/// its manifest could not be read.
+fn settings_line(settings: Option<&[SettingsView]>) -> String {
+    match settings {
+        None => "unreadable".to_owned(),
+        Some([]) => "none".to_owned(),
+        Some(entries) => entries
+            .iter()
+            .map(|s| match (&s.folders_from, &s.captured_version) {
+                (FoldersFrom::Folder, _) => format!("{} (folder)", s.addon),
+                (_, Some(v)) => format!("{} {v}", s.addon),
+                (_, None) => s.addon.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
     }
 }
 
@@ -1824,8 +1916,9 @@ fn published(created: &Created) -> BackupItem {
         restorable: meta.integrity != Integrity::Damaged && !meta.wtf_outside_client,
         qualifying: backup::qualifying(meta),
         busy: false,
+        manifest_stamp: None,
     };
-    item(&b, false)
+    item(&b)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3151,7 +3244,7 @@ pub fn export_backup(ctx: &Context, args: &BackupExportArgs) -> Result<BackupExp
         data: BackupExportData {
             dry_run: ctx.dry_run,
             target: owner.target_ref(),
-            backup: item(&backup, false),
+            backup: item(&backup),
             file,
             files: plan.files,
             bytes: plan.bytes,
@@ -3312,10 +3405,7 @@ pub fn import_backup(ctx: &Context, args: &BackupImportArgs) -> Result<BackupImp
         key: target.key,
         mode: None,
     };
-    data.backup = listed
-        .iter()
-        .find(|b| b.id == created.meta.id)
-        .map(|b| item(b, false));
+    data.backup = listed.iter().find(|b| b.id == created.meta.id).map(item);
     Ok(BackupImportOutcome { data, warnings })
 }
 
@@ -3430,6 +3520,7 @@ mod tests {
             restorable: false,
             qualifying: false,
             busy: false,
+            manifest_stamp: None,
         };
         let plans = [PrunePlan {
             d: &d,

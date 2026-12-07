@@ -4,16 +4,19 @@
 //! partial restore, in the whole restore's order (reserve, plan, refuse a running client,
 //! preview or compare `--if-match`, begin with the exchange probed, restore, retention).
 
+use std::collections::BTreeMap;
+
 use super::approval::Approval;
 use super::backup::{
     AddonRestore, BackupRestoreArgs, BackupRestoreData, BackupRestoreOutcome, FoldersFrom,
-    RestoreMode, RestoreSource, bound_preview, meta_digest, named_backup, retain_source,
-    target_ref,
+    RestoreMode, RestoreSource, SettingsView, bound_preview, meta_digest, named_backup,
+    retain_source, target_ref,
 };
 use super::intent::{IntentTarget, StorableArgs};
 use super::precondition::{AddonsPart, RestoreBinding, check, of_restore_addons, preview_argv};
 use super::world::World;
-use crate::backup::{AddonProvenance, AddonsFile, BackupRef, EntryKind, Manifest};
+use crate::backup::settings::held_folders;
+use crate::backup::{AddonProvenance, AddonsFile, BackupRef, Manifest};
 use crate::cli::Context;
 use crate::contract::actions::Action;
 use crate::engine::Binding;
@@ -196,13 +199,18 @@ pub fn run(ctx: &Context, args: &BackupRestoreArgs) -> Result<BackupRestoreOutco
 
 /// What a backup says of its addons: its addon record (`addons.json`; empty when it has
 /// none, as an older backup may), and the folders whose SavedVariables files its manifest
-/// holds, by lowercase name, spelled as the files are.
-struct Names {
+/// holds where the game reads them (`backup::settings::held_folders`), by lowercase name,
+/// spelled as the files are.
+pub(crate) struct Names {
     captured: AddonsFile,
-    folders: std::collections::BTreeMap<String, FolderName>,
+    folders: BTreeMap<String, FolderName>,
 }
 
 impl Names {
+    pub(crate) fn new(captured: AddonsFile, folders: BTreeMap<String, FolderName>) -> Self {
+        Self { captured, folders }
+    }
+
     fn read(backup: &BackupRef) -> Result<Self> {
         let captured = store::load::<AddonsFile>(&backup.dir.join("addons.json"))
             .ok()
@@ -212,35 +220,7 @@ impl Names {
         let manifest = store::load::<Manifest>(&backup.dir.join("manifest.json"))?
             .map(|loaded| loaded.value)
             .unwrap_or_default();
-        let mut folders = std::collections::BTreeMap::new();
-        for entry in manifest
-            .entries
-            .iter()
-            .filter(|e| e.kind == EntryKind::File)
-        {
-            let mut parts = entry.path.rsplit('/');
-            let (Some(name), Some(dir)) = (parts.next(), parts.next()) else {
-                continue;
-            };
-            if !dir.eq_ignore_ascii_case("SavedVariables") {
-                continue;
-            }
-            let lower = name.to_ascii_lowercase();
-            let Some(stem) = [".lua.bak", ".lua"]
-                .into_iter()
-                .find_map(|suffix| lower.strip_suffix(suffix).map(str::len))
-            else {
-                continue;
-            };
-            let Some(folder) = name.get(..stem).and_then(|s| FolderName::new(s).ok()) else {
-                continue;
-            };
-            if folder.key() == "savedvariables" {
-                continue;
-            }
-            folders.entry(folder.key().to_owned()).or_insert(folder);
-        }
-        Ok(Self { captured, folders })
+        Ok(Self::new(captured, held_folders(&manifest)))
     }
 
     /// The backup's folder named `name` (any case): one it holds SavedVariables of, or one
@@ -260,6 +240,83 @@ impl Names {
 
 /// The prefix that names one folder's settings only: `--addon folder:WeakAurasOptions`.
 const FOLDER: &str = "folder:";
+
+/// `backup list -v`'s `settings` (omad-8c50i.61): every addon and folder whose
+/// SavedVariables files the backup holds, each as `--addon` resolves its name, by calling
+/// [`resolve`] itself, so the two cannot disagree. `record` is the client's record now.
+///
+/// 1. Each addon of the backup's record, by its name;
+/// 2. each addon managed now that step 1 did not give, by its name;
+/// 3. each held folder no entry above names, alone (`folder:<F>`).
+///
+/// An entry keeps only the folders the backup holds settings of, and is left out when
+/// that leaves none, or when `--addon` refuses its name (`ref_ambiguous`). One entry per
+/// name (as [`merge`] keeps them), sorted ignoring ASCII case.
+pub(crate) fn settings(names: &Names, record: Option<&TargetRecord>) -> Vec<SettingsView> {
+    // A refusal is only left out, never shown, but its alternatives are still commands.
+    let alternative = |request: &str| -> Vec<String> {
+        ["omaddons", "backup", "restore", "--addon", request]
+            .map(str::to_owned)
+            .to_vec()
+    };
+    let held = |request: &str| {
+        let mut one = resolve(request, names, record, &alternative, "").ok()?;
+        one.folders.retain(|f| names.folders.contains_key(f.key()));
+        (!one.folders.is_empty()).then_some(one)
+    };
+    let mut resolved: Vec<Resolved> = Vec::new();
+    for addon in &names.captured.addons {
+        if let Some(one) = held(&addon.name) {
+            merge(&mut resolved, one);
+        }
+    }
+    for addon in record.map(|r| r.addons.values()).into_iter().flatten() {
+        if resolved
+            .iter()
+            .any(|r| r.addon.eq_ignore_ascii_case(&addon.name))
+        {
+            continue;
+        }
+        if let Some(one) = held(&addon.name) {
+            merge(&mut resolved, one);
+        }
+    }
+    // A folder alone is its own entry, never merged into an addon's of the same name:
+    // `folder:<F>` restores it, not `<F>`.
+    let mut alone = Vec::new();
+    for folder in names.folders.values() {
+        let named = resolved
+            .iter()
+            .any(|r| r.folders.iter().any(|f| f.key() == folder.key()));
+        if !named && let Some(one) = held(&format!("{FOLDER}{}", folder.as_str())) {
+            alone.push(one);
+        }
+    }
+    resolved.extend(alone);
+    resolved.sort_by(|a, b| {
+        (a.addon.to_ascii_lowercase(), a.from == FoldersFrom::Folder)
+            .cmp(&(b.addon.to_ascii_lowercase(), b.from == FoldersFrom::Folder))
+    });
+    resolved
+        .into_iter()
+        .map(|r| SettingsView {
+            addon: r.addon,
+            folders: r.folders,
+            folders_from: r.from,
+            captured_version: r.captured_version,
+        })
+        .collect()
+}
+
+/// [`settings`] of a backup whose addon record is `captured` (none for an older backup
+/// without one) and whose manifest holds the folders `held`.
+pub(crate) fn settings_of(
+    captured: Option<AddonsFile>,
+    held: BTreeMap<String, FolderName>,
+    record: Option<&TargetRecord>,
+) -> Vec<SettingsView> {
+    settings(&Names::new(captured.unwrap_or_default(), held), record)
+}
 
 /// Resolves `request` (M3-D27): `folder:<F>`, that folder of the backup only; else an
 /// addon of the backup's record by name, ref or folder (the folders it owned then); else an addon
@@ -799,6 +856,224 @@ mod tests {
         let err = resolved("weak", &backup, None).unwrap_err();
         let first = err.alternatives[0].argv().unwrap().last().unwrap().clone();
         assert!(first.to_ascii_lowercase().contains("weak"), "{first}");
+    }
+
+    /// One `settings` entry: (addon, folders_from, folders, captured_version).
+    type Entry = (
+        &'static str,
+        FoldersFrom,
+        Vec<FolderName>,
+        Option<&'static str>,
+    );
+
+    /// `backup list -v`'s `settings`, case by case: every addon and folder whose files the
+    /// backup holds, each as `--addon` resolves its own name, cut to the held folders;
+    /// every held folder in exactly one entry.
+    #[test]
+    fn settings_name_each_held_folder_once_as_addon_resolves_it() {
+        type Addon = (
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static [&'static str],
+        );
+        /// (case, the backup's addon record, the folders it holds files of, the record
+        /// now, the entries).
+        type Case<'a> = (
+            &'a str,
+            &'a [Addon],
+            &'a [&'a str],
+            Option<&'a [Addon]>,
+            Vec<Entry>,
+        );
+        let wa: Addon = (
+            "WeakAuras",
+            "gh:o/WeakAuras",
+            "5",
+            &["WeakAuras", "WeakAurasOptions"],
+        );
+        let cases: &[Case<'_>] = &[
+            (
+                "recorded_with_files",
+                &[wa],
+                &["WeakAuras", "WeakAurasOptions"],
+                Some(&[wa]),
+                vec![(
+                    "WeakAuras",
+                    FoldersFrom::Backup,
+                    folders(&["WeakAuras", "WeakAurasOptions"]),
+                    Some("5"),
+                )],
+            ),
+            (
+                "recorded_without_files",
+                &[("BugGrabber", "gh:o/BugGrabber", "1", &["!BugGrabber"])],
+                &[],
+                None,
+                vec![],
+            ),
+            (
+                "recorded_partial",
+                &[wa],
+                &["weakauras"],
+                Some(&[wa]),
+                // The folder as the files spell it.
+                vec![(
+                    "WeakAuras",
+                    FoldersFrom::Backup,
+                    folders(&["weakauras"]),
+                    Some("5"),
+                )],
+            ),
+            (
+                "managed_now_not_recorded",
+                &[],
+                &["Plater"],
+                Some(&[("Plater", "gh:o/Plater", "2", &["Plater", "Plater_Media"])]),
+                vec![("Plater", FoldersFrom::Installed, folders(&["Plater"]), None)],
+            ),
+            (
+                "unmanaged_folder",
+                &[wa],
+                &["Details"],
+                Some(&[wa]),
+                vec![("Details", FoldersFrom::Folder, folders(&["Details"]), None)],
+            ),
+            (
+                "blizzard_folder",
+                &[],
+                &["Blizzard_CombatLog"],
+                None,
+                vec![(
+                    "Blizzard_CombatLog",
+                    FoldersFrom::Folder,
+                    folders(&["Blizzard_CombatLog"]),
+                    None,
+                )],
+            ),
+            (
+                "removed_since_backup",
+                &[wa],
+                &["WeakAuras"],
+                None,
+                vec![(
+                    "WeakAuras",
+                    FoldersFrom::Backup,
+                    folders(&["WeakAuras"]),
+                    Some("5"),
+                )],
+            ),
+            (
+                "ambiguous_owner_now",
+                &[wa],
+                &["WeakAuras", "WeakAurasOptions"],
+                Some(&[
+                    ("WeakAuras", "gh:o/WeakAuras", "6", &["WeakAuras"]),
+                    ("Opts", "gh:o/Opts", "1", &["Opts", "WeakAurasOptions"]),
+                ]),
+                vec![
+                    (
+                        "Opts",
+                        FoldersFrom::Installed,
+                        folders(&["WeakAurasOptions"]),
+                        None,
+                    ),
+                    (
+                        "WeakAuras",
+                        FoldersFrom::Folder,
+                        folders(&["WeakAuras"]),
+                        Some("5"),
+                    ),
+                ],
+            ),
+            (
+                // `Foo` restores FooCore; `folder:Foo` the folder named Foo.
+                "same_name_two_ways",
+                &[("Foo", "gh:o/Foo", "3", &["FooCore"])],
+                &["Foo", "FooCore"],
+                None,
+                vec![
+                    ("Foo", FoldersFrom::Backup, folders(&["FooCore"]), Some("3")),
+                    ("Foo", FoldersFrom::Folder, folders(&["Foo"]), None),
+                ],
+            ),
+            (
+                "sorted_ignoring_case",
+                &[],
+                &["zeta", "Alpha", "beta"],
+                None,
+                vec![
+                    ("Alpha", FoldersFrom::Folder, folders(&["Alpha"]), None),
+                    ("beta", FoldersFrom::Folder, folders(&["beta"]), None),
+                    ("zeta", FoldersFrom::Folder, folders(&["zeta"]), None),
+                ],
+            ),
+            ("empty_manifest", &[wa], &[], Some(&[wa]), vec![]),
+        ];
+        for (case, captured, files, now, expected) in cases {
+            let backup = names(captured, files);
+            let now = now.map(record);
+            let got = settings(&backup, now.as_ref());
+            let entries: Vec<(&str, FoldersFrom, &[FolderName], Option<&str>)> = got
+                .iter()
+                .map(|s| {
+                    (
+                        s.addon.as_str(),
+                        s.folders_from,
+                        s.folders.as_slice(),
+                        s.captured_version.as_deref(),
+                    )
+                })
+                .collect();
+            let expected: Vec<(&str, FoldersFrom, &[FolderName], Option<&str>)> = expected
+                .iter()
+                .map(|(addon, from, f, version)| (*addon, *from, f.as_slice(), *version))
+                .collect();
+            assert_eq!(entries, expected, "{case}");
+            for s in &got {
+                let request = if s.folders_from == FoldersFrom::Folder {
+                    format!("{FOLDER}{}", s.addon)
+                } else {
+                    s.addon.clone()
+                };
+                let mut r = resolved(&request, &backup, now.as_ref()).unwrap();
+                r.folders.retain(|f| backup.folders.contains_key(f.key()));
+                assert_eq!(
+                    (&r.addon, r.from, &r.folders, &r.captured_version),
+                    (&s.addon, s.folders_from, &s.folders, &s.captured_version),
+                    "{case}: --addon {request}"
+                );
+            }
+            for folder in backup.folders.values() {
+                let holding = got
+                    .iter()
+                    .filter(|s| s.folders.iter().any(|f| f.key() == folder.key()))
+                    .count();
+                assert_eq!(holding, 1, "{case}: {folder} in {holding} entries");
+            }
+        }
+    }
+
+    /// A backup without `addons.json` (an older one) lists what is managed now and each
+    /// folder alone.
+    #[test]
+    fn a_backup_without_its_addon_record_lists_by_today_s_record() {
+        let held: BTreeMap<String, FolderName> = folders(&["Plater", "Details"])
+            .into_iter()
+            .map(|f| (f.key().to_owned(), f))
+            .collect();
+        let now = record(&[("Plater", "gh:o/Plater", "2", &["Plater"])]);
+        let got: Vec<(String, FoldersFrom)> = settings_of(None, held, Some(&now))
+            .into_iter()
+            .map(|s| (s.addon, s.folders_from))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Details".to_owned(), FoldersFrom::Folder),
+                ("Plater".to_owned(), FoldersFrom::Installed),
+            ]
+        );
     }
 
     #[test]

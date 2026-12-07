@@ -54,6 +54,24 @@ expression: s.stable(&checked.envelope)
             "reason": null,
             "reflinked": "all",
             "restorable": true,
+            "settings": [
+              {
+                "addon": "Addon0",
+                "captured_version": null,
+                "folders": [
+                  "Addon0"
+                ],
+                "folders_from": "folder"
+              },
+              {
+                "addon": "Addon1",
+                "captured_version": null,
+                "folders": [
+                  "Addon1"
+                ],
+                "folders_from": "folder"
+              }
+            ],
             "trigger": null,
             "unsettled": 0,
             "verified_at": null

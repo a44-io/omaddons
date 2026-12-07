@@ -844,7 +844,7 @@ omaddons apply 01M8Q2VA --dry-run              # check it against the world now;
 
 ### `backup`
 
-Copies of each client's `WTF/`, which holds its settings, the data players actually lose. Bare `backup` is `backup list`. A backup is `<client>/Interface/.omaddons/backups/<id>/`: `backup.json` (what it is and proves), `manifest.json` (entry stats, and it stays on this machine), `addons.json` (each managed addon's name, folders, version and source) and the `WTF/` copy. Ids, in every `backup` command, are prefixes of 8+ characters.
+Copies of each client's `WTF/`, which holds its settings, the data players actually lose. Bare `backup` is `backup list`. A backup is `<client>/Interface/.omaddons/backups/<id>/`: `backup.json` (what it is and proves), `manifest.json` (entry stats, and it stays on this machine), `addons.json` (every addon omaddons managed when it was taken: name, folders, version and source, whether or not the backup holds its settings) and the `WTF/` copy. Ids, in every `backup` command, are prefixes of 8+ characters.
 
 ```bash
 omaddons backup create -t retail --reason "before the raid"
@@ -878,6 +878,14 @@ Newest capture first (`--limit N` keeps N per client), never walking or hashing 
 - `integrity` is one of these: `metadata_only`, `verified` (with its `baseline` of `capture`, `import` or `later`) or `damaged`, never "verified" alone.
 - `restorable`, `busy`, and `qualifying`. A qualifying backup is a whole, stable capture made here, counting as a checkpoint.
 
+**With `-v`**, each backup also says which addons it was taken with and whose settings it holds:
+
+- `addons` is every addon omaddons managed when the backup was taken (name, folders, version), whether or not it holds their settings.
+- `settings` is every addon and folder whose SavedVariables files it holds where the game reads them (`<Folder>.lua` or `.lua.bak`, account-wide or per character). Each entry is named as [`backup restore --addon`](#backup-restore) resolves that name, so `--addon <addon>` puts back exactly its `folders`. `folders_from` says where they come from: `backup`, an addon of the backup's own record; `installed`, an addon managed now that the backup has no record of; or `folder`, a folder alone, restored with `--addon folder:<F>`. A folder is alone when no addon owns it (a `Blizzard_*` folder, an addon omaddons does not manage), or when its addon's name is refused because another addon owns one of its folders now. `captured_version` is the version that wrote the files, when the backup recorded it. An addon that never wrote its settings has no entry, and an empty list is printed as `none`.
+- `settings` is `null` when the backup's manifest cannot be read, printed as `unreadable`.
+
+A manifest lists every file under `WTF/`, so each is read once: `~/.cache/omaddons/backup_settings.json` keeps the folders it holds, and counts while the manifest's size and mtime are unchanged. A capture fills its own entry, `backup verify` makes its backup's manifest read once more, and a backup that is gone loses its entry at the next `-v` listing of its client. Plain `backup list` reads no manifest and writes no cache.
+
 **A backups folder that cannot be listed** (a directory you may not list, or a link to a drive that is not mounted) is never read as a client without backups, because its backups are still on disk. Every other client is listed in full. That client's entry carries the `io` error, which names the folder that failed (and, for a link that leads nowhere, where it points), with `backups` empty and every count zero. One warning about the client gives the fix, `partial` is `true`, and no `backup create` is recommended for it. `status` shows its `backups.unreadable` as `true`, with what its last listing knew and no recommendation. A backup named by id (`backup list`, `restore`, `export`, `verify`, `prune`) that no other client holds fails with that `io` error, never `not_found`. `backup prune` and the retention pass delete nothing there, and prune's entry for the client carries the error. A client with no backups folder at all has no backups and no warning.
 
 #### `backup restore`
@@ -887,7 +895,7 @@ Puts a client's whole `WTF/` back as a backup holds it (files and modes exactly,
 - **Refused before anything is copied.** A client running or maybe running (`game_running`, whatever `running_policy` or `--while-running` say), a backup not restorable or whose tree differs from its manifest (`state_corrupt`), and no atomic exchange of `WTF/` on its mount (`filesystem_unsupported`, no fallback).
 - The current `WTF/` becomes a `before_restore` backup where the filesystem clones, else `before_restore_skipped` (the undo snapshot keeps the replaced tree).
 - The staged copy is checked against the manifest, content too when the backup holds hashes. A mismatch is `hash_mismatch`, changes nothing, and records the backup `damaged`.
-- **`--addon <name>`** (repeatable) puts back only that addon's SavedVariables (`<Folder>.lua` and `.lua.bak`, account-wide and per character) for the folders it had when the backup was taken, each file exchanged in place. `folder:<F>` names one folder alone.
+- **`--addon <name>`** (repeatable) puts back only that addon's SavedVariables (`<Folder>.lua` and `.lua.bak`, account-wide and per character) for the folders it had when the backup was taken, each file exchanged in place. A file of those folders that is there now and not in the backup is moved aside, so the addon starts from the backup's settings, and undo brings it back. `folder:<F>` names one folder alone, as a folder no addon owns is named. `backup list -v`'s `settings` says which names a backup holds settings for.
 - `--dry-run` stores a plan, and a play session before the bound run makes it `plan_stale`.
 
 #### `backup prune`
@@ -2084,6 +2092,7 @@ Three roots, each honoring its XDG variable, plus one folder inside each client.
 | `~/.cache/omaddons/doorbell.json` | A signal for the bar widget, rewritten by every write that can alter what `status --cached` reports | Yes |
 | `~/.cache/omaddons/errors.json`, `errors_ledger.json` | The errors memo (what `errors` last observed, for `status`) and the errors ledger (when each error first appeared). Keys, sessions and times only, no error text | Yes, but errors present then read as already there |
 | `~/.cache/omaddons/history_tail.json`, `backups.json` | Projections for `status --cached` of the newest undoable runs and the backup inventory | Yes |
+| `~/.cache/omaddons/backup_settings.json` | Which SavedVariables folders each backup holds, read from its manifest once | Yes |
 | `<client>/Interface/.omaddons/target.json` | The client's identity, so a moved install keeps its id | Loses identity |
 | `<client>/Interface/.omaddons/snapshots/<tx>/` | `AddOns/` (replaced and removed folders), `WTF/` (SavedVariables copies) and, for a whole restore, `WTF.previous/`, which hold most of the undo data | Loses undo |
 | `<client>/Interface/.omaddons/stage/`, `trash/` | Staging (same filesystem as AddOns) and staged deletions | No |
@@ -2144,7 +2153,8 @@ Three roots, each honoring its XDG variable, plus one folder inside each client.
  AddOns/, .omaddons/         registry, records, history,    blobs, http validators,
  (stage, snapshots,          journals, snapshots, net.log   discovery cache, release
  backups)                                                   memo, WoWInterface index,
-                                                            doorbell, backups.json
+                                                            doorbell, backups.json,
+                                                            backup_settings.json
                                       │
                         ┌─────────────▼────────────────┐
                         │ output/: one JSON envelope   │ ← every Outcome and Error

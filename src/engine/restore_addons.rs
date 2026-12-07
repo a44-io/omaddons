@@ -36,6 +36,7 @@ use super::tx::{
     EngineCtx, cleanup, millis, note_undo, recovery_failed, refuse_newer_state, retain,
     ring_after_window, sv_writable, write_status,
 };
+use crate::backup::settings::{Owners, sv_file_name};
 use crate::backup::{BackupRef, EntryKind, Integrity, Manifest, ManifestEntry};
 use crate::discover::registry::LockedRegistry;
 use crate::discover::target::DiscoveredTarget;
@@ -156,7 +157,7 @@ pub fn plan(
     let manifest = store::load::<Manifest>(&backup.dir.join("manifest.json"))?
         .map(|loaded| loaded.value)
         .unwrap_or_default();
-    let owners = Owners::new(addons);
+    let owners = Owners::new(addons.iter().map(|a| a.folders.as_slice()));
     let folders: Vec<FolderName> = addons.iter().flat_map(|a| a.folders.clone()).collect();
     let live = sv_candidates(&client, &folders)?;
     // The backup's side counted apart: one file left alone on both sides is one file,
@@ -263,55 +264,6 @@ pub fn plan(
         counts,
         out_of_scope: live.skipped.max(backup_side),
     })
-}
-
-/// Which addon and folder a SavedVariables file name (`<Folder>.lua[.bak]`, any case)
-/// belongs to; the first addon that names the folder wins. Blizzard's own
-/// `SavedVariables.lua` is never one.
-struct Owners<'a>(BTreeMap<String, (usize, &'a FolderName)>);
-
-impl<'a> Owners<'a> {
-    fn new(addons: &'a [AddonSv]) -> Self {
-        let mut owners = BTreeMap::new();
-        for (at, addon) in addons.iter().enumerate() {
-            for folder in &addon.folders {
-                for suffix in [".lua", ".lua.bak"] {
-                    let name = format!("{}{suffix}", folder.as_str()).to_ascii_lowercase();
-                    owners.entry(name).or_insert((at, folder));
-                }
-            }
-        }
-        owners.remove("savedvariables.lua");
-        owners.remove("savedvariables.lua.bak");
-        Self(owners)
-    }
-
-    /// The addon (its index) and folder `name` belongs to.
-    fn of(&self, name: &str) -> Option<(usize, FolderName)> {
-        self.0
-            .get(&name.to_ascii_lowercase())
-            .map(|(at, folder)| (*at, (*folder).clone()))
-    }
-}
-
-/// The file name of `path` (relative to `WTF/`) when it is a SavedVariables file where
-/// the game keeps them: `Account/<account>/SavedVariables/<file>` or
-/// `Account/<account>/<realm>/<character>/SavedVariables/<file>` (`Account` and
-/// `SavedVariables` in any case).
-fn sv_file_name(path: &str) -> Option<&str> {
-    let parts: Vec<&str> = path.split('/').collect();
-    let sv = |name: &str| name.eq_ignore_ascii_case("SavedVariables");
-    let shaped = match parts.as_slice() {
-        [account, _, dir, _] => account.eq_ignore_ascii_case("Account") && sv(dir),
-        [account, _, realm, _, dir, _] => {
-            account.eq_ignore_ascii_case("Account") && !sv(realm) && sv(dir)
-        }
-        _ => false,
-    };
-    shaped
-        .then(|| parts.last().copied())
-        .flatten()
-        .filter(|name| !name.is_empty())
 }
 
 /// `path`'s directory part, `None` for a bare name.
@@ -1178,7 +1130,7 @@ mod tests {
             addon: "Foo".into(),
             folders: vec![foo(), FolderName::new("SavedVariables").unwrap()],
         }];
-        let owners = Owners::new(&addons);
+        let owners = Owners::new(addons.iter().map(|a| a.folders.as_slice()));
         assert_eq!(owners.of("FOO.LUA.BAK"), Some((0, foo())));
         assert_eq!(owners.of("SavedVariables.lua"), None, "Blizzard's own file");
     }

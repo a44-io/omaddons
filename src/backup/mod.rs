@@ -1,13 +1,14 @@
 //! `WTF/` backups (M3-D23): a backup is `<meta>/backups/<id>/`, holding `backup.json`
 //! (what it is and what it proves), `manifest.json` (every entry's stats, local only:
-//! its paths name the account, realm and character), `addons.json` (which addon
-//! versions produced it) and the `WTF/` copy itself.
+//! its paths name the account, realm and character), `addons.json` (the addons omaddons
+//! managed when it was taken, whether or not it holds their settings) and the `WTF/`
+//! copy itself, every folder's SavedVariables included.
 //!
 //! Listing reads `backup.json` files and checks that each manifest exists; it never
 //! walks or hashes a tree (M3-D47). A full structure check is [`check_structure`], for
 //! restores and `backup verify`. One capture is [`create`], the tree copy is [`tree`],
-//! the bounded summary `status --cached` reads is [`inventory`], and the filesystem
-//! hints are [`fs`].
+//! the bounded summary `status --cached` reads is [`inventory`], whose settings a
+//! backup holds is [`settings`], and the filesystem hints are [`fs`].
 
 pub mod auto;
 pub mod create;
@@ -16,6 +17,7 @@ pub mod fs;
 pub mod import;
 pub mod inventory;
 pub mod prune;
+pub mod settings;
 pub mod tree;
 pub mod verify;
 
@@ -278,6 +280,8 @@ pub struct BackupRef {
     pub qualifying: bool,
     /// A reader held it when listed (best effort: that instant only).
     pub busy: bool,
+    /// Its manifest's size and mtime when listed; `None` when it is not a file.
+    pub manifest_stamp: Option<settings::ManifestStamp>,
 }
 
 impl BackupRef {
@@ -429,7 +433,11 @@ fn read_one(id: BackupId, dir: PathBuf, warnings: &mut Vec<Warning>) -> BackupRe
             loaded.value.id == id
         })
         .map(|loaded| loaded.value);
-    let manifest = std::fs::symlink_metadata(dir.join("manifest.json")).is_ok_and(|m| m.is_file());
+    let manifest_stamp = std::fs::symlink_metadata(dir.join("manifest.json"))
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|m| settings::ManifestStamp::of(&m));
+    let manifest = manifest_stamp.is_some();
     let restorable = meta
         .as_ref()
         .is_some_and(|m| manifest && m.integrity != Integrity::Damaged && !m.wtf_outside_client);
@@ -442,6 +450,7 @@ fn read_one(id: BackupId, dir: PathBuf, warnings: &mut Vec<Warning>) -> BackupRe
         restorable,
         qualifying,
         busy,
+        manifest_stamp,
     }
 }
 

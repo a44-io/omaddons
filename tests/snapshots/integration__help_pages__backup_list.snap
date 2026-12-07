@@ -36,7 +36,7 @@ Options:
 Examples:
   omaddons backup list
   omaddons backup list -t retail --limit 5
-  omaddons backup list 01M6Q2VA -v      one backup, with the addon versions it holds
+  omaddons backup list 01M6Q2VA -v      one backup, with whose settings it holds
 
 Sizes are apparent: on btrfs and xfs a backup initially shares its data with the
 live WTF/, so the free space beside them says what is really left. -t naming a client

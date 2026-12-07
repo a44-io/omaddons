@@ -710,6 +710,7 @@ mod tests {
             dir: std::path::PathBuf::from("/nowhere"),
             restorable: true,
             busy: false,
+            manifest_stamp: None,
         }
     }
 

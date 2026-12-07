@@ -408,6 +408,8 @@ fn publish(
         Change::Added(Box::new(meta.clone())),
         ring,
     );
+    // Whose settings it holds, from the manifest in hand: no listing reads it again.
+    super::settings::record(paths, &key, id, &manifest, &dir);
     let warnings = warnings(&req.target.id, &copy.changes, &meta, copy.copied_bytes);
     Ok(Created {
         meta,

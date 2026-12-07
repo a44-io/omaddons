@@ -2004,6 +2004,11 @@ mod tests {
             "derived data: the backup inventory projection",
         ),
         (
+            "src/backup/settings.rs",
+            1,
+            "derived data: which SavedVariables folders each backup holds",
+        ),
+        (
             "src/discover/cache.rs",
             1,
             "derived data: the discovery cache",

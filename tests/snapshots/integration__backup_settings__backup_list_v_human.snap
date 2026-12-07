@@ -1,0 +1,14 @@
+---
+source: tests/backup_settings.rs
+expression: text
+---
+retail (12.1.5.70391, mainline) · 3 backups · 1.3 kB apparent · 8.6 GB free
+  <damaged>  today 12:00  manual  1 file   18 B    stable
+  <with none>  today 11:00  manual  1 file   18 B    stable
+  <with settings>  today 10:00  manual  5 files  1.2 kB  stable
+  <damaged> addons: !BugGrabber 1.0, WeakAuras 5.19.2
+  <damaged> addon settings: unreadable
+  <with none> addons: !BugGrabber 1.0, WeakAuras 5.19.2
+  <with none> addon settings: none
+  <with settings> addons: !BugGrabber 1.0, WeakAuras 5.19.2
+  <with settings> addon settings: Details (folder), WeakAuras 5.19.2
