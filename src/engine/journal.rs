@@ -22,6 +22,10 @@
 //! "nothing ran", it would be pruned with the only record of the change. Only a torn
 //! last line, a crash mid-append, is ignored.
 
+// A journal is read back from disk after a crash: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -1274,7 +1278,11 @@ impl Disclosing {
     fn stopped(error: &Error) -> TxResult {
         TxResult::Stopped {
             code: error.code,
-            reason: error.details["reason"].as_str().map(str::to_owned),
+            reason: error
+                .details
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
         }
     }
 }
@@ -1524,7 +1532,11 @@ fn recover_all_in(
             Ok(recovered) => warnings.extend(recovered),
             Err(error) => {
                 let error = with_stop_fix(env.paths, error);
-                let reason = error.details["reason"].as_str().and_then(StopReason::parse);
+                let reason = error
+                    .details
+                    .get("reason")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(StopReason::parse);
                 // A stop's warning carries the stop's own fix; a wait's, `status`.
                 let fix = if is_stop(&error) {
                     error.fix.clone()
@@ -1693,7 +1705,11 @@ pub(crate) fn unattributed(mut error: Error, tx: Option<&TxId>) -> Error {
     }
     // The doctor's explanation (M4-D53): of the journal it names, machine-scoped; of the
     // state directory when it names none (the journal directory could not be listed).
-    error.fix = if error.details["journal_pending"].is_null() {
+    error.fix = if error
+        .details
+        .get("journal_pending")
+        .is_none_or(serde_json::Value::is_null)
+    {
         crate::doctor::registry::explain_fix(crate::doctor::registry::ids::STATE_CORRUPT, None)
     } else {
         fence::explain_fix(Some(StopReason::Unattributed))
@@ -1734,9 +1750,15 @@ pub(crate) fn stop_fix(
 /// target `details.target`. An `unattributed` failure keeps the fix [`unattributed`]
 /// gave it. Any other error comes back unchanged.
 pub(crate) fn with_stop_fix(paths: &Paths, mut error: Error) -> Error {
-    let reason = error.details["reason"].as_str().and_then(StopReason::parse);
-    let target = error.details["target"]
-        .as_str()
+    let reason = error
+        .details
+        .get("reason")
+        .and_then(serde_json::Value::as_str)
+        .and_then(StopReason::parse);
+    let target = error
+        .details
+        .get("target")
+        .and_then(serde_json::Value::as_str)
         .and_then(|key| key.parse::<TargetKey>().ok());
     if let Some(reason) = reason.filter(|r| *r != StopReason::Unattributed)
         && let Some(fix) = stop_fix(paths, reason, target)
@@ -1749,8 +1771,10 @@ pub(crate) fn with_stop_fix(paths: &Paths, mut error: Error) -> Error {
 /// Whether `error` is a recovery stop the doctor explains: its `details.reason` a
 /// [`StopReason`] other than `saved_variables`. Its fix is then that explanation.
 pub(crate) fn is_stop(error: &Error) -> bool {
-    error.details["reason"]
-        .as_str()
+    error
+        .details
+        .get("reason")
+        .and_then(serde_json::Value::as_str)
         .and_then(StopReason::parse)
         .is_some_and(|reason| reason != StopReason::SavedVariables)
 }
@@ -2372,7 +2396,7 @@ pub(crate) fn walk_back_wtf<'a>(
 ) -> Result<WtfWalked<'a>> {
     let mut displaced = Vec::new();
     for (at, step) in steps.iter().enumerate().rev() {
-        match step_state_after(view, step, &steps[..at]) {
+        match step_state_after(view, step, steps.get(..at).unwrap_or_default()) {
             StepState::After => view.reverse(step)?,
             StepState::Before => {}
             StepState::Neither => match classify(view, step, live) {
@@ -2724,7 +2748,7 @@ pub(crate) enum Walked<'a> {
 /// passes; a step in neither state stops it.
 pub(crate) fn walk_back<'a>(view: &mut dyn Replay, steps: &'a [StepRecord]) -> Result<Walked<'a>> {
     for (at, step) in steps.iter().enumerate().rev() {
-        match step_state_after(view, step, &steps[..at]) {
+        match step_state_after(view, step, steps.get(..at).unwrap_or_default()) {
             StepState::After => view.reverse(step)?,
             StepState::Before => {}
             StepState::Neither => return Ok(Walked::StoppedAt(step)),
