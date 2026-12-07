@@ -11,6 +11,7 @@ expression: s.stable(&checked.envelope)
         "addons": [],
         "addons_dir_missing": false,
         "addons_unreadable": false,
+        "backed_up_folders": [],
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_classic_",
         "counts": {
           "invalid": 0,
@@ -25,6 +26,7 @@ expression: s.stable(&checked.envelope)
         "key": null,
         "label": "classic (battlenet)",
         "protected": null,
+        "restorable_backups": 0,
         "unmanaged": null,
         "version": "5.5.4.63854"
       },
@@ -85,6 +87,8 @@ expression: s.stable(&checked.envelope)
             "required_by": [
               "LittleWigs"
             ],
+            "settings_backed_up": false,
+            "settings_saved": false,
             "skipped_releases": [],
             "state": "ok",
             "version": "v1",
@@ -143,6 +147,8 @@ expression: s.stable(&checked.envelope)
             "reason": "explicit",
             "ref": "gh:o/foo",
             "required_by": [],
+            "settings_backed_up": false,
+            "settings_saved": false,
             "skipped_releases": [],
             "state": "ok",
             "version": "1",
@@ -201,6 +207,8 @@ expression: s.stable(&checked.envelope)
             "reason": "explicit",
             "ref": "gh:o/littlewigs",
             "required_by": [],
+            "settings_backed_up": false,
+            "settings_saved": false,
             "skipped_releases": [],
             "state": "ok",
             "version": "v1",
@@ -259,6 +267,8 @@ expression: s.stable(&checked.envelope)
             "reason": "explicit",
             "ref": "gh:WeakAuras/WeakAuras2",
             "required_by": [],
+            "settings_backed_up": false,
+            "settings_saved": false,
             "skipped_releases": [],
             "state": "ok",
             "version": "5.19.2",
@@ -267,6 +277,10 @@ expression: s.stable(&checked.envelope)
         ],
         "addons_dir_missing": false,
         "addons_unreadable": false,
+        "backed_up_folders": [
+          "Addon0",
+          "Addon1"
+        ],
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_retail_",
         "counts": {
           "invalid": 0,
@@ -281,6 +295,7 @@ expression: s.stable(&checked.envelope)
         "key": "<ulid>",
         "label": "retail (battlenet)",
         "protected": null,
+        "restorable_backups": 1,
         "unmanaged": null,
         "version": "12.1.5.70391"
       }

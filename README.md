@@ -884,7 +884,7 @@ Newest capture first (`--limit N` keeps N per client), never walking or hashing 
 - `settings` is every addon and folder whose SavedVariables files it holds where the game reads them (`<Folder>.lua` or `.lua.bak`, account-wide or per character). Each entry is named as [`backup restore --addon`](#backup-restore) resolves that name, so `--addon <addon>` puts back exactly its `folders`. `folders_from` says where they come from: `backup`, an addon of the backup's own record; `installed`, an addon managed now that the backup has no record of; or `folder`, a folder alone, restored with `--addon folder:<F>`. A folder is alone when no addon owns it (a `Blizzard_*` folder, an addon omaddons does not manage), or when its addon's name is refused because another addon owns one of its folders now. `captured_version` is the version that wrote the files, when the backup recorded it. An addon that never wrote its settings has no entry, and an empty list is printed as `none`.
 - `settings` is `null` when the backup's manifest cannot be read, printed as `unreadable`.
 
-A manifest lists every file under `WTF/`, so each is read once: `~/.cache/omaddons/backup_settings.json` keeps the folders it holds, and counts while the manifest's size and mtime are unchanged. A capture fills its own entry, `backup verify` makes its backup's manifest read once more, and a backup that is gone loses its entry at the next `-v` listing of its client. Plain `backup list` reads no manifest and writes no cache.
+A manifest lists every file under `WTF/`, so each is read once: `~/.cache/omaddons/backup_settings.json` keeps the folders it holds, and counts while the manifest's size and mtime are unchanged. A capture fills its own entry, `backup verify` makes its backup's manifest read once more, and a backup that is gone loses its entry at the next `backup list -v` or [`list -v`](#list) of its client. Plain `backup list` reads no manifest and writes no cache.
 
 **A backups folder that cannot be listed** (a directory you may not list, or a link to a drive that is not mounted) is never read as a client without backups, because its backups are still on disk. Every other client is listed in full. That client's entry carries the `io` error, which names the folder that failed (and, for a link that leads nowhere, where it points), with `backups` empty and every count zero. One warning about the client gives the fix, `partial` is `true`, and no `backup create` is recommended for it. `status` shows its `backups.unreadable` as `true`, with what its last listing knew and no recommendation. A backup named by id (`backup list`, `restore`, `export`, `verify`, `prune`) that no other client holds fails with that `io` error, never `not_found`. `backup prune` and the retention pass delete nothing there, and prune's entry for the client carries the error. A client with no backups folder at all has no backups and no warning.
 
@@ -961,6 +961,17 @@ omaddons list --deep                       # drift by content: every managed fil
 ```
 
 `list` never asks a source. Each addon carries `latest`, the newest release remembered from earlier checks with its status as `outdated` would judge it (the column shows `→ <version>`, `(blocked)`, `(skipped)` or `check failed`), plus `reason` (`explicit` or `dependency`), `required_by`, `orphan`, `any_flavor` and `installed_at`. `-v` adds each addon's `skipped_releases`, folder names and `drift`. Under `--unmanaged`, each folder's load verdict is `compatible`, `out_of_date`, `wrong_flavor` or `no_toc`.
+
+`-v` also says, in JSON only, whose settings can be put back:
+
+- **Per addon:**
+  - `settings_backed_up` is whether a restorable backup holds its settings, as [`backup restore --addon`](#backup-restore) finds them: some backup's `settings` in `backup list -v` names it;
+  - `settings_saved` is whether the client has its settings now, a SavedVariables file of one of its folders, account-wide or per character.
+- **Per client:**
+  - `restorable_backups` counts its restorable backups;
+  - `backed_up_folders` lists the folders whose settings at least one of them holds, each one `--addon folder:<F>` puts back.
+
+`settings_backed_up`, `restorable_backups` and `backed_up_folders` are `null` when the client's backups folder cannot be listed, and `settings_saved` is `null` when a folder under its `WTF/` cannot be listed. Such a client is still listed, and the run still succeeds. `list -v` reads each backup's manifest once, through the cache [`backup list -v`](#backup-list) keeps, and writes that cache without ringing the doorbell. Plain `list` reads no backup and leaves that cache alone.
 
 On a client whose AddOns directory another client shares (a symlink), a folder only the other client records is class `shared`. It is not this client's to adopt, install over or remove.
 

@@ -348,6 +348,38 @@ fn verbose_lists_folders_and_paths() {
         serde_json::json!(["WeakAuras", "WeakAurasOptions"])
     );
     assert_eq!(wa["folder_tocs"][0]["verdict"], "compatible");
+    // omad-8c50i.73: no backup and no `WTF/`, so nothing backed up and nothing saved.
+    assert_eq!(
+        (
+            &t["restorable_backups"],
+            &t["backed_up_folders"],
+            &wa["settings_backed_up"],
+            &wa["settings_saved"]
+        ),
+        (
+            &serde_json::json!(0),
+            &serde_json::json!([]),
+            &serde_json::json!(false),
+            &serde_json::json!(false)
+        )
+    );
+    let plain = env.command().args(["list", "--json"]).output().unwrap();
+    let plain: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    let t = target(&plain, "retail");
+    let wa = t["addons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "WeakAuras")
+        .unwrap();
+    for (key, holder) in [
+        ("restorable_backups", t),
+        ("backed_up_folders", t),
+        ("settings_backed_up", wa),
+        ("settings_saved", wa),
+    ] {
+        assert!(holder.get(key).is_none(), "{key} without -v: {holder:#}");
+    }
 
     let human = env.command().arg("list").output().unwrap();
     let text = String::from_utf8(human.stdout).unwrap();

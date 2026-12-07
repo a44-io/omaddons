@@ -9299,6 +9299,8 @@ output list data.targets[].addons[].reason string!
 output list data.targets[].addons[].ref string!
 output list data.targets[].addons[].required_by array!
 output list data.targets[].addons[].required_by[] string
+output list data.targets[].addons[].settings_backed_up boolean?
+output list data.targets[].addons[].settings_saved boolean?
 output list data.targets[].addons[].skipped_releases array?
 output list data.targets[].addons[].skipped_releases[] object
 output list data.targets[].addons[].skipped_releases[].at string!
@@ -9314,6 +9316,8 @@ output list data.targets[].addons[].version string!
 output list data.targets[].addons[].version_confidence string!
 output list data.targets[].addons_dir_missing boolean!
 output list data.targets[].addons_unreadable boolean!
+output list data.targets[].backed_up_folders array?
+output list data.targets[].backed_up_folders[] string
 output list data.targets[].client_dir string?
 output list data.targets[].counts object!
 output list data.targets[].counts.invalid integer! minimum=0
@@ -9329,6 +9333,7 @@ output list data.targets[].label string?
 output list data.targets[].protected array?!
 output list data.targets[].protected[] object
 output list data.targets[].protected[].folder string!
+output list data.targets[].restorable_backups integer? minimum=0
 output list data.targets[].unmanaged array?!
 output list data.targets[].unmanaged[] object
 output list data.targets[].unmanaged[].case_duplicate boolean!

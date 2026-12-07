@@ -68,6 +68,25 @@ fn verbose_only_fields_are_optional_and_validate() {
             with_verbose: true,
         },
         Case {
+            name: "list backed up folders",
+            argv: words(&["list"]),
+            holders: |data| each(data, "targets"),
+            key: "backed_up_folders",
+            with_verbose: true,
+        },
+        Case {
+            name: "list addon settings",
+            argv: words(&["list"]),
+            holders: |data| {
+                each(data, "targets")
+                    .into_iter()
+                    .flat_map(|t| each(t, "addons"))
+                    .collect()
+            },
+            key: "settings_saved",
+            with_verbose: true,
+        },
+        Case {
             name: "history ops",
             argv: words(&["history"]),
             holders: install_line,

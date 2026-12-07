@@ -3312,3 +3312,74 @@ fn the_first_settings_listing_reads_each_manifest_once() {
         "backup list -v over 200 backups of 5,000 manifest entries: first {cold:?}, second {warm:?}"
     ));
 }
+
+/// `list -v`'s settings facts read each backup's manifest once (omad-8c50i.73): the 200
+/// backups of 5,000 manifest entries above (125 of them SavedVariables of five folders),
+/// listed by `list -v` twice. The first reads every manifest and writes the cache; the
+/// second reads none. Both times are printed for the checkpoint; no budget is asserted.
+#[test]
+#[ignore = "a release-build budget: cargo test --release --test integration perf:: -- --ignored"]
+fn list_v_with_two_hundred_backups() {
+    use omaddons::backup::{EntryKind, Manifest, ManifestEntry};
+    let home = Home::new(&["wow"]);
+    let client = home.client("_retail_");
+    // Registered, as any client omaddons backed up is: an unregistered one keeps no cache.
+    home.run(&["targets", "default", "retail"]).expect(0);
+    let ids = common::backups::seed_many(&client, 200);
+    let entry = |path: String| ManifestEntry {
+        path,
+        kind: EntryKind::File,
+        size: 100,
+        mode: 0o644,
+        mtime_ns: 0,
+        link: None,
+        sha256: None,
+    };
+    let mut entries: Vec<ManifestEntry> = Vec::with_capacity(5_000);
+    for character in 0..25 {
+        let sv = format!("Account/FAKEACCT/FakeRealm/Char{character:02}/SavedVariables");
+        for addon in 0..5 {
+            entries.push(entry(format!("{sv}/Addon{addon}.lua")));
+        }
+        for cache in 0..195 {
+            entries.push(entry(format!(
+                "Account/FAKEACCT/FakeRealm/Char{character:02}/cache/f{cache:03}.md5"
+            )));
+        }
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let manifest = omaddons::state::store::encode(&Manifest { entries }).unwrap();
+    for id in &ids {
+        let path = common::backups::backup_dir(&client, id).join("manifest.json");
+        fs::write(path, &manifest).unwrap();
+    }
+    let argv = ["list", "-v", "--json"];
+    let started = Instant::now();
+    let first = home.run(&argv).expect(0);
+    let cold = started.elapsed();
+    let started = Instant::now();
+    let second = home.run(&argv).expect(0);
+    let warm = started.elapsed();
+    assert_eq!(first["data"], second["data"], "the cache changes no answer");
+    let target = &second["data"]["targets"][0];
+    assert_eq!(
+        (
+            &target["restorable_backups"],
+            target["backed_up_folders"].as_array().map(Vec::len)
+        ),
+        (&serde_json::json!(200), Some(5)),
+        "{target}"
+    );
+    let traced = home.run(&["list", "-v", "-vv", "--json"]);
+    assert_eq!(
+        (
+            traced.stderr.matches("from the cache").count(),
+            traced.stderr.matches("read from its manifest").count()
+        ),
+        (200, 0),
+        "every manifest read once"
+    );
+    measured(format_args!(
+        "list -v over 200 backups of 5,000 manifest entries: first {cold:?}, second {warm:?}"
+    ));
+}

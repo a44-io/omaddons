@@ -1,31 +1,39 @@
 //! `omaddons list [-t T] [--unmanaged] [--protected] [--deep]`: the managed addons of
 //! each target and counts of every folder class; on request the unmanaged (plus shared,
 //! linked and invalid) and protected folders. With `-v` (stat-first) or `--deep` (every file
-//! re-hashed), each addon's drift. Read-only: no lock, no writes, no network.
+//! re-hashed), each addon's drift; with `-v`, whose settings each client's backups hold
+//! and whose it has now. Read-only on addons and records: no lock, no network; with `-v`,
+//! it may write the backup settings cache (a derived file), never ringing the doorbell.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use super::backup::FoldersFrom;
 use super::drift::DriftSummary;
 use super::remembered::Remembered;
 use super::world::World;
+use crate::backup::settings::{Held, Owners, sv_file_name};
+use crate::backup::{self, AddonsFile};
 use crate::cli::Context;
 use crate::discover::DiscoveredTarget;
 use crate::drift::{DriftMode, DriftState};
+use crate::engine::swap::sv_candidates_io;
 use crate::error::{Result, Warning};
 use crate::inventory::{Depth, FolderClass, FolderEntry, Inventory, OwnedOn, inventory_shared};
 use crate::model::{
-    AddonReason, AddonRecord, AddonState, Channel, LeftOutFolder, Ref, SkippedRelease, TargetKey,
-    VersionConfidence,
+    AddonReason, AddonRecord, AddonState, Channel, FolderName, LeftOutFolder, Ref, SkippedRelease,
+    TargetKey, VersionConfidence,
 };
-use crate::output::{Outcome, Style, table};
+use crate::output::{Outcome, Style, table, trace};
 use crate::resolve::updates::{AutoClock, StatusKind, UpdateStatus};
 use crate::rules::{ClientVersion, Family, RulesTable};
 use crate::sources::SourceId;
-use crate::state::records::load_record;
+use crate::state::paths::ClientPaths;
+use crate::state::records::{TargetRecord, load_record};
 use crate::toc::Verdict;
 
 /// `list`'s own flags.
@@ -80,6 +88,15 @@ pub struct ListTarget {
     pub unmanaged: Option<Vec<FolderInfo>>,
     /// With `--protected`; else `null`.
     pub protected: Option<Vec<ProtectedFolder>>,
+    /// With `-v`: how many restorable backups the client has; `null` when its backups
+    /// folder cannot be listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restorable_backups: Option<Option<u64>>,
+    /// With `-v`: the folders whose SavedVariables at least one restorable backup holds,
+    /// each one `backup restore --addon folder:<F>` puts back from it, sorted ignoring
+    /// case; `null` when its backups folder cannot be listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backed_up_folders: Option<Option<Vec<FolderName>>>,
 }
 
 /// One managed addon.
@@ -125,6 +142,16 @@ pub struct ListAddon {
     /// record keeps them, oldest first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped_releases: Option<Vec<SkippedRelease>>,
+    /// With `-v`: a restorable backup of its client holds its settings, as `backup
+    /// restore --addon` finds them (that backup's `settings` in `backup list -v` names
+    /// it); `null` when the client's backups folder cannot be listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings_backed_up: Option<Option<bool>>,
+    /// With `-v`: the client has its settings now, a SavedVariables file of one of its
+    /// folders, account-wide or per character, as a restore of it would see them; `null`
+    /// when a folder under the client's `WTF/` cannot be listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings_saved: Option<Option<bool>>,
 }
 
 /// What the release memo says is newest for an addon, and which release that is.
@@ -290,6 +317,8 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
         min_age: world.config.update_min_age(),
     };
     let mut targets = Vec::new();
+    // `-v` alone reads and writes the backup settings cache, as `backup list -v` does.
+    let mut held = verbose.then(|| Held::load(&world.paths));
     for d in world.select_many(ctx)? {
         let record = match d.target.key {
             Some(key) => {
@@ -358,7 +387,20 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
                     .map(|r| DriftSummary::of(r, verbose));
             }
         }
+        if let Some(held) = held.as_mut() {
+            let facts = read_settings(d, record.as_ref(), held);
+            for a in &mut listed.addons {
+                let (backed_up, saved) = facts.addon(&a.name);
+                a.settings_backed_up = Some(backed_up);
+                a.settings_saved = Some(saved);
+            }
+            listed.restorable_backups = Some(facts.restorable_backups);
+            listed.backed_up_folders = Some(facts.backed_up_folders);
+        }
         targets.push(listed);
+    }
+    if let Some(held) = held {
+        held.write(&world.paths);
     }
     Ok(ListOutcome {
         data: ListData { targets },
@@ -413,6 +455,8 @@ fn list_target(
                     .then(|| keys.iter().filter_map(|k| on_disk(k)).map(info).collect()),
                 left_out: verbose.then(|| a.left_out.clone()),
                 skipped_releases: verbose.then(|| a.skipped_releases.clone()),
+                settings_backed_up: None,
+                settings_saved: None,
             }
         })
         .collect();
@@ -453,7 +497,184 @@ fn list_target(
                 })
                 .collect()
         }),
+        restorable_backups: None,
+        backed_up_folders: None,
     }
+}
+
+/// A backup as `list -v`'s settings facts read it.
+#[derive(Debug, Clone, Default)]
+struct BackupSettings {
+    restorable: bool,
+    /// Its `addons.json`, when readable.
+    captured: Option<AddonsFile>,
+    /// The folders its manifest holds SavedVariables of; `None` when it cannot be read.
+    held: Option<BTreeMap<String, FolderName>>,
+}
+
+/// What `list -v` says of one client's settings (omad-8c50i.73): whose its backups hold,
+/// and whose it has now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SettingsFacts {
+    /// How many restorable backups it has; `None` when its backups folder cannot be
+    /// listed, as for the two below.
+    restorable_backups: Option<u64>,
+    /// The folders whose settings at least one of them holds, sorted ignoring ASCII
+    /// case, each spelled as the newest backup holding it spells it.
+    backed_up_folders: Option<Vec<FolderName>>,
+    /// The names (lowercase) an entry of some restorable backup's `settings` gives to an
+    /// addon (`folders_from` `backup` or `installed`).
+    backed_up: Option<BTreeSet<String>>,
+    /// The record's addons (lowercase names) with a SavedVariables file now; `None` when
+    /// a folder under `WTF/` cannot be listed.
+    saved: Option<BTreeSet<String>>,
+}
+
+impl SettingsFacts {
+    /// `backups` is the client's listing, newest first (`None`: its backups folder cannot
+    /// be listed); `record`, its record now, against which `backup restore --addon`
+    /// resolves a name; `present`, the paths (relative to `WTF/`) of its managed folders'
+    /// SavedVariables files that are there now (`None`: a folder on the way cannot be
+    /// listed).
+    fn of(
+        backups: Option<&[BackupSettings]>,
+        record: Option<&TargetRecord>,
+        present: Option<&[String]>,
+    ) -> Self {
+        let restorable: Option<Vec<&BackupSettings>> =
+            backups.map(|all| all.iter().filter(|b| b.restorable).collect());
+        let backed_up_folders = restorable.as_ref().map(|backups| {
+            let mut union: BTreeMap<String, FolderName> = BTreeMap::new();
+            for held in backups.iter().filter_map(|b| b.held.as_ref()) {
+                for (key, folder) in held {
+                    union.entry(key.clone()).or_insert_with(|| folder.clone());
+                }
+            }
+            union.into_values().collect()
+        });
+        // Each backup's `settings` as `backup list -v` gives them: the same builder, so
+        // the two cannot disagree.
+        let backed_up = restorable.as_ref().map(|backups| {
+            backups
+                .iter()
+                .filter_map(|b| {
+                    b.held.as_ref().map(|held| {
+                        super::restore_addons::settings_of(b.captured.clone(), held.clone(), record)
+                    })
+                })
+                .flatten()
+                .filter(|s| s.folders_from != FoldersFrom::Folder)
+                .map(|s| s.addon.to_ascii_lowercase())
+                .collect()
+        });
+        let saved = present.map(|files| {
+            let addons: Vec<&AddonRecord> = record
+                .map(|r| r.addons.values().collect())
+                .unwrap_or_default();
+            let owners = Owners::new(addons.iter().map(|a| a.folders.as_slice()));
+            files
+                .iter()
+                .filter_map(|path| sv_file_name(path))
+                .filter_map(|name| owners.of(name))
+                .filter_map(|(at, _)| addons.get(at))
+                .map(|a| a.name.to_ascii_lowercase())
+                .collect()
+        });
+        Self {
+            restorable_backups: restorable.map(|r| r.len() as u64),
+            backed_up_folders,
+            backed_up,
+            saved,
+        }
+    }
+
+    /// The addon `name`'s `settings_backed_up` and `settings_saved`.
+    fn addon(&self, name: &str) -> (Option<bool>, Option<bool>) {
+        let key = name.to_ascii_lowercase();
+        (
+            self.backed_up.as_ref().map(|names| names.contains(&key)),
+            self.saved.as_ref().map(|names| names.contains(&key)),
+        )
+    }
+}
+
+/// The [`SettingsFacts`] of the client `d`, whose record is `record`: one listing of its
+/// backups, as plain `backup list` reads it; each restorable one's held folders through
+/// the settings cache `held` (its manifest read only when the cache has no entry that
+/// still holds) and its `addons.json`; and one walk of its SavedVariables, the one a
+/// change's dry run makes. Never fails: what cannot be listed is unknown.
+fn read_settings(
+    d: &DiscoveredTarget,
+    record: Option<&TargetRecord>,
+    held: &mut Held,
+) -> SettingsFacts {
+    let id = d.target.id.as_str();
+    let key = d.target.key;
+    let client = ClientPaths::new(&d.target.client_dir);
+    let backups: Option<Vec<BackupSettings>> = match backup::listing(&client) {
+        Ok(listing) => {
+            let found = listing.map(|(found, _)| found).unwrap_or_default();
+            if let Some(key) = key {
+                held.listed(key, found.iter().map(|b| b.id));
+            }
+            Some(
+                found
+                    .iter()
+                    .map(|b| BackupSettings {
+                        restorable: b.restorable,
+                        captured: b.restorable.then(|| b.addons()).flatten(),
+                        held: b.restorable.then(|| held.of(key.as_ref(), b)).flatten(),
+                    })
+                    .collect(),
+            )
+        }
+        Err(unlistable) => {
+            trace::emit(|| {
+                format!(
+                    "list settings: {id}: backups folder not listable ({})",
+                    unlistable.kind()
+                )
+            });
+            None
+        }
+    };
+    let folders: Vec<FolderName> = record
+        .map(|r| {
+            r.addons
+                .values()
+                .flat_map(|a| a.folders.iter().cloned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let present: Option<Vec<String>> = match sv_candidates_io(&client, &folders) {
+        Ok(found) => Some(
+            found
+                .files
+                .into_iter()
+                .filter(|(_, file)| file.is_some())
+                .map(|(path, _)| path)
+                .collect(),
+        ),
+        Err(err) => {
+            trace::emit(|| {
+                format!(
+                    "list settings: {id}: SavedVariables not listable ({})",
+                    err.kind()
+                )
+            });
+            None
+        }
+    };
+    let facts = SettingsFacts::of(backups.as_deref(), record, present.as_deref());
+    if let (Some(n), Some(folders)) = (facts.restorable_backups, &facts.backed_up_folders) {
+        trace::emit(|| {
+            format!(
+                "list settings: {id}: {n} restorable backups, {} folders backed up",
+                folders.len()
+            )
+        });
+    }
+    facts
 }
 
 /// The inventory's entries of the given classes, in inventory order.
@@ -648,6 +869,337 @@ fn latest_cell(latest: &Latest) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backup::{AddonProvenance, SourceNote};
+    use crate::model::TxId;
+
+    fn folders(names: &[&str]) -> Vec<FolderName> {
+        names.iter().map(|f| FolderName::new(f).unwrap()).collect()
+    }
+
+    /// A client's record now: each addon (name, folders).
+    fn record(addons: &[(&str, &[&str])]) -> TargetRecord {
+        let mut record = TargetRecord::empty(TargetKey::new());
+        for (name, f) in addons {
+            record.addons.insert(
+                TargetRecord::addon_key(name),
+                AddonRecord {
+                    r#ref: format!("gh:o/{}", name.trim_start_matches('!'))
+                        .parse()
+                        .unwrap(),
+                    name: (*name).into(),
+                    version: "2".into(),
+                    version_confidence: VersionConfidence::Release,
+                    release_id: None,
+                    channel: Channel::Stable,
+                    pinned: false,
+                    reason: AddonReason::Explicit,
+                    required_by: vec![],
+                    folders: folders(f),
+                    state: AddonState::Ok,
+                    blob_sha256: None,
+                    revision: None,
+                    left_out: Vec::new(),
+                    any_flavor: false,
+                    skipped_releases: Vec::new(),
+                    installed_at: "2026-10-14T00:00:00Z".parse().unwrap(),
+                    tx_id: TxId::new(),
+                },
+            );
+        }
+        record
+    }
+
+    /// A listed backup: restorable or not, the addons its record names (name, folders;
+    /// `None`: no `addons.json`), and the folders its manifest holds settings of (`None`:
+    /// unreadable).
+    fn listed(
+        restorable: bool,
+        captured: Option<&[(&str, &[&str])]>,
+        held: Option<&[&str]>,
+    ) -> BackupSettings {
+        BackupSettings {
+            restorable,
+            captured: captured.map(|addons| AddonsFile {
+                addons: addons
+                    .iter()
+                    .map(|(name, f)| AddonProvenance {
+                        name: (*name).to_owned(),
+                        folders: folders(f),
+                        version: Some("1".to_owned()),
+                        source: SourceNote {
+                            kind: "github".to_owned(),
+                            r#ref: format!("gh:o/{}", name.trim_start_matches('!')),
+                            release_id: None,
+                        },
+                    })
+                    .collect(),
+            }),
+            held: held.map(|names| {
+                folders(names)
+                    .into_iter()
+                    .map(|f| (f.key().to_owned(), f))
+                    .collect()
+            }),
+        }
+    }
+
+    /// An account-wide SavedVariables file of `file`, as the walk gives its path.
+    fn account(file: &str) -> String {
+        format!("Account/FAKEACCT/SavedVariables/{file}")
+    }
+
+    const WA: (&str, &[&str]) = ("WeakAuras", &["WeakAuras", "WeakAurasOptions"]);
+    const BG: (&str, &[&str]) = ("!BugGrabber", &["!BugGrabber"]);
+
+    /// The per-addon answer, a pure function of the listed backups' `settings` (each
+    /// built by `backup list -v`'s builder), the record now and the files there now.
+    #[test]
+    fn whether_an_addon_s_settings_are_backed_up_or_saved() {
+        type Case<'a> = (
+            &'a str,
+            Option<Vec<BackupSettings>>,
+            Vec<(&'a str, &'a [&'a str])>,
+            Option<Vec<String>>,
+            &'a str,
+            (Option<bool>, Option<bool>),
+        );
+        let cases: Vec<Case> = vec![
+            (
+                "held_and_saved",
+                Some(vec![listed(true, Some(&[WA, BG]), Some(&["WeakAuras"]))]),
+                vec![WA, BG],
+                Some(vec![account("WeakAuras.lua")]),
+                "WeakAuras",
+                (Some(true), Some(true)),
+            ),
+            (
+                "held_not_saved",
+                Some(vec![listed(true, Some(&[WA, BG]), Some(&["WeakAuras"]))]),
+                vec![WA, BG],
+                Some(vec![]),
+                "WeakAuras",
+                (Some(true), Some(false)),
+            ),
+            (
+                "saved_not_held",
+                Some(vec![listed(true, Some(&[WA, BG]), Some(&["WeakAuras"]))]),
+                vec![WA, BG],
+                Some(vec![account("!BugGrabber.lua")]),
+                "!BugGrabber",
+                (Some(false), Some(true)),
+            ),
+            (
+                "neither",
+                Some(vec![listed(true, Some(&[WA, BG]), Some(&["WeakAuras"]))]),
+                vec![WA, BG],
+                Some(vec![account("WeakAuras.lua")]),
+                "!BugGrabber",
+                (Some(false), Some(false)),
+            ),
+            (
+                "held_only_by_a_damaged_backup",
+                Some(vec![listed(false, Some(&[WA]), Some(&["WeakAuras"]))]),
+                vec![WA],
+                Some(vec![]),
+                "WeakAuras",
+                (Some(false), Some(false)),
+            ),
+            (
+                "held_by_an_older_backup_only",
+                Some(vec![
+                    listed(true, Some(&[WA]), Some(&[])),
+                    listed(true, Some(&[WA]), Some(&["WeakAuras"])),
+                ]),
+                vec![WA],
+                Some(vec![]),
+                "WeakAuras",
+                (Some(true), Some(false)),
+            ),
+            (
+                "held_only_by_a_backup_whose_manifest_cannot_be_read",
+                Some(vec![listed(true, Some(&[WA]), None)]),
+                vec![WA],
+                Some(vec![]),
+                "WeakAuras",
+                (Some(false), Some(false)),
+            ),
+            // `--addon WeakAuras` resolves to the folders it owned then: the old one,
+            // which the backup holds.
+            (
+                "recorded_under_other_folders_then",
+                Some(vec![listed(
+                    true,
+                    Some(&[("WeakAuras", &["WeakAuras", "WeakAurasOld"])]),
+                    Some(&["WeakAurasOld"]),
+                )]),
+                vec![WA],
+                Some(vec![]),
+                "WeakAuras",
+                (Some(true), Some(false)),
+            ),
+            // ...and not to a folder it owns now and did not then: that one is listed
+            // alone (`folder:WeakAurasOptions`).
+            (
+                "owns_a_held_folder_it_did_not_own_then",
+                Some(vec![listed(
+                    true,
+                    Some(&[("WeakAuras", &["WeakAuras"])]),
+                    Some(&["WeakAurasOptions"]),
+                )]),
+                vec![WA],
+                Some(vec![account("WeakAurasOptions.lua")]),
+                "WeakAuras",
+                (Some(false), Some(true)),
+            ),
+            (
+                "taken_over_since",
+                Some(vec![listed(true, Some(&[BG]), Some(&["Plater"]))]),
+                vec![("Plater", &["Plater"])],
+                Some(vec![]),
+                "Plater",
+                (Some(true), Some(false)),
+            ),
+            (
+                "a_backup_without_its_addon_record",
+                Some(vec![listed(true, None, Some(&["WeakAuras"]))]),
+                vec![WA],
+                Some(vec![]),
+                "WeakAuras",
+                (Some(true), Some(false)),
+            ),
+            (
+                "name_case_differs",
+                Some(vec![listed(
+                    true,
+                    Some(&[("weakauras", &["WeakAuras"])]),
+                    Some(&["weakauras"]),
+                )]),
+                vec![WA],
+                Some(vec![account("WEAKAURAS.LUA")]),
+                "WeakAuras",
+                (Some(true), Some(true)),
+            ),
+            (
+                "no_backup",
+                Some(vec![]),
+                vec![WA],
+                Some(vec![account("WeakAuras.lua")]),
+                "WeakAuras",
+                (Some(false), Some(true)),
+            ),
+            (
+                "backups_folder_unlistable",
+                None,
+                vec![WA],
+                Some(vec![account("WeakAuras.lua")]),
+                "WeakAuras",
+                (None, Some(true)),
+            ),
+            (
+                "saved_variables_unlistable",
+                Some(vec![listed(true, Some(&[WA]), Some(&["WeakAuras"]))]),
+                vec![WA],
+                None,
+                "WeakAuras",
+                (Some(true), None),
+            ),
+        ];
+        for (case, backups, now, present, addon, expected) in cases {
+            let now = record(&now);
+            let facts = SettingsFacts::of(backups.as_deref(), Some(&now), present.as_deref());
+            assert_eq!(facts.addon(addon), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn backed_up_folders_are_the_union_over_restorable_backups() {
+        let names = |facts: &SettingsFacts| -> Option<Vec<String>> {
+            facts
+                .backed_up_folders
+                .as_ref()
+                .map(|f| f.iter().map(|f| f.as_str().to_owned()).collect())
+        };
+        let backups = vec![
+            listed(true, None, Some(&["Details", "Blizzard_Console"])),
+            listed(false, None, Some(&["Zeta"])),
+            listed(true, None, None),
+            listed(true, None, Some(&["details", "alpha"])),
+        ];
+        let facts = SettingsFacts::of(Some(&backups), None, Some(&[]));
+        assert_eq!(facts.restorable_backups, Some(3));
+        // Sorted ignoring case, the newest backup's spelling, the damaged one left out.
+        assert_eq!(
+            names(&facts),
+            Some(vec![
+                "alpha".to_owned(),
+                "Blizzard_Console".to_owned(),
+                "Details".to_owned()
+            ])
+        );
+        let none = SettingsFacts::of(Some(&[]), None, Some(&[]));
+        assert_eq!(
+            (none.restorable_backups, names(&none)),
+            (Some(0), Some(vec![]))
+        );
+        let damaged = [listed(false, None, Some(&["Zeta"]))];
+        let only_damaged = SettingsFacts::of(Some(&damaged), None, Some(&[]));
+        assert_eq!(
+            (only_damaged.restorable_backups, names(&only_damaged)),
+            (Some(0), Some(vec![]))
+        );
+        let unlistable = SettingsFacts::of(None, None, Some(&[]));
+        assert_eq!(
+            (unlistable.restorable_backups, names(&unlistable)),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn settings_saved_counts_every_file_a_restore_sees() {
+        let now = record(&[WA, BG]);
+        let saved = |present: Option<Vec<String>>| -> Vec<(&str, Option<bool>)> {
+            let facts = SettingsFacts::of(Some(&[]), Some(&now), present.as_deref());
+            ["WeakAuras", "!BugGrabber"]
+                .into_iter()
+                .map(|a| (a, facts.addon(a).1))
+                .collect()
+        };
+        /// A case: its name, the files there now, and WeakAuras's and BugGrabber's answer.
+        type Case<'a> = (&'a str, Option<Vec<String>>, [Option<bool>; 2]);
+        let cases: Vec<Case> = vec![
+            (
+                "per_character_only",
+                Some(vec![
+                    "Account/FAKEACCT/Realm/Char/SavedVariables/WeakAuras.lua".to_owned(),
+                ]),
+                [Some(true), Some(false)],
+            ),
+            (
+                "a_lua_bak_only",
+                Some(vec![account("!BugGrabber.lua.bak")]),
+                [Some(false), Some(true)],
+            ),
+            (
+                "the_other_folder_of_an_addon",
+                Some(vec![account("WeakAurasOptions.lua")]),
+                [Some(true), Some(false)],
+            ),
+            (
+                "not_where_the_game_reads_them",
+                Some(vec!["Account/FAKEACCT/WeakAuras.lua".to_owned()]),
+                [Some(false), Some(false)],
+            ),
+            ("no_wtf_at_all", Some(vec![]), [Some(false), Some(false)]),
+            ("a_folder_unlistable", None, [None, None]),
+        ];
+        for (case, present, [wa, bg]) in cases {
+            assert_eq!(
+                saved(present),
+                vec![("WeakAuras", wa), ("!BugGrabber", bg)],
+                "{case}"
+            );
+        }
+    }
 
     #[test]
     fn the_latest_column_shows_only_a_newer_release() {

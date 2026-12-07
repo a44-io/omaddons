@@ -1,4 +1,4 @@
-//! e2e suite: which addons' and folders' settings each backup holds, as backup list -v says and backup restore --addon agrees
+//! e2e suite: which addons' and folders' settings each backup holds, as backup list -v says and backup restore --addon agrees, and what list -v says of them per addon
 //!
 //! `backup list -v`'s `settings` end to end (omad-8c50i.61): every addon and folder
 //! whose SavedVariables a backup holds, each as `backup restore --addon` resolves its
@@ -9,7 +9,14 @@
 //! writes its own entry, `backup verify` makes a backup read once more, a pruned backup's
 //! entry goes, and a cache that cannot be written, is corrupt or was written by a newer
 //! omaddons changes no answer. A plain listing opens no manifest and writes no cache.
-//! Synthetic homes only.
+//!
+//! `list -v` (omad-8c50i.73) says per addon whether a restorable backup holds its
+//! settings (`settings_backed_up`, as those `settings` name it) and whether the client
+//! has them now (`settings_saved`), and per client how many restorable backups it has and
+//! which folders' settings they hold; each `null` when its folder cannot be listed. Its
+//! answers agree with `backup list -v` and with what each restore's preview puts back or
+//! clears; it reads each manifest once through the same cache, rings no doorbell, and a
+//! plain `list` writes nothing new. Synthetic homes only.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -902,4 +909,508 @@ fn plain_listing_stays_metadata_only() {
             );
         }
     }
+}
+
+// ---- `list -v`: per addon whether its settings are backed up or saved (omad-8c50i.73)
+
+/// `list -v` with `more`, exit 0.
+fn list_v(log: &TestLog, home: &Home, more: &[&str]) -> Ran {
+    let mut args = vec!["list", "-v"];
+    args.extend_from_slice(more);
+    let ran = run(log, home, &args);
+    ran.ok();
+    ran
+}
+
+/// The listed client `id` of `data`.
+fn client_in<'a>(data: &'a Value, id: &str) -> &'a Value {
+    data["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap_or_else(|| panic!("client {id} not listed: {data:#}"))
+}
+
+/// Retail's addon `name` in a `list` answer.
+fn addon_of<'a>(data: &'a Value, name: &str) -> &'a Value {
+    client_in(data, "retail")["addons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == name)
+        .unwrap_or_else(|| panic!("addon {name} not listed: {data:#}"))
+}
+
+/// Logs and asserts `name`'s `settings_backed_up` and `settings_saved` in `data`.
+fn assert_addon(log: &TestLog, data: &Value, name: &str, backed_up: &Value, saved: &Value) {
+    let addon = addon_of(data, name);
+    log.assert_eq(
+        &format!("{name}: settings_backed_up"),
+        &addon["settings_backed_up"],
+        backed_up,
+    );
+    log.assert_eq(
+        &format!("{name}: settings_saved"),
+        &addon["settings_saved"],
+        saved,
+    );
+}
+
+/// Logs and asserts client `id`'s `restorable_backups` and `backed_up_folders`.
+fn assert_client(log: &TestLog, data: &Value, id: &str, count: &Value, folders: &Value) {
+    let client = client_in(data, id);
+    log.assert_eq(
+        &format!("{id}: restorable_backups"),
+        &client["restorable_backups"],
+        count,
+    );
+    log.assert_eq(
+        &format!("{id}: backed_up_folders"),
+        &client["backed_up_folders"],
+        folders,
+    );
+}
+
+#[test]
+fn list_v_says_per_addon_whether_its_settings_are_backed_up_or_saved() {
+    let log = tlog!();
+    log.step("WeakAuras with settings, BugGrabber never loaded, Details a folder alone");
+    let (home, _) = scene(&log, |w| w);
+    create(&log, &home);
+
+    log.step("list -v");
+    let listed = list_v(&log, &home, &[]);
+    let data = listed.data();
+    assert_addon(&log, data, "WeakAuras", &json!(true), &json!(true));
+    assert_addon(&log, data, BUGGRABBER, &json!(false), &json!(false));
+    assert_client(
+        &log,
+        data,
+        "retail",
+        &json!(1),
+        &json!(["Details", "WeakAuras"]),
+    );
+}
+
+#[test]
+fn play_then_back_up() {
+    let log = tlog!();
+    let (home, wtf) = scene(&log, |w| w);
+    create(&log, &home);
+
+    log.step("BugGrabber writes its settings after the backup");
+    fs::write(
+        wtf.join(format!("{ACCOUNT_SV}/!BugGrabber.lua")),
+        "BugGrabberDB = {}\n",
+    )
+    .unwrap();
+    let played = list_v(&log, &home, &[]);
+    assert_addon(&log, played.data(), BUGGRABBER, &json!(false), &json!(true));
+
+    log.step("a new backup holds them");
+    create(&log, &home);
+    let backed = list_v(&log, &home, &[]);
+    assert_addon(&log, backed.data(), BUGGRABBER, &json!(true), &json!(true));
+    assert_client(
+        &log,
+        backed.data(),
+        "retail",
+        &json!(2),
+        &json!(["!BugGrabber", "Details", "WeakAuras"]),
+    );
+}
+
+#[test]
+fn no_backup_then_a_damaged_one() {
+    let log = tlog!();
+    log.step("a client with addons and no WTF at all");
+    let home = Home::new(&["wow"]);
+    log.env(&home);
+    install(&log, &home, "gh:o/WeakAuras", "5.19.2", &["WeakAuras"]);
+    let bare = list_v(&log, &home, &[]);
+    assert_addon(&log, bare.data(), "WeakAuras", &json!(false), &json!(false));
+    assert_client(&log, bare.data(), "retail", &json!(0), &json!([]));
+
+    log.step("settings, and no backup yet");
+    Wtf::at(home.client("_retail_"))
+        .saved_variables("WeakAuras", 300)
+        .build();
+    let fresh = list_v(&log, &home, &[]);
+    assert_addon(&log, fresh.data(), "WeakAuras", &json!(false), &json!(true));
+    assert_client(&log, fresh.data(), "retail", &json!(0), &json!([]));
+
+    log.step("one backup, verified, then a byte flipped that backup verify finds");
+    let id = create(&log, &home);
+    let held = list_v(&log, &home, &[]);
+    assert_addon(&log, held.data(), "WeakAuras", &json!(true), &json!(true));
+    assert_client(
+        &log,
+        held.data(),
+        "retail",
+        &json!(1),
+        &json!(["WeakAuras"]),
+    );
+    run(&log, &home, &["backup", "verify", &id, "-t", "retail"]).ok();
+    let path = backups_dir(&home)
+        .join(&id)
+        .join(format!("WTF/{ACCOUNT_SV}/WeakAuras.lua"));
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[0] ^= 0x20;
+    fs::write(&path, bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    let verified = run(&log, &home, &["backup", "verify", &id, "-t", "retail"]);
+    log.assert_eq(
+        "backup verify finds it damaged",
+        &verified.data()["targets"][0]["backups"][0]["integrity"],
+        &json!("damaged"),
+    );
+    let damaged = list_v(&log, &home, &[]);
+    assert_addon(
+        &log,
+        damaged.data(),
+        "WeakAuras",
+        &json!(false),
+        &json!(true),
+    );
+    assert_client(&log, damaged.data(), "retail", &json!(0), &json!([]));
+}
+
+#[test]
+fn unlistable_folders_are_unknown() {
+    let log = tlog!();
+    if running_as_root() {
+        log.note("skipped: root lists a mode-000 folder");
+        return;
+    }
+    log.step("retail backed up as in the scene; Classic Era backed up with its game settings");
+    let home = Home::new(&["wow", "wow_classic_era"]);
+    log.env(&home);
+    let wtf = Wtf::at(home.client("_retail_"))
+        .config_wtf("SET locale \"enUS\"\n")
+        .saved_variables("WeakAuras", 400)
+        .saved_variables("Details", 200)
+        .build();
+    install(
+        &log,
+        &home,
+        "gh:o/WeakAuras",
+        "5.19.2",
+        &["WeakAuras", "WeakAurasOptions"],
+    );
+    install(&log, &home, "gh:o/BugGrabber", "1.0", &["!BugGrabber"]);
+    create(&log, &home);
+    Wtf::at(home.client("_classic_era_"))
+        .config_wtf("SET locale \"enUS\"\n")
+        .build();
+    run(&log, &home, &["backup", "create", "-t", "era"]).ok();
+
+    log.step("retail's backups folder cannot be listed");
+    log.tree("retail", &home.client("_retail_"));
+    let backups = backups_dir(&home);
+    set_mode(&backups, 0o000);
+    let unlistable = log.run(&home, &["list", "-v", "--json", "-vv"]);
+    set_mode(&backups, 0o755);
+    unlistable.ok();
+    unlistable.assert_private();
+    let data = unlistable.data();
+    for name in ["WeakAuras", BUGGRABBER] {
+        log.assert_eq(
+            &format!("{name}: settings_backed_up unknown"),
+            &addon_of(data, name)["settings_backed_up"],
+            &Value::Null,
+        );
+    }
+    assert_addon(&log, data, "WeakAuras", &Value::Null, &json!(true));
+    assert_client(&log, data, "retail", &Value::Null, &Value::Null);
+    assert_client(&log, data, "era", &json!(1), &json!([]));
+    log.assert_eq(
+        "the trace says why",
+        &unlistable
+            .stderr()
+            .contains("list settings: retail: backups folder not listable (permission denied)"),
+        &true,
+    );
+
+    log.step("a character's SavedVariables cannot be listed");
+    let character = wtf.join("Account/FAKEACCT/FakeRealm/FakeChar/SavedVariables");
+    log.tree("WTF", &wtf);
+    set_mode(&character, 0o000);
+    let walked = log.run(&home, &["list", "-v", "--json", "-vv"]);
+    set_mode(&character, 0o755);
+    walked.ok();
+    walked.assert_private();
+    let data = walked.data();
+    assert_addon(&log, data, "WeakAuras", &json!(true), &Value::Null);
+    assert_addon(&log, data, BUGGRABBER, &json!(false), &Value::Null);
+    assert_client(
+        &log,
+        data,
+        "retail",
+        &json!(1),
+        &json!(["Details", "WeakAuras"]),
+    );
+    log.assert_eq(
+        "the trace says why, naming no path below WTF/",
+        &(
+            walked
+                .stderr()
+                .contains("list settings: retail: SavedVariables not listable (permission denied)"),
+            walked.stderr().contains("FakeChar"),
+        ),
+        &(true, false),
+    );
+    log.assert_unchanged("WTF", &wtf);
+}
+
+#[test]
+fn list_agrees_with_backup_list_and_restore() {
+    let log = tlog!();
+    log.step("two backups, then an addon that writes settings no backup holds");
+    let (home, wtf) = scene(&log, |w| w);
+    create(&log, &home);
+    fs::write(
+        wtf.join(format!("{ACCOUNT_SV}/!BugGrabber.lua")),
+        "BugGrabberDB = {}\n",
+    )
+    .unwrap();
+    create(&log, &home);
+    install(&log, &home, "gh:o/Plater", "1.0", &["Plater"]);
+    fs::write(
+        wtf.join(format!("{ACCOUNT_SV}/Plater.lua")),
+        "PlaterDB = {}\n",
+    )
+    .unwrap();
+    install(&log, &home, "gh:o/Bartender4", "4.0", &["Bartender4"]);
+    log.tree("WTF", &wtf);
+
+    let listed = list_v(&log, &home, &[]);
+    let backups = listing(&log, &home, &["-v"]);
+    let restorable: Vec<&Value> = backups.data()["targets"][0]["backups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["restorable"] == true)
+        .collect();
+    let dry = |id: &str, request: &str| -> Ran {
+        run(
+            &log,
+            &home,
+            &[
+                "backup",
+                "restore",
+                id,
+                "-t",
+                "retail",
+                "--addon",
+                request,
+                "--dry-run",
+            ],
+        )
+    };
+    let files = |ran: &Ran, key: &str| ran.data()["addons"][0]["files"][key].as_u64().unwrap();
+
+    for addon in client_in(listed.data(), "retail")["addons"]
+        .as_array()
+        .unwrap()
+    {
+        let name = addon["name"].as_str().unwrap();
+        log.step(&format!(
+            "{name}: list -v against backup list -v and restore"
+        ));
+        let named = restorable.iter().any(|b| {
+            b["settings"].as_array().unwrap().iter().any(|s| {
+                s["folders_from"] != "folder"
+                    && s["addon"].as_str().unwrap().eq_ignore_ascii_case(name)
+            })
+        });
+        log.assert_eq(
+            &format!("{name}: settings_backed_up is whether a backup's settings name it"),
+            &addon["settings_backed_up"],
+            &json!(named),
+        );
+        // From the newest backup: put back, cleared (moved aside), or nothing to do.
+        let newest = restorable[0]["id"].as_str().unwrap();
+        let ran = dry(newest, name);
+        match (named, addon["settings_saved"].as_bool().unwrap()) {
+            (true, _) => {
+                ran.ok();
+                log.assert_eq(
+                    &format!("{name}: its restore puts files back"),
+                    &(files(&ran, "replaced") + files(&ran, "restored") > 0),
+                    &true,
+                );
+            }
+            (false, true) => {
+                ran.ok();
+                log.assert_eq(
+                    &format!("{name}: its restore clears what is there now"),
+                    &(
+                        files(&ran, "replaced") + files(&ran, "restored"),
+                        files(&ran, "created_since") > 0,
+                    ),
+                    &(0, true),
+                );
+            }
+            (false, false) => log.assert_eq(
+                &format!("{name}: nothing to restore or clear"),
+                &ran.error_code(),
+                &Some("not_found"),
+            ),
+        }
+    }
+
+    log.step("every folder backed up is put back by folder:<F> from some backup");
+    let folders = client_in(listed.data(), "retail")["backed_up_folders"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let union: std::collections::BTreeSet<String> = restorable
+        .iter()
+        .flat_map(|b| b["settings"].as_array().unwrap().clone())
+        .flat_map(|s| s["folders"].as_array().unwrap().clone())
+        .map(|f| f.as_str().unwrap().to_ascii_lowercase())
+        .collect();
+    let listed_keys: std::collections::BTreeSet<String> = folders
+        .iter()
+        .map(|f| f.as_str().unwrap().to_ascii_lowercase())
+        .collect();
+    log.assert_eq(
+        "backed_up_folders: the folders of every restorable backup's settings",
+        &listed_keys,
+        &union,
+    );
+    for folder in &folders {
+        let request = format!("folder:{}", folder.as_str().unwrap());
+        let back = restorable.iter().any(|b| {
+            let ran = dry(b["id"].as_str().unwrap(), &request);
+            ran.error_code().is_none() && files(&ran, "replaced") + files(&ran, "restored") > 0
+        });
+        log.assert_eq(&format!("{request} puts files back"), &back, &true);
+    }
+    log.assert_unchanged("WTF", &wtf);
+}
+
+#[test]
+fn list_v_reads_each_manifest_once_and_never_rings() {
+    let log = tlog!();
+    log.step("retail and Classic Era, each backed up by an older omaddons: no cache");
+    let (home, _) = {
+        let home = Home::new(&["wow", "wow_classic_era"]);
+        log.env(&home);
+        let wtf = Wtf::at(home.client("_retail_"))
+            .saved_variables("WeakAuras", 400)
+            .saved_variables("Details", 200)
+            .build();
+        install(&log, &home, "gh:o/WeakAuras", "5.19.2", &["WeakAuras"]);
+        (home, wtf)
+    };
+    let retail = create(&log, &home);
+    Wtf::at(home.client("_classic_era_"))
+        .saved_variables("Questie", 100)
+        .build();
+    let era = run(&log, &home, &["backup", "create", "-t", "era"]);
+    era.ok();
+    let era = era.data()["targets"][0]["backup"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fs::remove_file(cache_file(&home)).unwrap();
+    let doorbell = home.env.cache().join("omaddons").join("doorbell.json");
+    let rung = fs::read(&doorbell).ok();
+
+    log.step("the first list -v reads each manifest");
+    let first = list_v(&log, &home, &["-vv"]);
+    for id in [&retail, &era] {
+        log.assert_eq(
+            &format!("{id} read from its manifest"),
+            &first
+                .stderr()
+                .contains(&format!("backup settings: {id} read from its manifest")),
+            &true,
+        );
+    }
+    log.assert_eq(
+        "the per-client line",
+        &first
+            .stderr()
+            .contains("list settings: retail: 1 restorable backups, 2 folders backed up"),
+        &true,
+    );
+
+    log.step("the second reads none");
+    let second = list_v(&log, &home, &["-vv"]);
+    log.assert_eq(
+        "no manifest read",
+        &second.stderr().contains("read from its manifest"),
+        &false,
+    );
+    for id in [&retail, &era] {
+        log.assert_eq(
+            &format!("{id} from the cache"),
+            &second
+                .stderr()
+                .contains(&format!("backup settings: {id} from the cache")),
+            &true,
+        );
+    }
+    log.assert_eq("the same answer", &second.data(), &first.data());
+    log.assert_eq(
+        "doorbell.json unchanged across both",
+        &fs::read(&doorbell).ok(),
+        &rung,
+    );
+
+    log.step("list -v -t retail keeps Classic Era's entries");
+    list_v(&log, &home, &["-t", "retail"]);
+    let mut both = vec![retail, era];
+    both.sort();
+    log.assert_eq("the cache names both backups", &cached_ids(&home), &both);
+}
+
+#[test]
+fn plain_list_is_unchanged() {
+    let log = tlog!();
+    let (home, _) = scene(&log, |w| w);
+    create(&log, &home);
+    fs::remove_file(cache_file(&home)).unwrap();
+    // Any command may refresh the discovery cache: one plain listing first.
+    run(&log, &home, &["list"]).ok();
+    let cache = home.env.cache().join("omaddons");
+    log.tree("cache", &cache);
+
+    log.step("list, without -v");
+    let plain = run(&log, &home, &["list"]);
+    plain.ok();
+    let client = client_in(plain.data(), "retail");
+    log.assert_eq(
+        "no per-client key",
+        &(
+            client.get("restorable_backups").is_none(),
+            client.get("backed_up_folders").is_none(),
+        ),
+        &(true, true),
+    );
+    for addon in client["addons"].as_array().unwrap() {
+        log.assert_eq(
+            &format!("{}: no per-addon key", addon["name"]),
+            &(
+                addon.get("settings_backed_up").is_none(),
+                addon.get("settings_saved").is_none(),
+            ),
+            &(true, true),
+        );
+    }
+    log.assert_unchanged("cache", &cache);
+    log.assert_eq(
+        "no backup_settings.json",
+        &cache_file(&home).exists(),
+        &false,
+    );
 }

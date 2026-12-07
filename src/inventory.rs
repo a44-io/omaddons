@@ -331,6 +331,8 @@ pub struct Unlistable {
     pub leads_to: Option<PathBuf>,
     /// The system's words for the failure (`Permission denied (os error 13)`).
     cause: String,
+    /// Its kind, which names no path: what a trace line says.
+    kind: std::io::ErrorKind,
 }
 
 impl Unlistable {
@@ -343,7 +345,13 @@ impl Unlistable {
             path: folder.to_path_buf(),
             leads_to,
             cause: err.to_string(),
+            kind: err.kind(),
         }
+    }
+
+    /// The failure's kind (`permission denied`), which names no path.
+    pub fn kind(&self) -> std::io::ErrorKind {
+        self.kind
     }
 
     /// What to do about it, in words that name the paths: one wording for the `io`

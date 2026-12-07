@@ -416,6 +416,15 @@ pub fn sv_candidates(client: &ClientPaths, folders: &[FolderName]) -> Result<SvC
     candidates(client, folders).map_err(|e| unlistable(client, &e))
 }
 
+/// [`sv_candidates`] with the walk's own error, whose kind names no path: what `list -v`
+/// reads to say whether a client has an addon's settings now, and traces when it cannot.
+pub fn sv_candidates_io(
+    client: &ClientPaths,
+    folders: &[FolderName],
+) -> std::io::Result<SvCandidates> {
+    candidates(client, folders)
+}
+
 /// Whether the SavedVariables walk of a change ([`sv_candidates`]) lists every folder it
 /// meets under the client's `WTF/`, looking for no file: one directory per account, realm
 /// and character, and each `SavedVariables`. The error is the `io` error a change that
