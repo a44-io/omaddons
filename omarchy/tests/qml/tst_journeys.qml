@@ -207,6 +207,30 @@ TestCase {
     else tryVerify(fn, timeout, label)
   }
 
+  // The bar the service draws (omad-8c50i.48), as the log records it: its state, its
+  // headline, every tooltip line and the button's name. No line says all is good, and
+  // the click hints are last.
+  function barSeen(label) {
+    var bar = service.bar
+    log.note(label + ": " + JSON.stringify({ "state": bar.state, "headline": bar.headline, "tooltip": bar.tooltip,
+      "name": Model.barAccessibleName(bar) }))
+    log.verify(bar.tooltip.indexOf("All good") === -1, label + ": no line says all is good")
+    log.verify(/^Left: open/.test(bar.tooltip[bar.tooltip.length - 1]), label + ": the click hints last")
+    return bar
+  }
+
+  // The bar with nothing to count, read from `fixture`: idle, no headline, named by the
+  // widget alone, its tooltip starting with its next line.
+  function barQuiet(fixture) {
+    var bar = barSeen("the bar")
+    var summary = JSON.stringify(JSON.parse(Fixtures.text(fixture)).data.summary)
+    log.compare(bar.state, "idle", "the bar is idle: " + summary)
+    log.compare(bar.headline, "", "no headline: nothing to count")
+    log.compare(Model.barAccessibleName(bar), "WoW addons", "the button's name, the widget alone")
+    log.compare(Model.barDescription(bar), bar.tooltip.join(". "), "its description, every line")
+    return bar
+  }
+
   // A key pressed, or a key sequence, as the player presses it.
   function key(k) {
     if (log) log.input("key", keyName(k))
@@ -431,6 +455,13 @@ TestCase {
     answers.list = the("plan-list-after")
     begin(width, answers)
     log.sees("the panel, opened")
+    // omad-8c50i.48: the bar counts the updates, and its button is named by that line.
+    log.step("the bar counts the updates")
+    var counted = barSeen("the bar")
+    log.compare(counted.state, "updates", "the bar's state")
+    log.compare(counted.headline, counted.tooltip[0], "its headline, the first line")
+    log.verify(/^\d+ updates?$/.test(counted.headline), "the headline counts the updates: " + counted.headline)
+    log.compare(Model.barAccessibleName(counted), "WoW addons: " + counted.headline, "the button's name")
     log.step("Updates")
     key("1")
     settle(answers)
@@ -500,6 +531,10 @@ TestCase {
     settle(quiet("status-after-update"))
     log.compare(rowsShown().filter(function(row) { return child("spinner", row).visible }).length, 0, "no spinner after the read")
     log.sees("the rows, done")
+    // omad-8c50i.48: every update applied, the bar has nothing to count and says nothing
+    // about it; its tooltip starts with what is left to say.
+    log.step("after Update all, the bar")
+    barQuiet("status-after-update")
     // Its Undo: the change it just made, previewed when pressed.
     log.verify(child("toastUndo").visible, "the result offers its Undo")
     // omad-8c50i.65: the undo's sheet waits for History, which says what the change did.
@@ -1966,6 +2001,13 @@ TestCase {
     log.verify(card !== null, "the welcome card")
     noCommandLine(card.detail)
     log.sees("the welcome card")
+    // omad-8c50i.48: with no client the bar says so, first, and is named by it.
+    log.step("no WoW yet: the bar")
+    var empty = barSeen("the bar")
+    log.compare(empty.state, "empty", "the bar's state")
+    log.compare(empty.headline, "No World of Warcraft here yet", "its headline")
+    log.compare(empty.tooltip[0], empty.headline, "the first line")
+    log.compare(Model.barAccessibleName(empty), "WoW addons: No World of Warcraft here yet", "the button's name")
     log.step("Add a client folder")
     press(card, "Add a client folder", mouse)
     var page = frame.current
@@ -2000,6 +2042,12 @@ TestCase {
     settle(quiet("status-added"))
     waitFor(function() { return frame.topPage === null }, 1000, "the page goes back once the client is here")
     log.sees("the client added")
+    // omad-8c50i.48: a client added, nothing managed: nothing to count, so no headline;
+    // the line before the hints says no addon is managed yet, or when updates were checked.
+    log.step("a client added, nothing managed: the bar")
+    var unmanaged = barQuiet("status-added")
+    var beforeHints = unmanaged.tooltip[unmanaged.tooltip.length - 2]
+    log.verify(beforeHints === "No addons yet" || /^Updates checked /.test(beforeHints), "before the hints: " + beforeHints)
     // Its folders taken over, over the binary's take-over scene: no card above the views
     // offers it (omad-8c50i.38). Updates' sentence leads to Issues, its cursor on the
     // take-over's row (omad-8c50i.39), and that row's Take over previews it.

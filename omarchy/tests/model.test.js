@@ -1874,10 +1874,15 @@ describe("the bar button", () => {
   ]
   const cliWord = (line) => CLI_WORDS.some((re) => re.test(line))
 
+  // omad-8c50i.48: nothing to count needs no line saying so; the tooltip starts with the
+  // check's age, the name is the widget alone, and the description is every line.
   test("idle: nothing to do, no badge, no mark", () => {
     const b = bar(status("status-idle"))
     expect(view(b)).toEqual(["idle", 0, false, false, false, false, ""])
-    expect(b.tooltip).toEqual(["All good", "Updates checked 25 min ago", "Left: open · Middle: Updates · Right: check for updates"])
+    expect(b.tooltip).toEqual(["Updates checked 25 min ago", "Left: open · Middle: Updates · Right: check for updates"])
+    expect(b.headline).toBe("")
+    expect(M.barAccessibleName(b)).toBe("WoW addons")
+    expect(M.barDescription(b)).toBe("Updates checked 25 min ago. Left: open · Middle: Updates · Right: check for updates")
   })
 
   test("updates: the accent badge counts them, one line per client", () => {
@@ -1885,12 +1890,81 @@ describe("the bar button", () => {
     expect(view(b)).toEqual(["updates", 4, false, false, false, false, ""])
     expect(b.tooltip).toEqual(["4 updates", "Classic Era · 2 updates", "Retail · 2 updates", "Updates checked 25 min ago",
       "Left: open · Middle: Updates · Right: check for updates"])
+    expect(b.headline).toBe(b.tooltip[0])
+  })
+
+  // omad-8c50i.48. Each case: [label, model, ctx, {state, headline, first, tooltip}]; a
+  // `tooltip` is the whole of it, else `first` is its first line and the last is the hints.
+  test("the headline is the counts, or what keeps the bar from saying, and nothing with nothing to count", () => {
+    const idle = status("status-idle")
+    const running = withEdit("status-idle", (env) => { env.data.targets[0].running = true })
+    const unknown = withEdit("status-idle", (env) => { env.data.targets[0].running = null })
+    const minor = withEdit("status-idle", (env) => { env.data.summary.issues.p2 = 2 })
+    const noAddons = withEdit("status-check-due", (env) => {
+      for (const t of env.data.targets) t.addons = Object.assign({}, t.addons, { total: 0 })
+    })
+    const neverChecked = withEdit("status-check-due", (env) => {
+      env.data.targets.forEach((t, i) => { t.addons = Object.assign({}, t.addons, { total: i === 0 ? 1 : 0 }) })
+    })
+    const updates = status("status-updates")
+    const none = withEdit("status-updates", (env) => { env.data.targets = []; env.data.summary.targets = 0 })
+    const STALE = /^Last heard from omaddons \d+ (min|hours?|days?) ago$/
+    const HINTS = "Left: open · Middle: Updates · Right: check for updates"
+    const cases = [
+      ["idle", idle, ctxFor(idle), { state: "idle", headline: "", tooltip: ["Updates checked 25 min ago", HINTS] }],
+      ["idle_running", running, ctxFor(running), { state: "idle", headline: "", first: running.targets[0].displayName + " · running" }],
+      ["idle_running_unknown", unknown, ctxFor(unknown), { state: "idle", headline: "", first: "Can't tell if the game is running" }],
+      ["idle_nothing_managed", noAddons, ctxFor(noAddons), { state: "idle", headline: "", beforeHints: "No addons yet" }],
+      ["idle_never_checked", neverChecked, ctxFor(neverChecked), { state: "idle", headline: "", beforeHints: "Not checked for updates yet" }],
+      ["idle_unreachable_fresh", idle, ctxFor(idle, { phase: "unreachable" }), { state: "idle", headline: "", first: "Updates checked 25 min ago" }],
+      // A problem that needs no attention keeps the bar idle, and is counted all the same.
+      ["idle_minor_problems", minor, ctxFor(minor), { state: "idle", headline: "2 problems", first: "2 problems" }],
+      ["idle_stale", idle, ctxFor(idle, { answeredAtMs: 1 }), { state: "stale", headline: STALE, first: STALE, second: "Updates checked 25 min ago" }],
+      ["updates", updates, ctxFor(updates), { state: "updates", headline: "4 updates",
+        tooltip: ["4 updates", "Classic Era · 2 updates", "Retail · 2 updates", "Updates checked 25 min ago", HINTS] }],
+      ["errors", status("status-errors"), ctxFor(status("status-errors")), { state: "attention", headline: "2 new Lua errors · 1 update", first: "2 new Lua errors · 1 update" }],
+      ["attention", status("status-attention"), ctxFor(status("status-attention")), { state: "attention", headline: "1 problem needs attention", first: "1 problem needs attention" }],
+      ["updates_stale", updates, ctxFor(updates, { answeredAtMs: 1 }), { state: "stale", headline: STALE, first: STALE, second: "4 updates" }],
+      ["empty", none, ctxFor(none), { state: "empty", headline: "No World of Warcraft here yet", tooltip: ["No World of Warcraft here yet", HINTS] }],
+      ["starting", null, { phase: "starting" }, { state: "starting", headline: "Asking omaddons…", tooltip: ["Asking omaddons…", HINTS] }],
+      ["missing", idle, ctxFor(idle, { phase: "missing" }), { state: "broken", headline: "Can't find omaddons",
+        tooltip: ["Can't find omaddons", "Left: open to see what to do"] }],
+      ["too_old", idle, ctxFor(idle, { phase: "incompatible", incompatible: { kind: "too_old" } }), { state: "broken",
+        headline: "omaddons is older than this panel needs", tooltip: ["omaddons is older than this panel needs", "Left: open to see what to do"] }],
+    ]
+    const matches = (value, want) => want instanceof RegExp ? want.test(value) : value === want
+    for (const [label, model, ctx, want] of cases) {
+      const b = M.barState(model, ctx)
+      const t = b.tooltip
+      const summary = model && model.summary ? JSON.stringify(model.summary) : "-"
+      const seen = [label, b.state, b.headline, t, summary]
+      expect([label, b.state]).toEqual([label, want.state])
+      expect([seen, matches(b.headline, want.headline)]).toEqual([seen, true])
+      if (want.tooltip) expect([label, t]).toEqual([label, want.tooltip])
+      else expect([seen, /^Left: open/.test(t[t.length - 1])]).toEqual([seen, true])
+      if (want.first) expect([seen, matches(t[0], want.first)]).toEqual([seen, true])
+      if (want.second) expect([seen, t[1]]).toEqual([seen, want.second])
+      if (want.beforeHints) expect([seen, t[t.length - 2]]).toEqual([seen, want.beforeHints])
+      // The headline is the first line, or there is none.
+      expect([seen, b.headline === "" || b.headline === t[0]]).toEqual([seen, true])
+      expect([label, t.includes("All good")]).toEqual([label, false])
+    }
+  })
+
+  test("barDescription: the tooltip's lines but the headline, and nothing for no bar", () => {
+    expect(M.barDescription({ tooltip: ["a", "b"], headline: "a" })).toBe("b")
+    expect(M.barDescription({ tooltip: ["b", "c"], headline: "" })).toBe("b. c")
+    expect(M.barDescription({ tooltip: ["b"] })).toBe("b")
+    expect(M.barDescription(null)).toBe("")
+    expect(M.barAccessibleName({ tooltip: ["b"] })).toBe("WoW addons")
+    expect(M.barAccessibleName({ tooltip: ["a", "b"], headline: "a" })).toBe("WoW addons: a")
   })
 
   test("attention without updates: the urgent badge counts the P1 problem, the attention mark says so", () => {
     const b = bar(status("status-attention"))
     expect(view(b)).toEqual(["attention", 1, true, true, false, false, "attention"])
     expect(b.markUrgent).toBe(true)
+    expect(b.headline).toBe(b.tooltip[0])
     expect(b.tooltip[0]).toBe("1 problem needs attention")
     expect(b.tooltip[1]).toBe("Retail · 1 problem needs attention")
     expect(b.tooltip[b.tooltip.length - 1]).toBe("Left: open · Middle: Issues · Right: check for updates")
@@ -1900,6 +1974,8 @@ describe("the bar button", () => {
     const b = bar(status("status-errors"))
     expect(view(b)).toEqual(["attention", 2, true, true, false, false, "attention"])
     expect(b.tooltip[0]).toBe("2 new Lua errors · 1 update")
+    expect(b.headline).toBe(b.tooltip[0])
+    expect(M.barAccessibleName(b)).toBe("WoW addons: 2 new Lua errors · 1 update")
     expect(b.tooltip).toContain("Retail · 2 new Lua errors · 1 update")
     expect(b.tooltip[b.tooltip.length - 1]).toBe("Left: open · Middle: Errors · Right: check for updates")
     // P0 and P1 problems and new errors add up; a P2 never makes it urgent.
@@ -1942,6 +2018,8 @@ describe("the bar button", () => {
     expect(view(b)).toEqual(["stale", 2, true, true, true, false, "stale"])
     expect(b.tooltip[0]).toMatch(/^Last heard from omaddons (\d+ min|\d+ hours?) ago$/)
     expect(b.tooltip.slice(1)).toEqual(fresh.tooltip)
+    expect(b.headline).toBe(b.tooltip[0])
+    expect(M.barAccessibleName(b)).toBe("WoW addons: " + b.tooltip[0])
     // Exactly the safety net is still fresh; an unreachable answer is too, until then.
     expect(M.barState(model, Object.assign({}, ctx, { answeredAtMs: ctx.nowMs - STALE_AFTER })).state).toBe("attention")
     expect(M.barState(model, Object.assign({}, ctx, { phase: "unreachable" })).state).toBe("attention")
@@ -1999,6 +2077,7 @@ describe("the bar button", () => {
     const b = M.barState(machine, { phase: "ok", nowMs: NOW, answeredAtMs: NOW, staleAfterMs: STALE_AFTER })
     expect(b.tooltip).toEqual(["1 problem needs attention", "This computer · 1 problem needs attention",
       "Can't tell if the game is running", "Not checked for updates yet", "Left: open · Middle: Issues · Right: check for updates"])
+    expect(b.headline).toBe(b.tooltip[0])
   })
 
   test("with no addon managed anywhere, the tooltip says so instead of a check never made (omad-8c50i.4)", () => {
@@ -2025,9 +2104,13 @@ describe("the bar button", () => {
       const ids = model.targets.map((t) => t.id)
       for (const phase of phases) {
         for (const answeredAtMs of [ctxFor(model).nowMs, 1]) {
-          const lines = M.barState(model, Object.assign(ctxFor(model), { phase, answeredAtMs })).tooltip
+          const b = M.barState(model, Object.assign(ctxFor(model), { phase, answeredAtMs }))
+          const lines = b.tooltip
           expect(lines.length).toBeGreaterThan(1)
           expect(lines[lines.length - 1]).toMatch(/^Left: open/)
+          // omad-8c50i.48: no line says nothing is wrong, and the headline is the first or none.
+          expect([name, phase, lines.includes("All good")]).toEqual([name, phase, false])
+          expect([name, phase, b.headline === "" || b.headline === lines[0]]).toEqual([name, phase, true])
           for (const line of lines) {
             expect([name, phase, line, cliWord(line)]).toEqual([name, phase, line, false])
             for (const id of ids) expect([name, line, new RegExp("\\b" + id + "\\b").test(line)]).toEqual([name, line, false])
@@ -2070,6 +2153,13 @@ describe("the bar button", () => {
           expect([label, b.playing]).toEqual([label, playing])
           expect([label, b.mark]).toEqual([label, ["broken", "stale", "attention"].includes(b.state) ? b.state : playing ? "running" : ""])
           expect([label, b.markUrgent]).toEqual([label, ["broken", "attention"].includes(b.mark)])
+          // omad-8c50i.48: these answers count no minor problem, so the headline is ""
+          // exactly when the bar is idle; else it is the first line, and the description
+          // is the rest, never empty and never the headline again.
+          expect([label, b.headline === ""]).toEqual([label, b.state === "idle"])
+          if (b.headline !== "") expect([label, b.headline]).toEqual([label, b.tooltip[0]])
+          const description = M.barDescription(b)
+          expect([label, description !== "", b.headline !== "" && description.startsWith(b.headline)]).toEqual([label, true, false])
           // The state as the snapshots name it: playing is its own look.
           const shown = b.mark === "running" ? b.state + "+playing" : b.state
           const look = [b.badge > 0, b.mark, b.dimmed].join("|")

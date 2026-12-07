@@ -1125,7 +1125,6 @@ var COPY = {
   "bar.unreachable": "omaddons didn't answer",
   "bar.stale": "Last heard from omaddons {age}",
   "bar.empty": "No World of Warcraft here yet",
-  "bar.all_good": "All good",
   "bar.errors": { "one": "1 new Lua error", "other": "{n} new Lua errors" },
   "bar.urgent": { "one": "1 problem needs attention", "other": "{n} problems need attention" },
   "bar.updates": { "one": "1 update", "other": "{n} updates" },

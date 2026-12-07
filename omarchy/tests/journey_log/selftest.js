@@ -40,8 +40,10 @@ const DEMUX_KINDS = ["header", "qt", "result", "capped", "end"]
 // The suite's converted journeys: their steps, in order.
 // J1's undo, J4's Details and J6 are omad-8c50i.65's.
 // J1's rows, spinners and done, J3 and J5 are omad-8c50i.47's.
-const J1_UPDATE = ["the panel opens on two clients behind", "Updates", "the rows, no glyph", "Update all, previewed",
-  "while Update all runs", "applied as the rows showed it", "done", "its Undo, previewed"]
+// J1's and J5's bar steps are omad-8c50i.48's.
+const J1_UPDATE = ["the panel opens on two clients behind", "the bar counts the updates", "Updates", "the rows, no glyph",
+  "Update all, previewed", "while Update all runs", "applied as the rows showed it", "done", "after Update all, the bar",
+  "its Undo, previewed"]
 const J1 = J1_UPDATE.concat(["History answers: the sheet names the addons", "Cancel"])
 const J1F = J1_UPDATE.concat(["History fails: the sheet says what it can", "Cancel"])
 const J3 = ["Search", "advanced, searched", "results, no check mark", "Install: the chooser",
@@ -49,8 +51,9 @@ const J3 = ["Search", "advanced, searched", "results, no check mark", "Install: 
 // omad-8c50i.60.
 const J3B = ["open Search", "find Bar: it works on Retail alone", "Bartender4, which both can take: the chooser, then Esc",
   "install Bar: straight to Retail's preview, no chooser", "the sheet names Retail", "Yes: installed on Retail"]
-const J5 =["the panel opens on no client: the welcome card", "Add a client folder", "a folder with no client: the failure card",
-  "~/pserver: added", "Updates leads to Issues", "Issues' take-over row, no mark", "Take over: previewed, then applied",
+const J5 =["the panel opens on no client: the welcome card", "no WoW yet: the bar", "Add a client folder",
+  "a folder with no client: the failure card", "~/pserver: added", "a client added, nothing managed: the bar",
+  "Updates leads to Issues", "Issues' take-over row, no mark", "Take over: previewed, then applied",
   "Errors: Classic Era's section offers BugGrabber", "Install BugGrabber: previewed"]
 const J4 = ["the panel opens", "History", "the change's page", "its undo, previewed in the plan sheet", "Details, then back",
   "Yes: the undo applied", "History lists the undo", "the undo's page", "an addon line opens its page, and Back returns",

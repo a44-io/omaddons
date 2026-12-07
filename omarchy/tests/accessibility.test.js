@@ -346,29 +346,40 @@ describe("colour alone: every coloured state is told some other way too", () => 
   })
 
   test("the bar: an urgent glyph or badge always has a mark, attention or one that outranks it", () => {
-    const statuses = ["status-attention", "status-errors", "status-updates", "status-idle", "status-running"]
-      .map((name) => M.reduceStatus(fixture(name), NOW))
+    const names = ["status-attention", "status-errors", "status-updates", "status-idle", "status-running"]
+    const statuses = names.map((name) => [name, M.reduceStatus(fixture(name), NOW)])
     const contexts = []
     for (const phase of ["starting", "ok", "unreachable", "missing", "incompatible"]) {
       for (const stale of [false, true]) {
-        contexts.push({ phase, working: false, nowMs: NOW, answeredAtMs: stale ? NOW - 3600000 : NOW, staleAfterMs: 60000 })
+        contexts.push([stale, { phase, working: false, nowMs: NOW, answeredAtMs: stale ? NOW - 3600000 : NOW, staleAfterMs: 60000 }])
       }
     }
     let urgentSeen = 0
-    for (const status of statuses.concat([null])) {
-      for (const ctx of contexts) {
+    let unnamedSeen = 0
+    for (const [name, status] of statuses.concat([["none", null]])) {
+      for (const [stale, ctx] of contexts) {
         const bar = M.barState(status, ctx)
+        const which = JSON.stringify([name, ctx.phase, stale, bar.state, bar.headline])
         if (bar.urgent || bar.badgeUrgent) {
           urgentSeen++
-          expect(["attention", "stale", "broken"], JSON.stringify([bar.state, ctx.phase])).toContain(bar.mark)
+          expect(["attention", "stale", "broken"], which).toContain(bar.mark)
         }
         // Each mark draws its own glyph.
         if (bar.mark !== "") expect(M.BAR_MARK_GLYPHS[bar.mark]).toBeGreaterThan(0)
-        // Said, not only seen: the bar's name is its tooltip's first line.
-        expect(M.barAccessibleName(bar)).toBe(M.copy("bar.accessible.summary", { summary: bar.tooltip[0] }))
+        // Said, not only seen: the bar's name is its headline, "WoW addons" alone with
+        // nothing to count (omad-8c50i.48); its description, never empty, is the other
+        // lines, and never says the name's line again.
+        const named = bar.headline !== ""
+        if (!named) unnamedSeen++
+        expect([which, M.barAccessibleName(bar)]).toEqual([which,
+          named ? M.copy("bar.accessible.summary", { summary: bar.headline }) : M.copy("bar.accessible")])
+        const description = M.barDescription(bar)
+        expect([which, description.length > 0]).toEqual([which, true])
+        if (named) expect([which, description.split(". ").indexOf(bar.headline)]).toEqual([which, -1])
       }
     }
     expect(urgentSeen).toBeGreaterThan(0)
+    expect(unnamedSeen).toBeGreaterThan(0)
     expect(new Set(Object.values(M.BAR_MARK_GLYPHS)).size).toBe(Object.keys(M.BAR_MARK_GLYPHS).length)
   })
 })

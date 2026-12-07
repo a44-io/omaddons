@@ -2473,21 +2473,39 @@ function barFacts(status, ctx) {
   }
 }
 
-// What the bar shows: barFacts with its tooltip, `{state, badge, badgeUrgent, urgent,
-// dimmed, spinning, playing, mark, markUrgent, tooltip[]}`.
+// What the bar shows: barFacts with its tooltip and its headline, `{state, badge,
+// badgeUrgent, urgent, dimmed, spinning, playing, mark, markUrgent, tooltip[], headline}`.
+// `headline` is the tooltip's first line, what the bar counts or what keeps it from
+// saying; "" exactly when the state is idle with nothing to count, not even a problem
+// that needs no attention (omad-8c50i.48).
 function barState(status, ctx) {
   var bar = barFacts(status, ctx)
-  bar.tooltip = barTooltip(status, ctx)
+  var parts = barTooltipParts(status, ctx)
+  bar.tooltip = parts.lines
+  bar.headline = parts.headline
   return bar
 }
 
-// The bar button's name for a screen reader (1n2p.40): the widget, then its tooltip's
-// first line, what the count counts or what keeps the bar from saying ("WoW addons: 2
-// new Lua errors · 1 update"). The rest of the tooltip is its description.
+// The bar's headline, "" for a model with none.
+function barHeadline(bar) {
+  return bar && typeof bar === "object" ? str(bar.headline) : ""
+}
+
+// The bar button's name for a screen reader (1n2p.40, omad-8c50i.48): the widget, then its
+// headline, what the count counts or what keeps the bar from saying ("WoW addons: 2 new
+// Lua errors · 1 update"); the widget alone with nothing to count ("WoW addons").
 function barAccessibleName(bar) {
-  var tip = listOf(bar && typeof bar === "object" ? bar.tooltip : null)
-  var head = tip.length ? str(tip[0]) : ""
+  var head = barHeadline(bar)
   return head === "" ? copy("bar.accessible") : copy("bar.accessible.summary", { "summary": head })
+}
+
+// The bar button's description for a screen reader (omad-8c50i.48): the tooltip's lines
+// other than the headline, joined with ". ", so a bar with nothing to count keeps its
+// first real line ("Updates checked 4 min ago. Left: open · …"). "" for no model.
+function barDescription(bar) {
+  var tip = listOf(bar && typeof bar === "object" ? bar.tooltip : null).map(str)
+  var head = barHeadline(bar)
+  return (head !== "" && tip[0] === head ? tip.slice(1) : tip).join(". ")
 }
 
 // ---------------------------------------------- failures and recovery (1n2p.34)
@@ -2873,8 +2891,16 @@ function barHints(summary) {
 // say ("Retail · 3 updates · running") and the computer's own problems, the last
 // check's age, then the click hints. Clients by their player name, never an id.
 function barTooltip(status, ctx) {
+  return barTooltipParts(status, ctx).lines
+}
+
+// The tooltip's lines and its headline, `{headline, lines[]}`: the headline is `lines[0]`,
+// but "" when a fresh answer has nothing to count, where no line says so and the tooltip
+// starts with its next line (omad-8c50i.48: "no errors needs no text").
+function barTooltipParts(status, ctx) {
   var c = ctx && typeof ctx === "object" ? ctx : {}
   var facts = barFacts(status, c)
+  var headed = function(lines) { return { "headline": lines[0], "lines": lines } }
   if (facts.state === "broken") {
     var phase = str(c.phase)
     // Another contract: the panel card's own title, which says which of the two is
@@ -2882,9 +2908,9 @@ function barTooltip(status, ctx) {
     var behind = c.incompatible && c.incompatible.kind === "too_old" ? "too_old" : "too_new"
     var head = phase === "missing" ? "bar.missing" : phase === "incompatible" ? "card." + behind + ".title"
       : status && status.failed === true ? "bar.failed" : "bar.unreachable"
-    return [copy(head), copy("bar.hints.broken")]
+    return headed([copy(head), copy("bar.hints.broken")])
   }
-  if (facts.state === "starting") return [copy("bar.starting"), barHints(null)]
+  if (facts.state === "starting") return headed([copy("bar.starting"), barHints(null)])
   var summary = status.summary
   var targets = Array.isArray(status.targets) ? status.targets : []
   var live = liveTargets(targets)
@@ -2895,11 +2921,13 @@ function barTooltip(status, ctx) {
   if (live.length === 0) {
     lines.push(copy("bar.empty"))
     lines.push(barHints(summary))
-    return lines
+    return headed(lines)
   }
   var counts = barCounts(summary)
   var head = barParts(counts.errors, counts.urgentIssues, counts.issues, counts.updates)
-  lines.push(head.length ? head.join(" · ") : copy("bar.all_good"))
+  // No counts, no counts line: a stale bar keeps its "Last heard" line as the headline.
+  if (head.length) lines.push(head.join(" · "))
+  var headline = lines.length ? lines[0] : ""
   for (var i = 0; i < targets.length; i++) {
     var t = targets[i]
     var issues = Array.isArray(t.issues) ? t.issues : []
@@ -2922,7 +2950,7 @@ function barTooltip(status, ctx) {
   // With no addon managed anywhere there is nothing to check yet (omad-8c50i.4).
   else if (!oldest) lines.push(copy(managesNone(live, "") ? "bar.no_addons" : "bar.unchecked"))
   lines.push(barHints(summary))
-  return lines
+  return { "headline": headline, "lines": lines }
 }
 
 // `list -v`: one row per managed addon, per target.
@@ -7006,6 +7034,7 @@ if (typeof module !== "undefined") {
     barState: barState,
     barTooltip: barTooltip,
     barAccessibleName: barAccessibleName,
+    barDescription: barDescription,
     RETRY_BACKOFF_MS: RETRY_BACKOFF_MS,
     retryDelayMs: retryDelayMs,
     incompatibleOf: incompatibleOf,

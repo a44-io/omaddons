@@ -6,6 +6,7 @@ import qs.Commons as Commons
 import "../.."
 import "../../Model.js" as Model
 import "../../Store.js" as Store
+import "Fixtures.js" as Fixtures
 
 // BarWidget.qml against a stub service (pipeline step 4): it binds (serviceFor, the
 // store, the retry), pushes settings and its open state, draws the service's bar model
@@ -27,10 +28,12 @@ TestCase {
   readonly property string gamepad: String.fromCodePoint(0xF0297)
   readonly property string sync: String.fromCodePoint(0xF04E6)
 
-  // A bar model as Model.barState makes it: an idle one, with `extra` over it.
+  // A bar model as Model.barState makes it: an idle one, with nothing to count and so no
+  // headline (omad-8c50i.48), with `extra` over it.
   function barModel(extra) {
     var b = { "state": "idle", "badge": 0, "badgeUrgent": false, "urgent": false, "dimmed": false, "spinning": false,
-      "playing": false, "mark": "", "markUrgent": false, "tooltip": ["All good"] }
+      "playing": false, "mark": "", "markUrgent": false, "headline": "",
+      "tooltip": ["Updates checked 3 min ago", "Left: open · Middle: Updates · Right: check for updates"] }
     for (var key in extra) b[key] = extra[key]
     return b
   }
@@ -139,11 +142,17 @@ TestCase {
     compare(widget.manageIpc, false)
     // Idle: the gamepad, plain and still, no badge, no mark.
     compare(look(widget), ["gamepad", false, false, false, false, "", false, 0, false])
-    compare(part(widget, "button").tooltipText, "All good")
-    // Updates: the accent badge counts them.
-    svc.bar = barModel({ "state": "updates", "badge": 4, "tooltip": ["4 updates", "Updates checked 3 min ago"] })
+    // Nothing to count: no headline (omad-8c50i.48). The tooltip starts with when updates
+    // were checked, the button is "WoW addons", and every line describes it.
+    var button = part(widget, "button")
+    compare([button.tooltipText, button.Accessible.name, button.Accessible.description],
+      ["Updates checked 3 min ago\nLeft: open · Middle: Updates · Right: check for updates", "WoW addons",
+       "Updates checked 3 min ago. Left: open · Middle: Updates · Right: check for updates"])
+    // Updates: the accent badge counts them, and the count names the button.
+    svc.bar = barModel({ "state": "updates", "badge": 4, "headline": "4 updates", "tooltip": ["4 updates", "Updates checked 3 min ago"] })
     compare(look(widget), ["gamepad", false, false, false, true, "4", false, 0, false])
-    compare(part(widget, "button").tooltipText, "4 updates\nUpdates checked 3 min ago")
+    compare([button.tooltipText, button.Accessible.name, button.Accessible.description],
+      ["4 updates\nUpdates checked 3 min ago", "WoW addons: 4 updates", "Updates checked 3 min ago"])
     svc.bar = barModel({ "state": "updates", "badge": 120 })
     compare(part(widget, "badgeCount").text, "99+")
     // Attention, with or without updates: the urgent glyph, the urgent badge counting
@@ -226,6 +235,49 @@ TestCase {
     verify(part(widget, "button").dimmed)
     compare(widget.model.state, "starting")
     compare(part(widget, "button").tooltipText, Model.barState(null, { "phase": "starting" }).tooltip.join("\n"))
+    compare(part(widget, "button").Accessible.name, "WoW addons: Asking omaddons…")
+  }
+
+  // omad-8c50i.48: in every state the button is named by its headline, "WoW addons" alone
+  // with nothing to count, and described by the tooltip's other lines; the tooltip is
+  // every line. The bars are Model.barState's over envelopes the binary wrote.
+  function test_the_bar_is_named_by_its_headline_in_every_state() {
+    var widget = make()
+    var button = part(widget, "button")
+    var stale = Model.barStaleAfterMs({})
+    var statusOf = function(name) { return Model.reduceStatus(JSON.parse(Fixtures.text(name))) }
+    // An answer applied a moment ago, its oldest check 25 minutes before.
+    var ctxFor = function(model, extra) {
+      var oldest = Model.oldestCheck(model.targets, "")
+      var now = oldest ? Date.parse(oldest) + 25 * 60000 : Date.now()
+      var ctx = { "phase": "ok", "working": false, "nowMs": now, "answeredAtMs": now - 1000, "staleAfterMs": stale }
+      for (var key in extra) ctx[key] = extra[key]
+      return ctx
+    }
+    var idle = statusOf("status-idle")
+    var none = statusOf("status-updates")
+    none.targets = []
+    var cases = [
+      // [case, status model, its context, the state, the name]
+      ["starting", null, { "phase": "starting" }, "starting", "WoW addons: Asking omaddons…"],
+      ["missing", idle, ctxFor(idle, { "phase": "missing" }), "broken", "WoW addons: Can't find omaddons"],
+      ["empty", none, ctxFor(none), "empty", "WoW addons: No World of Warcraft here yet"],
+      ["idle", idle, ctxFor(idle), "idle", "WoW addons"],
+      ["idle_stale", idle, ctxFor(idle, { "answeredAtMs": 1 }), "stale", null],
+    ]
+    cases.forEach(function(c) {
+      svc.bar = Model.barState(c[1], c[2])
+      var bar = svc.bar
+      compare([c[0], bar.state], [c[0], c[3]], c[0] + ": its state")
+      compare([c[0], button.Accessible.name], [c[0], c[4] !== null ? c[4] : Model.barAccessibleName(bar)], c[0] + ": its name")
+      compare([c[0], button.Accessible.name], [c[0], Model.barAccessibleName(bar)], c[0] + ": the model's name")
+      compare([c[0], button.Accessible.description], [c[0], Model.barDescription(bar)], c[0] + ": its description")
+      compare([c[0], button.tooltipText], [c[0], bar.tooltip.join("\n")], c[0] + ": its tooltip")
+      verify(bar.tooltip.indexOf("All good") === -1, c[0] + ": no \"All good\"")
+    })
+    // Stale: named by "Last heard from omaddons …", which the description does not repeat.
+    verify(button.Accessible.name.indexOf("WoW addons: Last heard from omaddons") === 0, "stale: " + button.Accessible.name)
+    verify(button.Accessible.description.indexOf("Last heard") === -1, "stale: " + button.Accessible.description)
   }
 
   function test_serviceFor_binds_once_the_bar_arrives() {

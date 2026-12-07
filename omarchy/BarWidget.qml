@@ -135,11 +135,13 @@ Panel {
     active: root.model.urgent === true
     dimmed: root.model.dimmed === true
     tooltipText: Array.isArray(root.model.tooltip) ? root.model.tooltip.join("\n") : ""
-    // Said, not only seen (1n2p.40): the tooltip's first line (what the count counts)
-    // names it, the rest (each client, the clicks) describes it.
+    // Said, not only seen (1n2p.40): the headline (what the count counts, or what keeps
+    // it from counting) names it, "WoW addons" alone with nothing to count
+    // (omad-8c50i.48); the tooltip's other lines (each client, the check, the clicks)
+    // describe it.
     Accessible.role: Accessible.Button
     Accessible.name: Model.barAccessibleName(root.model)
-    Accessible.description: Array.isArray(root.model.tooltip) ? root.model.tooltip.slice(1).join(". ") : ""
+    Accessible.description: Model.barDescription(root.model)
     onPressed: function(which) { root.press(which) }
   }
 
