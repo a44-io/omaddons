@@ -11,6 +11,10 @@
 //! is an update that keeps the pin and marks the release it leaves (`origin: rollback`)
 //! in the same commit, and the engine checks both again under the lock (RG-34b).
 
+// `--back` reads the history back from disk: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -169,8 +173,7 @@ fn installing_line(
     addon: &AddonRecord,
 ) -> Option<usize> {
     let installed = InstalledRelease::of(addon);
-    (0..entries.len()).rev().find(|&i| {
-        let e = &entries[i];
+    entries.iter().rposition(|e| {
         e.target.is_some() && e.target == d.target.key && {
             transition_for(e, reader, addon).is_some_and(|t| {
                 t.to.as_ref().is_some_and(|to| to.same_artifact(&installed))
@@ -224,7 +227,12 @@ fn exact(
     a: &AddonRecord,
 ) -> Result<(RequestedChange, Source, String)> {
     let id = d.target.id.as_str();
-    let entry = &entries[at];
+    let Some(entry) = entries.get(at) else {
+        return Err(Error::internal(format!(
+            "--back names history line {at} of {}",
+            entries.len()
+        )));
+    };
     let installed = InstalledRelease::of(a);
     if !t.to.as_ref().is_some_and(|to| to.same_artifact(&installed)) {
         return Err(moved_on(a, t.to.as_ref(), entry, id));
@@ -357,6 +365,10 @@ fn ambiguous(ctx: &Context, addon: &str, ids: &[&str]) -> Error {
         argv.extend(["-t".to_owned(), id.to_owned()]);
         argv
     };
+    // Its caller passes the clients of a match on two or more.
+    let Some((first, rest)) = ids.split_first() else {
+        return Error::internal(format!("{addon}: --back is ambiguous between no clients"));
+    };
     let mut error = Error::new(
         ErrorCode::TargetAmbiguous,
         format!(
@@ -364,10 +376,10 @@ fn ambiguous(ctx: &Context, addon: &str, ids: &[&str]) -> Error {
             ids.len(),
             ids.join(", ")
         ),
-        Suggestion::command(with(ids[0])),
+        Suggestion::command(with(first)),
     )
     .details(serde_json::json!({ "candidates": ids }));
-    for id in &ids[1..] {
+    for id in rest {
         error = error.alternative(Suggestion::command(with(id)));
     }
     error
@@ -419,18 +431,24 @@ pub(super) fn run(ctx: &Context, args: &SkipArgs) -> Result<SkipOutcome> {
     let entries = &history.entries;
     // The client: the one `--tx` changed, else the one client the addon is on.
     let tx_at = match named_tx {
-        Some(tx) => Some(entries.iter().position(|e| e.tx == tx).ok_or_else(|| {
-            Error::new(
-                ErrorCode::NotFound,
-                format!("there is no transaction {tx} in the history"),
-                Suggestion::command(["omaddons", "history"]),
-            )
-        })?),
+        Some(tx) => Some(
+            entries
+                .iter()
+                .enumerate()
+                .find(|(_, e)| e.tx == tx)
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorCode::NotFound,
+                        format!("there is no transaction {tx} in the history"),
+                        Suggestion::command(["omaddons", "history"]),
+                    )
+                })?,
+        ),
         None => None,
     };
     let (d, a) = match tx_at {
-        Some(at) => {
-            let key = entries[at].target;
+        Some((_, line)) => {
+            let key = line.target;
             found
                 .iter()
                 .copied()
@@ -445,7 +463,7 @@ pub(super) fn run(ctx: &Context, args: &SkipArgs) -> Result<SkipOutcome> {
                             ErrorCode::NotFound,
                             format!(
                                 "transaction {} changed a client that is not selected here",
-                                entries[at].tx
+                                line.tx
                             ),
                             Suggestion::command(["omaddons", "history"]),
                         ),
@@ -476,7 +494,7 @@ pub(super) fn run(ctx: &Context, args: &SkipArgs) -> Result<SkipOutcome> {
         None => {
             let mut reader = Reader::new(&world.paths, entries);
             let at = match tx_at {
-                Some(at) => at,
+                Some((at, _)) => at,
                 None => installing_line(entries, &mut reader, d, a).ok_or_else(|| {
                     name_one(
                         format!("no line of history moved {} to {}", a.name, a.version),
@@ -485,12 +503,18 @@ pub(super) fn run(ctx: &Context, args: &SkipArgs) -> Result<SkipOutcome> {
                     )
                 })?,
             };
-            let Some(t) = transition_for(&entries[at], &mut reader, a) else {
+            let Some(line) = entries.get(at) else {
+                return Err(Error::internal(format!(
+                    "--back names history line {at} of {}",
+                    entries.len()
+                )));
+            };
+            let Some(t) = transition_for(line, &mut reader, a) else {
                 return Err(name_one(
                     format!(
                         "{} {} recorded no release change of {} that is still known",
-                        kind_name(entries[at].kind),
-                        entries[at].tx,
+                        kind_name(line.kind),
+                        line.tx,
                         a.name
                     ),
                     &a.name,
@@ -624,7 +648,8 @@ pub(super) fn run(ctx: &Context, args: &SkipArgs) -> Result<SkipOutcome> {
     // transaction's undo when it can run, else the releases listing.
     let undo_fix = along
         .filter(|&at| engine.undoable_now(&d.target.client_dir, entries, at))
-        .map(|at| entries[at].tx);
+        .and_then(|at| entries.get(at))
+        .map(|e| e.tx);
     for t in &mut data.targets {
         for item in &mut t.items {
             if let Some(e) = item
