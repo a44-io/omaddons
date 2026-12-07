@@ -4,6 +4,10 @@
 //! doctor's skill-drift check, so this file uses only `std` and `sha2`: `build.rs`
 //! compiles it with `#[path]`, outside the crate.
 
+// A skill on disk may have been edited by any tool: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use sha2::{Digest, Sha256};
 
 pub const PREFIX: &str = "<!-- omaddons guide sha256:";
@@ -68,12 +72,15 @@ pub fn locate_bytes(doc: &[u8]) -> Result<Located, StampError> {
     };
     // The closing fence: the first later line that is exactly `---`.
     loop {
-        if at >= doc.len() {
+        let Some(rest) = doc.get(at..).filter(|rest| !rest.is_empty()) else {
             return Err(StampError::UnclosedFrontmatter);
-        }
-        let rest = &doc[at..];
-        let (line, next) = match rest.iter().position(|&b| b == b'\n') {
-            Some(i) => (&rest[..i], at + i + 1),
+        };
+        let (line, next) = match rest
+            .iter()
+            .position(|&b| b == b'\n')
+            .and_then(|i| rest.split_at_checked(i))
+        {
+            Some((line, _)) => (line, at + line.len() + 1),
             None => (rest, doc.len()),
         };
         at = next;
@@ -81,15 +88,17 @@ pub fn locate_bytes(doc: &[u8]) -> Result<Located, StampError> {
             break;
         }
     }
-    let rest = &doc[at..];
+    // `at` is at most the end, where nothing is left.
+    let rest = doc.get(at..).unwrap_or_default();
     if !rest.starts_with(PREFIX.as_bytes()) {
         return Err(StampError::NoStampLine);
     }
     let Some(newline) = rest.iter().position(|&b| b == b'\n') else {
         return Err(StampError::MalformedStamp);
     };
-    let digits = rest[..newline]
-        .strip_prefix(PREFIX.as_bytes())
+    let digits = rest
+        .get(..newline)
+        .and_then(|line| line.strip_prefix(PREFIX.as_bytes()))
         .and_then(|line| line.strip_suffix(SUFFIX.as_bytes()))
         .filter(|digits| {
             digits.len() == DIGITS
@@ -119,11 +128,12 @@ pub fn digest_bytes_without_stamp(doc: &[u8]) -> Result<[u8; 32], StampError> {
     Ok(omitting(doc, &located))
 }
 
-/// SHA-256 of `doc` with the stamp line `located` names omitted.
+/// SHA-256 of `doc` with the stamp line `located` names omitted. `located` is
+/// [`locate_bytes`]'s over the same `doc`, so both ends are in range.
 fn omitting(doc: &[u8], located: &Located) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(&doc[..located.start]);
-    hasher.update(&doc[located.end..]);
+    hasher.update(doc.get(..located.start).unwrap_or_default());
+    hasher.update(doc.get(located.end..).unwrap_or_default());
     hasher.finalize().into()
 }
 
@@ -182,7 +192,10 @@ fn unhex(hex: &str) -> Option<[u8; 32]> {
     };
     let mut out = [0u8; 32];
     for (byte, pair) in out.iter_mut().zip(digits.chunks_exact(2)) {
-        *byte = (value(pair[0])? << 4) | value(pair[1])?;
+        let &[high, low] = pair else {
+            return None;
+        };
+        *byte = (value(high)? << 4) | value(low)?;
     }
     Some(out)
 }
@@ -196,11 +209,11 @@ pub fn verifies(doc: &str) -> Result<bool, StampError> {
 
 /// 64 lowercase hex digits.
 pub fn hex(digest: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(DIGITS);
     for byte in digest {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        // Each nibble is below 16, so each is a digit; from_digit's are lowercase.
+        out.extend(char::from_digit(u32::from(byte >> 4), 16));
+        out.extend(char::from_digit(u32::from(byte & 0x0f), 16));
     }
     out
 }
