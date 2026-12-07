@@ -7,6 +7,7 @@ import "../.."
 import "../../Model.js" as Model
 import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
+import "JourneyLog.js" as JourneyLog
 
 // Seven player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
@@ -33,6 +34,11 @@ import "Fixtures.js" as Fixtures
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
+//
+// A journey that logs (omad-8c50i.68: J1 and J4 so far) opens its journey log first
+// (journal()); then each phase is a log.step, each assertion goes through the log, and
+// the helpers below record every key, click and answer while a log is open. Its log is
+// target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
 TestCase {
   id: testCase
   name: "Journeys"
@@ -43,6 +49,8 @@ TestCase {
 
   property var service: null
   property var frame: null
+  // The journey log of the journey running, or null for a journey that does not log.
+  property var log: null
 
   Component {
     id: serviceComponent
@@ -66,18 +74,29 @@ TestCase {
     Quickshell.resetDetachedCommands()
     service = serviceComponent.createObject(testCase, { "bellDebounceMs": 10, "localDeadlineMs": 600000,
       "networkDeadlineMs": 600000, "killGraceMs": 60, "streamGraceMs": 30 })
-    verify(service !== null)
+    check(service !== null, "the service is made")
     frame = frameComponent.createObject(testCase, { "svc": service, "width": width, "uiScale": zoom })
-    verify(frame !== null)
+    check(frame !== null, "the panel is made")
     service.setPanelOpen("journeys", true)
     frame.opened = true
     settle(answers)
     frame.setFilter("")
     frame.focusItem.forceActiveFocus()
-    tryVerify(function() { return frame.focusItem.activeFocus })
+    waitFor(function() { return frame.focusItem.activeFocus }, 5000, "the panel has the keys")
+  }
+
+  // The journey log of the journey `name`, `width` wide, by mouse or by keys, at the text
+  // zoom `zoom`: opened first, before begin(), and closed by cleanup().
+  function journal(name, width, mouse) {
+    log = JourneyLog.open(testCase, { "journey": name, "width": width, "mouse": mouse, "zoom": zoom,
+      "registry": ProcessRegistry, "quickshell": Quickshell, "home": Quickshell.env("HOME"),
+      "window": testCase.Window.window, "frame": function() { return testCase.frame } })
   }
 
   function cleanup() {
+    // The log's last look is at the frame as the journey left it, a failed one too.
+    if (log) log.close()
+    log = null
     if (frame) frame.destroy()
     if (service) service.destroy()
     frame = null
@@ -98,6 +117,38 @@ TestCase {
       zoom = 1.5
       journeys[i]()
     }
+  }
+
+  // ---- the journey log: assertions, keys and answers recorded while a log is open
+
+  // An assertion through the journey log when one is open, else QtTest's own.
+  function check(condition, label) {
+    if (log) log.verify(condition, label)
+    else verify(condition, label)
+  }
+
+  function waitFor(fn, timeout, label) {
+    if (log) log.tryVerify(fn, timeout, label)
+    else tryVerify(fn, timeout, label)
+  }
+
+  // A key pressed, or a key sequence, as the player presses it.
+  function key(k) {
+    if (log) log.input("key", keyName(k))
+    keyClick(k)
+  }
+
+  function keys(sequence) {
+    if (log) log.input("keys", sequence)
+    keySequence(sequence)
+  }
+
+  function keyName(k) {
+    if (typeof k === "string") return k
+    var named = [[Qt.Key_Return, "Return"], [Qt.Key_Escape, "Escape"], [Qt.Key_Tab, "Tab"], [Qt.Key_Space, "Space"],
+      [Qt.Key_Down, "Down"], [Qt.Key_Up, "Up"], [Qt.Key_Left, "Left"], [Qt.Key_Right, "Right"]]
+    for (var i = 0; i < named.length; i++) if (named[i][0] === k) return named[i][1]
+    return "key " + k
   }
 
   // ---- the mock binary
@@ -138,11 +189,12 @@ TestCase {
     return ProcessRegistry.launches.filter(function(l) { return l.command[1] === "--json" && words(l.command)[0] === word })
   }
 
-  function the(name, code) { return { "text": Fixtures.text(name), "code": code || 0 } }
+  // The binary's fixture `name` as an answer (its name goes in the journey log).
+  function the(name, code) { return { "text": Fixtures.text(name), "code": code || 0, "name": name } }
 
   function envelope(command, data) {
     return { "text": JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
-      "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] }) }
+      "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] }), "name": "inline " + command }
   }
 
   // The reads a journey does not look at, answered with nothing to say.
@@ -162,11 +214,12 @@ TestCase {
       var running = pending()
       for (var i = 0; i < running.length; i++) {
         var w = words(running[i].command)
-        var key = w[0] === "status" ? (w.indexOf("--cached") !== -1 ? "status" : "status_full")
+        var slot = w[0] === "status" ? (w.indexOf("--cached") !== -1 ? "status" : "status_full")
           : w[0] === "backup" && w[1] === "create" && w.indexOf("--auto") !== -1 ? "auto"
           : w[0] === "search" && w.indexOf("--catalog") !== -1 ? "catalog" : w[0]
-        if (!answers.hasOwnProperty(key)) continue
-        running[i].process.finish(answers[key].code || 0, answers[key].text, "streamFirst")
+        if (!answers.hasOwnProperty(slot)) continue
+        running[i].process.finish(answers[slot].code || 0, answers[slot].text, "streamFirst")
+        if (log) log.answered(w, answers[slot].name || slot, answers[slot].code || 0)
         answered++
       }
       wait(answered ? 5 : 15)
@@ -175,27 +228,31 @@ TestCase {
   }
 
   // A change's launch (a preview or an apply), answered with the binary's fixture.
+  // (A journey log records every launch itself, so its labels leave out launchLog().)
   function answerChange(word, name, code) {
     var launch = null
-    tryVerify(function() { launch = runningOf(word); return launch !== null }, 2000, "a " + word + " runs: " + launchLog())
+    waitFor(function() { launch = runningOf(word); return launch !== null }, 2000,
+      "the " + word + " runs" + (log ? "" : ": " + launchLog()))
     launch.process.finish(code || 0, Fixtures.text(name), "streamFirst")
+    if (log) log.answered(words(launch.command), name, code || 0)
     wait(10)
     return launch
   }
 
   function child(name, from) {
     var found = findChild(from || frame, name)
-    verify(found !== null, "no " + name)
+    check(found !== null, "finds " + name)
     return found
   }
 
   // What the player sees never holds a command line.
   function noCommandLine(text) {
-    verify(String(text).indexOf("omaddons ") === -1 && String(text).indexOf("--") === -1, "a command line shown: " + text)
+    check(String(text).indexOf("omaddons ") === -1 && String(text).indexOf("--") === -1, "no command line in: " + text)
   }
 
   function sheet() {
-    tryVerify(function() { return !!service.confirm && !!service.confirm.sheet }, 2000, "the plan sheet opens: " + launchLog())
+    waitFor(function() { return !!service.confirm && !!service.confirm.sheet }, 2000,
+      "the plan sheet opens" + (log ? "" : ": " + launchLog()))
     return service.confirm.sheet
   }
 
@@ -204,13 +261,14 @@ TestCase {
   // Every item laid out where it shows (no positioner's layout pending), so a pointer
   // reaches what the player would see; at once when nothing is pending.
   function laidOut() {
-    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+    check(waitForPolish(testCase.Window.window), "the window's layout settles")
   }
 
   // A click on `item` at its centre, once the frame has laid it out.
   function click(item) {
     laidOut()
-    verify(item !== null && item.visible, "visible to click: " + (item ? item.objectName : "nothing"))
+    check(item !== null && item.visible, "visible to click: " + (item ? JourneyLog.nameOf(item) : "nothing"))
+    if (log) log.input("click", JourneyLog.nameOf(item))
     mouseClick(item, item.width / 2, item.height / 2)
   }
 
@@ -230,6 +288,7 @@ TestCase {
       var at = item.mapToItem(flick, 0, 0)
       if (at.y >= 0 && at.y + item.height <= flick.height) return
       var centre = flick.mapToItem(testCase, flick.width / 2, flick.height / 2)
+      if (log) log.input("wheel", "contentFlick", at.y < 0 ? "up" : "down")
       mouseWheel(testCase, centre.x, centre.y, 0, at.y < 0 ? 120 : -120)
       tryVerify(function() { return !flick.moving }, 2000)
     }
@@ -249,7 +308,7 @@ TestCase {
 
   function rowTarget(i) {
     var item = frame.currentView.rowItem(i)
-    verify(item !== null, "row " + i + " is built")
+    check(item !== null, "row " + i + " is built")
     return addonRowIn(item) || item
   }
 
@@ -257,15 +316,15 @@ TestCase {
     var planSheet = child("planSheet")
     if (mouse) click(child("sheetConfirm", planSheet))
     else {
-      tryVerify(function() { return planSheet.keyItem.activeFocus })
-      keyClick("y")
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 5000, "the plan sheet has the keys")
+      key("y")
     }
   }
 
   // The result in the corner toast (omad-92d5).
   function resultLine() {
-    tryVerify(function() { return !!frame.toastView && frame.toastView.kind === "result" }, 2000, "a result shows")
-    verify(child("toast").showing)
+    waitFor(function() { return !!frame.toastView && frame.toastView.kind === "result" }, 2000, "a result shows")
+    check(child("toast").showing, "the toast shows")
     var line = child("toastLine").text
     noCommandLine(line)
     return line
@@ -274,30 +333,38 @@ TestCase {
   // ---- J1 before a raid: Update all
 
   function journeyBeforeRaid(width, mouse) {
+    journal("J1 before a raid", width, mouse)
+    log.step("the panel opens on two clients behind")
     var answers = quiet("status-updates")
     answers.list = the("plan-list-after")
     begin(width, answers)
-    keyClick("1")
+    log.sees("the panel, opened")
+    log.step("Updates")
+    key("1")
     settle(answers)
+    log.sees("the Updates view")
     var updates = frame.currentView
-    compare(updates.rowCount, 3)
+    log.compare(updates.rowCount, 3, "three updates")
     // Two clients behind: the Updates tab counts them (from `status`), and Update all is
     // the one click.
-    verify(child("tab_updates").modelData.count > 0)
+    log.verify(child("tab_updates").modelData.count > 0, "the Updates tab counts them")
     var button = child("updateAll", updates)
-    compare(button.text, "Update all (3)")
+    log.compare(button.text, "Update all (3)", "Update all's words")
+    log.step("Update all, previewed")
     if (mouse) click(button)
-    else keyClick("U")
+    else key("U")
     // The plan is exactly what the rows showed: applied with no sheet (M4-D28).
     var preview = answerChange("update", "plan-update-all")
-    verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
-    compare(service.confirm, null, "no sheet: every row matches")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(service.confirm, null, "no sheet: every row matches")
+    log.step("applied as the rows showed it")
     var apply = answerChange("apply", "plan-update-all-apply")
-    compare(words(apply.command), ["apply", JSON.parse(Fixtures.text("plan-update-all")).data.plan_id])
-    compare(resultLine(), "Updated 3 addons on 2 clients")
+    log.compare(words(apply.command), ["apply", JSON.parse(Fixtures.text("plan-update-all")).data.plan_id], "the preview's plan applied")
+    log.compare(resultLine(), "Updated 3 addons on 2 clients", "the result")
     settle(quiet("status-after-update"))
+    log.sees("the result")
     // Its Undo: the change it just made, previewed when pressed.
-    verify(child("toastUndo").visible, "the result offers its Undo")
+    log.verify(child("toastUndo").visible, "the result offers its Undo")
   }
 
   function test_j1_before_a_raid_by_keys_540() { journeyBeforeRaid(540, false) }
@@ -474,37 +541,49 @@ TestCase {
   // ---- J4 undo yesterday
 
   function journeyUndoYesterday(width, mouse) {
+    journal("J4 undo yesterday", width, mouse)
+    log.step("the panel opens")
     var answers = quiet("status-updates")
     answers.history = the("history")
     begin(width, answers)
+    log.sees("the panel, opened")
+    log.step("History")
     if (mouse) click(child("tab_history"))
-    else keyClick("7")
+    else key("7")
     settle(answers)
+    log.sees("the History view")
     var history = frame.currentView
-    verify(history.rowCount > 0)
+    log.verify(history.rowCount > 0, "History lists changes")
     var at = -1
     for (var i = 0; i < history.rows.length; i++) if (history.rows[i].undo) { at = i; break }
-    verify(at >= 0, "a change that can be undone")
+    log.verify(at >= 0, "a change that can be undone")
     noCommandLine(history.rows[at].title)
+    log.step("the change's page")
     if (mouse) click(rowTarget(at))
     else {
+      log.note("the cursor put on row " + at)
       frame.cursor = at
       frame.cursorActive = true
-      keyClick(Qt.Key_Return)
+      key(Qt.Key_Return)
     }
-    verify(frame.topPage !== null, "the change's page")
+    log.verify(frame.topPage !== null, "the change's page opens")
+    log.sees("the change's page")
+    log.step("its undo, previewed in the plan sheet")
     // Ctrl+Z or the page's Undo: the undo, previewed in the plan sheet.
     if (mouse) click(child("pageUndo_0", frame.current))
-    else keySequence("Ctrl+Z")
+    else keys("Ctrl+Z")
     var preview = answerChange("undo", "history-undo-preview")
-    verify(preview.command.indexOf("--dry-run") !== -1)
-    compare(words(preview.command).slice(0, 1), ["undo"])
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command).slice(0, 1), ["undo"], "the preview is an undo")
     var s = sheet()
+    log.sees("the plan sheet")
     noCommandLine(s.title)
-    compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.step("Yes: the undo applied")
     confirmSheet(mouse)
     answerChange("apply", "history-undo-apply")
     resultLine()
+    log.sees("the result")
   }
 
   function test_j4_undo_yesterday_by_keys_540() { journeyUndoYesterday(540, false) }
@@ -714,7 +793,10 @@ TestCase {
       if (buttons[i].text === text) {
         var button = findChild(card, "noticeButton_" + i)
         if (mouse) click(button)
-        else button.clicked()
+        else {
+          if (log) log.input("signal", "noticeButton_" + i, "clicked")
+          button.clicked()
+        }
         return
       }
     }

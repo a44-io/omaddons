@@ -2261,6 +2261,8 @@ Recorded HTTP fixtures live in `tests/fixtures/http/<scenario>/`. Debug builds r
 
 **Test logs.** A test that runs more than one command logs through `TestLog` (`tests/common/tlog.rs`, `let log = tlog!();`), writing `steps.jsonl` and a readable `transcript.md` under `target/tmp/test-logs/<suite>/<test>/`, and its suite carries a `//! e2e suite: <purpose>` line. A failing test prints its log's path and last 20 records. `argc e2e [filter]` runs those suites with `OMADDONS_TEST_LOG=verbose`. By convention, each phase is a `log.step`. State assertions go through `log.tree`, `log.assert_unchanged`, `log.diff` or `log.assert_eq`, and unit tests are table-driven with a name per case.
 
+**Widget journey logs.** The widget's player journeys (`omarchy/tests/qml/tst_journeys.qml`) log every step through `JourneyLog.js`: what the player did, what ran, which fixture answered, what the panel showed and every assertion. `scripts/widget-test.sh` pipes qmltestrunner's output through a demultiplexer (`omarchy/tests/journey_log.js`), which writes each journey's `steps.jsonl` and `transcript.md` under `target/tmp/test-logs/widget/<TestCase>.<function>/`, in `TestLog`'s format, and passes every other line through. A failing journey prints `journey log: <transcript>` and its last 20 records. `OMADDONS_TEST_LOG=verbose argc widget-test` prints every record as it arrives. Tokens, hidden fields and standard input are kept out of the logs as `TestLog` keeps them out. `omarchy/tests/qml/README.md` has the API, the record kinds and the conventions.
+
 ### Milestone checkpoints (not part of the gate)
 
 ```bash

@@ -7,7 +7,13 @@
 #   3. the binary's clap parses exactly the argv bun built (validate_built_argv);
 #   4. with --qml, qmltestrunner runs omarchy/tests/qml over a copy of the plugin, as a
 #      clone of the plugin repository holds it (tst_snapshots.qml renders every state
-#      into $OMADDONS_WIDGET_OUT/snapshots, removed with the rest).
+#      into $OMADDONS_WIDGET_OUT/snapshots, removed with the rest), its output through
+#      the journey log's demultiplexer, then the journey log's self-test.
+#
+# Every qmltestrunner run goes through qml_run: no message budget (-maxwarnings 0), and
+# its standard output through omarchy/tests/journey_log.js, which writes each player
+# journey's step log under <target>/tmp/test-logs/widget/ (beside the Rust tests' logs)
+# and passes every other line through; the pipeline's status stays qmltestrunner's.
 #
 # `--snapshots <dir>` (`argc widget-snapshots`) runs step 1, then only tst_snapshots.qml,
 # and keeps its PNGs in <dir>. It draws with Omarchy's own shell kit and the current
@@ -90,6 +96,26 @@ OMADDONS_WIDGET_OUT=$(mktemp -d)
 export OMADDONS_WIDGET_OUT
 trap 'rm -rf "$OMADDONS_WIDGET_OUT"' EXIT
 
+# The journey logs' root: cargo's target directory, as `argc e2e` finds it, so
+# CARGO_TARGET_DIR and `argc land`'s candidate tree each keep their own.
+log_root() {
+    local target
+    target=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+    [[ -n $target ]] || { echo "widget-test: cargo metadata names no target directory" >&2; return 1; }
+    echo "$target/tmp/test-logs/widget"
+}
+
+# qmltestrunner over <input> (a directory or a file, then any test function names), with
+# the imports in `imports`, through the journey log's demultiplexer
+# (omarchy/tests/journey_log.test.js holds this function to the self-test's copy of it).
+qml_run() {
+    local input=$1
+    shift
+    TZ=UTC QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_XHR_ALLOW_FILE_READ=1 \
+        "$runner" -input "$input" "${imports[@]}" -maxwarnings 0 -o -,txt "$@" |
+        bun omarchy/tests/journey_log.js --root "$journey_logs" --plugin "$plugin" --out "$OMADDONS_WIDGET_OUT" --repo "$PWD"
+}
+
 # Omarchy's shell kit as an import tree for tst_snapshots.qml: its qs.Ui and qs.Commons,
 # the test stubs for the layer-shell KeyboardPanel and Panel, its audio and input
 # singletons left out, and the stub Quickshell with the kit-mode stand-ins laid over it.
@@ -169,14 +195,20 @@ if ((qml)); then
     else
         step "widget 4/4: qmltestrunner omarchy/tests/qml"
     fi
+    journey_logs=$(log_root)
     # In UTC, as the bun step: days and times read the same in every zone.
-    TZ=UTC QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_XHR_ALLOW_FILE_READ=1 \
-        "$runner" -input "$input" "${imports[@]}" -o -,txt
+    qml_run "$input"
     if [[ -n $snapshots ]]; then
         count=$(find "$renders" -maxdepth 1 -name '*.png' -type f | wc -l)
         drawn_with="test stubs"
         [[ -n $tree ]] && drawn_with="Omarchy shell kit"
         printf '\n==> %d renders in %s (%s)\n' "$count" "$snapshots" "$drawn_with" >&2
+    else
+        # The planted subject (omarchy/tests/journey_log/) through the same runner, and
+        # the suite's own journey logs read back; it finds the plugin copy under
+        # $OMADDONS_WIDGET_OUT. Not *.test.js, so step 2 never runs it.
+        step "widget 4/4: the journey log's self-test"
+        (cd omarchy && QML_TEST_RUNNER=$runner TZ=UTC bun test ./tests/journey_log/selftest.js)
     fi
 else
     step "widget 4/4: QML skipped (nothing under omarchy/ changed; --qml or gate --all runs it)"

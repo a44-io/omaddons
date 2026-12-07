@@ -2008,7 +2008,9 @@ fn demo_widget_update_qml_scenarios_read_only_fixtures_the_binary_writes() {
             "--exact omarchy_widget::write_widget_fixtures",
             "cp -r omarchy \"$plugin\"",
             "omarchy/tests/qml_fixtures.js",
-            "\"$runner\" -input",
+            // The runner's call: every qmltestrunner run goes through qml_run, which
+            // the script defines before step 1 (omad-8c50i.68).
+            "qml_run \"$input\"",
         ],
     );
     log.json(
