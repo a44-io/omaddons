@@ -166,13 +166,18 @@ Item {
 
   // `v` (1n2p.24): the client line's Versions, its releases read once for this ref while
   // the page is open; `v` again on that client's line or one of its Versions' lines
-  // closes them, the cursor back on the client's line.
+  // closes them, the cursor back on the client's line. A line that offers no Versions
+  // (nothing to choose there, omad-8c50i.49) opens nothing, reads nothing, and says why.
   function toggleVersions(line) {
     if (!line || line.kind === "note" || !svc || page.ref === "" || page.name === "") return false
     if (versionsFor !== "" && (line.kind || line.target === versionsFor)) {
       var at = page.clients.map(function(c) { return c.target }).indexOf(versionsFor)
       versionsFor = ""
       if (at >= 0) select(at)
+      return true
+    }
+    if (!(line.actions || []).some(function(a) { return a.name === "versions" })) {
+      if (frame) frame.keyNote = Model.keyNothing("versions", "page")
       return true
     }
     versionsFor = line.target

@@ -105,6 +105,14 @@ TestCase {
         return true
       }
       function clearAddonInfo() { infoClears++; addonInfo = null }
+      // An addon page's Versions (1n2p.24): every readAddonReleases call, and its answer.
+      property var addonReleases: null
+      property var releaseReads: []
+      function readAddonReleases(ref, name) {
+        releaseReads = releaseReads.concat([[ref, name]])
+        addonReleases = { "selection": { "ref": ref }, "data": null, "failed": "" }
+        return true
+      }
       property var rawErrors: null
       // The doctor's explanation a problem row asked for, and every readExplanation call.
       property var explanation: null
@@ -2195,9 +2203,22 @@ TestCase {
     verify(!findChild(page, "pageState").visible, "a source that describes it has no note")
     compare(json(page.rows.map(function(l) { return [l.client, l.meta, l.primary] })), json([
       ["Classic Era", "not installed · not made for this client", ""], ["Retail", "not installed · probably works here", "install"]]))
+    // omad-8c50i.49: WoWInterface lists only its newest release, so no line offers
+    // Versions: Classic Era's (not made for it) shows no button, Retail's Install here
+    // alone. `v` on either opens nothing, reads no releases, and says why.
+    compare(json(page.rows.map(function(l) { return l.actions.map(function(a) { return a.name }) })), json([[], ["install"]]))
+    for (var at = 0; at < 2; at++) {
+      keyClick("j")
+      compare(view.cursor, at)
+      var line = findChild(page, "clientLine_" + page.rows[at].target)
+      compare(json(line.shownActions.map(function(a) { return a.name })), json(at === 0 ? [] : ["install"]))
+      compare(findChild(line, "action_versions"), null, "no Versions button on " + page.rows[at].client)
+      view.keyNote = ""
+      keyClick("v")
+      compare([findChild(view, "toastLine").text, page.versionsFor, svc.releaseReads.length], ["No versions to choose here", "", 0])
+      verify(!findChild(page, "versionsHeader").visible, "Versions stay closed on " + page.rows[at].client)
+    }
     // `i` on Retail's line: Install here, as Search's install runs.
-    keyClick("j")
-    keyClick("j")
     compare(view.cursor, 1)
     keyClick("i")
     compare(json(svc.runs[0]), json(["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]))
@@ -2229,6 +2250,50 @@ TestCase {
     keyClick("y")
     compare(svc.copies.length, 2)
     compare([findChild(view, "toastLine").text, view.toastView.marked], ["Couldn't copy (wl-copy is missing)", true])
+  }
+
+  // omad-8c50i.49: GitHub lists its releases, so Versions shows where there is a version
+  // to choose: beside Install here where it probably works, and alone where its newest is
+  // not made for the client, to look for an older release that is. `v` opens that
+  // client's Versions and reads the releases once; `v` again closes them; a click on a
+  // line's Versions opens that client's.
+  function test_a_github_page_offers_versions_where_a_version_can_be_chosen() {
+    verify(view.openAddon("Vuh", "gh:o/vuh"))
+    var page = findChild(view, "page").item
+    tryVerify(function() { return svc.infoReads.length === 1 }, 2000, "the page reads about it")
+    svc.addonInfo = { "selection": { "ref": "gh:o/vuh" }, "failed": "", "data": { "name": "Vuh", "ref": "gh:o/vuh", "about": null,
+      "aboutWhy": "not_supported", "latest": { "version": "v2", "compat": { "retail": "likely", "era": "unlikely" } },
+      "installed": [], "changelog": null, "changelogWhy": "not_supported" } }
+    compare(json(page.rows.map(function(l) { return [l.client, l.meta, l.actions.map(function(a) { return [a.name, a.tooltip] })] })), json([
+      ["Classic Era", "not installed · not made for this client", [["versions", "Look for an older version made for this client (v)"]]],
+      ["Retail", "not installed · probably works here", [["install", "Install here (i)"], ["versions", "Choose a version to install (v)"]]]]))
+    // Classic Era's line: its one button, Versions, with what it finds in its tooltip.
+    keyClick("j")
+    compare(view.cursor, 0)
+    var era = findChild(page, "clientLine_era")
+    compare(json(era.shownActions.map(function(a) { return a.name })), json(["versions"]))
+    tryVerify(function() { return findChild(era, "action_versions") !== null }, 2000, "Classic Era's Versions button is built")
+    compare(findChild(era, "action_versions").tooltipText, "Look for an older version made for this client (v)")
+    keyClick("v")
+    compare([page.versionsFor, json(svc.releaseReads)], ["era", json([["gh:o/vuh", "Vuh"]])])
+    tryVerify(function() { return findChild(page, "versionsHeader").visible })
+    compare(findChild(page, "versionsHeader").title, "Versions on Classic Era")
+    // `v` again closes them, the cursor back on Classic Era's line.
+    keyClick("v")
+    compare([page.versionsFor, view.cursor, svc.releaseReads.length], ["", 0, 1])
+    // Retail's line: Install here, then Versions; a click on Versions opens Retail's.
+    keyClick("j")
+    compare(view.cursor, 1)
+    var retail = findChild(page, "clientLine_retail")
+    compare(json(retail.shownActions.map(function(a) { return a.name })), json(["install", "versions"]))
+    tryVerify(function() { return findChild(retail, "action_versions") !== null }, 2000, "Retail's Versions button is built")
+    var versions = findChild(retail, "action_versions")
+    compare(versions.tooltipText, "Choose a version to install (v)")
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+    mouseClick(versions)
+    compare(page.versionsFor, "retail")
+    tryVerify(function() { return findChild(page, "versionsHeader").title === "Versions on Retail" })
+    compare(svc.releaseReads.length, 2)
   }
 
   // omad-8c50i.51: a page with no web page shows nothing at the back row's end, and its

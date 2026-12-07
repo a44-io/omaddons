@@ -146,6 +146,112 @@ fn readme_key_table_is_the_keymap() {
     );
 }
 
+/// The widget offers Versions on an addon page's client line only where `info
+/// --releases` lists releases (omad-8c50i.49): `RELEASE_LISTINGS` in omarchy/View.js, by
+/// source kind, and `listsReleases`' rule that a WowAce ref pinned to a revision lists
+/// nothing. For one ref of each source kind, the widget's own read (`addon_releases`)
+/// lists releases exactly where the table says. A ref it says lists is read online with
+/// its source's answers served; one it says does not is read offline, where only a
+/// source that lists nothing answers `source_lists_latest_only` (any other is `offline`).
+#[test]
+fn the_widgets_release_listings_are_what_info_lists() {
+    use common::http::{fixture, gh_release};
+    use serde_json::json;
+
+    let t = templates();
+    let listings = support::block(&support::view_js(), "RELEASE_LISTINGS");
+    let listings = listings.as_object().expect("RELEASE_LISTINGS is an object");
+    let log = tlog!();
+    log.step("a home where gh:o/foo and wowace:bug-grabber answer");
+    let home = Home::new(&["wow"]);
+    log.env(&home);
+    gh_release(
+        &home.http,
+        support::FOO,
+        "v1",
+        &Rel::new("Foo", "v1").assets(),
+    );
+    let download = format!("{}/releases/download/v1", support::FOO);
+    let listed = json!([{
+        "tag_name": "v1", "prerelease": false, "draft": false, "published_at": "2026-11-01T01:00:00Z",
+        "assets": [{"name": "Foo.zip", "browser_download_url": format!("{download}/Foo.zip")}],
+    }]);
+    fixture(
+        &home.http,
+        "rest-listing",
+        "https://api.github.com/repos/o/foo/releases?per_page=20",
+        200,
+        &[("x-ratelimit-remaining", "59")],
+        Some(&listed.to_string()),
+    );
+    common::wowace::serve_recorded(&home);
+    let local = home.env.root().join("src/Foo");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(
+        local.join("Foo.toc"),
+        common::addons::toc("120105", &["## Title: Foo", "## Version: 1.0"]),
+    )
+    .unwrap();
+    let file = format!("file:{}", local.display());
+
+    // (ref, its source kind as View.js's sourceKind names it)
+    let refs = [
+        ("gh:o/foo", "gh"),
+        ("wowace:bug-grabber", "wowace"),
+        ("wowace:bug-grabber#r152", "wowace"),
+        ("wowace:bug-grabber#r43:tmp/trunk/!BugGrabber", "wowace"),
+        ("wowi:7032", "wowi"),
+        ("tukui:elvui", "tukui"),
+        ("git:https://github.com/o/foo#main", "git"),
+        (
+            "url:https://github.com/o/foo/releases/download/v1/Foo.zip",
+            "file",
+        ),
+        (file.as_str(), "file"),
+    ];
+    let kinds: BTreeSet<&str> = refs.iter().map(|(_, kind)| *kind).collect();
+    for kind in listings.keys() {
+        assert!(
+            kinds.contains(kind.as_str()),
+            "RELEASE_LISTINGS names {kind}, which no ref here checks"
+        );
+    }
+    for (r, kind) in refs {
+        log.step(r);
+        // listsReleases: the table, then no WowAce revision peg (`#r<rev>`, `#r<rev>:<dir>`).
+        let pegged = kind == "wowace"
+            && r.split_once("#r").is_some_and(|(_, rest)| {
+                let digits = rest.split(':').next().unwrap_or_default();
+                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+            });
+        let widget = listings.get(kind) == Some(&Value::Bool(true)) && !pegged;
+        let mut argv = fill(&t, "addon_releases", &[("ref", r)]);
+        if !widget {
+            argv.insert(0, "--offline".to_owned());
+        }
+        let ran = log.run(&home, &argv);
+        ran.ok();
+        let data = ran.data();
+        let answer = (
+            data["releases"].as_array().map(Vec::len),
+            &data["releases_unavailable"],
+        );
+        log.json("the answer", &json!({"releases": data["releases"], "releases_unavailable": data["releases_unavailable"]}));
+        if widget {
+            assert!(
+                matches!(answer, (Some(n), Value::Null) if n > 0),
+                "{r}: the widget offers Versions, but info --releases lists none: {answer:?}"
+            );
+        } else {
+            log.assert_eq(
+                &format!("{r}: the widget offers no Versions, and info --releases says its source lists only its newest"),
+                &(data["releases"].clone(), data["releases_unavailable"].clone()),
+                &(Value::Null, json!({"reason": "source_lists_latest_only"})),
+            );
+        }
+    }
+}
+
 /// The plan scenarios (`omarchy/tests/qml/tst_plans.qml`, over the Fixtures.js the
 /// pipeline generates) read only fixtures step 1 writes, and keep their thirteen
 /// scenarios; the slice-2 demo asserts the first three by name.
@@ -5194,6 +5300,221 @@ fn versions_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// One GitHub release per client (README "A release per client (GitHub look-back)") and
+/// a WowAce addon with no build for 4.3.4, on a home with Retail, Classic Era and a 4.3.4
+/// private-server client (omad-8c50i.49): an addon page offers Versions on a client line
+/// only where it holds something to choose. `gh:o/vuh`'s newest release, v2, is made for
+/// retail only and its v1 for Classic Era, so its page reads "not made for this client" on
+/// Classic Era, where Versions finds v1. Written for journey J12.
+#[cfg(test)]
+fn per_client_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use common::http::{RepoMeta, fixture, gh_release_v, gh_repo};
+    use serde_json::json;
+    use support::preview_of;
+
+    const VUH: &str = "https://github.com/o/vuh";
+    let log = tlog!();
+    log.step("gh:o/vuh: v2, the newest, for retail only; v1 for Classic Era");
+    let mut home = Home::new(&["wow", "wow_classic_era"]);
+    let cata = common::home::legacy(&mut home, "wow-434", (4, 3, 4, 15_595));
+    log.env(&home);
+    let mut listed = Vec::new();
+    for (tag, flavor, interface, hour) in [
+        ("v2", "mainline", 120_105_u32, 2),
+        ("v1", "classic", 11_509, 1),
+    ] {
+        let toc = common::addons::toc(
+            &interface.to_string(),
+            &["## Title: Vuh", &format!("## Version: {tag}")],
+        );
+        let core = format!("-- Vuh {tag}");
+        let flavors = [(flavor, interface)];
+        gh_release_v(
+            &home.http,
+            VUH,
+            tag,
+            &[(
+                "Vuh.zip",
+                &flavors,
+                vec![
+                    ("Vuh/Vuh.toc", toc.as_str()),
+                    ("Vuh/core.lua", core.as_str()),
+                ],
+            )],
+        );
+        let download = format!("{VUH}/releases/download/{tag}");
+        listed.push(json!({
+            "tag_name": tag,
+            "prerelease": false,
+            "draft": false,
+            "published_at": format!("2026-11-01T{hour:02}:00:00Z"),
+            "assets": [
+                {"name": "release.json", "browser_download_url": format!("{download}/release.json")},
+                {"name": "Vuh.zip", "browser_download_url": format!("{download}/Vuh.zip")},
+            ],
+        }));
+    }
+    gh_latest(&home.http, VUH, "v2");
+    fixture(
+        &home.http,
+        "rest-listing-o-vuh",
+        "https://api.github.com/repos/o/vuh/releases?per_page=20",
+        200,
+        &[("x-ratelimit-remaining", "59")],
+        Some(&Value::from(listed).to_string()),
+    );
+    gh_repo(
+        &home.http,
+        &RepoMeta {
+            owner: "o",
+            name: "vuh",
+            description: Some("Raid frames addon, a release for each client"),
+            stars: 42,
+            pushed_at: "2026-11-01T02:00:00Z",
+        },
+    );
+    gh_feed(
+        &home.http,
+        VUH,
+        &[
+            ("v2", "<p>For retail.</p>"),
+            ("v1", "<p>For Classic Era.</p>"),
+        ],
+        None,
+    );
+    common::wowace::serve_recorded(&home);
+    let status = write_fixture(
+        dir,
+        "per-client-status",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let ids: Vec<&str> = status["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["cata", "era", "retail"], "{status}");
+    assert_eq!(cata, "cata", "{status}");
+    let list = write_fixture(dir, "per-client-list", &home.exec(&fill(t, "list", &[])), 0);
+    assert!(
+        list["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["addons"] == serde_json::json!([])),
+        "nothing installed anywhere: {list}"
+    );
+
+    log.step("Search under All clients finds it on GitHub");
+    wowi_filelist(&home.http, &[]);
+    tukui_list(&home.http, &[]);
+    github_search(
+        &home.http,
+        "vuh",
+        &[(
+            "o",
+            "vuh",
+            "Raid frames addon, a release for each client",
+            42,
+            "2026-11-01T02:00:00Z",
+        )],
+    );
+    let search = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "per-client-search",
+        &fill(t, "search_all", &[("query", "vuh")]),
+        0,
+    );
+    let hit: Vec<_> = search["data"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["ref"] == "gh:o/vuh")
+        .map(|r| r["name"].clone())
+        .collect();
+    log.assert_eq(
+        "one result, gh:o/vuh, named by its repository",
+        &hit,
+        &vec![json!("vuh")],
+    );
+
+    log.step("its page: retail declared, Classic Era and 4.3.4 not made for");
+    let info = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "info-gh-per-client",
+        &fill(t, "addon_info", &[("ref", "gh:o/vuh")]),
+        0,
+    );
+    log.assert_eq(
+        "the newest release's verdict per client",
+        &info["data"]["latest"]["compat"],
+        &json!({"cata": "unlikely", "era": "unlikely", "retail": "declared"}),
+    );
+
+    // A listed release other than the newest is judged without its release.json, which
+    // the listing never reads: v1 probably works on Classic Era.
+    log.step("its releases: v1, judged alone, probably works on Classic Era");
+    let releases = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "releases-gh-per-client",
+        &fill(t, "addon_releases", &[("ref", "gh:o/vuh")]),
+        0,
+    );
+    let judged: Vec<(&str, &Value)> = releases["data"]["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["version"].as_str().unwrap(), &r["compat"]["era"]))
+        .collect();
+    log.assert_eq(
+        "each release's verdict on Classic Era",
+        &json!(judged),
+        &json!([["v2", "unlikely"], ["v1", "likely"]]),
+    );
+
+    log.step("v1 on Classic Era, previewed");
+    let preview = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "per-client-install-preview",
+        &preview_of(fill(
+            t,
+            "install_version",
+            &[("target", "era"), ("version", "v1"), ("ref", "gh:o/vuh")],
+        )),
+        0,
+    );
+    log.assert_eq(
+        "what it would install",
+        &preview["data"]["approval"]["selection"][0]["to_version"],
+        &json!("v1"),
+    );
+
+    log.step("BugGrabber's page: no build of it is made for 4.3.4");
+    let wowace = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "info-wowace-per-client",
+        &fill(t, "addon_info", &[("ref", "wowace:bug-grabber")]),
+        0,
+    );
+    log.assert_eq(
+        "BugGrabber's verdict on 4.3.4",
+        &wowace["data"]["latest"]["compat"]["cata"],
+        &json!("unlikely"),
+    );
+}
+
 /// `$OMADDONS_WIDGET_OUT/fixtures/`: `status` in the `updates`, `idle` and `attention`
 /// states, `list`, `search`, the `check` and `update_all` results (with their progress
 /// lines), a `remove` preview, a `remove` whose token went stale, and a failure.
@@ -5387,6 +5708,7 @@ fn write_widget_fixtures() {
     write_fixture(&dir, "changelog", &home.exec(&changelog), 0);
     addon_info_fixtures(&dir, &t);
     variant_fixtures(&dir, &t);
+    per_client_fixtures(&dir, &t);
 
     errors_fixtures(&dir, &t);
     error_link_fixtures(&dir, &t);

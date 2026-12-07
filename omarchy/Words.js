@@ -1201,6 +1201,9 @@ var COPY = {
   // An addon page's Versions (1n2p.24): `v` on a client line.
   "page.section.versions": "Versions on {client}",
   "page.versions.hint": "Versions and channels",
+  "page.versions.hint.no_channels": "Versions",
+  "page.versions.choose": "Choose a version to install",
+  "page.versions.older": "Look for an older version made for this client",
   "page.versions.reading": "Listing its releases…",
   "page.versions.failed": "Couldn't list its releases: {why}",
   "page.versions.why.source_lists_latest_only": "Its source offers only its newest release.",

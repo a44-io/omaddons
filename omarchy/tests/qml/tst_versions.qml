@@ -258,6 +258,62 @@ TestCase {
     compare(following.chips.map(function(c) { return c.text }), ["following"])
   }
 
+  // ---- off GitHub: the way back to stable, and no other channel (omad-8c50i.49)
+
+  // The binary's fixture `name` with every addon's ref and the read's ref as `ref`; for a
+  // releases read, answered as a source that lists only its newest release.
+  function as(name, ref) {
+    var envelope = JSON.parse(Fixtures.text(name))
+    var data = envelope.data
+    if (Array.isArray(data.targets)) data.targets.forEach(function(t) { (t.addons || []).forEach(function(a) { a.ref = ref }) })
+    if (data.releases !== undefined) {
+      data.ref = ref
+      data.releases = null
+      data.releases_unavailable = { "reason": "source_lists_latest_only" }
+    }
+    return { "text": JSON.stringify(envelope), "code": 0 }
+  }
+
+  function test_off_github_versions_offer_only_the_way_back_to_stable() {
+    var answers = scene("versions-list-beta")
+    answers.list = as("versions-list-beta", "wowi:23056")
+    answers.releases = as("versions-releases", "wowi:23056")
+    ProcessRegistry.reset()
+    service = serviceComponent.createObject(testCase, { "bellDebounceMs": 10, "localDeadlineMs": 600000,
+      "networkDeadlineMs": 600000, "killGraceMs": 60, "streamGraceMs": 30 })
+    frame = frameComponent.createObject(testCase, { "svc": service })
+    service.setPanelOpen("versions", true)
+    frame.opened = true
+    settle(answers)
+    frame.openAddon("Foo", "wowi:23056")
+    settle(answers)
+    frame.focusItem.forceActiveFocus()
+    tryVerify(function() { return frame.focusItem.activeFocus })
+    frame.cursor = 0
+    frame.cursorActive = true
+    var page = frame.current
+    // Following beta, so its line offers Versions, "and channels" for the one it follows.
+    var versions = page.page.clients[0].actions.filter(function(a) { return a.name === "versions" })
+    compare(versions.map(function(a) { return a.tooltip }), ["Versions and channels (v)"])
+    keyClick("v")
+    tryVerify(function() { return ran("info").length > 1 }, 1000, "the releases read runs")
+    compare(words(ran("info")[ran("info").length - 1].command), ["info", "--releases", "--", "wowi:23056"])
+    settle(answers)
+    compare(child("versionsHeader", page).title, "Versions on Retail")
+    compare(page.page.versions.why, "Its source offers only its newest release.")
+    // Follow stable releases, then the betas it follows; never alphas, which would only
+    // be recorded.
+    compare(page.page.versions.lines.map(function(l) { return [l.title, l.chips.map(function(c) { return c.text }), !!l.request] }),
+      [["Follow stable releases", [], true], ["Follow betas", ["following"], false]])
+    compare(frame.cursor, 1)
+    keyClick(Qt.Key_Return)
+    var preview = null
+    tryVerify(function() { preview = runningOf("update"); return preview !== null }, 2000, "the switch is previewed")
+    verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    compare(words(preview.command), ["update", "-t", "retail", "--channel=stable", "--", "Foo"])
+    compare(ran("apply").length, 0, "nothing runs before Yes")
+  }
+
   // ---- `v` again, and the undo first
 
   function test_v_again_closes_them_and_the_cursor_goes_back_to_the_client() {

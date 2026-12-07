@@ -297,10 +297,15 @@ fn the_newest_release_keeps_latest_s_judgment_whatever_case_the_ref_is_typed_in(
 fn sources_that_serve_their_latest_only_and_bad_limits_say_so() {
     let log = tlog!();
     let home = Home::new(&["wow"]);
+    // A git branch (on GitHub, read through its commits feed with no git binary) and a
+    // WowAce directory at a revision list nothing either (omad-8c50i.49): the widget
+    // offers no Versions there (RELEASE_LISTINGS, tests/omarchy_widget.rs).
     for r in [
         "wowi:7032",
         "tukui:elvui",
         "url:https://github.com/o/foo/releases/download/v1/Foo.zip",
+        "git:https://github.com/o/foo#main",
+        "wowace:bug-grabber#r43:tmp/trunk/!BugGrabber",
     ] {
         log.step(r);
         let ran = json(&log, &home, &["info", r, "--releases", "--offline"]);
@@ -316,6 +321,11 @@ fn sources_that_serve_their_latest_only_and_bad_limits_say_so() {
             &Value::Null,
         );
     }
+    log.assert_eq(
+        "none of them asked for a listing, or anything",
+        &net_log(&home).len(),
+        &0,
+    );
 
     log.step("a disabled source");
     let set = json(

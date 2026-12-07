@@ -147,6 +147,9 @@ var progressFraction = View.progressFraction
 // the Updates and Installed views, and colours
 var SOURCE_KINDS = View.SOURCE_KINDS
 var sourceKind = View.sourceKind
+var RELEASE_LISTINGS = View.RELEASE_LISTINGS
+var CHANNEL_SOURCES = View.CHANNEL_SOURCES
+var listsReleases = View.listsReleases
 var UPDATE_KINDS = View.UPDATE_KINDS
 var rgbOf = View.rgbOf
 var luminance = View.luminance
@@ -184,6 +187,8 @@ var ADDON_PAGE_CHANGES = View.ADDON_PAGE_CHANGES
 var refCopied = View.refCopied
 var noteFirstLine = View.noteFirstLine
 var dependencyInstall = View.dependencyInstall
+var lastAddonRun = View.lastAddonRun
+var standingUndo = View.standingUndo
 var addonVersions = View.addonVersions
 // the Errors view, and Search's requests and rows, which its section holds
 var errorSourceText = View.errorSourceText
@@ -6676,6 +6681,9 @@ if (typeof module !== "undefined") {
     resultTimed: resultTimed,
     toastView: toastView,
     sourceKind: sourceKind,
+    RELEASE_LISTINGS: RELEASE_LISTINGS,
+    CHANNEL_SOURCES: CHANNEL_SOURCES,
+    listsReleases: listsReleases,
     rgbOf: rgbOf,
     contrastRatio: contrastRatio,
     mixColor: mixColor,
@@ -6720,6 +6728,8 @@ if (typeof module !== "undefined") {
     addonPage: addonPage,
     refCopied: refCopied,
     dependencyInstall: dependencyInstall,
+    lastAddonRun: lastAddonRun,
+    standingUndo: standingUndo,
     noteFirstLine: noteFirstLine,
     COMPAT_WORDS: COMPAT_WORDS,
     SEVERITY_GLYPHS: SEVERITY_GLYPHS,

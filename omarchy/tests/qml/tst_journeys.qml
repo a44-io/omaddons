@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Eleven player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Twelve player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -52,12 +52,17 @@ import "JourneyLog.js" as JourneyLog
 //      folder is typed in its own row, the sheet never left; a path that isn't whole and a
 //      Windows path are said under the box; a pasted folder with no client keeps the box and
 //      its path; the server's folder is added, said in the row, its client listed above it.
+//   J12 Versions only where there is a version to choose (omad-8c50i.49): a GitHub addon
+//      found in Search, made for Retail alone, offers Versions on the clients it is not made
+//      for, to look for an older release; Classic Era's finds v1, previewed and declined,
+//      and closes again; BugGrabber's page on WowAce, which looks back for no client,
+//      offers nothing on the 4.3.4 client, where `v` says there are no versions to choose.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J4, J4b, J8, J9, J10 and J11 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J4, J4b, J8, J9, J10, J11 and J12 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -136,7 +141,7 @@ TestCase {
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
       function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) },
-      function() { journeyAddClientFromSettings(400, false) }]
+      function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -232,8 +237,9 @@ TestCase {
 
   // Answers every running read from `answers` (status with or without its scan, the
   // after-play checkpoint, the catalog apart from a search, one client's backups with
-  // what each holds apart from the list when `answers` has a `backup_detail`) until none
-  // is left; a change (a preview, an apply) is answered by the journey itself.
+  // what each holds apart from the list when `answers` has a `backup_detail`, an addon's
+  // releases apart from its page's read) until none is left; a change (a preview, an
+  // apply) is answered by the journey itself.
   function settle(answers) {
     for (var round = 0; round < 40; round++) {
       var answered = 0
@@ -243,7 +249,8 @@ TestCase {
         var slot = w[0] === "status" ? (w.indexOf("--cached") !== -1 ? "status" : "status_full")
           : w[0] === "backup" && w[1] === "create" && w.indexOf("--auto") !== -1 ? "auto"
           : w[0] === "backup" && w[1] === "list" && w.indexOf("-v") !== -1 && answers.hasOwnProperty("backup_detail") ? "backup_detail"
-          : w[0] === "search" && w.indexOf("--catalog") !== -1 ? "catalog" : w[0]
+          : w[0] === "search" && w.indexOf("--catalog") !== -1 ? "catalog"
+          : w[0] === "info" && w.indexOf("--releases") !== -1 ? "releases" : w[0]
         if (!answers.hasOwnProperty(slot)) continue
         running[i].process.finish(answers[slot].code || 0, answers[slot].text, "streamFirst")
         if (log) log.answered(w, answers[slot].name || slot, answers[slot].code || 0)
@@ -1820,4 +1827,141 @@ TestCase {
   function test_j11_add_a_client_from_settings_by_keys_400() { journeyAddClientFromSettings(400, false) }
   function test_j11_add_a_client_from_settings_by_mouse_540() { journeyAddClientFromSettings(540, true) }
   function test_j11_add_a_client_from_settings_by_mouse_400() { journeyAddClientFromSettings(400, true) }
+
+  // ---- J12: Versions only where there is a version to choose (omad-8c50i.49)
+
+  // The tooltips of the buttons client line `line` shows (none off the cursor).
+  function shownOn(line) {
+    return line.shownActions.map(function(a) { return a.tooltip })
+  }
+
+  // The cursor walked by `j` onto the page's line `at`, as the player walks it.
+  function walkTo(at) {
+    for (var step = 0; step < 12 && !(frame.cursorActive && frame.cursor === at); step++) key(frame.cursor > at && frame.cursorActive ? "k" : "j")
+    log.compare(frame.cursor, at, "the cursor on line " + at)
+  }
+
+  function journeyVersionsWhereTheyHoldSomething(width, mouse) {
+    journal("J12 Versions only where there is a version to choose", width, mouse)
+    log.step("Search under All clients: vuh, on GitHub")
+    var answers = quiet("per-client-status")
+    answers.list = the("per-client-list")
+    answers.search = the("per-client-search")
+    answers.info = the("info-gh-per-client")
+    answers.releases = the("releases-gh-per-client")
+    begin(width, answers)
+    if (mouse) click(child("tab_search"))
+    else key("3")
+    settle(answers)
+    searchFor("vuh", mouse, answers)
+    log.sees("Search's results")
+
+    log.step("its page: its newest is made for Retail alone")
+    var page = openResult("vuh", mouse)
+    settle(answers)
+    waitFor(function() { return page.page.state === "" && page.page.clients.length === 3 }, 2000, "the read lands")
+    log.compare(ran("info").map(function(l) { return words(l.command) }), [["info", "--changelog", "--", "gh:o/vuh"]],
+      "the page's own read, and no releases read yet")
+    var older = "Look for an older version made for this client (v)"
+    log.compare(page.page.clients.map(function(l) { return [l.client, l.meta, l.actions.map(function(a) { return a.tooltip })] }), [
+      ["Cataclysm 4.3.4 private server", "not installed · not made for this client", [older]],
+      ["Classic Era", "not installed · not made for this client", [older]],
+      ["Retail", "not installed · works here", ["Install here (i)", "Choose a version to install (v)"]]],
+      "Versions where an older release may be made for the client, and beside Install here where it works")
+    var retail = child("clientLine_retail", page)
+    if (mouse) pointAt(retail)
+    else walkTo(2)
+    log.compare(shownOn(retail), retail.narrow ? ["Install here (i)"] : ["Install here (i)", "Choose a version to install (v)"],
+      "Retail's buttons, the first alone where the line is narrow")
+    log.sees("vuh's page, Retail's line")
+
+    log.step("Classic Era: Versions, to look for an older release made for it")
+    var era = child("clientLine_era", page)
+    if (mouse) pointAt(era)
+    else walkTo(1)
+    log.compare(shownOn(era), [older], "its one button, Versions")
+    log.sees("Classic Era's line")
+    if (mouse) click(child("action_versions", era))
+    else key("v")
+    var read = null
+    waitFor(function() {
+      read = runningOf("info")
+      return read !== null && words(read.command).indexOf("--releases") !== -1
+    }, 2000, "its releases are read")
+    log.compare(words(read.command), ["info", "--releases", "--", "gh:o/vuh"], "the releases read")
+    settle(answers)
+    waitFor(function() { return page.page.versions.open && page.page.versions.state === "" }, 2000, "its releases land")
+    log.compare(child("versionsHeader", page).title, "Versions on Classic Era", "Versions open on Classic Era")
+    log.compare(page.page.versions.lines.map(function(l) {
+      return [l.title, l.meta.split(" · ").slice(-1)[0], l.actions.map(function(a) { return a.text })]
+    }), [["v2", "not made for this client", ["Install this version"]], ["v1", "probably works here", ["Install this version"]]],
+      "v2, its newest, not made for it; v1, judged by its own files, probably works here")
+    log.sees("Classic Era's Versions")
+
+    log.step("v1 on Classic Era, previewed in the plan sheet, then No")
+    var v1 = child("versionLine_r/v1", page)
+    if (mouse) {
+      wheelTo(v1)
+      pointAt(v1)
+      click(child("action_enter", v1))
+    } else {
+      walkTo(page.page.versions.lines[1].index)
+      key(Qt.Key_Return)
+    }
+    var preview = answerChange("install", "per-client-install-preview")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), ["install", "-t", "era", "--version=v1", "--", "gh:o/vuh"], "v1, on Classic Era")
+    var planSheet = child("planSheet")
+    waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks")
+    log.sees("the plan sheet")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 2000, "the plan sheet has the keys")
+      key("n")
+    }
+    waitFor(function() { return !planSheet.opened }, 2000, "No closes it")
+    log.compare(ran("apply").length, 0, "nothing installed")
+
+    log.step("Versions closed again, the cursor back on Classic Era")
+    if (mouse) {
+      pointAt(era)
+      click(child("action_versions", era))
+    } else key("v")
+    waitFor(function() { return !page.page.versions.open }, 2000, "Versions close")
+    log.compare([frame.cursor, ran("info").length], [1, 2], "the cursor on Classic Era; nothing read again")
+    log.sees("vuh's page, Versions closed")
+
+    log.step("BugGrabber's page: on the 4.3.4 client, nothing to choose")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Search")
+    answers.search = the("search-catalog")
+    answers.info = the("info-wowace-per-client")
+    searchFor("bug", mouse, answers)
+    page = openResult("BugGrabber", mouse)
+    settle(answers)
+    waitFor(function() { return page.page.state === "" && page.page.clients.length === 3 }, 2000, "the read lands")
+    var choose = ["Install here (i)", "Choose a version to install (v)"]
+    log.compare(page.page.clients.map(function(l) { return [l.client, l.meta, l.actions.map(function(a) { return a.tooltip })] }), [
+      ["Cataclysm 4.3.4 private server", "not installed · not made for this client", []],
+      ["Classic Era", "not installed · probably works here", choose],
+      ["Retail", "not installed · probably works here", choose]],
+      "WowAce answers no look-back: the 4.3.4 line offers nothing")
+    var cata = child("clientLine_cata", page)
+    var reads = ran("info").length
+    if (mouse) pointAt(cata)
+    else walkTo(0)
+    log.compare([shownOn(cata), findChild(cata, "action_versions")], [[], null], "no button on it")
+    if (!mouse) {
+      key("v")
+      waitFor(function() { return child("toastLine").text === "No versions to choose here" }, 2000, "v says why it opens nothing")
+    }
+    log.compare([page.page.versions.open, ran("info").length], [false, reads], "nothing opened, no releases read")
+    log.sees("BugGrabber's page, the 4.3.4 line")
+  }
+
+  function test_j12_versions_where_they_hold_something_by_keys_540() { journeyVersionsWhereTheyHoldSomething(540, false) }
+  function test_j12_versions_where_they_hold_something_by_keys_400() { journeyVersionsWhereTheyHoldSomething(400, false) }
+  function test_j12_versions_where_they_hold_something_by_mouse_540() { journeyVersionsWhereTheyHoldSomething(540, true) }
+  function test_j12_versions_where_they_hold_something_by_mouse_400() { journeyVersionsWhereTheyHoldSomething(400, true) }
 }

@@ -1449,6 +1449,46 @@ TestCase {
     shoot("addon-page-versions-latest")
   }
 
+  // omad-8c50i.49: Versions only where there is a version to choose. The home of three
+  // clients that has nothing installed, and the page of `ref` read with `info`.
+  function perClient(info) {
+    return { "status": the("per-client-status"), "list": the("per-client-list"), "errors": { "text": ok("errors", { "targets": [] }) },
+      "backups": { "text": ok("backup list", { "targets": [] }) }, "changelog": the(info), "history": the("history-empty") }
+  }
+
+  // A GitHub release made for Retail alone: on Classic Era's cursored line, not made for
+  // it, the one button is Versions, to look for an older release that is; Retail's has
+  // Install here and Versions.
+  function test_addon_page_not_made_for() {
+    var scene = perClient("info-gh-per-client")
+    open(scene, "installed")
+    frame.openAddon("Vuh", "gh:o/vuh")
+    settle(scene)
+    var page = findChild(frame, "page").item
+    compare(page.page.state, "")
+    compare(page.page.clients.map(function(l) { return [l.target, l.actions.map(function(a) { return a.name })] }),
+      [["cata", ["versions"]], ["era", ["versions"]], ["retail", ["install", "versions"]]])
+    frame.cursor = 1
+    frame.cursorActive = true
+    shoot("addon-page-not-made-for")
+  }
+
+  // WowAce lists its releases but answers no look-back: on the 4.3.4 client, which its
+  // newest is not made for, the cursored line has no button at all.
+  function test_addon_page_not_made_for_no_versions() {
+    var scene = perClient("info-wowace-per-client")
+    open(scene, "installed")
+    frame.openAddon("BugGrabber", "wowace:bug-grabber")
+    settle(scene)
+    var page = findChild(frame, "page").item
+    compare(page.page.state, "")
+    compare(page.page.clients.map(function(l) { return [l.target, l.actions.map(function(a) { return a.name })] }),
+      [["cata", []], ["era", ["install", "versions"]], ["retail", ["install", "versions"]]])
+    frame.cursor = 0
+    frame.cursorActive = true
+    shoot("addon-page-not-made-for-no-versions")
+  }
+
   // Its read still running: the local facts, and "Reading about it…".
   function test_addon_page_reading() {
     var scene = everyday()

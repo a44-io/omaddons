@@ -987,6 +987,26 @@ function sourceKind(ref) {
   return SOURCE_KINDS.indexOf(prefix) >= 0 ? prefix : "file"
 }
 
+// The sources whose `info --releases` lists releases (omad-8c50i.49): GitHub, through its
+// REST listing (src/sources/github.rs), and WowAce, its stable tags, except for a ref
+// pinned to a revision (`#r<rev>`, `#r<rev>:<dir>`, src/sources/wowace.rs), which names
+// one tree. Every other source answers `source_lists_latest_only`.
+// BEGIN RELEASE_LISTINGS: checked by tests/omarchy_widget.rs against `info --releases`, with listsReleases' `#r` rule
+var RELEASE_LISTINGS = { "gh": true, "wowace": true }
+// END RELEASE_LISTINGS
+
+// The sources that serve a channel (README "Sources and refs": "Other sources publish one
+// stream, so there the channel is only recorded"): only GitHub.
+var CHANNEL_SOURCES = { "gh": true }
+
+// Whether `info --releases` lists `ref`'s releases (RELEASE_LISTINGS): a version to
+// choose, beyond the newest one Install here takes.
+function listsReleases(ref) {
+  var kind = sourceKind(ref)
+  if (!RELEASE_LISTINGS.hasOwnProperty(kind)) return false
+  return kind !== "wowace" || !/#r\d+(:|$)/.test(str(ref))
+}
+
 // The kind of Updates row each `list -v` status gives (updateRows); other statuses give
 // none.
 var UPDATE_KINDS = { "update_available": "update", "pinned": "pinned", "skipped_release": "skipped", "blocked": "blocked", "failed": "failed" }
@@ -1510,6 +1530,8 @@ function addonPage(input) {
 
   var clients = []
   var seen = {}
+  // History's runs, once: an installed line's Versions, and the page's changes.
+  var runs = historyRuns(i.history || null, statusTargets)
   records.forEach(function(rec) {
     var client = sheetClient(statusTargets, rec.t.id, rec.t.key)
     var row = installedRow(rec.t, rec.a, client)
@@ -1523,7 +1545,11 @@ function addonPage(input) {
     act("pin", row.pinned ? "installed.action.unpin" : "installed.action.pin", row.pinned ? 0xF0404 : 0xF0403)
     act("restore", "installed.action.restore", 0xF006F)
     act("remove", "installed.action.remove", 0xF01B4)
-    if (ref) act("versions", "page.versions.hint", 0xF03D6)
+    // Versions, where they hold something to choose (omad-8c50i.49): releases its source
+    // lists, the way back to stable from another channel, or the undo of an update.
+    var following = rec.a.channel || "stable"
+    if (ref && (listsReleases(ref) || following !== "stable" || standingUndo(runs, rec.t.id, name)))
+      act("versions", CHANNEL_SOURCES[sourceKind(ref)] || following !== "stable" ? "page.versions.hint" : "page.versions.hint.no_channels", 0xF03D6)
     var meta = [rec.a.version ? copy("page.installed", { "version": rec.a.version }) : copy("page.installed.unknown")]
     if (row.updateAvailable && rec.a.latest) meta.push(copy("page.update", { "version": rec.a.latest }))
     if (rec.a.channel && rec.a.channel !== "stable") meta.push(copy("page.channel", { "channel": rec.a.channel }))
@@ -1539,12 +1565,19 @@ function addonPage(input) {
   statusTargets.forEach(function(t) {
     if (seen[t.id] || t.missing === true) return
     var verdict = compat.hasOwnProperty(t.id) ? str(compat[t.id]) : ""
-    var installable = !!ref && (verdict === "verified" || verdict === "declared" || verdict === "likely")
+    var works = verdict === "verified" || verdict === "declared" || verdict === "likely"
+    var installable = !!ref && works
     var actions = installable ? [{ "name": "install", "text": copy("page.install_here"), "glyph": String.fromCodePoint(0xF0415),
       "tooltip": withKey(copy("page.install_here"), "install", "page") }] : []
-    // A version of its own choosing, here too (1n2p.24).
-    if (ref && name) actions.push({ "name": "versions", "text": copy("page.versions.hint"), "glyph": String.fromCodePoint(0xF03D6),
-      "tooltip": withKey(copy("page.versions.hint"), "versions", "page") })
+    // A version of its own choosing (1n2p.24), only where there is one (omad-8c50i.49):
+    // where it works and its source lists releases, or, on GitHub, where its newest is
+    // not made for this client and an older release may be (README's look-back). No
+    // verdict yet, or none, offers nothing.
+    var versionsWord = ""
+    if (ref && name && works && listsReleases(ref)) versionsWord = "page.versions.choose"
+    else if (ref && name && (verdict === "unlikely" || verdict === "blocked") && sourceKind(ref) === "gh") versionsWord = "page.versions.older"
+    if (versionsWord) actions.push({ "name": "versions", "text": copy(versionsWord), "glyph": String.fromCodePoint(0xF03D6),
+      "tooltip": withKey(copy(versionsWord), "versions", "page") })
     clients.push({
       "key": "c/" + t.id, "target": t.id, "client": t.displayName || t.id, "installed": false, "row": null,
       "meta": copy("page.not_installed") + (COMPAT_WORDS.hasOwnProperty(verdict) ? " · " + copy(COMPAT_WORDS[verdict]) : ""),
@@ -1620,7 +1653,7 @@ function addonPage(input) {
 
   // Its newest changes (1n2p.30), from History's read: at most ADDON_PAGE_CHANGES, each
   // opening its change's page; one undone since says so.
-  var changes = name === "" ? [] : historyRuns(i.history || null, statusTargets).filter(function(r) {
+  var changes = name === "" ? [] : runs.filter(function(r) {
     return r.items.some(function(item) { return item.addon === name })
   }).slice(0, ADDON_PAGE_CHANGES).map(function(r) {
     return { "key": r.key, "title": r.title, "state": r.state,
@@ -1717,6 +1750,21 @@ function dependencyInstall(line, name) {
     "note": "" }
 }
 
+// The newest of History's runs (historyRuns) that changed `name` on `target`, or null.
+function lastAddonRun(runs, target, name) {
+  return (Array.isArray(runs) ? runs : []).filter(function(r) {
+    return r.targets.indexOf(target) !== -1 && r.items.some(function(item) { return item.addon === name })
+  })[0] || null
+}
+
+// The update Versions' first line undoes (1n2p.24): `name`'s newest change on `target`,
+// while it is an update that stands; else null. An installed line offers Versions for it
+// (omad-8c50i.49).
+function standingUndo(runs, target, name) {
+  var run = lastAddonRun(runs, target, name)
+  return run && run.kind === "update" && run.state === "undoable" ? run : null
+}
+
 // An addon page's Versions on one client (1n2p.24): `v` on a client line opens them,
 // from the page's own `info --releases` read, asked for only then (GitHub's anonymous
 // budget is small). `input` is addonPage's (`versionsFor`, the client they are open on,
@@ -1726,7 +1774,8 @@ function dependencyInstall(line, name) {
 // the cursor walks after the client lines:
 //   - the undo of the addon's last update on that client, first, while it stands;
 //   - one line per channel where it is installed (`update --channel`, previewed): the
-//     one it follows marked, each with the newest release listed for it;
+//     one it follows marked, each with the newest release listed for it; off GitHub only
+//     a channel other than stable it follows, and stable, the way back (omad-8c50i.49);
 //   - each release listed, newest first, with its age, channel and how likely it loads
 //     there; the installed one marked, and its pin with why; any other offers
 //     `install --version`, which pins it, previewed.
@@ -1764,10 +1813,9 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
   // Its newest change on this client: an update that stands is undone first; a pin's
   // why comes from it (`pin`: the player's; `install` of a fixed version).
   var history = input.history || null
-  var run = historyRuns(history, statusTargets).filter(function(r) {
-    return r.targets.indexOf(target) !== -1 && r.items.some(function(item) { return item.addon === name })
-  })[0] || null
-  if (run && run.kind === "update" && run.state === "undoable") {
+  var runs = historyRuns(history, statusTargets)
+  var run = lastAddonRun(runs, target, name)
+  if (standingUndo(runs, target, name)) {
     var others = []
     var entries = history && Array.isArray(history.entries) ? history.entries : []
     entries.forEach(function(e) {
@@ -1790,11 +1838,16 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
       : (["install", "update", "sync"].indexOf(run.kind) !== -1 ? copy("page.versions.pinned.fixed") : "")
   }
 
-  // The channels, where it is installed.
+  // The channels, where it is installed: all three on GitHub, the one source that serves
+  // them. Elsewhere a channel is only recorded, so only a channel other than stable
+  // shows, followed, beside Follow stable releases, its way back (omad-8c50i.49).
   if (record) {
-    CHANNELS.forEach(function(channel) {
+    var following = record.channel || "stable"
+    CHANNELS.filter(function(channel) {
+      return CHANNEL_SOURCES[sourceKind(ref)] === true || (following !== "stable" && (channel === "stable" || channel === following))
+    }).forEach(function(channel) {
       var newest = releases.filter(function(r) { return r.channel === channel })[0] || null
-      var current = (record.channel || "stable") === channel
+      var current = following === channel
       var text = copy("page.versions.channel." + channel)
       push({ "kind": "channel", "key": "ch/" + channel, "channel": channel, "title": text,
         "meta": newest ? copy("page.versions.newest", { "version": newest.version }) : (releases.length ? copy("page.versions.none_listed") : ""),

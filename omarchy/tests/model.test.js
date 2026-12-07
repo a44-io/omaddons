@@ -6310,6 +6310,36 @@ describe("an addon page's Versions", () => {
       [["channel", ""], ["channel", ""], ["channel", ""]]])
   })
 
+  // omad-8c50i.49: off GitHub a channel is only recorded (README "Sources and refs"), so
+  // Versions shows no channel to switch to: only one other than stable it already
+  // follows, and Follow stable releases, its way back.
+  test.each([
+    // [ref, channel followed, the channel lines]
+    ["wowi:23056", "beta", [["Follow stable releases", [], "update_channel"], ["Follow betas", ["following"], ""]]],
+    ["wowi:23056", "alpha", [["Follow stable releases", [], "update_channel"], ["Follow alphas", ["following"], ""]]],
+    ["wowi:23056", "stable", []],
+    ["wowace:bug-grabber", "stable", []],
+    ["wowace:bug-grabber#r152", "beta", [["Follow stable releases", [], "update_channel"], ["Follow betas", ["following"], ""]]],
+    ["gh:o/foo", "stable", [["Follow stable releases", ["following"], ""], ["Follow betas", [], "update_channel"],
+      ["Follow alphas", [], "update_channel"]]],
+  ])("the channel lines of an installed %p following %p", (ref, channel, want) => {
+    const lists = M.reduceList(fixture("versions-list-beta"))
+    lists.targets.forEach((t) => t.addons.forEach((a) => { a.ref = ref; a.channel = channel }))
+    const env = fixture("versions-releases")
+    if (!M.listsReleases(ref)) {
+      env.data.releases = null
+      env.data.releases_unavailable = { reason: "source_lists_latest_only" }
+    }
+    const p = M.addonPage({ name: "Foo", ref: ref, lists: lists, info: null, errors: null, statusTargets: targets(), nowMs: NOW,
+      versionsFor: "retail", releasesRead: { selection: { ref: ref }, data: M.reduceInfo(env), failed: "" } })
+    const channels = p.versions.lines.filter((l) => l.kind === "channel")
+    expect(channels.map((l) => [l.title, l.chips.map((c) => c.text), l.request ? l.request.template : ""])).toEqual(want)
+    // The way back to stable is that one switch, on that client.
+    const back = channels.find((l) => l.channel === "stable" && l.request)
+    if (back) expect(back.request.slots).toEqual({ target: "retail", channel: "stable", addon: "Foo" })
+    if (!M.listsReleases(ref)) expect(p.versions.why).toBe("Its source offers only its newest release.")
+  })
+
   test("a version that cannot be passed whole is shown, never offered", () => {
     const env = fixture("versions-releases")
     env.data.releases[2].version = "--force"
@@ -6455,10 +6485,135 @@ describe("the addon page", () => {
       ["Classic Era", "not installed · not made for this client", ""],
       ["Retail", "not installed · probably works here", "install"],
     ])
-    // A version of its own choosing, on either (1n2p.24).
+    // A version of its own choosing where there is one (omad-8c50i.49): beside Install
+    // here, as GitHub lists releases; and where its newest is not made for the client,
+    // alone, to look for an older GitHub release that is.
     expect(p.clients[1].actions.map((a) => [a.name, a.tooltip])).toEqual([["install", "Install here (i)"],
-      ["versions", "Versions and channels (v)"]])
-    expect(p.clients[0].actions.map((a) => a.name)).toEqual(["versions"])
+      ["versions", "Choose a version to install (v)"]])
+    expect(p.clients[0].actions.map((a) => [a.name, a.tooltip])).toEqual([["versions", "Look for an older version made for this client (v)"]])
+  })
+
+  // omad-8c50i.49: a line without the addon offers Versions only where it holds a version
+  // to choose: where it works and the source lists releases, or on GitHub where its newest
+  // is not made for the client. No verdict yet, or none, offers nothing.
+  const CHOOSE = "Choose a version to install (v)"
+  const OLDER = "Look for an older version made for this client (v)"
+  test.each([
+    // [ref, Retail's verdict ("" for none; "reading" or "failed" for no read), action names, Versions' tooltip]
+    ["gh:o/foo", "verified", ["install", "versions"], CHOOSE],
+    ["gh:o/foo", "declared", ["install", "versions"], CHOOSE],
+    ["gh:o/foo", "likely", ["install", "versions"], CHOOSE],
+    ["gh:o/foo", "unlikely", ["versions"], OLDER],
+    ["gh:o/foo", "blocked", ["versions"], OLDER],
+    ["wowace:bug-grabber", "likely", ["install", "versions"], CHOOSE],
+    ["wowace:bug-grabber#v1.0", "likely", ["install", "versions"], CHOOSE],
+    ["wowace:bug-grabber", "unlikely", [], ""],
+    ["wowace:bug-grabber", "blocked", [], ""],
+    ["wowace:bug-grabber#r152", "likely", ["install"], ""],
+    ["wowace:bug-grabber#r43:tmp/trunk/!BugGrabber", "likely", ["install"], ""],
+    ["wowi:23056", "likely", ["install"], ""],
+    ["wowi:23056", "unlikely", [], ""],
+    ["tukui:elvui", "declared", ["install"], ""],
+    ["git:https://codeberg.org/o/r#main", "likely", ["install"], ""],
+    ["url:https://github.com/o/foo/releases/download/v1/Foo.zip", "likely", ["install"], ""],
+    ["file:/addons/Foo.zip", "likely", ["install"], ""],
+    ["gh:o/foo", "", [], ""],
+    ["gh:o/foo", "reading", [], ""],
+    ["gh:o/foo", "failed", [], ""],
+    ["", "likely", [], ""],
+  ])("a line without the addon, from %p, verdict %p: %p", (ref, verdict, names, tooltip) => {
+    const info = M.reduceInfo(fixture("changelog"))
+    info.installed = []
+    info.ref = ref
+    info.latest.compat = verdict === "" ? {} : { "retail": verdict }
+    const read = verdict === "reading" ? { info: null, reading: true } : (verdict === "failed" ? { info: null, failed: "fetch_failed" } : { info })
+    const p = page(Object.assign({ name: "Skada", ref: ref, errors: null }, read))
+    const line = p.clients.find((c) => c.target === "retail")
+    expect(line.actions.map((a) => a.name)).toEqual(names)
+    expect(line.actions.filter((a) => a.name === "versions").map((a) => a.tooltip)).toEqual(tooltip ? [tooltip] : [])
+    expect(line.primary).toBe(names[0] === "install" ? "install" : "")
+  })
+
+  // omad-8c50i.49: History as the three cases of an installed line's undo see it: an
+  // update of Foo on Retail that stands, the same update on Classic Era only, and that
+  // update undone since.
+  const histories = {
+    none: () => null,
+    here: () => M.reduceHistory(fixture("versions-history")),
+    elsewhere: () => {
+      const h = M.reduceHistory(fixture("versions-history"))
+      h.entries.forEach((e) => { e.targets = [{ id: "era", key: "" }] })
+      return h
+    },
+    undone: () => {
+      const h = M.reduceHistory(fixture("versions-history"))
+      const newest = h.entries[0]
+      h.entries.unshift(Object.assign({}, newest, { tx: "01UNDO0000000000000000000T", run: "01UNDO0000000000000000000R", kind: "undo",
+        reverts: newest.tx, plan: null, items: newest.items.map((i) => Object.assign({}, i, { change: "reverted", from: i.to, to: i.from })) }))
+      return h
+    },
+  }
+
+  test.each(Object.keys(histories))("standingUndo with History %p", (which) => {
+    const runs = M.historyRuns(histories[which](), status().targets)
+    const run = M.standingUndo(runs, "retail", "Foo")
+    expect(run ? [run.kind, run.state, run.targets] : null).toEqual(which === "here" ? ["update", "undoable", ["retail"]] : null)
+    // Another addon's, or another client's, is never this one's.
+    expect(M.standingUndo(runs, "retail", "Bar")).toBeNull()
+    expect(M.lastAddonRun(runs, "retail", "Foo") === null).toBe(which === "none" || which === "elsewhere")
+  })
+
+  // omad-8c50i.49: an installed line offers Versions where they hold something to choose:
+  // releases its source lists, the way back to stable from another channel, or an update
+  // to undo there; "and channels" only where channel lines show.
+  test.each([
+    // [ref, Retail's channel, History, Versions' tooltip or null for none]
+    ["gh:o/foo", "stable", "none", "Versions and channels (v)"],
+    ["gh:o/foo", "stable", "here", "Versions and channels (v)"],
+    ["wowace:bug-grabber", "stable", "none", "Versions (v)"],
+    ["wowace:bug-grabber#r152", "stable", "none", null],
+    ["wowace:bug-grabber#r152", "stable", "here", "Versions (v)"],
+    ["wowi:23056", "stable", "none", null],
+    ["wowi:23056", "beta", "none", "Versions and channels (v)"],
+    ["wowi:23056", "stable", "here", "Versions (v)"],
+    ["wowi:23056", "stable", "elsewhere", null],
+    ["wowi:23056", "stable", "undone", null],
+    ["tukui:elvui", "alpha", "none", "Versions and channels (v)"],
+    ["git:https://codeberg.org/o/r#main", "stable", "none", null],
+  ])("an installed line from %p, following %p, History %p: Versions %p", (ref, channel, history, tooltip) => {
+    const lists = M.reduceList(fixture("list"))
+    lists.targets.forEach((t) => t.addons.filter((a) => a.name === "Foo").forEach((a) => {
+      a.ref = ref
+      a.channel = t.id === "retail" ? channel : "stable"
+    }))
+    const info = M.reduceInfo(fixture("changelog"))
+    info.ref = ref
+    const p = page({ ref: ref, lists: lists, info: info, history: histories[history]() })
+    const line = p.clients.find((c) => c.target === "retail")
+    expect(line.installed).toBe(true)
+    expect(line.actions.filter((a) => a.name === "versions").map((a) => a.tooltip)).toEqual(tooltip ? [tooltip] : [])
+    // Versions, when there, is the line's last button, after the row's own.
+    expect(line.actions.slice(0, 4).map((a) => a.name)).toEqual(["update", "pin", "restore", "remove"])
+  })
+
+  // omad-8c50i.49: which refs `info --releases` lists (RELEASE_LISTINGS), as
+  // tests/omarchy_widget.rs holds the table to the CLI.
+  test.each([
+    ["gh:o/foo", true],
+    ["wowace:bug-grabber", true],
+    ["wowace:bug-grabber#v12.1.0", true],
+    ["wowace:bug-grabber#release-r1", true],
+    ["wowace:bug-grabber#r152", false],
+    ["wowace:bug-grabber#r43:tmp/trunk/!BugGrabber", false],
+    ["wowi:23056", false],
+    ["tukui:elvui", false],
+    ["git:https://github.com/o/foo#main", false],
+    ["url:https://github.com/o/foo/releases/download/v1/Foo.zip", false],
+    ["file:/addons/Foo.zip", false],
+    ["./Foo.zip", false],
+    ["", false],
+  ])("listsReleases(%p) is %p", (ref, lists) => {
+    expect(M.listsReleases(ref)).toBe(lists)
   })
 
   test("what it needs and what needs it, each a page of its own", () => {
