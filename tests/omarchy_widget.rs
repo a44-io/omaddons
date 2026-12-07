@@ -4811,6 +4811,8 @@ fn chooser_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
 /// "Today" and "30 min ago" hold whenever the gate runs (omad-jsa0).
 #[cfg(test)]
 fn history_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use common::addons::{addon_folder, toc};
+    use common::buggrabber::{self, BugDb, BugEntry, NOW, TimeKind, write_files};
     use common::wtf::Wtf;
 
     let mut home = Home::new(&["wow", "wow_classic_era"]);
@@ -4832,6 +4834,36 @@ fn history_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
             &["retail", "era"],
         );
     }
+    // Before the update (omad-8c50i.64): the addon list saved (`export --write`, no
+    // client), and one Lua error on retail marked as seen (`errors dismiss`).
+    home.run(&["export", "--write", "--actor", "human"])
+        .expect(0);
+    let bug_toc = toc("120105", &["## SavedVariables: BugGrabberDB"]);
+    addon_folder(
+        &home.addons("_retail_"),
+        "!BugGrabber",
+        &[("!BugGrabber.toc", &bug_toc)],
+        &[],
+    );
+    let error = BugEntry::new(
+        &format!(
+            "{} attempt to index a nil value",
+            buggrabber::stack_era_c("Foo", "core.lua", 12)
+        ),
+        10,
+        (TimeKind::Unix, NOW - 60),
+    );
+    let db = BugDb::new(buggrabber::Writer::Modern, 10).entry(error);
+    write_files(&home.client("_retail_").join("WTF"), &[db.file()]);
+    let dismissed = home
+        .exec(&fill(t, "dismiss_errors", &[("target", "retail")]))
+        .expect(0);
+    assert!(
+        dismissed["data"]["targets"][0]["errors"]
+            .as_u64()
+            .is_some_and(|n| n > 0),
+        "{dismissed}"
+    );
     home.exec(&fill(t, "update_all", &[])).expect(0);
     let agent = [
         "remove",
@@ -4885,10 +4917,26 @@ fn history_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         .map(|e| e["kind"].as_str().unwrap())
         .collect();
     for kind in [
-        "install", "update", "remove", "undo", "backup", "config", "restore",
+        "install", "update", "remove", "undo", "backup", "config", "restore", "export", "dismiss",
     ] {
         assert!(kinds.contains(kind), "{kind}: {history}");
     }
+    // Backups' read of the same home, so the backup run's backup is one it lists.
+    let backups = write_fixture(
+        dir,
+        "history-backups",
+        &home.exec(&fill(t, "backups", &[])),
+        0,
+    );
+    let made = entries
+        .iter()
+        .find(|e| e["kind"] == "backup" && e["backup"]["kind"] == "manual")
+        .and_then(|e| e["backup"]["id"].as_str())
+        .unwrap();
+    assert!(backups.to_string().contains(made), "{made}: {backups}");
+    let detail = fill(t, "backups_detail", &[("target", "retail")]);
+    let detail = write_fixture(dir, "history-backups-detail", &home.exec(&detail), 0);
+    assert!(detail.to_string().contains(made), "{made}: {detail}");
     let run_of = |kind: &str| -> String {
         let line = entries.iter().find(|e| e["kind"] == kind).unwrap();
         line["run"].as_str().unwrap().to_owned()

@@ -62,6 +62,14 @@ var changeWord = Shared.changeWord
 var HISTORY_LIMIT = 100
 // The kinds undo never reverts (README `undo`): a backup, and a settings change.
 var HISTORY_FIXED = ["backup", "config", "target", "auth", "export", "dismiss", "widget", "skill"]
+// What Ctrl+Z says on a change undo never reverts (README `undo`), by kind: where it is
+// changed back, and whether its page says it too. A backup and an export changed
+// nothing to undo, so their pages say nothing about it (omad-8c50i.64).
+var HISTORY_FIXED_WHY = {
+  "backup": ["history.why.backup", false], "export": ["history.why.export", false],
+  "config": ["history.why.config", true], "target": ["history.why.target", true],
+  "auth": ["history.why.auth", true], "dismiss": ["history.why.dismiss", true],
+  "widget": ["history.why.widget", true], "skill": ["history.why.skill", true] }
 // The kinds whose lines name the addons they changed, and so a title that counts them.
 var HISTORY_ADDON_KINDS = ["install", "update", "remove", "adopt", "sync"]
 // What a `skip` transaction does to an addon's marks (README `history -v`).
@@ -351,9 +359,11 @@ function historyActor(actor) {
 
 // History's runs, newest first: the transactions of one command run together (a line
 // from before runs, alone). Each is `{key, run, tx, kind, at, actor, reason, plan,
-// targets, clients, items, title, state, why}`: `state` is `undoable`, `redo` (an undo
-// that stands, undone in turn by undoing it), `undone` (nothing of it stands), `fixed`
-// (a backup or a settings change, which undo never reverts) or `old` (no run to name).
+// targets, clients, items, title, state, why, whyOnPage}`: `state` is `undoable`, `redo`
+// (an undo that stands, undone in turn by undoing it), `undone` (nothing of it stands),
+// `fixed` (a backup or a settings change, which undo never reverts) or `old` (no run to
+// name). `why` is what Ctrl+Z says where there is no undo (HISTORY_FIXED_WHY for a fixed
+// one), and `whyOnPage` whether the change's page says it too.
 // The widget never pre-judges an undo further: a later change on the same folders, or
 // a pruned snapshot, is the CLI's preview to say (bead Considerations).
 function historyRuns(history, statusTargets) {
@@ -391,13 +401,18 @@ function historyRuns(history, statusTargets) {
     var state = !undoable.length ? "fixed" : !main.run ? "old" : !standing.length ? "undone" : main.kind === "undo" ? "redo" : "undoable"
     var reverted = main.kind === "undo" && main.reverts && byTx.hasOwnProperty(main.reverts) ? byTx[main.reverts].kind : ""
     var why = ""
-    if (state === "fixed") why = copy(main.kind === "backup" ? "history.why.backup" : main.kind === "dismiss" ? "history.why.dismiss" : "history.why.settings")
-    else if (state === "old") why = copy("history.why.old")
+    var whyOnPage = true
+    if (state === "fixed") {
+      // A kind without words of its own (none: a test keeps the table whole) has nothing to undo.
+      var fixed = HISTORY_FIXED_WHY.hasOwnProperty(main.kind) ? HISTORY_FIXED_WHY[main.kind] : null
+      why = copy(fixed ? fixed[0] : "undo.why.nothing")
+      whyOnPage = !!fixed && fixed[1]
+    } else if (state === "old") why = copy("history.why.old")
     else if (state === "undone") why = copy("history.why.undone")
     return {
       "key": key, "run": main.run, "tx": main.tx, "kind": main.kind, "at": main.at, "actor": main.actor,
       "reason": main.reason, "plan": main.plan, "targets": targets, "clients": clients, "items": items,
-      "title": historyTitle(main.kind, items, reverted), "state": state, "why": why,
+      "title": historyTitle(main.kind, items, reverted), "state": state, "why": why, "whyOnPage": why !== "" && whyOnPage,
       "restoredFrom": main.kind === "restore" ? str(main.restoredFrom) : ""
     }
   })
@@ -524,7 +539,10 @@ function historyCount(history, filter, statusTargets, query, nowMs) {
 // why when a reason was given, the plan it applied, then each client's addons, one line
 // each (`lines`, `{kind: "client"|"item", text, addon, target}`, the items cursorable
 // for their addon's page), and its undo: the whole run, and with several clients each
-// client's alone; or why it cannot be undone. Null when `key` names no run read.
+// client's alone; or why it cannot be undone (`why`, said on the page where the run's
+// `whyOnPage`; `undoWhy`, what Ctrl+Z says). A backup's page links each backup it made
+// (`made`, `{id, target, client, text}` in its clients' order, omad-8c50i.64). Null when
+// `key` names no run read.
 function historyPage(history, key, statusTargets, nowMs) {
   var runs = historyRuns(history, statusTargets)
   var run = null
@@ -569,8 +587,24 @@ function historyPage(history, key, statusTargets, nowMs) {
   if (run.plan) notes.push(copy("history.page.plan"))
   // A restore's backup, which its page's last line links to (the Backups view).
   var backup = run.restoredFrom ? { "id": run.restoredFrom, "target": run.targets.length ? run.targets[0] : "" } : null
+  // A backup's: each it made, by its line's note (none on a line from before the note).
+  // Other runs' backup lines (the one before an update) are their undo's to put back.
+  var made = []
+  if (run.kind === "backup") {
+    run.targets.forEach(function(id, at) {
+      entries.forEach(function(e) {
+        var mine = run.run ? e.run === run.run : e.tx === run.tx
+        if (!mine || e.kind !== "backup" || !e.backup || !e.backup.id) return
+        if (!e.targets.some(function(t) { return t.id === id })) return
+        made.push({ "id": e.backup.id, "target": id, "client": run.clients[at] })
+      })
+    })
+    made.forEach(function(m) {
+      m.text = made.length > 1 ? copy("history.page.backup_made_on", { "owner": possessive(m.client) }) : copy("history.page.backup_made")
+    })
+  }
   return { "key": run.key, "run": run, "title": run.title, "header": header, "notes": notes, "lines": lines, "items": items,
-    "undos": undos, "why": run.why, "state": run.state, "backup": backup }
+    "undos": undos, "why": run.whyOnPage ? run.why : "", "undoWhy": run.why, "state": run.state, "backup": backup, "made": made }
 }
 
 // -------------------------------------------------------------- the panel frame (F4)

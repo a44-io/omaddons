@@ -75,6 +75,7 @@ var changeWord = View.changeWord
 // History
 var HISTORY_LIMIT = View.HISTORY_LIMIT
 var HISTORY_FIXED = View.HISTORY_FIXED
+var HISTORY_FIXED_WHY = View.HISTORY_FIXED_WHY
 var HISTORY_ADDON_KINDS = View.HISTORY_ADDON_KINDS
 var HISTORY_SKIP_CHANGES = View.HISTORY_SKIP_CHANGES
 var HISTORY_GLYPH = View.HISTORY_GLYPH
@@ -7298,6 +7299,7 @@ if (typeof module !== "undefined") {
     lastChangeOf: lastChangeOf,
     HISTORY_LIMIT: HISTORY_LIMIT,
     HISTORY_FIXED: HISTORY_FIXED,
+    HISTORY_FIXED_WHY: HISTORY_FIXED_WHY,
     RUN_PATTERN: RUN_PATTERN,
     reduceHistory: reduceHistory,
     historyStanding: historyStanding,

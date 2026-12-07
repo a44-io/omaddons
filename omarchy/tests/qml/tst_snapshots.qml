@@ -2153,6 +2153,31 @@ TestCase {
     shoot("history-change-page")
   }
 
+  // omad-8c50i.64: a backup's page says nothing about undo and links the backup it made,
+  // the cursor on that line, at 540 and at 400 px (where it wraps); a setting's page says
+  // where a setting is changed back.
+  function test_history_backup_and_setting_pages() {
+    var widths = [540, 400]
+    for (var i = 0; i < widths.length; i++) {
+      closePanel()
+      panelWidth = widths[i]
+      open(everyday(), "history")
+      var backup = frame.currentView.rows.filter(function(r) { return r.kind === "backup" })[0]
+      frame.openChange(backup.key, backup.title)
+      verify(!findChild(frame.current, "why").visible, "no sentence about undo")
+      frame.cursor = 0
+      frame.cursorActive = true
+      shoot(widths[i] === 540 ? "history-backup-page" : "history-backup-page-400")
+    }
+    closePanel()
+    panelWidth = 540
+    open(everyday(), "history")
+    var setting = frame.currentView.rows.filter(function(r) { return r.kind === "config" })[0]
+    frame.openChange(setting.key, setting.title)
+    compare(findChild(frame.current, "why").text, "Undo doesn't change a setting back. Change it again in Settings.")
+    shoot("history-setting-page")
+  }
+
   // ---------------------------------------------------------------- Search
 
   function test_search_empty_box() {

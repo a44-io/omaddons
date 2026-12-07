@@ -77,7 +77,7 @@ Item {
   // undone says why, never a guess (the CLI's preview says what the rows cannot know).
   function undo(row) {
     if (!row.undo) {
-      frame.report(row.why || Model.copy("history.why.undone"))
+      frame.report(row.why || Model.copy("undo.why.nothing"))
       return
     }
     if (!canChange) return

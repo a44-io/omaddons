@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Fifteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Sixteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -41,6 +41,10 @@ import "JourneyLog.js" as JourneyLog
 //      anywhere), whose `r` says so in the toast; WeakAuras's restore previewed, then
 //      dismissed; Errors offers it on Foo (its folder in the backup), not on Bar (in none)
 //      or the game's own code, whose `r` says why; Foo's restore previewed by folder:.
+//   J16 what History can't undo, and the backup a backup made (omad-8c50i.64): Ctrl+Z on
+//      a backup says there is nothing to undo and how to remove it; its page says nothing
+//      about undo and links the backup it made, whose page it opens; a setting's page and
+//      its Ctrl+Z say where a setting is changed back.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
 //      over from Issues, where Updates' sentence leads; BugGrabber offered in Errors (no
 //      card above the views).
@@ -84,7 +88,7 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12, J13, J14 and J15 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12, J13, J14, J15 and J16 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -167,7 +171,7 @@ TestCase {
       function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) },
       function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) },
       function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) },
-      function() { journeySettingsWhereThereAreSome(400, false) }]
+      function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -1335,6 +1339,107 @@ TestCase {
   function test_j15_settings_where_there_are_some_by_keys_400() { journeySettingsWhereThereAreSome(400, false) }
   function test_j15_settings_where_there_are_some_by_mouse_540() { journeySettingsWhereThereAreSome(540, true) }
   function test_j15_settings_where_there_are_some_by_mouse_400() { journeySettingsWhereThereAreSome(400, true) }
+
+  // ---- J16 what History can't undo, and the backup a backup made (omad-8c50i.64)
+
+  // History's row titled `title`, its cursor put there (keys) or the pointer over it.
+  function historyRow(title, mouse) {
+    var at = rowWhere("title", title)
+    log.verify(at >= 0, "History lists " + title)
+    toRow(at, mouse)
+    return at
+  }
+
+  // Ctrl+Z where the cursor stands, which undo never reverts: the toast says `why`, and
+  // no undo runs. There is no button for it: the mouse presses the key too.
+  function ctrlZSays(why) {
+    var undos = ran("undo").length
+    keys("Ctrl+Z")
+    waitFor(function() { return child("toast").showing && child("toastLine").text === why }, 2000, "the toast says: " + why)
+    log.compare(ran("undo").length, undos, "no undo runs")
+  }
+
+  function journeyWhatHistoryCantUndo(width, mouse) {
+    journal("J16 what History can't undo, and the backup a backup made", width, mouse)
+    log.step("the panel opens")
+    var answers = quiet("status-updates")
+    answers.history = the("history")
+    answers.backup = the("history-backups")
+    answers.backup_detail = the("history-backups-detail")
+    begin(width, answers)
+    log.sees("the panel, opened")
+
+    log.step("Backups")
+    var lists = ran("backup").length
+    if (mouse) click(child("tab_backups"))
+    else key("6")
+    settle(answers)
+    log.verify(ran("backup").length > lists, "Backups is read")
+    log.sees("Backups, the history scene's backups listed")
+
+    log.step("History")
+    if (mouse) click(child("tab_history"))
+    else key("7")
+    settle(answers)
+    var titles = frame.currentView.rows.map(function(r) { return r.title })
+    log.verify(titles.indexOf("Backed up the settings") !== -1 && titles.indexOf("Changed a setting") !== -1,
+      "the backup and the setting are listed: " + JSON.stringify(titles))
+    log.sees("History's rows")
+
+    log.step("Ctrl+Z on the backup")
+    var at = historyRow("Backed up the settings", mouse)
+    ctrlZSays(Model.copy("history.why.backup"))
+    log.sees("the toast: nothing to undo, and how to remove the backup")
+
+    log.step("its page")
+    if (mouse) click(rowTarget(at))
+    else key(Qt.Key_Return)
+    waitFor(function() { return frame.pages.length === 1 }, 2000, "the backup's change page opens")
+    var page = frame.current
+    var made = child("madeLine_0", page)
+    if (mouse) pointAt(made)
+    else key("j")
+    log.compare([findChild(page, "why").visible, findChild(page, "pageUndo_0"), made.hasCursor],
+      [false, null, true], "no sentence about undo, no Undo, the cursor on the backup it made")
+    log.compare(made.Accessible.name, Model.copy("history.page.backup_made"), "the line names the backup it made")
+    log.sees("the backup's change page: its link line")
+
+    log.step("the backup it made")
+    var id = page.page.made[0].id
+    var details = ran("backup").filter(function(l) { return words(l.command).indexOf("-v") !== -1 }).length
+    if (mouse) click(made)
+    else key(Qt.Key_Return)
+    waitFor(function() { return frame.pages.length === 2 }, 2000, "the backup's page opens")
+    settle(answers)
+    log.compare([frame.current.target, frame.current.backupId], ["retail", id], "the backup it made")
+    log.compare(child("pageTitle", frame.current).text,
+      Model.backupPage(service.backups, null, "retail", id, service.targets, frame.nowMs).header, "its header: the client, when, made by you")
+    log.verify(ran("backup").filter(function(l) { return words(l.command).indexOf("-v") !== -1 }).length > details, "what it holds is read")
+    log.sees("the backup's page")
+
+    log.step("back to History")
+    for (var back = 0; back < 2; back++) {
+      if (mouse) click(child("backButton"))
+      else key(Qt.Key_Escape)
+    }
+    waitFor(function() { return frame.pages.length === 0 && frame.view === "history" }, 2000, "History again")
+    var setting = historyRow("Changed a setting", mouse)
+    if (mouse) click(rowTarget(setting))
+    else key(Qt.Key_Return)
+    waitFor(function() { return frame.pages.length === 1 }, 2000, "the setting's change page opens")
+    var why = child("why", frame.current)
+    log.compare([why.visible, why.text], [true, Model.copy("history.why.config")], "where a setting is changed back")
+    log.sees("the setting's change page: its why line")
+
+    log.step("Ctrl+Z on the setting")
+    ctrlZSays(Model.copy("history.why.config"))
+    log.sees("the toast says the same")
+  }
+
+  function test_j16_what_history_cant_undo_by_keys_540() { journeyWhatHistoryCantUndo(540, false) }
+  function test_j16_what_history_cant_undo_by_keys_400() { journeyWhatHistoryCantUndo(400, false) }
+  function test_j16_what_history_cant_undo_by_mouse_540() { journeyWhatHistoryCantUndo(540, true) }
+  function test_j16_what_history_cant_undo_by_mouse_400() { journeyWhatHistoryCantUndo(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 

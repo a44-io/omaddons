@@ -7337,7 +7337,7 @@ describe("History", () => {
 
   test("the envelope as History's model", () => {
     const h = history()
-    expect([h.failed, h.truncated, h.skipped, h.entries.length]).toEqual([false, false, false, 12])
+    expect([h.failed, h.truncated, h.skipped, h.entries.length]).toEqual([false, false, false, 14])
     expect(h.entries[2]).toMatchObject({ kind: "config", actor: "human", targets: [] })
     // A restore names the backup it put files back from (its `wtf` op's).
     expect(h.entries[0].kind).toBe("restore")
@@ -7353,8 +7353,10 @@ describe("History", () => {
   test("each run in words, with its undo state", () => {
     table([
       ["a_whole_restore", "restore", ["Restored the settings", "undoable", ""]],
-      ["config_is_fixed", "config", ["Changed a setting", "fixed", "A settings change: undo doesn't revert it."]],
-      ["a_backup_is_fixed", "backup", ["Backed up the settings", "fixed", "A backup is no change to undo."]],
+      ["config_is_fixed", "config", ["Changed a setting", "fixed", "Undo doesn't change a setting back. Change it again in Settings."]],
+      ["a_backup_is_fixed", "backup", ["Backed up the settings", "fixed", "Nothing to undo. To remove the backup, delete it in Backups."]],
+      ["an_export_is_fixed", "export", ["Saved the addon list", "fixed", "Nothing to undo: saving the addon list changed no addon."]],
+      ["a_dismissal_is_fixed", "dismiss", ["Marked Lua errors as seen", "fixed", "Marking errors as seen can't be undone."]],
       ["the_undo_stands_so_it_redoes", "undo", ["Undid the removal", "redo", ""]],
       ["the_update_of_two_clients", "update", ["Updated 2 addons", "undoable", ""]],
     ], (kind) => { const r = byKind(kind); return [r.title, r.state, r.why] })
@@ -7414,7 +7416,7 @@ describe("History", () => {
       ["an_addon_and_a_word", "foo inst", ["Installed Foo", "Installed Foo"]],
       ["nothing", "zzz", []],
     ], (query) => M.historyRows(history(), "", [], { query, nowMs: soon() }).map((r) => r.title))
-    expect(M.historyCount(history(), "", [], "elvui", soon())).toMatchObject({ shown: 1, total: 11, text: "1 of 11", none: false })
+    expect(M.historyCount(history(), "", [], "elvui", soon())).toMatchObject({ shown: 1, total: 13, text: "1 of 13", none: false })
   })
 
   test("undo names the run, whole or on one client, and previews first", () => {
@@ -7457,8 +7459,80 @@ describe("History", () => {
     expect([restore.lines.map((l) => l.text), restore.undos.map((u) => u.text)]).toEqual([["Restored every setting"], ["Undo"]])
     expect(restore.backup).toEqual({ id: history().entries[0].restoredFrom, target: "retail" })
     const config = M.historyPage(history(), byKind("config").key, [], soon())
-    expect([config.lines, config.undos.length, config.why]).toEqual([[], 0, "A settings change: undo doesn't revert it."])
+    expect([config.lines, config.undos.length, config.why]).toEqual([[], 0, "Undo doesn't change a setting back. Change it again in Settings."])
     expect(M.historyPage(history(), "run:nosuch", [], soon())).toBeNull()
+  })
+
+  // omad-8c50i.64: what Ctrl+Z says on each kind undo never reverts, and whether its
+  // page says it too; a backup's page links the backup it made.
+  const FIXED_WORDS = {
+    backup: ["Nothing to undo. To remove the backup, delete it in Backups.", false],
+    export: ["Nothing to undo: saving the addon list changed no addon.", false],
+    config: ["Undo doesn't change a setting back. Change it again in Settings.", true],
+    target: ["Undo doesn't change the clients back. Change them again in Settings.", true],
+    auth: ["Undo doesn't bring back a GitHub token. Set it again in Settings.", true],
+    dismiss: ["Marking errors as seen can't be undone.", true],
+    widget: ["Undo doesn't install or remove the bar widget. Do it again from a terminal.", true],
+    skill: ["Undo doesn't remove the agent guide. Delete its skill folder to remove it.", true],
+  }
+  // One line of `kind` in a run of its own, as reduceHistory gives it.
+  const fixedLine = (tx, kind, targets, backup) => ({ tx, run: tx + "R", kind, at: "2026-11-01T00:00:00Z", actor: "human", reason: null,
+    reverts: null, plan: null, targets: targets || [], items: [], restoredFrom: "", backup: backup || null })
+
+  test.each(Object.keys(FIXED_WORDS).map((kind) => [kind + "_fixed", kind]))("every fixed kind says where it is changed back: %s", (_, kind) => {
+    const run = M.historyRuns({ entries: [fixedLine("A", kind)] }, [])[0]
+    expect([run.state, run.why, run.whyOnPage]).toEqual(["fixed", ...FIXED_WORDS[kind]])
+  })
+
+  test("the fixed words cover every fixed kind, each in the copy table", () => {
+    expect(Object.keys(M.HISTORY_FIXED_WHY).sort()).toEqual(M.HISTORY_FIXED.slice().sort())
+    for (const kind of M.HISTORY_FIXED) expect(M.COPY).toHaveProperty([M.HISTORY_FIXED_WHY[kind][0]])
+    expect(M.COPY["history.why.settings"]).toBeUndefined()
+  })
+
+  test("a fixed kind without words says nothing to undo", () => {
+    const fresh = require("./load.js")("Model.js")
+    delete fresh.HISTORY_FIXED_WHY.skill
+    const run = fresh.historyRuns({ entries: [fixedLine("A", "skill")] }, [])[0]
+    expect([run.state, run.why, run.whyOnPage]).toEqual(["fixed", "Nothing to undo", false])
+    // This file's model keeps its words.
+    expect(M.historyRuns({ entries: [fixedLine("A", "skill")] }, [])[0].why).toBe(FIXED_WORDS.skill[0])
+  })
+
+  test.each([
+    ["backup_page_links_its_backup", null],
+    ["backup_page_of_two_clients", "two"],
+    ["backup_line_without_its_note", "bare"],
+    ["export_page_says_nothing", "export"],
+    ["config_page_says_where", "config"],
+    ["restore_page_keeps_its_backup", "restore"],
+  ])("a change's page says why only where it helps: %s", (name, scene) => {
+    const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+    const of = (h, key) => M.historyPage(h, key, targets, soon())
+    const facts = (p) => [p.why, p.undoWhy, p.made, p.undos.length]
+    const backupWhy = FIXED_WORDS.backup[0]
+    if (scene === null) {
+      const run = byKind("backup")
+      const id = history().entries.find((e) => e.kind === "backup").backup.id
+      expect(facts(of(history(), run.key))).toEqual(["", backupWhy,
+        [{ id, target: "retail", client: "Retail", text: "The backup it made: Enter on this line shows it in Backups." }], 0])
+    } else if (scene === "two") {
+      const two = { entries: [fixedLine("A", "backup", [{ id: "retail", key: "K1" }], { id: "B1", kind: "manual" }),
+        Object.assign(fixedLine("A2", "backup", [{ id: "era", key: "K2" }], { id: "B2", kind: "manual" }), { run: "AR" })] }
+      expect(facts(of(two, "run:AR"))).toEqual(["", backupWhy, [
+        { id: "B1", target: "retail", client: "Retail", text: "Retail's backup: Enter on this line shows it in Backups." },
+        { id: "B2", target: "era", client: "Classic Era", text: "Classic Era's backup: Enter on this line shows it in Backups." }], 0])
+    } else if (scene === "bare") {
+      const bare = { entries: [fixedLine("A", "backup", [{ id: "retail", key: "K1" }])] }
+      expect(facts(of(bare, "run:AR"))).toEqual(["", backupWhy, [], 0])
+    } else if (scene === "export") {
+      expect(facts(of(history(), byKind("export").key))).toEqual(["", FIXED_WORDS.export[0], [], 0])
+    } else if (scene === "config") {
+      expect(facts(of(history(), byKind("config").key))).toEqual([FIXED_WORDS.config[0], FIXED_WORDS.config[0], [], 0])
+    } else {
+      const restore = of(history(), byKind("restore").key)
+      expect([restore.backup.target, restore.made, restore.why, restore.undoWhy, restore.undos.length]).toEqual(["retail", [], "", "", 1])
+    }
   })
 
   // omad-xyip6.3. The scene (tests/omarchy_widget.rs skip_fixtures), newest first: Skip

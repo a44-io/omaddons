@@ -62,6 +62,9 @@ const J14 = ["the panel opens", "Backups", "the game-only backup's restore", "Es
 // omad-8c50i.74.
 const J15 = ["the panel opens", "Addons", "r on BugGrabber", "WeakAuras: Restore its settings", "previewed", "Esc", "Errors",
   "r on Blizzard", "Foo by folder"]
+// omad-8c50i.64.
+const J16 = ["the panel opens", "Backups", "History", "Ctrl+Z on the backup", "its page", "the backup it made", "back to History",
+  "Ctrl+Z on the setting"]
 // omad-8c50i.45.
 const J8 = ["the panel opens on Updates", "Settings: Open config.toml", "the panel reopens on its view",
   "the editor's launcher missing: the panel stays to say so", "an addon's page: its web page in the browser",
@@ -365,7 +368,8 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j13_/, 4, [J13]],
     [/^Journeys\.test_j14_/, 4, [J14]],
     [/^Journeys\.test_j15_/, 4, [J15]],
-    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J1F, J3C, J4, J4B, J6, J8, J9, J10, J11, J12, J13, J14, J15]],
+    [/^Journeys\.test_j16_/, 4, [J16]],
+    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J1F, J3C, J4, J4B, J6, J8, J9, J10, J11, J12, J13, J14, J15, J16]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

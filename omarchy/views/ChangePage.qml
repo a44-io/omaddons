@@ -10,10 +10,12 @@ import "../Model.js" as Model
 // change did, when, by whom and why; the plan it was applied from; each client's addons,
 // one line each (Model.historyPage); and its undo: all of it, and with several clients
 // each client's alone, previewed in the plan sheet first. A change undo never reverts,
-// or one already undone, says why instead. The addon lines take the cursor: Enter opens
-// that addon's page, and on a restore the backup line shows the backup in Backups.
-// Ctrl+Z undoes the change. The page is read from History's data by the change's key, so
-// a doorbell's re-read keeps it current. The keys are Model.KEYMAP's page rows.
+// or one already undone, says why instead, except a backup's and an export's, which
+// changed nothing to undo (omad-8c50i.64). The addon lines take the cursor: Enter opens
+// that addon's page; on a restore the backup line shows the backup in Backups; on a
+// backup each backup it made is a line that opens that backup's page. Ctrl+Z undoes the
+// change, or says why it can't. The page is read from History's data by the change's
+// key, so a doorbell's re-read keeps it current. The keys are Model.KEYMAP's page rows.
 Item {
   id: root
 
@@ -25,16 +27,24 @@ Item {
   readonly property var statusTargets: svc && Array.isArray(svc.targets) ? svc.targets : []
   readonly property double nowMs: frame ? frame.nowMs : Date.now()
   readonly property var page: Model.historyPage(svc ? svc.history : null, changeKey, statusTargets, nowMs)
-  // The cursorable lines: each addon's, then a restore's backup.
+  // The cursorable lines: each addon's, then a restore's backup, then each backup a
+  // backup made.
   readonly property var rows: {
     if (!page) return []
     var out = page.items.slice()
     if (page.backup) out.push({ "kind": "backup", "text": Model.copy("history.page.backup"), "addon": "", "target": page.backup.target })
+    page.made.forEach(function(m, i) {
+      out.push({ "kind": "made", "text": m.text, "addon": "", "target": m.target, "id": m.id, "made": i })
+    })
     return out
   }
+  // Where the restore's backup line and the first made line stand among the rows.
+  readonly property int backupIndex: page && page.backup ? page.items.length : -1
+  readonly property int madeStart: page ? page.items.length + (page.backup ? 1 : 0) : 0
   readonly property int rowCount: rows.length
   readonly property bool typing: false
   property var lineItems: ({})
+  property var madeItems: ({})
 
   readonly property color foreground: frame ? frame.foreground : Commons.Color.foreground
   readonly property color dim: frame ? frame.dim : Qt.darker(foreground, 1.55)
@@ -44,7 +54,10 @@ Item {
   implicitHeight: column.implicitHeight
 
   function rowItem(i) {
-    if (page && page.backup && i === rows.length - 1) return backupLine
+    var row = i >= 0 && i < rows.length ? rows[i] : null
+    if (!row) return null
+    if (row.kind === "backup") return backupLine
+    if (row.kind === "made") return madeItems[row.made] || null
     return lineItems[i] || null
   }
 
@@ -54,6 +67,7 @@ Item {
     if (name === "enter") {
       if (!row) return true
       if (row.kind === "backup") frame.showView("backups")
+      else if (row.kind === "made") openMade(row)
       else if (row.addon) frame.openAddon(row.addon, "")
       return true
     }
@@ -64,10 +78,22 @@ Item {
     return false
   }
 
+  // A backup this backup made (omad-8c50i.64): its page where Backups' read lists it,
+  // else Backups on its client, whose own read then says what is there (a backup deleted
+  // since is in neither).
+  function openMade(row) {
+    if (Model.backupPage(svc ? svc.backups : null, null, row.target, row.id, statusTargets, nowMs)) {
+      frame.openBackup(row.target, row.id)
+      return
+    }
+    frame.setFilter(row.target)
+    frame.showView("backups")
+  }
+
   // One of the page's undos (all of it, or one client's), previewed first; none: why.
   function undo(choice) {
     if (!choice) {
-      frame.report(page.why || Model.copy("history.why.undone"))
+      frame.report(page.undoWhy || Model.copy("undo.why.nothing"))
       return
     }
     if (!canChange) return
@@ -201,7 +227,7 @@ Item {
       visible: !!root.page && !!root.page.backup
       width: parent.width
       implicitHeight: backupText.implicitHeight + Style.spacing.sm * 2
-      hasCursor: !!root.frame && root.frame.cursorActive && root.frame.cursor === root.rows.length - 1 && visible
+      hasCursor: !!root.frame && root.frame.cursorActive && root.frame.cursor === root.backupIndex && visible
       foreground: root.foreground
       Accessible.role: Accessible.Link
       Accessible.name: Model.copy("history.page.backup")
@@ -223,11 +249,61 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         onPositionChanged: function(mouse) {
-          if (!root.frame || root.frame.pointerGate.moved(backupArea, mouse)) root.select(root.rows.length - 1)
+          if (!root.frame || root.frame.pointerGate.moved(backupArea, mouse)) root.select(root.backupIndex)
         }
         onClicked: {
-          root.select(root.rows.length - 1)
-          root.handleKey("enter", root.rows.length - 1)
+          root.select(root.backupIndex)
+          root.handleKey("enter", root.backupIndex)
+        }
+      }
+    }
+
+    // A backup's: each backup it made, one line each (omad-8c50i.64). Enter (or a click)
+    // opens that backup's page.
+    Repeater {
+      objectName: "madeLines"
+      model: root.page ? root.page.made : []
+
+      CursorSurface {
+        id: madeLine
+        required property var modelData
+        required property int index
+        readonly property int row: root.madeStart + index
+        objectName: "madeLine_" + index
+        width: column.width
+        implicitHeight: madeText.implicitHeight + Style.spacing.sm * 2
+        hasCursor: !!root.frame && root.frame.cursorActive && root.frame.cursor === row
+        foreground: root.foreground
+        Accessible.role: Accessible.Link
+        Accessible.name: String(modelData.text || "")
+
+        Component.onCompleted: root.madeItems[index] = madeLine
+        Component.onDestruction: if (root.madeItems[index] === madeLine) delete root.madeItems[index]
+
+        PlainLabel {
+          id: madeText
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.spacing.lg
+          anchors.verticalCenter: parent.verticalCenter
+          wrapMode: Text.WordWrap
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          text: madeLine.modelData.text
+        }
+
+        MouseArea {
+          id: madeArea
+          anchors.fill: parent
+          hoverEnabled: true
+          onPositionChanged: function(mouse) {
+            if (!root.frame || root.frame.pointerGate.moved(madeArea, mouse)) root.select(madeLine.row)
+          }
+          onClicked: {
+            root.select(madeLine.row)
+            root.handleKey("enter", madeLine.row)
+          }
         }
       }
     }

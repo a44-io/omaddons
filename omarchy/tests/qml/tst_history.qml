@@ -13,8 +13,10 @@ import "Fixtures.js" as Fixtures
 // reads every change locally, with no actor (an explicit `--actor` filters `history`);
 // the rows, `/` and Esc; Ctrl+Z on a cursored change previews `undo --run` in the plan
 // sheet and Yes applies exactly that plan, for an update, a removal and a restore; a
-// change already undone says why and runs nothing; Enter opens a change's page, whose
-// buttons undo all of it or one client's part.
+// change already undone, or one undo never reverts, says why in its kind's words and runs
+// nothing; Enter opens a change's page, whose buttons undo all of it or one client's
+// part; a backup's page and an export's say nothing about undo, and a backup's links the
+// backup it made (omad-8c50i.64).
 TestCase {
   id: testCase
   name: "History"
@@ -239,15 +241,95 @@ TestCase {
     undoesThrough("Restored the settings", "history-undo-restore-preview", "history-undo-restore-apply", "Undo restoring the settings?")
   }
 
-  // A change already undone, and one undo never reverts: why, in words; nothing runs.
+  // A change already undone, and ones undo never reverts: why, in words, each kind its
+  // own (omad-8c50i.64); nothing runs.
   function test_a_change_that_cannot_be_undone_says_why() {
     var history = openHistory()
-    history.select(rowIndex(history, "Removed Bar"))
+    var says = function(title, why) {
+      history.select(rowIndex(history, title))
+      keyClick(Qt.Key_Z, Qt.ControlModifier)
+      compare(frame.notice, why, title)
+    }
+    says("Removed Bar", "It was already undone.")
+    says("Changed a setting", "Undo doesn't change a setting back. Change it again in Settings.")
+    says("Backed up the settings", "Nothing to undo. To remove the backup, delete it in Backups.")
+    says("Saved the addon list", "Nothing to undo: saving the addon list changed no addon.")
+    says("Marked Lua errors as seen", "Marking errors as seen can't be undone.")
+    compare(launched("undo").length, 0, launchLog())
+  }
+
+  // The page of the History row titled `title`, opened by Enter.
+  function pageOf(title) {
+    var history = openHistory()
+    history.select(rowIndex(history, title))
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return !!frame.current && frame.current !== history && frame.pages.length === 1 }, 2000, title + "'s page")
+    return frame.current
+  }
+
+  // omad-8c50i.64: a backup's page says nothing about undo and links the backup it made:
+  // its page where Backups' read lists it, else Backups on its client, read again.
+  function test_a_backups_page_links_the_backup_it_made() {
+    var page = pageOf("Backed up the settings")
+    verify(!findChild(page, "why").visible, "no sentence about undo")
+    compare(findChild(page, "pageUndo_0"), null)
+    var line = findChild(page, "madeLine_0")
+    verify(line !== null && line.visible, "the backup it made")
+    compare([line.Accessible.role, line.Accessible.name], [Accessible.Link, "The backup it made: Enter on this line shows it in Backups."])
+    compare(page.rowCount, 1)
+    keyClick("j")
+    compare([frame.cursor, frame.cursorActive, line.hasCursor], [0, true, true])
+    // Ctrl+Z: nothing to undo, and how to remove the backup.
     keyClick(Qt.Key_Z, Qt.ControlModifier)
-    compare(frame.notice, "It was already undone.")
-    history.select(rowIndex(history, "Changed a setting"))
+    compare(frame.notice, "Nothing to undo. To remove the backup, delete it in Backups.")
+    compare(launched("undo").length, 0, launchLog())
+    // Backups' read lists it: Enter opens its page.
+    var id = page.page.made[0].id
+    service.backups = Model.reduceBackups(JSON.parse(Fixtures.text("history-backups")))
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return frame.pages.length === 2 }, 2000, "the backup's page")
+    compare([frame.current.target, frame.current.backupId], ["retail", id])
+    keyClick("h")
+    compare(frame.pages.length, 1)
+    // A click does the same.
+    mouseClick(findChild(frame.current, "madeLine_0"))
+    tryVerify(function() { return frame.pages.length === 2 }, 2000, "the backup's page, by a click")
+    compare(frame.current.backupId, id)
+    keyClick("h")
+    // Backups' read not in: Backups on its client, which reads it (after the backup
+    // page's own read, which the reads answer here).
+    var lists = function() {
+      return launched("backup").filter(function(l) { var w = words(l.command); return w[1] === "list" && w.indexOf("-v") === -1 }).length
+    }
+    service.backups = null
+    var reads = lists()
+    frame.current.select(0)
+    keyClick(Qt.Key_Return)
+    compare([frame.view, frame.filter, frame.pages.length], ["backups", "retail", 0])
+    // Each backup page's -v read, then Backups' own, answered in turn.
+    for (var round = 0; round < 8; round++) {
+      pending().forEach(function(l) {
+        var w = words(l.command)
+        if (w[0] === "backup" && w[1] === "list")
+          l.process.finish(0, Fixtures.text(w.indexOf("-v") !== -1 ? "history-backups-detail" : "history-backups"), "streamFirst")
+      })
+      wait(15)
+    }
+    compare(lists(), reads + 1, launchLog())
+  }
+
+  // An export changed nothing to undo: its page says nothing about undo; Ctrl+Z says why.
+  function test_an_exports_page_says_nothing_about_undo() {
+    var page = pageOf("Saved the addon list")
+    verify(!findChild(page, "why").visible, "no sentence about undo")
+    compare([findChild(page, "pageUndo_0"), findChild(page, "madeLine_0")], [null, null])
     keyClick(Qt.Key_Z, Qt.ControlModifier)
-    compare(frame.notice, "A settings change: undo doesn't revert it.")
+    compare(frame.notice, "Nothing to undo: saving the addon list changed no addon.")
+    // A setting's page says where it is changed back.
+    keyClick("h")
+    var config = pageOf("Changed a setting")
+    var why = findChild(config, "why")
+    compare([why.visible, why.text], [true, "Undo doesn't change a setting back. Change it again in Settings."])
     compare(launched("undo").length, 0, launchLog())
   }
 
