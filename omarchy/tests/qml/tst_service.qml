@@ -2410,9 +2410,15 @@ TestCase {
     compare(answers, [true])
   }
 
+  // The view says it on the row; the shell's log says it once, naming the launcher and
+  // the path (omad-8c50i.45), so "Open config.toml does nothing" can be told from an
+  // editor that started and failed on its own.
   function test_the_editor_launcher_missing_is_said() {
     ready(0)
     var answers = []
+    var said = /^omaddons: the editor launcher didn't start: omarchy-launch-editor \/c\/config\.toml$/
+    ignoreWarning(said)
+    failOnWarning(/the editor launcher didn't start/)
     ProcessRegistry.missingPrograms = ["omarchy-launch-editor"]
     compare(service.openInEditor("/c/config.toml", function(ok) { answers.push(ok) }), true)
     compare(editorLaunches().length, 1)

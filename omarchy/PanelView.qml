@@ -447,6 +447,13 @@ Item {
     return true
   }
 
+  // For a control that opened a window of its own (the editor, the browser, the file
+  // manager): the panel would cover it and take its first click (omad-8c50i.45). The
+  // page stack is kept, so the panel reopens where it was.
+  function closePanel() {
+    closeRequested()
+  }
+
   // ------------------------------------------------------------- the key map
 
   // One function per PanelKeyCatcher signal. The catcher moves the cursor (j/k) and
@@ -680,6 +687,7 @@ Item {
       return false
     }
     Quickshell.execDetached(Model.addonsDirArgv(Model.openTarget(targets, filter, cursorRowTarget())))
+    closePanel()
     return true
   }
 

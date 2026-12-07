@@ -150,10 +150,16 @@ Sheet {
     } else if (row.action === "open_config") {
       // Everything else: config.toml in the player's editor, the path `config` said,
       // through Omarchy's launcher; a launcher that never started is said for a moment,
-      // as a copy wl-copy did not take is (omad-8c50i.16).
+      // as a copy wl-copy did not take is (omad-8c50i.16). One that started closes the
+      // panel, which would cover the editor's window (omad-8c50i.45), unless the sheet
+      // closed meanwhile: a closed and reopened panel is not closed by an old answer.
       var configRow = row.key
+      var sheetFrame = frame
       if (svc) svc.openInEditor(row.path, function(ok) {
-        if (ok) return
+        if (ok) {
+          if (root.opened) sheetFrame.closePanel()
+          return
+        }
         root.copiedText = Model.copy("settings.other.config_failed")
         root.copiedKey = configRow
         copiedTimer.restart()

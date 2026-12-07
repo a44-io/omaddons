@@ -1069,6 +1069,13 @@ const PLANTED = [
     plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    Quickshell.execDetached(["omarchy-launch-editor", root.filter])\n'), /an argv from no allowed source/],
   ["3. argv provenance", checkProvenance, "a browser launch without isSafeUrl",
     plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    Quickshell.execDetached(["omarchy-launch-browser", svc.lastError.message])\n'), /without Model\.isSafeUrl/],
+  // omad-8c50i.45: the launch and the panel's close share a line with the guard; a guard on
+  // the line above is no guard to the scan, which reads the launch's own line.
+  ["3. argv provenance", checkProvenance, "a browser launch whose guard is on the line above",
+    replaced(REAL, "views/AddonPage.qml",
+      '    if (Model.isSafeUrl(url)) { Quickshell.execDetached(["omarchy-launch-browser", url]); if (frame) frame.closePanel() }\n',
+      '    if (Model.isSafeUrl(url)) {\n      Quickshell.execDetached(["omarchy-launch-browser", url])\n      if (frame) frame.closePanel()\n    }\n'),
+    /views\/AddonPage\.qml:\d+: a browser launch without Model\.isSafeUrl\(url\)/],
   ["4. files and URLs", checkFiles, "a FileView writing",
     plant(REAL, "Service.qml", SERVICE_ROOT, '  FileView {\n    path: "/tmp/x"\n    Component.onCompleted: setText("x")\n  }\n'), /writes no file/],
   ["5. slots", checkSlots, "{query} in update_addon's argv",

@@ -176,12 +176,16 @@ TestCase {
       // The real openInEditor starts Model.configEditorArgv(path) as a Process of its own
       // and answers `done` with whether it started (omad-8c50i.16); this records the
       // argv it would start and answers `editorOk` (false: the launcher is missing).
+      // With `editorHolds`, the answer waits in `editorAnswer` for the test to give it.
       property var editorLaunches: []
       property bool editorOk: true
+      property bool editorHolds: false
+      property var editorAnswer: null
       function openInEditor(path, done) {
         if (!Model.configEditorArgv(path)) return false
         editorLaunches = editorLaunches.concat([Model.configEditorArgv(path)])
-        if (typeof done === "function") done(editorOk)
+        if (editorHolds) editorAnswer = done
+        else if (typeof done === "function") done(editorOk)
         return true
       }
       // What a change runs on and just changed (1n2p.18): the rows' own phase.
@@ -3011,6 +3015,143 @@ TestCase {
     // A token from the environment: only its state, nothing here would change it.
     svc.github = { "configured": true, "source": "env" }
     compare([sheet.rows[at("github:state")].label, at("github:from_gh"), at("github:clear")], ["From OMADDONS_GITHUB_TOKEN", -1, -1])
+  }
+
+  // omad-8c50i.45: a control that opens a window of its own (the editor, the browser,
+  // the file manager) closes the panel, which would cover that window and take its first
+  // click. How many times the frame asked to close, counted.
+  function closes() {
+    var count = { "n": 0 }
+    view.closeRequested.connect(function() { count.n++ })
+    return count
+  }
+
+  // Settings open on "Open config.toml", brought into view.
+  function openConfigRow() {
+    svc.config = { "settings": {}, "path": "/home/fixture/.config/omaddons/config.toml", "exists": true }
+    keyClick(",")
+    var sheet = findChild(view, "settings")
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    sheet.choice = settingsAt(sheet, "other:config")
+    sheet.showChoice()
+    return sheet
+  }
+
+  // Once the editor's launcher has started, by Enter or by a click on the row.
+  function test_open_config_closes_the_panel_once_the_editor_started() {
+    var closed = closes()
+    var sheet = openConfigRow()
+    keyClick(Qt.Key_Return)
+    compare(closed.n, 1)
+    compare(json(svc.editorLaunches), json([["omarchy-launch-editor", "/home/fixture/.config/omaddons/config.toml"]]))
+    mouseClick(findChild(findChild(sheet, "setting_other:config"), "settingLabel"))
+    compare([closed.n, svc.editorLaunches.length], [2, 2])
+  }
+
+  // A launcher that never started keeps the panel open, to say so on the row.
+  function test_open_config_that_never_started_keeps_the_panel_open() {
+    var closed = closes()
+    var sheet = openConfigRow()
+    svc.editorOk = false
+    keyClick(Qt.Key_Return)
+    compare(closed.n, 0)
+    verify(sheet.opened)
+    compare(findChild(findChild(sheet, "setting_other:config"), "settingValue").text,
+      "Couldn't open config.toml (omarchy-launch-editor is missing)")
+  }
+
+  // An answer that comes after the sheet closed (Esc, or a closed and reopened panel)
+  // closes nothing.
+  function test_a_late_editor_answer_closes_nothing() {
+    var closed = closes()
+    var sheet = openConfigRow()
+    svc.editorHolds = true
+    keyClick(Qt.Key_Return)
+    compare(svc.editorLaunches.length, 1)
+    keyClick(Qt.Key_Escape)
+    verify(!sheet.opened)
+    svc.editorAnswer(true)
+    compare(closed.n, 0)
+  }
+
+  // Closed for the editor, the panel next opens on its view, not on Settings.
+  function test_a_panel_closed_for_the_editor_reopens_on_its_view() {
+    view.closeRequested.connect(function() { view.opened = false })
+    var sheet = openConfigRow()
+    keyClick(Qt.Key_Return)
+    verify(!view.opened)
+    view.opened = true
+    compare([view.settingsOpen, sheet.opened], [false, false])
+  }
+
+  // An addon page's Web page (`w`, its button) and its More link close the panel once
+  // the browser is launched; a page with no web page launches nothing and stays.
+  function test_web_page_closes_the_panel() {
+    var closed = closes()
+    keyClick("j")
+    keyClick("j")
+    keyClick("j")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    compare(page.name, "DBM")
+    var info = function(homepage) {
+      return { "selection": { "ref": "gh:o/dbm" }, "failed": "", "data": { "name": "DBM", "ref": "gh:o/dbm",
+        "about": { "summary": "Boss mods", "author": "", "updatedAt": "", "homepage": homepage, "stars": null, "downloads": null },
+        "aboutWhy": "", "latest": null, "installed": [],
+        "changelog": { "entries": [{ "version": "v2", "publishedAt": "", "text": "Second" }], "truncated": false,
+          "moreUrl": "https://github.com/o/dbm/releases" }, "changelogWhy": "" } }
+    }
+    svc.addonInfo = info("https://github.com/o/dbm")
+    keyClick("w")
+    compare(closed.n, 1)
+    compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]), json(["omarchy-launch-browser", "https://github.com/o/dbm"]))
+    var web = findChild(page, "pageWeb")
+    verify(web.visible)
+    web.clicked()
+    compare(closed.n, 2)
+    var more = findChild(page, "notesLink")
+    verify(more.visible)
+    more.clicked()
+    compare(closed.n, 3)
+    compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]), json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
+    // No web page: nothing launched, the panel stays.
+    svc.addonInfo = info("")
+    var launched = Quickshell.detachedCommands.length
+    keyClick("w")
+    compare([closed.n, Quickshell.detachedCommands.length], [3, launched])
+    compare(view.pages.length, 1, "the page stays")
+  }
+
+  // A release's notes link in Updates closes the panel once the browser is launched.
+  function test_a_release_notes_link_closes_the_panel() {
+    var closed = closes()
+    keyClick("j")
+    keyClick("j")
+    keyClick("j")
+    keyClick("e")
+    var entry = row("updateRow", 2)
+    svc.changelog = { "selection": { "target": "retail", "addon": "DBM" }, "data": { "changelog": { "truncated": false,
+      "entries": [{ "version": "12.1.16", "text": "Adds the new raid." }], "more_url": "https://github.com/o/dbm/releases" } } }
+    findChild(entry, "notesLink").clicked()
+    compare(closed.n, 1)
+    compare(json(Quickshell.detachedCommands[0]), json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
+  }
+
+  // Open the AddOns folder (`o`, the hero's button) closes the panel once the file
+  // manager is launched; under All with no row it launches nothing and says so.
+  function test_open_addons_closes_the_panel() {
+    var closed = closes()
+    compare(view.filter, "")
+    keyClick("o")
+    compare([closed.n, Quickshell.detachedCommands.length], [0, 0])
+    compare(findChild(view, "toastLine").text, "Choose a client first: t, or a row of one")
+    view.setFilter("retail")
+    keyClick("o")
+    compare(closed.n, 1)
+    compare(Quickshell.detachedCommands.length, 1)
+    compare(Quickshell.detachedCommands[0][0], "xdg-open")
+    mouseClick(findChild(view, "openButton"))
+    compare([closed.n, Quickshell.detachedCommands.length], [2, 2])
   }
 
   // A client no longer installed: forgotten from the sheet through the plain `targets rm`

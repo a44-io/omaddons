@@ -457,7 +457,8 @@ Item {
             foreground: root.foreground
             fontFamily: root.fontFamily
             fontSize: Style.font.caption
-            onClicked: if (Model.isSafeUrl(entry.notes.url)) Quickshell.execDetached(["omarchy-launch-browser", entry.notes.url])
+            // The browser's window would be under the panel: it closes (omad-8c50i.45).
+            onClicked: if (Model.isSafeUrl(entry.notes.url)) { Quickshell.execDetached(["omarchy-launch-browser", entry.notes.url]); if (root.frame) root.frame.closePanel() }
           }
         }
       }

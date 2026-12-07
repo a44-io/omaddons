@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Seven player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Eight player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -30,12 +30,16 @@ import "JourneyLog.js" as JourneyLog
 //   J7 an update broke something (RG-65): the bar asks for attention; Errors, the error's
 //      page and what changed before it; Go back, confirmed in the plan sheet; Updates shows
 //      the release skipped, and Offer again makes it an update row.
+//   J8 edit config.toml, then read an addon's page in the browser (omad-8c50i.45): each
+//      control that opens a window of its own (the editor once its launcher started, the
+//      browser, the file manager) closes the panel, which reopens where it was; a launcher
+//      that never started keeps it open to say so.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1 and J4 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J4 and J8 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -111,7 +115,7 @@ TestCase {
     var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyAfterSession(400, false) },
       function() { journeyFindAndInstall(400, false) }, function() { journeyUndoYesterday(400, false) },
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
-      function() { journeyUpdateBrokeSomething(400, false) }]
+      function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -280,15 +284,16 @@ TestCase {
     mouseMove(item, item.width / 2, item.height / 2)
   }
 
-  // The wheel over the content until `item` shows whole, as a player scrolls to it.
-  function wheelTo(item) {
-    var flick = child("contentFlick")
+  // The wheel over the content (or over `scroller`, a sheet's body) until `item` shows
+  // whole, as a player scrolls to it.
+  function wheelTo(item, scroller) {
+    var flick = scroller || child("contentFlick")
     for (var tick = 0; tick < 40; tick++) {
       laidOut()
       var at = item.mapToItem(flick, 0, 0)
       if (at.y >= 0 && at.y + item.height <= flick.height) return
       var centre = flick.mapToItem(testCase, flick.width / 2, flick.height / 2)
-      if (log) log.input("wheel", "contentFlick", at.y < 0 ? "up" : "down")
+      if (log) log.input("wheel", flick.objectName, at.y < 0 ? "up" : "down")
       mouseWheel(testCase, centre.x, centre.y, 0, at.y < 0 ? 120 : -120)
       tryVerify(function() { return !flick.moving }, 2000)
     }
@@ -882,4 +887,156 @@ TestCase {
   function test_j5_the_first_run_400() { journeyFirstRun(400, false) }
   function test_j5_the_first_run_by_mouse_540() { journeyFirstRun(540, true) }
   function test_j5_the_first_run_by_mouse_400() { journeyFirstRun(400, true) }
+
+  // ---- J8 edit config.toml, then read an addon's page in the browser (omad-8c50i.45)
+
+  // `config` as the binary answered it, its config.toml at the player's home.
+  function configAtHome() {
+    var envelope = JSON.parse(Fixtures.text("config"))
+    envelope.data.path = Quickshell.env("HOME") + "/.config/omaddons/config.toml"
+    return { "text": JSON.stringify(envelope), "name": "config, its file at the home" }
+  }
+
+  // Settings opened, by `,` or its button; the cursor (or the wheel) on "Open config.toml",
+  // then Enter or a click on it.
+  function openConfigToml(mouse, answers) {
+    if (mouse) click(child("settingsButton"))
+    else key(",")
+    settle(answers)
+    var settings = child("settings")
+    waitFor(function() { return settings.opened }, 2000, "the settings sheet opens")
+    log.compare(child("sheetTitle", settings).text, "Settings", "the sheet's title")
+    var at = -1
+    for (var i = 0; i < settings.rows.length; i++) if (settings.rows[i].key === "other:config") at = i
+    log.verify(at >= 0, "the sheet has Open config.toml")
+    var row = child("setting_other:config", settings)
+    if (mouse) {
+      wheelTo(row, child("sheetBody", settings))
+      click(row)
+    } else {
+      waitFor(function() { return child("sheetKeys", settings).activeFocus }, 2000, "the sheet has the keys")
+      for (var presses = 0; settings.choice !== at && presses < settings.rows.length; presses++) key("j")
+      log.compare(settings.choice, at, "the cursor on Open config.toml")
+      key(Qt.Key_Return)
+    }
+    return settings
+  }
+
+  // The editor launches of the journey: Omarchy's launcher, in a process of its own.
+  function editorRuns() {
+    return ProcessRegistry.launches.filter(function(l) { return l.command[0] === "omarchy-launch-editor" })
+  }
+
+  function reopen(answers) {
+    frame.opened = true
+    service.setPanelOpen("journeys", true)
+    settle(answers)
+    frame.focusItem.forceActiveFocus()
+    waitFor(function() { return frame.focusItem.activeFocus }, 5000, "the panel has the keys")
+  }
+
+  function journeyEditConfigThenBrowse(width, mouse) {
+    journal("J8 edit config.toml, then read an addon's page in the browser", width, mouse)
+    log.step("the panel opens on Updates")
+    var answers = quiet("status-updates")
+    answers.list = the("plan-list-after")
+    answers.config = configAtHome()
+    answers.info = the("changelog")
+    begin(width, answers)
+    // As BarWidget does: the frame's close request closes the panel.
+    var closed = 0
+    frame.closeRequested.connect(function() {
+      closed++
+      frame.opened = false
+      service.setPanelOpen("journeys", false)
+    })
+    if (mouse) click(child("tab_updates"))
+    else key("1")
+    settle(answers)
+    log.compare([frame.view, frame.settingsOpen], ["updates", false], "Updates, no sheet open")
+    log.sees("the Updates view")
+
+    log.step("Settings: Open config.toml")
+    openConfigToml(mouse, answers)
+    waitFor(function() { return closed === 1 }, 2000, "the panel closes once the editor's launcher started")
+    var path = Quickshell.env("HOME") + "/.config/omaddons/config.toml"
+    log.compare(editorRuns().map(function(l) { return l.command }), [["omarchy-launch-editor", path]], "one launch of the editor")
+    log.compare([closed, frame.opened], [1, false], "closed once")
+
+    log.step("the panel reopens on its view")
+    reopen(answers)
+    log.compare([frame.view, frame.settingsOpen], ["updates", false], "Updates, not Settings")
+    log.sees("the panel, reopened")
+
+    log.step("the editor's launcher missing: the panel stays to say so")
+    ProcessRegistry.missingPrograms = ["omarchy-launch-editor"]
+    ignoreWarning(/^omaddons: the editor launcher didn't start: omarchy-launch-editor /)
+    var settings = openConfigToml(mouse, answers)
+    var value = child("settingValue", child("setting_other:config", settings))
+    waitFor(function() { return value.text === "Couldn't open config.toml (omarchy-launch-editor is missing)" }, 2000,
+      "the row says the launcher is missing")
+    log.sees("the settings sheet, the launcher missing")
+    log.compare([closed, frame.opened, frame.settingsOpen], [1, true, true], "the panel and the sheet stay open")
+    ProcessRegistry.missingPrograms = []
+
+    log.step("an addon's page: its web page in the browser")
+    if (mouse) {
+      // A click on the backdrop, outside the card, as Settings has no Cancel button.
+      laidOut()
+      log.input("click", "backdrop")
+      mouseClick(child("backdrop", settings), 4, 4)
+    } else {
+      key(Qt.Key_Escape)
+    }
+    waitFor(function() { return !frame.settingsOpen }, 2000, "the sheet closes")
+    var updates = frame.currentView
+    var at = -1
+    for (var i = 0; i < updates.rows.length; i++) if (updates.rows[i].name === "Foo") { at = i; break }
+    log.verify(at >= 0, "Foo has an update row")
+    if (mouse) click(rowTarget(at))
+    else {
+      for (var presses = 0; (!frame.cursorActive || frame.cursor !== at) && presses <= updates.rows.length; presses++) key("j")
+      log.compare([frame.cursorActive, frame.cursor], [true, at], "the cursor on Foo's row")
+      key(Qt.Key_Return)
+    }
+    settle(answers)
+    var page = frame.current
+    waitFor(function() { return frame.topPage !== null && child("pageWeb", page).visible }, 2000, "Foo's page shows its web page")
+    log.compare(page.name, "Foo", "Foo's page")
+    log.sees("Foo's page")
+    var detached = Quickshell.detachedCommands.length
+    if (mouse) click(child("pageWeb", page))
+    else key("w")
+    log.compare(Quickshell.detachedCommands.slice(detached), [["omarchy-launch-browser", "https://github.com/o/foo"]], "the browser, on its page")
+    log.compare([closed, frame.opened], [2, false], "the panel closed for the browser")
+
+    log.step("the panel reopens on the same page")
+    reopen(answers)
+    log.compare([frame.topPage !== null, frame.current.name], [true, "Foo"], "Foo's page again: a close keeps the page stack")
+    log.sees("Foo's page, reopened")
+
+    log.step("back to Updates: its client's AddOns folder")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Updates")
+    if (!frame.cursorActive || frame.cursor !== at) {
+      if (mouse) pointAt(rowTarget(at))
+      else for (var more = 0; (!frame.cursorActive || frame.cursor !== at) && more <= updates.rows.length; more++) key("j")
+    }
+    log.compare([frame.cursorActive, frame.cursor], [true, at], "the cursor on Foo's row: its client is the one to open")
+    detached = Quickshell.detachedCommands.length
+    if (mouse) click(child("openButton"))
+    else key("o")
+    var opened = Quickshell.detachedCommands.slice(detached)
+    log.compare(opened.length, 1, "one launch")
+    log.compare(opened[0][0], "xdg-open", "the file manager")
+    log.verify(String(opened[0][opened[0].length - 1]).slice(-"/Interface/AddOns".length) === "/Interface/AddOns",
+      "on the client's AddOns folder")
+    log.compare([closed, frame.opened], [3, false], "the panel closed for the file manager")
+  }
+
+  function test_j8_edit_config_then_browse_by_keys_540() { journeyEditConfigThenBrowse(540, false) }
+  function test_j8_edit_config_then_browse_by_keys_400() { journeyEditConfigThenBrowse(400, false) }
+  function test_j8_edit_config_then_browse_by_mouse_540() { journeyEditConfigThenBrowse(540, true) }
+  function test_j8_edit_config_then_browse_by_mouse_400() { journeyEditConfigThenBrowse(400, true) }
 }

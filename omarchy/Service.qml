@@ -2232,6 +2232,9 @@ Item {
         if (settled) return
         settled = true
         deadline.stop()
+        // Said in the shell's log, so "Open config.toml does nothing" can be told from an
+        // editor that started and failed on its own (omad-8c50i.45).
+        if (!ok) console.warn("omaddons: the editor launcher didn't start:", Model.configEditorArgv(path)[0], path)
         var callback = done
         done = null
         // The sheet that asked may have closed before the launcher started.

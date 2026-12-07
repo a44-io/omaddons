@@ -209,8 +209,11 @@ Item {
     return true
   }
 
+  // The browser opens a window of its own, so the panel closes as soon as it is launched
+  // (omad-8c50i.45); an unsafe or empty URL launches nothing and closes nothing. One line:
+  // the security scan wants the guard on the launch's own line.
   function openWeb(url) {
-    if (Model.isSafeUrl(url)) Quickshell.execDetached(["omarchy-launch-browser", url])
+    if (Model.isSafeUrl(url)) { Quickshell.execDetached(["omarchy-launch-browser", url]); if (frame) frame.closePanel() }
   }
 
   // Whether there was a source to copy; the flash follows once wl-copy answers.

@@ -2232,7 +2232,7 @@ A release candidate's tag, `vX.Y.Z-rc.N`, is published as a GitHub pre-release. 
 
 `argc gate` runs `scripts/gate.sh`. It needs `cargo`, `git`, [`ubs`](https://github.com/Dicklesworthstone/ultimate_bug_scanner), `cargo-deny` and [`bun`](https://bun.sh), and Qt 6's `qmltestrunner` when the QML step runs. When no changed file is in a language UBS scans, it exits 3, "nothing scanned", and the gate goes on.
 
-The widget pipeline (`scripts/widget-test.sh`) runs four steps over a fresh temporary directory: the real binary writes the envelopes the widget reads, `bun` tests `omarchy/Model.js` over them, the binary's own parser checks every command line bun built, and, when anything under `omarchy/` changed, `qmltestrunner` runs the QML tests, which walk seven player journeys end to end by keys and by mouse. Nothing generated is committed.
+The widget pipeline (`scripts/widget-test.sh`) runs four steps over a fresh temporary directory: the real binary writes the envelopes the widget reads, `bun` tests `omarchy/Model.js` over them, the binary's own parser checks every command line bun built, and, when anything under `omarchy/` changed, `qmltestrunner` runs the QML tests, which walk eight player journeys end to end by keys and by mouse. Nothing generated is committed.
 
 ### Generated files: the agent guide and the embedded schemas
 
