@@ -103,7 +103,9 @@ BorderSurface {
           required property int index
           objectName: "noticeButton_" + index
           text: String(modelData.text || "")
-          // A button a key presses names it in its tooltip (omad-0f54m).
+          // A button a key presses names it in its tooltip (omad-0f54m), and a screen
+          // reader hears it as the button's description; its name stays its words
+          // (omad-8c50i.46).
           tooltipText: String(modelData.tooltip || "")
           bordered: true
           foreground: root.foreground
@@ -111,6 +113,7 @@ BorderSurface {
           fontSize: Style.font.caption
           Accessible.role: Accessible.Button
           Accessible.name: String(modelData.text || "")
+          Accessible.description: String(modelData.tooltip || "")
           onClicked: root.clicked(String(modelData.name || ""))
         }
       }

@@ -1152,7 +1152,6 @@ var COPY = {
   "badge.updates": "{count} updates",
   // The shared components' words for a screen reader (1n2p.40).
   "tab.count.urgent": "{count}, needs attention",
-  "keyhint.accessible": "key {key}",
   "progress.working": "working",
   "progress.percent": "{n} percent",
   "row.versions": "{from} to {to}",
@@ -1491,6 +1490,8 @@ var COPY = {
   "search.link.source.wowace": "WowAce",
   "search.link.source.url": "a download link",
   "search.chooser.title": "Install {addon} on:",
+  // Under the chooser's choices, as the restore chooser's restore.keys (omad-8c50i.46).
+  "search.chooser.keys": "j/k to move, Enter to choose, Esc to go back",
 
   "channel.stable": "stable",
   "channel.beta": "beta",

@@ -55,7 +55,8 @@ import "JourneyLog.js" as JourneyLog
 //      about undo and links the backup it made, whose page it opens; a setting's page and
 //      its Ctrl+Z say where a setting is changed back.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
-//      over from Issues, where Updates' sentence leads (its take-over row with no mark
+//      over from Issues, where Updates' sentence leads (its two buttons naming their keys
+//      in tooltips, no key cap beside them: omad-8c50i.46; its take-over row with no mark
 //      before its words: omad-8c50i.47); BugGrabber offered in Errors (no card above the
 //      views).
 //   J6 an undone update stays away (RG-36): with automatic updates on, the update undone
@@ -2050,8 +2051,10 @@ TestCase {
     log.verify(beforeHints === "No addons yet" || /^Updates checked /.test(beforeHints), "before the hints: " + beforeHints)
     // Its folders taken over, over the binary's take-over scene: no card above the views
     // offers it (omad-8c50i.38). Updates' sentence leads to Issues, its cursor on the
-    // take-over's row (omad-8c50i.39), and that row's Take over previews it.
-    log.step("Updates leads to Issues")
+    // take-over's row (omad-8c50i.39), and that row's Take over previews it. Its two
+    // buttons name their keys in their tooltips and descriptions, with no key cap beside
+    // either (omad-8c50i.46).
+    log.step("the take-over sentence names its keys in tooltips")
     var adoptable = quiet("status-adoptable")
     adoptable.list = the("list-adoptable")
     log.note("the service reads again: the client's folders, none managed")
@@ -2061,9 +2064,19 @@ TestCase {
     log.note("the view shown: updates")
     frame.showView("updates")
     settle(adoptable)
-    var see = child("emptyAction", frame.currentView)
-    log.compare(see.text, "See what can be taken over", "Updates' sentence's button")
+    var launched = ProcessRegistry.launches.length
+    var empty = child("stateEmpty", frame.currentView)
+    log.compare([frame.view, empty.visible], ["updates", true], "Updates' empty state")
+    log.verify(/^No addons managed on Retail yet\./.test(empty.sentence), "the take-over sentence: " + empty.sentence)
+    var see = child("emptyAction", empty)
+    var notNow = child("emptySecond", empty)
+    log.compare([see.text, see.tooltipText, see.Accessible.description],
+      ["See what can be taken over", "See what can be taken over (Enter)", "See what can be taken over (Enter)"], "See what can be taken over")
+    log.compare([notNow.text, notNow.tooltipText, notNow.Accessible.description], ["Not now", "Not now (n)", "Not now (n)"], "Not now")
+    log.compare(findChild(empty, "keyText"), null, "no key cap beside either")
+    log.compare(ProcessRegistry.launches.length, launched, "looking runs nothing")
     log.sees("Updates, nothing managed")
+    log.step("Updates leads to Issues")
     if (mouse) click(see)
     else key(Qt.Key_Return)
     log.compare(frame.view, "issues", "Issues")

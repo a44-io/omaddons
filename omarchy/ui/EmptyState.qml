@@ -6,8 +6,9 @@ import ".."
 import "../Model.js" as Model
 
 // A view with nothing to show (design doc §6.4, §5.5): a 24 px glyph in the muted
-// colour, the sentence, an optional detail, and its action with its key, then at most a
-// second (the take-over sentence's Not now, omad-8c50i.39).
+// colour, the sentence, an optional detail, and its action, then at most a second (the
+// take-over sentence's Not now, omad-8c50i.39). A button a key presses names the key in
+// its tooltip and its description, never beside it (omad-8c50i.46).
 Item {
   id: root
 
@@ -15,9 +16,9 @@ Item {
   property string sentence: ""
   property string detail: ""
   property string actionText: ""
-  property string actionKey: ""
+  property string actionTooltip: ""
   property string secondText: ""
-  property string secondKey: ""
+  property string secondTooltip: ""
 
   property color foreground: Commons.Color.foreground
   property color dim: Model.dimColor(foreground, Commons.Color.popups.background)
@@ -73,64 +74,45 @@ Item {
       text: root.detail
     }
 
-    // Each button with its key beside it; the second wraps under the first in a narrow
-    // panel.
+    // The buttons side by side; the second wraps under the first where both don't fit.
+    // Each is named by its words and described by its tooltip, which names its key. A
+    // button never wider than the state: the kit's Button fits its words to a narrower
+    // width (zoomed text at 400 px).
     Flow {
+      objectName: "emptyButtons"
       visible: root.actionText !== ""
       width: parent.width
       spacing: Style.spacing.md
 
-      Row {
-        spacing: Style.spacing.md
-
-        Button {
-          objectName: "emptyAction"
-          text: root.actionText
-          bordered: true
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          fontSize: Style.font.bodySmall
-          Accessible.role: Accessible.Button
-          Accessible.name: root.actionText
-          onClicked: root.action()
-        }
-
-        KeyHint {
-          visible: root.actionKey !== ""
-          anchors.verticalCenter: parent.verticalCenter
-          key: root.actionKey
-          foreground: root.foreground
-          dim: root.dim
-          muted: root.muted
-          fontFamily: root.fontFamily
-        }
+      Button {
+        objectName: "emptyAction"
+        width: Math.min(implicitWidth, parent.width)
+        text: root.actionText
+        tooltipText: root.actionTooltip
+        bordered: true
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        Accessible.role: Accessible.Button
+        Accessible.name: root.actionText
+        Accessible.description: root.actionTooltip
+        onClicked: root.action()
       }
 
-      Row {
+      Button {
+        objectName: "emptySecond"
         visible: root.secondText !== ""
-        spacing: Style.spacing.md
-
-        Button {
-          objectName: "emptySecond"
-          text: root.secondText
-          bordered: true
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          fontSize: Style.font.bodySmall
-          Accessible.role: Accessible.Button
-          Accessible.name: root.secondText
-          onClicked: root.second()
-        }
-
-        KeyHint {
-          visible: root.secondKey !== ""
-          anchors.verticalCenter: parent.verticalCenter
-          key: root.secondKey
-          foreground: root.foreground
-          dim: root.dim
-          muted: root.muted
-          fontFamily: root.fontFamily
-        }
+        width: Math.min(implicitWidth, parent.width)
+        text: root.secondText
+        tooltipText: root.secondTooltip
+        bordered: true
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        Accessible.role: Accessible.Button
+        Accessible.name: root.secondText
+        Accessible.description: root.secondTooltip
+        onClicked: root.second()
       }
     }
   }

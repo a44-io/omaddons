@@ -383,3 +383,42 @@ describe("colour alone: every coloured state is told some other way too", () => 
     expect(new Set(Object.values(M.BAR_MARK_GLYPHS)).size).toBe(Object.keys(M.BAR_MARK_GLYPHS).length)
   })
 })
+
+// ------------------------------------------------------------------ keys, said
+
+// The bindings of the Button whose objectName is `name` in `file`: from that line to the
+// block's first closing brace, `{line, tooltip, description}` with each binding's text.
+function buttonBindings(file, name) {
+  const lines = QML[file].split("\n")
+  const at = lines.findIndex((l) => l.trim() === "objectName: " + name)
+  if (at < 0) return { line: -1, tooltip: null, description: null }
+  let end = at
+  while (end < lines.length && !/^\s*\}\s*$/.test(lines[end])) end++
+  const bound = (re) => {
+    const found = lines.slice(at, end).map((l) => l.match(re)).find(Boolean)
+    return found ? found[1].trim() : null
+  }
+  return { line: at + 1, tooltip: bound(/^\s*tooltipText:\s*(.*)$/), description: bound(/^\s*Accessible\.description:\s*(.*)$/) }
+}
+
+describe("keys, said: a button names its key where a reader hears it (omad-8c50i.46)", () => {
+  // The empty state's buttons and a notice's: each tooltip names the key that presses it,
+  // and the button's description is that tooltip, its name its words.
+  test("a button whose tooltip names a key is described by it", () => {
+    const cases = [
+      ["ui/EmptyState.qml", '"emptyAction"', "root.actionTooltip"],
+      ["ui/EmptyState.qml", '"emptySecond"', "root.secondTooltip"],
+      ["ui/NoticeCard.qml", '"noticeButton_" + index', 'String(modelData.tooltip || "")'],
+    ]
+    for (const [file, name, binding] of cases) {
+      const b = buttonBindings(file, name)
+      const where = file + ":" + b.line + " " + name
+      expect([where, b.tooltip, b.description]).toEqual([where, binding, binding])
+    }
+  })
+
+  test("no component draws a key cap", () => {
+    expect(Object.keys(QML).filter((rel) => /(^|\/)KeyHint\.qml$/.test(rel))).toEqual([])
+    expect(Object.entries(QML).filter(([, text]) => /\bKeyHint\s*\{/.test(text)).map(([rel]) => rel)).toEqual([])
+  })
+})

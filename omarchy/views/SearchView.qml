@@ -383,7 +383,7 @@ Item {
         font.family: root.fontFamily
         font.pixelSize: Style.font.body
         font.bold: true
-        text: root.chooserRow ? Model.copy("search.chooser.title", { "addon": root.chooserRow.name }) + " (j/k, Enter, Esc)" : ""
+        text: root.chooserRow ? Model.copy("search.chooser.title", { "addon": root.chooserRow.name }) : ""
       }
 
       Repeater {
@@ -432,6 +432,19 @@ Item {
             }
           }
         }
+      }
+
+      // Its keys under its choices, dim, as the restore chooser's (never in the title,
+      // omad-8c50i.46).
+      PlainLabel {
+        objectName: "chooserKeysNote"
+        width: parent.width
+        wrapMode: Text.WordWrap
+        elide: Text.ElideNone
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        text: Model.copy("search.chooser.keys")
       }
     }
 

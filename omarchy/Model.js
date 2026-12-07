@@ -2777,7 +2777,7 @@ function interruptedChange(status) {
 function welcomeCard(summary, targets) {
   if (!summary || liveTargets(targets).length > 0) return null
   return { "kind": "welcome", "title": copy("welcome.title"), "sentence": copy("welcome.sentence"),
-    "buttons": [{ "name": "rescan", "text": copy("welcome.rescan") }, { "name": "add", "text": copy("welcome.add") }] }
+    "buttons": [{ "name": "rescan", "text": copy("welcome.rescan"), "tooltip": "" }, { "name": "add", "text": copy("welcome.add"), "tooltip": "" }] }
 }
 
 // The keybinding the tip offers (Omarchy's own `o.bind` form in ~/.config/hypr/
@@ -4424,8 +4424,18 @@ function readingResources(running, queues) {
   return out
 }
 
-function stateAction(name) {
-  return { "name": name, "text": copy("state.action." + name) }
+// The KEYMAP action whose key presses each state action's button (PanelView.stateAction
+// runs the same as the key): a view's own KEYMAP decides the key, so a remapped key
+// follows. An action no key presses has none here.
+var STATE_ACTION_KEYS = { "see_take_over": "enter", "not_now": "not_now", "search": "search", "check": "check", "backup": "backup" }
+
+// A state's button: its words, and a tooltip naming the key that presses it in `view`
+// ("Check for updates (c)"), else "" (omad-8c50i.46: never a key drawn beside it).
+function stateAction(name, view) {
+  var text = copy("state.action." + name)
+  var key = STATE_ACTION_KEYS.hasOwnProperty(name) ? STATE_ACTION_KEYS[name] : ""
+  var hint = key && view ? keyHint(key, view) : ""
+  return { "name": name, "text": text, "tooltip": hint ? withKey(text, key, view) : "" }
 }
 
 function stateNotice(kind, sentence, action) {
@@ -4488,7 +4498,7 @@ function skippedNotices(skipped) {
     var time = clockText(group.resetAt)
     var id = reason === "rate_limited" && !time ? "state.notice.skipped.rate_limited.untimed" : "state.notice.skipped." + reason
     return stateNotice(reason === "offline" ? "offline" : "partial", copy(id, { "sources": sources, "time": time }),
-      reason === "other" ? stateAction("retry") : null)
+      reason === "other" ? stateAction("retry", "search") : null)
   })
 }
 
@@ -4499,8 +4509,9 @@ function skippedNotices(skipped) {
 // and client (omad-xyip6.19): it is not on its way, so the view says it did not finish,
 // with Try again, whatever else the lane searches. The answer is `{view, state, glyph,
 // sentence, detail, action, actions, refreshing, notices}`, `action` and each notice's
-// `{name, text}` or null; `actions` is every button of an empty state, `action` first
-// (the take-over sentence has two, each with its `key`, omad-8c50i.39).
+// `{name, text, tooltip}` or null, the tooltip naming the key that presses it in `view`
+// or "" (omad-8c50i.46); `actions` is every button of an empty state, `action` first (the
+// take-over sentence has two, omad-8c50i.39).
 function viewState(view, input) {
   var i = input && typeof input === "object" ? input : {}
   var s = i.service && typeof i.service === "object" ? i.service : {}
@@ -4528,13 +4539,11 @@ function viewState(view, input) {
   }
   // With nothing managed in scope, Updates and Addons offer the addons already there
   // (omad-8c50i.39): See what can be taken over (Enter) opens Issues, whose rows hold each
-  // client's take-over; Not now (n) turns `takeOverHint` Off, for good.
+  // client's take-over; Not now (n) turns `takeOverHint` Off, for good. Each names its key
+  // in its tooltip (omad-8c50i.46).
   var offerTakeOver = function(offer) {
-    set("empty", takeOverSentence(offer), stateAction("see_take_over"))
-    out.action.key = keyHint("enter", view)
-    var notNow = stateAction("not_now")
-    notNow.key = keyHint("not_now", view)
-    out.actions = [out.action, notNow]
+    set("empty", takeOverSentence(offer), stateAction("see_take_over", view))
+    out.actions = [out.action, stateAction("not_now", view)]
     out.glyph = EMPTY_GLYPHS.installed
   }
   var offer = (view === "updates" || view === "installed") && s.takeOverPutAway !== true
@@ -4545,8 +4554,8 @@ function viewState(view, input) {
   // under the card, and no view says it is empty or up to date.
   var chosen = filter ? targetById(targets, filter) : null
   if (chosen && chosen.missing === true) {
-    var actions = [stateAction("rescan")]
-    if (forgetAction(chosen)) actions.push({ "name": "forget", "text": copy("state.action.forget", { "client": client }) })
+    var actions = [stateAction("rescan", view)]
+    if (forgetAction(chosen)) actions.push({ "name": "forget", "text": copy("state.action.forget", { "client": client }), "tooltip": "" })
     out.state = "missing"
     out.refreshing = false
     out.notices.push({ "kind": "missing", "sentence": copy("state.missing", { "client": client }),
@@ -4571,7 +4580,7 @@ function viewState(view, input) {
     return out
   }
   if (!have) {
-    if (failed) set("failed", copy("state.failed." + view), stateAction("retry"))
+    if (failed) set("failed", copy("state.failed." + view), stateAction("retry", view))
     else set("firstLoad", copy("state.loading." + view))
     return out
   }
@@ -4580,7 +4589,7 @@ function viewState(view, input) {
   if (failed) {
     out.notices.push(stateNotice("failed", viewHas(view, s, query, filter)
       ? copy("state.notice.failed", { "what": copy("state.what." + view), "age": readAge(view, s, nowMs) })
-      : copy("state.failed." + view), stateAction("retry")))
+      : copy("state.failed." + view), stateAction("retry", view)))
   }
   var scoped = scopeTargets(targets, filter)
   // A stale check over rows is a notice; an empty view says its age already, and takes
@@ -4591,19 +4600,19 @@ function viewState(view, input) {
     var oldest = oldestCheck(targets, filter)
     checkStale = !!oldest && scoped.some(function(t) { return !!t.updates && t.updates.stale === true })
     if (check && check.trouble) {
-      out.notices.push(stateNotice("offline", checkTroubleText(check, nowMs), stateAction("check")))
+      out.notices.push(stateNotice("offline", checkTroubleText(check, nowMs), stateAction("check", view)))
     } else if (checkStale && num(i.rows) > 0) {
-      out.notices.push(stateNotice("stale", copy("state.notice.check_stale", { "age": sinceText(oldest, nowMs) }), stateAction("check")))
+      out.notices.push(stateNotice("stale", copy("state.notice.check_stale", { "age": sinceText(oldest, nowMs) }), stateAction("check", view)))
     }
   }
   if (view === "errors" && !out.refreshing) {
     var errorTargets = s.errors && Array.isArray(s.errors.targets) ? s.errors.targets : []
     if (errorTargets.some(function(t) { return t && t.partial === true && (!filter || t.id === filter) })) {
-      out.notices.push(stateNotice("partial", copy("state.notice.errors_partial"), stateAction("read_errors")))
+      out.notices.push(stateNotice("partial", copy("state.notice.errors_partial"), stateAction("read_errors", view)))
     }
   }
   if (view === "backups" && !out.refreshing && scoped.some(function(t) { return !!t.backups && t.backups.stale === true })) {
-    out.notices.push(stateNotice("stale", copy("state.notice.backups_stale"), stateAction("refresh_backups")))
+    out.notices.push(stateNotice("stale", copy("state.notice.backups_stale"), stateAction("refresh_backups", view)))
   }
   // Only the answer for this query and client says which sources it skipped: rows kept
   // from the last query while the next one runs carry none of their notices.
@@ -4623,16 +4632,16 @@ function viewState(view, input) {
     else if (offer) offerTakeOver(offer)
     else if (managesNone(targets, filter)) {
       set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.none.client" : "state.empty.updates.none",
-        { "client": client }), stateAction("search"))
+        { "client": client }), stateAction("search", view))
       out.glyph = EMPTY_GLYPHS.installed
     }
-    else if (!oldestCheck(targets, filter)) set("empty", copy("state.empty.updates.unchecked"), stateAction("check"))
+    else if (!oldestCheck(targets, filter)) set("empty", copy("state.empty.updates.unchecked"), stateAction("check", view))
     else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.updates.client" : "state.empty.updates",
-      { "client": client, "age": sinceText(oldestCheck(targets, filter), nowMs) }), checkStale ? stateAction("check") : null)
+      { "client": client, "age": sinceText(oldestCheck(targets, filter), nowMs) }), checkStale ? stateAction("check", view) : null)
   } else if (view === "installed") {
     if (offer) offerTakeOver(offer)
     else set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.installed.client" : "state.empty.installed", { "client": client }),
-      stateAction("search"))
+      stateAction("search", view))
   } else if (view === "search") {
     set("empty", copy("state.empty.search.query", { "query": query }))
   } else if (view === "errors") {
@@ -4641,7 +4650,7 @@ function viewState(view, input) {
     set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.issues.client" : "state.empty.issues", { "client": client }))
   } else if (view === "backups") {
     set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.backups.client" : "state.empty.backups", { "client": client }),
-      stateAction("backup"))
+      stateAction("backup", view))
   } else if (view === "history") {
     set(filtered ? "filteredEmpty" : "empty", copy(filter ? "state.empty.history.client" : "state.empty.history", { "client": client }))
   }

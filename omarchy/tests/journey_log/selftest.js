@@ -53,7 +53,7 @@ const J3B = ["open Search", "find Bar: it works on Retail alone", "Bartender4, w
   "install Bar: straight to Retail's preview, no chooser", "the sheet names Retail", "Yes: installed on Retail"]
 const J5 =["the panel opens on no client: the welcome card", "no WoW yet: the bar", "Add a client folder",
   "a folder with no client: the failure card", "~/pserver: added", "a client added, nothing managed: the bar",
-  "Updates leads to Issues", "Issues' take-over row, no mark", "Take over: previewed, then applied",
+  "the take-over sentence names its keys in tooltips", "Updates leads to Issues", "Issues' take-over row, no mark", "Take over: previewed, then applied",
   "Errors: Classic Era's section offers BugGrabber", "Install BugGrabber: previewed"]
 const J4 = ["the panel opens", "History", "the change's page", "its undo, previewed in the plan sheet", "Details, then back",
   "Yes: the undo applied", "History lists the undo", "the undo's page", "an addon line opens its page, and Back returns",

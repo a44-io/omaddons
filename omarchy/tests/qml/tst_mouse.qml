@@ -369,7 +369,8 @@ TestCase {
     settle(answers)
     laidOut()
     var see = child("emptyAction", frame.currentView)
-    compare(see.text, "See what can be taken over")
+    // Its key in its tooltip, never beside it (omad-8c50i.46).
+    compare([see.text, see.tooltipText], ["See what can be taken over", "See what can be taken over (Enter)"])
     mouseClick(see, see.width / 2, see.height / 2)
     compare(frame.view, "issues")
     settle(answers)
@@ -380,7 +381,7 @@ TestCase {
     settle(answers)
     laidOut()
     var notNow = child("emptySecond", frame.currentView)
-    compare(notNow.text, "Not now")
+    compare([notNow.text, notNow.tooltipText], ["Not now", "Not now (n)"])
     mouseClick(notNow, notNow.width / 2, notNow.height / 2)
     compare([spy.count, spy.signalArguments[0][0], spy.signalArguments[0][1]], [1, "takeOverHint", "Off"])
     compare(child("viewState", frame.currentView).viewState.sentence, "No addons yet. Find some in Search.")

@@ -1475,7 +1475,8 @@ describe("first run", () => {
     const model = noClients()
     const card = M.welcomeCard(model.summary, model.targets)
     expect(card).toEqual({ kind: "welcome", title: "No World of Warcraft here yet", sentence: M.COPY["welcome.sentence"],
-      buttons: [{ name: "rescan", text: "Scan again" }, { name: "add", text: "Add a client folder" }] })
+      // No key presses either: no tooltip (omad-8c50i.46).
+      buttons: [{ name: "rescan", text: "Scan again", tooltip: "" }, { name: "add", text: "Add a client folder", tooltip: "" }] })
     for (const view of M.VIEWS) {
       const s = M.viewState(view, { service: { summary: model.summary, targets: model.targets, phase: "ok" }, nowMs: NOW })
       expect([view, s.state, s.sentence, s.notices.map((n) => [n.kind, n.sentence, n.actions.map((a) => a.name)])])
@@ -2635,9 +2636,10 @@ describe("the panel frame", () => {
       for (const view of M.VIEWS) {
         const state = M.viewState(view, { service: { targets, lists: LISTS() }, filter: "anniversary", rows: 0, allRows: 3, query: "", nowMs: NOW })
         expect([view, state.state, state.sentence]).toEqual([view, "missing", ""])
-        expect(state.notices.map((n) => [n.sentence, n.body, n.actions.map((a) => [a.name, a.text])])).toEqual([[
+        // No key presses either: no tooltip (omad-8c50i.46).
+        expect(state.notices.map((n) => [n.sentence, n.body, n.actions.map((a) => [a.name, a.text, a.tooltip])])).toEqual([[
           "Burning Crusade Anniversary isn't on this computer any more", "Its folder is gone, or the game was uninstalled.",
-          [["rescan", "Rescan clients"], ["forget", "Forget Burning Crusade Anniversary"]]]])
+          [["rescan", "Rescan clients", ""], ["forget", "Forget Burning Crusade Anniversary", ""]]]])
       }
       // Without its problem's command, Rescan alone.
       const quiet = targets.map((t) => (t.id === "anniversary" ? Object.assign({}, t, { issues: [] }) : t))
@@ -9566,10 +9568,12 @@ describe("viewState", () => {
           ["empty", "No addons yet. Find some in Search.", "search", false, []]],
       ]
       for (const [label, got, expected] of cases) expect([view, label, got]).toEqual([view, label, expected])
-      // Its two buttons, each with its key.
+      // Its two buttons, each naming its key in its tooltip, none carrying a key to draw
+      // beside it (omad-8c50i.46).
       const offered = M.viewState(view, { service: service({ lists: lists(), targets: qa }) })
-      expect([view, offered.actions.map((a) => [a.name, a.text, a.key])]).toEqual([view,
-        [["see_take_over", "See what can be taken over", "Enter"], ["not_now", "Not now", "n"]]])
+      expect([view, offered.actions.map((a) => [a.name, a.text, a.tooltip])]).toEqual([view,
+        [["see_take_over", "See what can be taken over", "See what can be taken over (Enter)"], ["not_now", "Not now", "Not now (n)"]]])
+      expect([view, offered.actions.every((a) => !("key" in a))]).toEqual([view, true])
       expect([view, offered.action, M.offersTakeOver(offered)]).toEqual([view, offered.actions[0], true])
       // A client in scope manages an addon: no take-over sentence.
       const manages = qa.map((t) => (t.id === "c0" ? Object.assign({}, t, { addons: 1 }) : t))
@@ -9707,6 +9711,61 @@ describe("viewState", () => {
     expect(M.viewState("search", { service: service({ search: { rows: [], selection: { query: "x", target: "" },
       skipped: [{ source: "catalog", reason: "rate_limited" }] } }), query: "x", rows: 1 }).notices[0].sentence)
       .toBe("omaddons' catalog couldn't be searched: it asked to wait.")
+  })
+
+  // omad-8c50i.46: a state's button names the key that presses it in that view in its
+  // tooltip, and only that; a button no key presses has none. Each expected tooltip is
+  // also KEYMAP's (withKey), so a key moved in KEYMAP fails here by name.
+  test("every state action names the key that runs it in that view, and only that", () => {
+    const adoptable = M.reduceStatus(fixture("status-adoptable"))
+    const adoptLists = M.reduceList(fixture("list-adoptable"))
+    const none = targets().map((t) => Object.assign({}, t, { addons: 0, adoptable: 0, adoptableAddons: null }))
+    const unchecked = targets().map((t) => Object.assign({}, t, { updates: Object.assign({}, t.updates, { checkedAt: null }) }))
+    const stale = targets().map((t) => Object.assign({}, t, { updates: Object.assign({}, t.updates, { stale: true }) }))
+    const backupsStale = targets().map((t) => Object.assign({}, t, { backups: Object.assign({}, t.backups, { stale: true }) }))
+    const welcome = M.reduceStatus(fixture("status-none"))
+    const noIndex = { rows: [], selection: { query: "x", target: "" }, skipped: [{ source: "wowi", reason: "no_index" }] }
+    const KEYS = { see_take_over: "enter", not_now: "not_now", search: "search", check: "check", backup: "backup" }
+    const buttons = (v, which) => (which === "actions" ? v.actions : which === "action" ? [v.action]
+      : v.notices[0].actions || [v.notices[0].action])
+    const cases = [
+      ["take_over_updates", "updates", { service: service({ targets: adoptable.targets, lists: adoptLists }) }, "actions",
+        [["see_take_over", "See what can be taken over", "See what can be taken over (Enter)"], ["not_now", "Not now", "Not now (n)"]]],
+      ["take_over_installed", "installed", { service: service({ targets: adoptable.targets, lists: adoptLists }) }, "actions",
+        [["see_take_over", "See what can be taken over", "See what can be taken over (Enter)"], ["not_now", "Not now", "Not now (n)"]]],
+      ["take_over_one_client", "installed", { service: service({ targets: adoptable.targets, lists: adoptLists }), filter: "retail" }, "actions",
+        [["see_take_over", "See what can be taken over", "See what can be taken over (Enter)"], ["not_now", "Not now", "Not now (n)"]]],
+      ["addons_empty", "installed", { service: service({ lists: lists(), targets: none }) }, "action", [["search", "Search", "Search (s)"]]],
+      ["updates_nothing_managed", "updates", { service: service({ lists: lists(), targets: none }) }, "action", [["search", "Search", "Search (s)"]]],
+      ["updates_never_checked", "updates", { service: service({ lists: lists(), targets: unchecked }) }, "action",
+        [["check", "Check for updates", "Check for updates (c)"]]],
+      ["updates_stale_empty", "updates", { service: service({ lists: lists(), targets: stale }) }, "action",
+        [["check", "Check for updates", "Check for updates (c)"]]],
+      ["backups_empty", "backups", { service: service({ backups: { targets: [] } }) }, "action", [["backup", "Back up now", "Back up now (b)"]]],
+      ["failed_first_read", "updates", { service: service({ outcomes: { list: "failed" } }) }, "action", [["retry", "Try again", ""]]],
+      ["failed_over_rows", "updates", { service: service({ lists: lists(), outcomes: { list: "failed" } }), rows: 2 }, "notice",
+        [["retry", "Try again", ""]]],
+      ["offline_notice", "updates", { service: service({ lists: lists(), lastCheck: { trouble: true, failed: 0 } }), rows: 2 }, "notice",
+        [["check", "Check for updates", "Check for updates (c)"]]],
+      ["stale_notice", "updates", { service: service({ lists: lists(), targets: stale }), rows: 2 }, "notice",
+        [["check", "Check for updates", "Check for updates (c)"]]],
+      ["errors_partial", "errors", { service: service({ errors: M.reduceErrors(fixture("errors-partial")) }), rows: 1 }, "notice",
+        [["read_errors", "Read again", ""]]],
+      ["backups_stale", "backups", { service: service({ backups: { targets: [] }, targets: backupsStale }), rows: 1 }, "notice",
+        [["refresh_backups", "Refresh", ""]]],
+      ["search_skipped", "search", { service: service({ search: noIndex }), query: "x", rows: 1 }, "notice", [["retry", "Try again", ""]]],
+      ["welcome", "updates", { service: service({ targets: welcome.targets, summary: welcome.summary }) }, "notice",
+        [["rescan", "Scan again", ""], ["add", "Add a client folder", ""]]],
+    ]
+    for (const [label, view, input, which, expected] of cases) {
+      const v = M.viewState(view, Object.assign({ filter: "", rows: 0, allRows: 0, nowMs: age(25) }, input))
+      const got = buttons(v, which).map((a) => [a.name, a.text, a.tooltip])
+      expect([label, view, got]).toEqual([label, view, expected])
+      for (const [name, text, tooltip] of expected) {
+        expect([label, view, name, tooltip]).toEqual([label, view, name, KEYS[name] ? M.withKey(text, KEYS[name], view) : ""])
+      }
+      expect([label, view, buttons(v, which).every((a) => !("key" in a))]).toEqual([label, view, true])
+    }
   })
 
   test("every word is the copy guide's: no CLI term, and every view has every cell", () => {

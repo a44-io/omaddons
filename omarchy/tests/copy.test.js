@@ -123,6 +123,16 @@ describe("the words guard over the real source", () => {
     expect(typeof M.ERROR_WORDS).toBe("object")
     expect(typeof M.WARNING_WORDS).toBe("object")
   })
+
+  // omad-8c50i.46: keys are never drawn beside a button or spelled in a title. No file
+  // draws a key cap, and Search's chooser says its keys from COPY, under its choices.
+  test("no key cap, and the chooser's keys are COPY's, never a literal", () => {
+    expect(Object.keys(REAL).filter((rel) => /(^|\/)KeyHint\.qml$/.test(rel) || /\bKeyHint\s*\{/.test(REAL[rel]))).toEqual([])
+    expect(M.COPY["search.chooser.keys"]).toBe("j/k to move, Enter to choose, Esc to go back")
+    expect(REAL["views/SearchView.qml"]).toContain('Model.copy("search.chooser.keys")')
+    expect(Object.keys(REAL).filter((rel) => rel !== "Words.js" && /\(j\/k, Enter, Esc\)/.test(REAL[rel]))).toEqual([])
+    expect(M.COPY["search.chooser.title"]).not.toMatch(/j\/k|Enter|Esc/)
+  })
 })
 
 describe("what nothing ran says (previewDecision, doctorPreviewDecision)", () => {

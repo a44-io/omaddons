@@ -1319,6 +1319,31 @@ TestCase {
       { "id": "retail", "key": "k-retail", "label": "retail", "counts": { "managed": 0, "unmanaged": 1 }, "addons": [] }]))
   }
 
+  // omad-8c50i.46: with no key cap beside them, both take-over buttons lie inside the empty
+  // state at 400 px, plain and doubled; side by side where they fit, else Not now under.
+  function test_the_take_over_buttons_fit_a_narrow_panel() {
+    takeOverScene()
+    for (var scale of [1.0, 2.0]) {
+      view.width = 400
+      view.uiScale = scale
+      keyClick("2")
+      var empty = findChild(content(), "stateEmpty")
+      verify(empty.visible)
+      waitForRendering(empty)
+      var flow = findChild(empty, "emptyButtons")
+      var see = findChild(empty, "emptyAction")
+      var notNow = findChild(empty, "emptySecond")
+      var what = "400 px at " + scale + ": " + see.width + " + " + notNow.width + " in " + flow.width + " (empty state " + empty.width + ")"
+      for (var button of [see, notNow]) {
+        var left = button.mapToItem(empty, 0, 0).x
+        var right = button.mapToItem(empty, button.width, 0).x
+        verify(left >= 0 && right <= empty.width + 0.5, what + ": " + button.objectName + " inside (" + left + " to " + right + ")")
+      }
+      if (see.width + Style.spacing.md + notNow.width > flow.width) verify(notNow.y > see.y, what + ": Not now wraps under")
+      else compare(notNow.y, see.y, what + ": side by side")
+    }
+  }
+
   function test_with_nothing_managed_enter_sees_the_take_overs_and_n_puts_the_offer_away() {
     takeOverScene()
     // As the bar copy does: the setting applied at once, then saved.
@@ -1331,13 +1356,21 @@ TestCase {
     })
     var sentence = "No addons managed yet. omaddons can manage the 3 addons already on 2 of your clients safely as they are and "
       + "nothing will be reinstalled or moved in the process."
+    // omad-8c50i.46: each button names its key in its tooltip and its description, and
+    // nothing draws a key cap beside it.
     for (var key of ["2", "1"]) {
       keyClick(key)
       var empty = findChild(content(), "stateEmpty")
       verify(empty.visible)
-      compare([view.view, empty.sentence, empty.actionText, empty.actionKey, empty.secondText, empty.secondKey],
-        [view.view, sentence, "See what can be taken over", "Enter", "Not now", "n"])
-      verify(findChild(empty, "emptySecond").visible)
+      compare([view.view, empty.sentence, empty.actionText, empty.actionTooltip, empty.secondText, empty.secondTooltip],
+        [view.view, sentence, "See what can be taken over", "See what can be taken over (Enter)", "Not now", "Not now (n)"])
+      var see = findChild(empty, "emptyAction")
+      var notNow = findChild(empty, "emptySecond")
+      verify(notNow.visible)
+      compare([see.tooltipText, see.Accessible.name, see.Accessible.description],
+        ["See what can be taken over (Enter)", "See what can be taken over", "See what can be taken over (Enter)"])
+      compare([notNow.tooltipText, notNow.Accessible.name, notNow.Accessible.description], ["Not now (n)", "Not now", "Not now (n)"])
+      compare(findChild(empty, "keyText"), null, "no key cap")
     }
     // Under one client: its own count.
     view.setFilter("retail")
@@ -2940,7 +2973,12 @@ TestCase {
     compare(svc.runs.length, 0, "nothing chosen, nothing installed")
     // era (hint no) is greyed, says why, and is never under the cursor.
     var targets = findChild(search, "chooserTargets")
-    compare(findChild(search, "chooserTitle").text, "Install Details! on: (j/k, Enter, Esc)")
+    // Its keys under its choices, dim, never in its title (omad-8c50i.46).
+    compare(findChild(search, "chooserTitle").text, Model.copy("search.chooser.title", { "addon": "Details!" }))
+    verify(findChild(search, "chooserTitle").text.indexOf("j/k") === -1, "no keys in the title")
+    var keysNote = findChild(search, "chooserKeysNote")
+    verify(keysNote.visible, "the keys' foot line")
+    compare([keysNote.text, String(keysNote.color)], ["j/k to move, Enter to choose, Esc to go back", String(view.dim)])
     compare([0, 1, 2, 3].map(function(i) { return findChild(targets.itemAt(i), "choice").text }),
       ["Every client it works on (2)", "Not made for Classic Era", "Probably works on Retail", "Works on Mists of Pandaria Classic"])
     compare(targets.itemAt(1).opacity, 0.4)
@@ -2958,6 +2996,32 @@ TestCase {
     compare(json(svc.runs), json([["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]]))
     verify(!findChild(search, "chooser").visible)
     tryVerify(function() { return findChild(view, "keyCatcher").activeFocus })
+  }
+
+  // omad-8c50i.46: the chooser's keys in a dim foot line under its last choice, inside its
+  // width at 400 px with the text doubled; its title holds none.
+  function test_the_chooser_says_its_keys_under_its_choices() {
+    view.width = 400
+    view.uiScale = 2.0
+    searchReady({ "retail": "likely", "era": "yes" })
+    keyClick("i")
+    var search = content()
+    verify(search.chooserOpen)
+    var chooser = findChild(search, "chooser")
+    var title = findChild(search, "chooserTitle")
+    var note = findChild(search, "chooserKeysNote")
+    var last = findChild(search, "chooserTargets").itemAt(search.chooserChoices.length - 1)
+    waitForRendering(chooser)
+    // PlainLabel wraps its Text: the Text's own measures.
+    var noteText = note.children[0]
+    var what = "title \"" + title.text + "\", foot \"" + note.text + "\" (" + noteText.contentWidth + " in " + note.width + " of "
+      + chooser.width + ", " + noteText.lineCount + " lines)"
+    compare(title.text, "Install Details! on:", what)
+    compare([note.visible, note.text], [true, "j/k to move, Enter to choose, Esc to go back"], what)
+    verify(note.mapToItem(chooser, 0, 0).y >= last.mapToItem(chooser, 0, last.height).y, what + ": under the last choice")
+    verify(note.mapToItem(chooser, 0, 0).x >= 0 && note.mapToItem(chooser, note.width, 0).x <= chooser.width + 0.5, what + ": inside")
+    verify(noteText.contentWidth <= note.width + 0.5, what + ": its text inside its line")
+    compare(String(note.color), String(view.dim), what + ": dim")
   }
 
   // omad-3rre: with two or more clients it works on, the chooser's first line installs it

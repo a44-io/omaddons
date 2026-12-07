@@ -127,8 +127,6 @@ TestCase {
           spacing: Style.spacing.md
           Chip { text: "Classic Era" }
           Chip { text: "files changed"; urgent: true }
-          KeyHint { key: "u" }
-          KeyHint { key: "Ctrl+Z" }
           Badge { count: 3 }
           Badge { count: 2; urgent: true }
         }
@@ -136,7 +134,7 @@ TestCase {
         ProgressBar { width: parent.width }
         EmptyState {
           width: parent.width; glyph: String.fromCodePoint(0xF05E0); sentence: "All up to date. Checked 25 min ago."
-          actionText: "Check for updates"; actionKey: "c"
+          actionText: "Check for updates"; actionTooltip: "Check for updates (c)"
         }
         NoticeCard {
           width: parent.width; kind: "failure"; title: "Couldn't reach GitHub"; body: "Check the connection."
@@ -919,6 +917,21 @@ TestCase {
     open(takeOverScene(), "installed")
     verify(Model.offersTakeOver(findChild(frame.currentView, "viewState").viewState))
     shoot("installed-take-over-400")
+  }
+
+  // Its two buttons at 400 px with the text doubled, no key cap beside either: each inside
+  // the panel, the second under the first (omad-8c50i.46).
+  function test_installed_take_over_400_zoomed() {
+    panelWidth = 400
+    open(takeOverScene(), "installed")
+    frame.uiScale = 2.0
+    var empty = findChild(frame.currentView, "stateEmpty")
+    verify(empty !== null && empty.visible, "the take-over sentence")
+    // The panel's content scrolled to its end, where the buttons are.
+    var flick = findChild(frame, "contentFlick")
+    wait(30)
+    flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+    shoot("installed-take-over-400-x20")
   }
 
   function test_updates_short() {

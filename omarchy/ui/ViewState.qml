@@ -84,9 +84,10 @@ Column {
       kind: modelData.kind === "failed" ? "failure" : "info"
       title: String(modelData.sentence || "")
       body: String(modelData.body || "")
+      // Each button keeps its tooltip, which names the key that presses it (omad-8c50i.46).
       buttons: modelData.actions && typeof modelData.actions.length === "number"
-        ? Array.prototype.map.call(modelData.actions, function(a) { return { "name": a.name, "text": a.text } })
-        : (modelData.action ? [{ "name": modelData.action.name, "text": modelData.action.text }] : [])
+        ? Array.prototype.map.call(modelData.actions, function(a) { return { "name": a.name, "text": a.text, "tooltip": a.tooltip || "" } })
+        : (modelData.action ? [{ "name": modelData.action.name, "text": modelData.action.text, "tooltip": modelData.action.tooltip || "" }] : [])
       foreground: root.foreground
       fontFamily: root.fontFamily
       onClicked: function(name) { root.action(name) }
@@ -101,10 +102,10 @@ Column {
     sentence: root.viewState ? String(root.viewState.sentence || "") : ""
     detail: root.viewState ? String(root.viewState.detail || "") : ""
     actionText: root.viewState && root.viewState.action ? String(root.viewState.action.text || "") : ""
-    actionKey: root.viewState && root.viewState.action ? String(root.viewState.action.key || "") : ""
+    actionTooltip: root.viewState && root.viewState.action ? String(root.viewState.action.tooltip || "") : ""
     // The take-over sentence's Not now (omad-8c50i.39), the one state with a second button.
     secondText: root.secondAction ? String(root.secondAction.text || "") : ""
-    secondKey: root.secondAction ? String(root.secondAction.key || "") : ""
+    secondTooltip: root.secondAction ? String(root.secondAction.tooltip || "") : ""
     foreground: root.foreground
     fontFamily: root.fontFamily
     onAction: if (root.viewState && root.viewState.action) root.action(root.viewState.action.name)

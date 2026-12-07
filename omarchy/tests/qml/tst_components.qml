@@ -44,7 +44,6 @@ TestCase {
   Component { id: cardComponent; NoticeCard { width: 540 } }
   Component { id: progressComponent; ProgressBar { width: 400 } }
   Component { id: badgeComponent; Badge {} }
-  Component { id: hintComponent; KeyHint {} }
   Component { id: separatorComponent; Separator {} }
   Component { id: viewStateComponent; ViewState { width: 540 } }
   Component { id: alertComponent; AlertLine {} }
@@ -299,7 +298,7 @@ TestCase {
     compare(row.implicitHeight, plain.implicitHeight, "no taller than a row without versions")
   }
 
-  // ---- Chip, SectionHeader, KeyHint, Separator
+  // ---- Chip, SectionHeader, Separator
 
   function test_an_urgent_chip_carries_its_glyph() {
     var calm = make(chipComponent, { "text": "Retail" })
@@ -350,10 +349,7 @@ TestCase {
     }
   }
 
-  function test_a_key_hint_and_a_separator_render() {
-    var hint = make(hintComponent, { "key": "Ctrl+Z" })
-    compare(child(hint, "keyText").text, "Ctrl+Z")
-    verify(hint.implicitWidth >= hint.implicitHeight)
+  function test_a_separator_renders() {
     var line = make(separatorComponent, { "width": 300 })
     compare(line.height, 1)
   }
@@ -393,16 +389,39 @@ TestCase {
 
   // ---- EmptyState, NoticeCard
 
+  // Its button names its key in its tooltip and description, its words its name; nothing
+  // beside it (omad-8c50i.46).
   function test_an_empty_state_says_its_sentence_and_offers_one_action() {
     var empty = make(emptyComponent, { "glyph": String.fromCodePoint(0xF05E0), "sentence": "All up to date. Checked 25 min ago.",
-      "actionText": "Check for updates", "actionKey": "c" })
+      "actionText": "Check for updates", "actionTooltip": "Check for updates (c)" })
     compare(child(empty, "emptySentence").text, "All up to date. Checked 25 min ago.")
     var fired = 0
     empty.action.connect(function() { fired++ })
     var button = child(empty, "emptyAction")
+    compare([button.tooltipText, button.Accessible.name, button.Accessible.description],
+      ["Check for updates (c)", "Check for updates", "Check for updates (c)"])
+    verify(!child(empty, "emptySecond").visible, "no second button")
+    compare(findChild(empty, "keyText"), null, "no key cap")
     waitForRendering(empty)
     mouseClick(button, button.width / 2, button.height / 2)
     compare(fired, 1)
+  }
+
+  // The take-over's Not now: a second button, named and described the same way.
+  function test_an_empty_state_offers_a_second_button() {
+    var empty = make(emptyComponent, { "sentence": "No addons managed yet.", "actionText": "See what can be taken over",
+      "actionTooltip": "See what can be taken over (Enter)", "secondText": "Not now", "secondTooltip": "Not now (n)" })
+    var second = child(empty, "emptySecond")
+    verify(second.visible)
+    compare([second.text, second.tooltipText, second.Accessible.name, second.Accessible.description],
+      ["Not now", "Not now (n)", "Not now", "Not now (n)"])
+    var firsts = 0
+    var seconds = 0
+    empty.action.connect(function() { firsts++ })
+    empty.second.connect(function() { seconds++ })
+    waitForRendering(empty)
+    mouseClick(second, second.width / 2, second.height / 2)
+    compare([firsts, seconds], [0, 1])
   }
 
   function test_a_notice_card_has_its_kind_glyph_and_at_most_three_buttons() {
@@ -426,6 +445,15 @@ TestCase {
     compare(dismissed, 1)
     var info = make(cardComponent, { "kind": "info", "title": "Some errors couldn't be read yet" })
     compare(child(info, "noticeGlyph").text, String.fromCodePoint(0xF02FD))
+    // A button a key presses: its tooltip and description name the key (omad-8c50i.46);
+    // one no key presses has neither.
+    var stale = make(cardComponent, { "kind": "info", "title": "Updates last checked 3 days ago",
+      "buttons": [{ "name": "check", "text": "Check for updates", "tooltip": "Check for updates (c)" }, { "name": "retry", "text": "Try again" }] })
+    var check = child(stale, "noticeButton_0")
+    compare([check.tooltipText, check.Accessible.name, check.Accessible.description],
+      ["Check for updates (c)", "Check for updates", "Check for updates (c)"])
+    var plain = child(stale, "noticeButton_1")
+    compare([plain.tooltipText, plain.Accessible.description], ["", ""])
     var success = make(cardComponent, { "kind": "success", "title": "Updated 3 addons" })
     compare(child(success, "noticeGlyph").text, String.fromCodePoint(0xF05E0))
   }
