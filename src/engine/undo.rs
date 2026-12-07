@@ -22,6 +22,9 @@
 //! the client runs by then or the restore fails. Account, realm and character names
 //! never reach the output: only counts do.
 
+// Undo reads the history back from disk: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -233,11 +236,12 @@ pub fn undo(req: &UndoRequest, ctx: &EngineCtx<'_>) -> Result<UndoOutcome> {
     let read = history::read(ctx.paths, &HistoryFilter::default())?;
     let entries = &read.entries;
     let at = select(entries, req.selector)?;
+    let (line, _) = line_at(entries, at)?;
     // A repair, or the undo of one, is undone by inverting its primitives (E7).
-    if super::repair::undo::is_repair_family(&entries[at]) {
+    if super::repair::undo::is_repair_family(line) {
         return super::repair::undo::undo_repair(req, ctx, &read, at);
     }
-    let reverted = entries[at].clone();
+    let reverted = line.clone();
     let key = target_of(&reverted)?;
     let discovered = req
         .targets
@@ -371,7 +375,7 @@ fn undo_whole(
     at: usize,
     discovered: &DiscoveredTarget,
 ) -> Result<UndoOutcome> {
-    let reverted = &read.entries[at];
+    let (reverted, _) = line_at(&read.entries, at)?;
     if req.sv_policy == SvPolicy::Keep {
         return Err(Error::new(
             ErrorCode::Usage,
@@ -407,7 +411,8 @@ fn undo_whole(
 /// client's record or its snapshot halves refuses it too (M4-D62).
 fn whole_conflicts(read: &HistoryRead, at: usize, ctx: &ConflictCtx<'_>) -> Result<()> {
     check_conflicts_in(&read.entries, at, None, false, Some(ctx))?;
-    check_unreadable(&read.unreadable, at, &read.entries[at], true).map_err(|mut error| {
+    let (reverted, _) = line_at(&read.entries, at)?;
+    check_unreadable(&read.unreadable, at, reverted, true).map_err(|mut error| {
         error.alternatives.clear();
         error
     })
@@ -799,17 +804,18 @@ fn plan(
     let tx = marking.tx;
     let entries = &history.entries[..];
     let running = running_now.contains(&target.client_dir);
-    let reverted = &entries[at];
+    let (reverted, later) = line_at(entries, at)?;
     // The newest undo of it, when that one deferred: a follow-up that finished since is
     // newer, and the undo is then simply done.
-    let deferred_by = entries[at + 1..]
+    let deferred_by = later
         .iter()
-        .rposition(|e| e.kind == TxKind::Undo && e.reverts == Some(reverted.tx))
-        .filter(|i| entries[at + 1 + i].sv_deferred);
+        .enumerate()
+        .rfind(|(_, e)| e.kind == TxKind::Undo && e.reverts == Some(reverted.tx))
+        .filter(|(_, e)| e.sv_deferred);
     // A deferred undo already reverted the folders: only its SavedVariables are left.
     let sv_only = match deferred_by {
-        Some(i) if req.sv_policy == SvPolicy::Restore => Some(at + 1 + i),
-        Some(i) => return Err(deferred(reverted, &entries[at + 1 + i])),
+        Some((i, _)) if req.sv_policy == SvPolicy::Restore => Some(at + 1 + i),
+        Some((_, by)) => return Err(deferred(reverted, by)),
         None => None,
     };
     let paths = ctx.paths;
@@ -1087,8 +1093,7 @@ fn check_shared_claims(
         return Ok(Vec::new());
     }
     let shared = crate::inventory::sibling_records(ctx.paths, target, ctx.known_targets)?;
-    let reverted = &entries[at];
-    let later = &entries[at + 1..];
+    let (reverted, later) = line_at(entries, at)?;
     let cancelled = cancelled_after(later, reverted.tx);
     let mut warnings = Vec::new();
     for folder in claims {
@@ -1265,18 +1270,31 @@ fn select(entries: &[HistoryEntry], selector: UndoSelector) -> Result<usize> {
             .rposition(|e| e.kind.is_undoable() && e.actor == actor)
             .ok_or_else(|| none(format!("there is no transaction by {actor} to undo"))),
         UndoSelector::Tx(tx) => {
-            let at = entries
+            let (at, entry) = entries
                 .iter()
-                .position(|e| e.tx == tx)
+                .enumerate()
+                .find(|(_, e)| e.tx == tx)
                 .ok_or_else(|| none(format!("there is no transaction {tx} in the history")))?;
-            if !entries[at].kind.is_undoable() {
+            if !entry.kind.is_undoable() {
                 return Err(none(format!(
                     "transaction {tx} is a {:?} transaction, which undo does not revert",
-                    entries[at].kind
+                    entry.kind
                 )));
             }
             Ok(at)
         }
+    }
+}
+
+/// The history line `at` and every line after it. `at` comes from [`select`] over the
+/// same entries, so it is in range; past the end is a bug, and says so.
+fn line_at(entries: &[HistoryEntry], at: usize) -> Result<(&HistoryEntry, &[HistoryEntry])> {
+    match entries.get(at..) {
+        Some([line, later @ ..]) => Ok((line, later)),
+        _ => Err(Error::internal(format!(
+            "undo names history line {at} of {}",
+            entries.len()
+        ))),
     }
 }
 
@@ -1455,7 +1473,7 @@ pub(crate) fn check_conflicts_in(
     restores_sv: bool,
     ctx: Option<&ConflictCtx<'_>>,
 ) -> Result<()> {
-    let reverted = &entries[at];
+    let (reverted, _) = line_at(entries, at)?;
     let keys: BTreeSet<&str> = reverted
         .ops
         .iter()
@@ -1488,11 +1506,14 @@ pub(crate) fn check_conflicts_in(
     // Every later line on its target, a repair that touched it included, and with a
     // context a repair whose paths touched what the undo writes back from the home side
     // (a record it quarantined names no client).
-    let later: Vec<&HistoryEntry> = entries[after..]
+    // `after` is past the reverted line, or past its deferred undo: both in range, so at
+    // most one past the end, where nothing is later.
+    let since = entries.get(after..).unwrap_or_default();
+    let later: Vec<&HistoryEntry> = since
         .iter()
         .filter(|e| e.touches_target(key) || by_resource(e))
         .collect();
-    let cancelled = cancelled_after(&entries[after..], reverted.tx);
+    let cancelled = cancelled_after(since, reverted.tx);
     let conflicts = |o: &HistoryOp| {
         o.edit.is_none()
             && match o.op {
@@ -2188,7 +2209,7 @@ fn restored_state(
     marking: &Marking,
     target: &str,
 ) -> Result<Restored> {
-    let reverted = &entries[at];
+    let (reverted, _) = line_at(entries, at)?;
     let key = target_of(reverted)?;
     let snapshot = state_snapshot_of(paths, &reverted.tx);
     let named = |path: PathBuf| path.file_name().map(|n| snapshot.join(n));
@@ -2435,12 +2456,14 @@ fn replay_later_edits(
     entries: &[HistoryEntry],
     at: usize,
 ) {
-    let reverted = &entries[at];
-    // Undo selects no target-less line (`target_of`), so this never returns early.
+    // Undo selects no target-less line (`target_of`) within the history, so this never
+    // returns early.
+    let Some([reverted, later @ ..]) = entries.get(at..) else {
+        return;
+    };
     let Some(key) = reverted.target else {
         return;
     };
-    let later = &entries[at + 1..];
     let cancelled = cancelled_after(later, reverted.tx);
     // Lines on the same target only: a target-less line carries no record edits.
     let edits = later

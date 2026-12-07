@@ -13,6 +13,10 @@
 //! and packs the tree into a deterministic zip for the blob cache. From there it is an
 //! archive like any other: inspected, verified by its TOCs, staged.
 
+// WowAce's answers and the trees it packs are outside input: no index or slice here,
+// or in its listing reader, may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 pub mod listing;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
