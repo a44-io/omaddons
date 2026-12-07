@@ -3608,9 +3608,11 @@ describe("the Issues and Search views", () => {
     const result = M.reduceSearch(fixture("search")).rows[0]
     expect(result.hints).toEqual({ retail: "likely" })
     const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+    // A result with no build per client (`builds` null) installs its own ref everywhere.
+    expect(result.builds).toBeNull()
     expect(M.installTargets(result, targets)).toEqual([
-      { id: "retail", client: "Retail", hint: "likely", installed: false, words: "Probably works on Retail", eligible: true },
-      { id: "era", client: "Classic Era", hint: "unknown", installed: false, words: "Not known yet for Classic Era", eligible: false }])
+      { id: "retail", client: "Retail", hint: "likely", installed: false, ref: result.ref, words: "Probably works on Retail", eligible: true },
+      { id: "era", client: "Classic Era", hint: "unknown", installed: false, ref: result.ref, words: "Not known yet for Classic Era", eligible: false }])
     expect(M.installTargets(Object.assign({}, result, { hints: { retail: "no" } }), targets)[0].eligible).toBe(false)
   })
 
@@ -8600,5 +8602,166 @@ describe("skipped releases (RG-36)", () => {
       .toEqual(["Offer Foo's skipped release again on Retail?", ["Foo v2 (offered again)"], "Offer again"])
     // No sheet ever shows a command line.
     for (const s of [skip, offer]) expect(M.dialogText(s)).not.toMatch(/omaddons |--/)
+  })
+})
+
+// omad-8c50i.59: a catalog name with a build per client family (BugGrabber: its modern
+// build, and r152 for a 3.3.5a client) is installed, judged and versioned on each client
+// by that client's own build, from search's and info's `builds`, over the scenes the
+// binary wrote on a retail and a 3.3.5a home.
+describe("a build per client family (omad-8c50i.59)", () => {
+  const MODERN = "wowace:bug-grabber"
+  const R152 = "wowace:bug-grabber#r152"
+  const CHOOSE = "Choose a version to install (v)"
+  const HERE = "Install here (i)"
+  const clients = () => M.reduceStatus(fixture("status-variants"), NOW).targets
+  // BugGrabber's result in the binary's catalog, its `builds` replaced (undefined: none
+  // sent, as an older binary).
+  const result = (builds) => {
+    const env = fixture("search-catalog-variants")
+    const r = env.data.results.find((x) => x.name === "BugGrabber")
+    if (builds === undefined) delete r.builds
+    else r.builds = builds
+    return M.reduceSearch(env).rows.find((x) => x.name === "BugGrabber")
+  }
+
+  test.each([
+    ["a map", { retail: MODERN, wotlk: R152 }, { retail: MODERN, wotlk: R152 }],
+    ["null", null, null],
+    ["missing (an older binary)", undefined, null],
+    ["a string", "x", null],
+    ["a list", [MODERN], null],
+    ["a bad entry", { wotlk: 5, retail: MODERN }, { retail: MODERN }],
+    ["all bad", { wotlk: "" }, null],
+  ])("reduceSearch keeps builds: %s", (_, builds, kept) => {
+    expect(result(builds).builds).toEqual(kept)
+  })
+
+  test("the binary's catalog: BugGrabber's builds by client, every other result's null", () => {
+    const rows = M.reduceSearch(fixture("search-catalog-variants")).rows
+    expect(rows.find((r) => r.name === "BugGrabber").builds).toEqual({ retail: MODERN, wotlk: R152 })
+    expect(rows.filter((r) => r.name !== "BugGrabber" && r.builds !== null).map((r) => r.name)).toEqual([])
+  })
+
+  test("targetsFor gives each client its own build, else the result's ref", () => {
+    const at = (r, lists) => M.installTargets(r, clients(), lists).map((t) => [t.id, t.ref, t.installed, t.eligible])
+    expect(at(result({ retail: MODERN, wotlk: R152 }))).toEqual([["retail", MODERN, false, true], ["wotlk", R152, false, true]])
+    expect(at(result(null))).toEqual([["retail", MODERN, false, true], ["wotlk", MODERN, false, true]])
+    expect(at(result({ wotlk: R152 }))).toEqual([["retail", MODERN, false, true], ["wotlk", R152, false, true]])
+    // A build for a client this computer does not have is no target.
+    expect(at(result({ wotlk: R152, tbc: "wowace:bug-grabber#r99" })).map((t) => t[0])).toEqual(["retail", "wotlk"])
+    // Installed on each, by its own build: never eligible, whatever its ref.
+    expect(at(result({ retail: MODERN, wotlk: R152 }), M.reduceList(fixture("list-variants"))))
+      .toEqual([["retail", MODERN, true, false], ["wotlk", R152, true, false]])
+  })
+
+  test.each([
+    ["a map", { retail: { ref: MODERN, compat: "likely" }, wotlk: { ref: R152, compat: "declared" } },
+      { retail: { ref: MODERN, compat: "likely" }, wotlk: { ref: R152, compat: "declared" } }],
+    ["null", null, null],
+    ["missing (an older binary)", undefined, null],
+    ["a string", "x", null],
+    ["a list", [{ ref: R152 }], null],
+    ["a bad entry", { wotlk: { ref: 5, compat: "likely" }, retail: { ref: MODERN, compat: "likely" } }, { retail: { ref: MODERN, compat: "likely" } }],
+    ["an entry that is no object", { wotlk: R152 }, null],
+    ["a word COMPAT_WORDS does not know", { wotlk: { ref: R152, compat: "maybe" } }, { wotlk: { ref: R152, compat: "" } }],
+    ["a build the CLI could not read", { wotlk: { ref: R152, compat: null } }, { wotlk: { ref: R152, compat: "" } }],
+    ["all bad", { wotlk: { ref: "" } }, null],
+  ])("reduceInfo keeps builds: %s", (_, builds, kept) => {
+    const env = fixture("info-variants")
+    if (builds === undefined) delete env.data.builds
+    else env.data.builds = builds
+    expect(M.reduceInfo(env).builds).toEqual(kept)
+  })
+
+  // The binary's list with only `keep`'s client holding BugGrabber.
+  const holding = (keep) => {
+    const lists = M.reduceList(fixture("list-variants"))
+    lists.targets.forEach((t) => { if (t.id !== keep) t.addons = [] })
+    return lists
+  }
+  // An update of BugGrabber on the 3.3.5a client that stands (History's versions scene,
+  // moved there).
+  const undoOnWotlk = () => {
+    const h = M.reduceHistory(fixture("versions-history"))
+    h.entries.forEach((e) => {
+      e.targets = [{ id: "wotlk", key: "" }]
+      e.items.forEach((item) => { item.addon = "BugGrabber" })
+    })
+    return h
+  }
+  const noBuilds = () => {
+    const env = fixture("info-variants")
+    delete env.data.builds
+    return M.reduceInfo(env)
+  }
+  const pageOf = (info, extra) => M.addonPage(Object.assign({ name: "BugGrabber", ref: info ? info.ref : MODERN, lists: { targets: [] },
+    info: info, errors: null, statusTargets: clients(), nowMs: NOW }, extra || {}))
+  const NOT = "not installed · "
+
+  test.each([
+    // [case, page, extra input, client, [meta, actions with tooltips, the line's ref]]
+    ["modern page, 3.3.5a", "info-variants", {}, "wotlk", [NOT + "probably works here", [["install", HERE]], R152]],
+    ["modern page, modern", "info-variants", {}, "retail", [NOT + "probably works here", [["install", HERE], ["versions", CHOOSE]], MODERN]],
+    ["r152 page, modern", "info-variants-r152", {}, "retail", [NOT + "probably works here", [["install", HERE], ["versions", CHOOSE]], MODERN]],
+    ["r152 page, 3.3.5a", "info-variants-r152", {}, "wotlk", [NOT + "probably works here", [["install", HERE]], R152]],
+    ["read in flight", null, { reading: true }, "wotlk", ["not installed", [], MODERN]],
+    ["read failed", null, { failed: "fetch_failed" }, "wotlk", ["not installed", [], MODERN]],
+    ["no builds: as omad-8c50i.49 leaves it, 3.3.5a", "none", {}, "wotlk", [NOT + "not made for this client", [], MODERN]],
+    ["no builds: as omad-8c50i.49 leaves it, modern", "none", {}, "retail", [NOT + "probably works here", [["install", HERE], ["versions", CHOOSE]], MODERN]],
+  ])("a line without the addon, %s", (_, which, extra, client, want) => {
+    const info = which === null ? null : which === "none" ? noBuilds() : M.reduceInfo(fixture(which))
+    const line = pageOf(info, extra).clients.find((c) => c.target === client)
+    expect([line.meta, line.actions.map((a) => [a.name, a.tooltip]), line.ref]).toEqual(want)
+    expect(line.primary).toBe(want[1].length && want[1][0][0] === "install" ? "install" : "")
+  })
+
+  // A build the CLI could not read (its compat null, as offline with nothing remembered)
+  // gives its line no verdict, never the other build's: unless it is the page's own ref,
+  // whose newest release `latest.compat` judges as before.
+  test.each([
+    ["another build, on the modern page", "info-variants", "wotlk", ["not installed", [], R152]],
+    ["the page's own build, on the modern page", "info-variants", "retail", [NOT + "probably works here", [["install", HERE], ["versions", CHOOSE]], MODERN]],
+    ["another build, on the r152 page", "info-variants-r152", "retail", ["not installed", [], MODERN]],
+    ["the page's own build, on the r152 page", "info-variants-r152", "wotlk", [NOT + "probably works here", [["install", HERE]], R152]],
+  ])("a build the CLI could not read: %s", (_, which, client, want) => {
+    const env = fixture(which)
+    env.data.builds[client].compat = null
+    const line = pageOf(M.reduceInfo(env)).clients.find((c) => c.target === client)
+    expect([line.meta, line.actions.map((a) => [a.name, a.tooltip]), line.ref]).toEqual(want)
+  })
+
+  test.each([
+    // [case, page, the client holding it, History, the line's last action]
+    ["r152 on the 3.3.5a client, on the modern page", "info-variants", "wotlk", null, ["remove", "Remove (x)"]],
+    ["r152 with an update to undo there", "info-variants", "wotlk", "undo", ["versions", "Versions (v)"]],
+    ["the modern build on retail, on the r152 page", "info-variants-r152", "retail", null, ["versions", "Versions (v)"]],
+    ["r152 on the 3.3.5a client, on its own page", "info-variants-r152", "wotlk", null, ["remove", "Remove (x)"]],
+  ])("an installed line, %s", (_, which, client, history, last) => {
+    const info = M.reduceInfo(fixture(which))
+    const p = pageOf(info, { lists: holding(client), history: history ? undoOnWotlk() : null })
+    const line = p.clients.find((c) => c.target === client)
+    expect([line.installed, line.ref]).toEqual([true, client === "wotlk" ? R152 : MODERN])
+    expect(line.actions.map((a) => [a.name, a.tooltip]).slice(-1)[0]).toEqual(last)
+    // The other client's line: not installed, by its own build.
+    const other = p.clients.find((c) => c.target !== client)
+    expect([other.installed, other.ref]).toEqual([false, client === "wotlk" ? MODERN : R152])
+    // The page keeps the ref it was opened with.
+    expect(p.ref).toBe(info.ref)
+  })
+
+  test("Versions on another build's line read and install that build", () => {
+    const releases = M.reduceInfo(fixture("info-releases-modern"))
+    const read = (ref) => ({ selection: { ref: ref }, data: releases, failed: "" })
+    const info = M.reduceInfo(fixture("info-variants-r152"))
+    const p = pageOf(info, { versionsFor: "retail", releasesRead: read(MODERN) })
+    expect([p.ref, p.versions.state, p.versions.client]).toEqual([R152, "", "Retail"])
+    expect(p.versions.lines.map((l) => [l.title, l.meta.split(" · ").slice(-1)[0], l.request ? l.request.slots : null]))
+      .toEqual(releases.releases.map((r) => [r.version, "probably works here", { target: "retail", version: r.version, ref: MODERN }]))
+    // A read of the page's own ref is not this line's: it stays reading.
+    expect(pageOf(info, { versionsFor: "retail", releasesRead: read(R152) }).versions.state).toBe("reading")
+    // On the modern page the line's build is the page's ref: as omad-8c50i.49 leaves it.
+    const modern = pageOf(M.reduceInfo(fixture("info-variants")), { versionsFor: "retail", releasesRead: read(MODERN) })
+    expect(modern.versions.lines.map((l) => l.request ? l.request.slots.ref : null)).toEqual(releases.releases.map(() => MODERN))
   })
 })

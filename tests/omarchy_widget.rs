@@ -3477,6 +3477,83 @@ fn variant_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         ],
         "{refused}"
     );
+
+    // omad-8c50i.59: the scenes of each client's own build, for journey J3c. Not named
+    // `plan-*`, which plans_fixtures keeps to its own list.
+    let status = write_fixture(
+        dir,
+        "status-variants",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let ids: Vec<&Value> = status["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["id"])
+        .collect();
+    assert_eq!(ids, [&json!("retail"), &json!(wotlk)], "{status}");
+    let releases = write_fixture(
+        dir,
+        "info-releases-modern",
+        &home.exec(&fill(t, "addon_releases", &[("ref", MODERN)])),
+        0,
+    );
+    let listed = releases["data"]["releases"].as_array();
+    assert!(
+        releases["data"]["ref"] == MODERN
+            && listed.is_some_and(
+                |r| !r.is_empty() && r.iter().all(|r| r["compat"]["retail"].is_string())
+            ),
+        "the modern build's tags, each judged on retail: {releases}"
+    );
+    // Both previews, then both applies, as "Every client it works on" runs them.
+    let plans: Vec<(&str, String)> = [("retail", MODERN), ("wotlk", R152)]
+        .iter()
+        .map(|(id, build)| {
+            assert!(*id == "retail" || *id == wotlk, "{id}");
+            let preview = write_fixture(
+                dir,
+                &format!("install-variants-{id}"),
+                &home.exec(&support::preview_of(fill(
+                    t,
+                    "install",
+                    &[("target", id), ("ref", build)],
+                ))),
+                0,
+            );
+            assert_eq!(
+                (
+                    &preview["data"]["dry_run"],
+                    &preview["data"]["target"]["id"],
+                    &preview["data"]["items"][0]["ref"]
+                ),
+                (&json!(true), &json!(id), &json!(build)),
+                "{preview}"
+            );
+            (*id, support::planned(&preview))
+        })
+        .collect();
+    for (id, plan) in &plans {
+        let applied = write_fixture(
+            dir,
+            &format!("install-variants-{id}-apply"),
+            &home.exec(&support::apply_of(plan)),
+            0,
+        );
+        assert_eq!(
+            applied["data"]["outcomes"][0]["status"], "committed",
+            "{id}'s own build, applied after the other's preview: {applied}"
+        );
+    }
+    let list = write_fixture(dir, "list-variants", &home.exec(&fill(t, "list", &[])), 0);
+    for (id, build) in [("retail", MODERN), ("wotlk", R152)] {
+        assert_eq!(
+            list_row(&list, id, "BugGrabber")["ref"],
+            json!(build),
+            "{id} holds its own build: {list}"
+        );
+    }
 }
 
 /// The player names of the clients a `status` or `targets add` envelope lists, with

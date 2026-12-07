@@ -1455,8 +1455,29 @@ function reduceInfo(env) {
       return { "version": str(r.version), "publishedAt": str(r.published_at), "channel": str(r.channel) || "stable",
         "compat": compatOf }
     }).filter(function(r) { return r.version !== "" }) : null,
-    "releasesWhy": d.releases_unavailable && typeof d.releases_unavailable === "object" ? str(d.releases_unavailable.reason) : ""
+    "releasesWhy": d.releases_unavailable && typeof d.releases_unavailable === "object" ? str(d.releases_unavailable.reason) : "",
+    // Each client's own build of a catalog name with a build per client family
+    // (buildsOf), or null: what a client line installs, judges and versions.
+    "builds": buildsOf(d.builds)
   }
+}
+
+// `info`'s `builds` (omad-8c50i.58): each client's own build by id, `{ref, compat}`,
+// `compat` how likely that build loads there ("" when the CLI could not read it, or for
+// a word COMPAT_WORDS does not know). An entry without a string ref is dropped; none
+// left, or no map (an older binary sends none), is null.
+function buildsOf(builds) {
+  if (!builds || typeof builds !== "object" || Array.isArray(builds)) return null
+  var out = {}
+  var kept = 0
+  for (var id in builds) {
+    if (!builds.hasOwnProperty(id) || id === "__proto__") continue
+    var b = builds[id]
+    if (!b || typeof b !== "object" || typeof b.ref !== "string" || b.ref === "") continue
+    out[id] = { "ref": b.ref, "compat": typeof b.compat === "string" && COMPAT_WORDS.hasOwnProperty(b.compat) ? b.compat : "" }
+    kept++
+  }
+  return kept ? out : null
 }
 
 // How likely a release loads on a client, in words (design doc §6.3): `info`'s compat.
@@ -1504,11 +1525,18 @@ function addonPage(input) {
   var nowMs = typeof i.nowMs === "number" ? i.nowMs : Date.now()
   var listTargets = i.lists && Array.isArray(i.lists.targets) ? i.lists.targets : []
   var ref = str(i.ref) || (info ? info.ref : "")
-  // Its installed records: the same name, and the same ref when the page knows one.
+  // Each client's own build of a catalog name with a build per client family
+  // (omad-8c50i.59): what its line installs, judges and versions. The page's own ref (its
+  // title, its source, its notes) stays the one it was opened with.
+  var builds = info && info.builds ? info.builds : null
+  var ownBuild = function(id) { return builds && builds.hasOwnProperty(id) ? builds[id] : null }
+  // Its installed records: the same name, and the same ref when the page knows one, or
+  // that client's own build.
   var records = []
   listTargets.forEach(function(t) {
+    var own = ownBuild(t.id)
     t.addons.forEach(function(a) {
-      if (a.name === name && (!ref || !a.ref || a.ref === ref)) records.push({ "t": t, "a": a })
+      if (a.name === name && (!ref || !a.ref || a.ref === ref || (own !== null && a.ref === own.ref))) records.push({ "t": t, "a": a })
     })
   })
   if (!ref && records.length) ref = str(records[0].a.ref)
@@ -1546,27 +1574,34 @@ function addonPage(input) {
     act("restore", "installed.action.restore", 0xF006F)
     act("remove", "installed.action.remove", 0xF01B4)
     // Versions, where they hold something to choose (omad-8c50i.49): releases its source
-    // lists, the way back to stable from another channel, or the undo of an update.
+    // lists, the way back to stable from another channel, or the undo of an update; all
+    // of it judged on the record's own ref (omad-8c50i.59: that client's build).
+    var lineRef = str(rec.a.ref) || ref
     var following = rec.a.channel || "stable"
-    if (ref && (listsReleases(ref) || following !== "stable" || standingUndo(runs, rec.t.id, name)))
-      act("versions", CHANNEL_SOURCES[sourceKind(ref)] || following !== "stable" ? "page.versions.hint" : "page.versions.hint.no_channels", 0xF03D6)
+    if (lineRef && (listsReleases(lineRef) || following !== "stable" || standingUndo(runs, rec.t.id, name)))
+      act("versions", CHANNEL_SOURCES[sourceKind(lineRef)] || following !== "stable" ? "page.versions.hint" : "page.versions.hint.no_channels", 0xF03D6)
     var meta = [rec.a.version ? copy("page.installed", { "version": rec.a.version }) : copy("page.installed.unknown")]
     if (row.updateAvailable && rec.a.latest) meta.push(copy("page.update", { "version": rec.a.latest }))
     if (rec.a.channel && rec.a.channel !== "stable") meta.push(copy("page.channel", { "channel": rec.a.channel }))
     clients.push({
-      "key": "c/" + rec.t.id, "target": rec.t.id, "client": client, "installed": true, "row": row,
+      "key": "c/" + rec.t.id, "target": rec.t.id, "ref": lineRef, "client": client, "installed": true, "row": row,
       "meta": meta.join(" · "), "chips": row.chips, "band": row.band, "glyph": row.glyph,
       "primary": row.problem ? "reinstall" : (row.updateAvailable ? "update" : ""), "actions": actions
     })
   })
   // Where it is not installed: how likely the newest release loads there, when `info`
-  // said, and Install here where it likely does.
+  // said, and Install here where it likely does. A client with a build of its own
+  // (omad-8c50i.59) is judged, installed and versioned by that build; one the CLI could
+  // not read has no verdict there, unless it is the page's own ref.
   var compat = info && info.latest ? info.latest.compat : {}
   statusTargets.forEach(function(t) {
     if (seen[t.id] || t.missing === true) return
-    var verdict = compat.hasOwnProperty(t.id) ? str(compat[t.id]) : ""
+    var own = ownBuild(t.id)
+    var lineRef = own !== null ? own.ref : ref
+    var verdict = own !== null && own.compat ? own.compat
+      : (own === null || own.ref === ref) && compat.hasOwnProperty(t.id) ? str(compat[t.id]) : ""
     var works = verdict === "verified" || verdict === "declared" || verdict === "likely"
-    var installable = !!ref && works
+    var installable = !!lineRef && works
     var actions = installable ? [{ "name": "install", "text": copy("page.install_here"), "glyph": String.fromCodePoint(0xF0415),
       "tooltip": withKey(copy("page.install_here"), "install", "page") }] : []
     // A version of its own choosing (1n2p.24), only where there is one (omad-8c50i.49):
@@ -1574,12 +1609,12 @@ function addonPage(input) {
     // not made for this client and an older release may be (README's look-back). No
     // verdict yet, or none, offers nothing.
     var versionsWord = ""
-    if (ref && name && works && listsReleases(ref)) versionsWord = "page.versions.choose"
-    else if (ref && name && (verdict === "unlikely" || verdict === "blocked") && sourceKind(ref) === "gh") versionsWord = "page.versions.older"
+    if (lineRef && name && works && listsReleases(lineRef)) versionsWord = "page.versions.choose"
+    else if (lineRef && name && (verdict === "unlikely" || verdict === "blocked") && sourceKind(lineRef) === "gh") versionsWord = "page.versions.older"
     if (versionsWord) actions.push({ "name": "versions", "text": copy(versionsWord), "glyph": String.fromCodePoint(0xF03D6),
       "tooltip": withKey(copy(versionsWord), "versions", "page") })
     clients.push({
-      "key": "c/" + t.id, "target": t.id, "client": t.displayName || t.id, "installed": false, "row": null,
+      "key": "c/" + t.id, "target": t.id, "ref": lineRef, "client": t.displayName || t.id, "installed": false, "row": null,
       "meta": copy("page.not_installed") + (COMPAT_WORDS.hasOwnProperty(verdict) ? " · " + copy(COMPAT_WORDS[verdict]) : ""),
       "chips": [], "band": "", "glyph": 0, "primary": installable ? "install" : "", "actions": actions
     })
@@ -1660,8 +1695,10 @@ function addonPage(input) {
       "text": copy(r.state === "undone" ? "page.change.undone" : "page.change", { "title": r.title, "when": whenText(r.at, nowMs) }) }
   })
 
-  // Its Versions on one client, when `v` opened them: lines after the client lines.
-  var versions = addonVersions(i, name, ref, records, statusTargets, nowMs, clients.length)
+  // Its Versions on one client, when `v` opened them: lines after the client lines, read
+  // and installed by that line's own build (omad-8c50i.59), else the page's ref.
+  var openOn = clients.filter(function(c) { return c.target === str(i.versionsFor) })[0] || null
+  var versions = addonVersions(i, name, openOn && openOn.ref ? openOn.ref : ref, records, statusTargets, nowMs, clients.length)
 
   // The release notes the page's read brought, newest first, lines after the Versions'
   // (omad-z3ur): each version, its age, its whole text as the CLI sent it (omad-8c50i.42:
@@ -2229,14 +2266,18 @@ function installTargets(result, statusTargets, lists) {
   return targetsFor(result, statusTargets, installedOf(result, lists))
 }
 
-// installTargets, with the result's installedOf already found.
+// installTargets, with the result's installedOf already found. Each target's `ref` is
+// what an install there takes: that client's own build when the catalog has one for it
+// (the result's `builds`, omad-8c50i.59), else the result's ref.
 function targetsFor(result, statusTargets, installed) {
   var hints = result && result.hints ? result.hints : {}
+  var builds = result && result.builds && typeof result.builds === "object" ? result.builds : {}
   return liveTargets(statusTargets).map(function(t) {
     var hint = hints.hasOwnProperty(t.id) ? hints[t.id] : "unknown"
     var client = str(t.displayName) || str(t.id)
     var has = installed.some(function(i) { return i.id === t.id })
-    return { "id": t.id, "client": client, "hint": hint, "installed": has,
+    var own = builds.hasOwnProperty(t.id) && typeof builds[t.id] === "string" && builds[t.id] !== "" ? builds[t.id] : ""
+    return { "id": t.id, "client": client, "hint": hint, "installed": has, "ref": own || str(result && result.ref),
       "words": has ? copy("search.verdict.installed", { "client": client }) : copy(searchVerdict(hint).word, { "client": client }),
       "eligible": !has && INSTALLABLE_HINTS.indexOf(hint) >= 0 }
   })

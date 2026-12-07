@@ -13,7 +13,9 @@
 // Check 14 keeps what the widget copies out of wl-copy's argv, which /proc shows every
 // local account (omad-widget-plugin-3bcbh.5). Check 15 keeps every child in the desktop
 // session's environment: nothing the widget holds (a setting, an answer) can set a
-// child's variables (omad-widget-plugin-3bcbh.3).
+// child's variables (omad-widget-plugin-3bcbh.3). Check 17 keeps every ref the widget
+// installs, or lists the releases of, one the CLI gave, never typed text
+// (omad-8c50i.59).
 // The plugin-id literal (check 8) is scanned again, over every QML and JS file under
 // omarchy/, in tests/omarchy_widget.rs.
 
@@ -283,6 +285,128 @@ function checkOwnFolder(files) {
   const classify = functionBody(model, "classifyCliArgv")
   if (!classify || !/if \(OWN_FOLDER_PATHS\.indexOf\(path\) !== -1\) \{\s*verdict\.reason = "own_folder"\s*return verdict/.test(classify.body)) {
     out.push(violation("Model.js", classify ? classify.line : 1, "classifyCliArgv does not refuse the widget's own folder (OWN_FOLDER_PATHS)"))
+  }
+  return out
+}
+
+// 17. A ref from the CLI's data (omad-8c50i.59): a ref the widget installs, or lists the
+// releases of, is one the CLI gave (M3-D2). In runtime QML, outside the service that only
+// receives them, each `"ref":` slot of a `run(` call, and the ref arguments of
+// `installEach(` (its first, and its fourth, a map of refs by client) and
+// `readAddonReleases(` (its first), read a `.ref` property of the CLI's data (`row.ref`,
+// `line.ref`, `page.ref`, a target's `t.ref`), never a text field, a query or a literal.
+// A map of refs is a name its file declares empty and fills only with such reads.
+const REF_READ = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\.ref$/
+
+// The top-level `?`, `:` and `||` of `e`, at their indexes (strings and brackets skipped).
+function topLevelMarks(e) {
+  const marks = []
+  let depth = 0
+  let quote = ""
+  for (let i = 0; i < e.length; i++) {
+    const c = e[i]
+    if (quote) {
+      if (c === "\\") i++
+      else if (c === quote) quote = ""
+    } else if (c === '"' || c === "'" || c === "`") quote = c
+    else if ("([{".includes(c)) depth++
+    else if (")]}".includes(c)) depth--
+    else if (depth === 0 && (c === "?" || c === ":")) marks.push([i, c])
+    else if (depth === 0 && c === "|" && e[i + 1] === "|") marks.push([i++, "||"])
+  }
+  return marks
+}
+
+// The parts of `expr` that can be its value: each branch of a top-level `cond ? a : b`
+// (never its condition), else each side of a top-level `||`, parentheses around the
+// whole taken off.
+function valueBranches(expr) {
+  let e = expr.trim()
+  while (e.startsWith("(") && balanced(e, 0) === e) e = e.slice(1, -1).trim()
+  const marks = topLevelMarks(e)
+  const q = marks.findIndex((m) => m[1] === "?")
+  if (q >= 0) {
+    let open = 0
+    for (let k = q + 1; k < marks.length; k++) {
+      if (marks[k][1] === "?") open++
+      else if (marks[k][1] === ":" && open-- === 0) {
+        return valueBranches(e.slice(marks[q][0] + 1, marks[k][0])).concat(valueBranches(e.slice(marks[k][0] + 1)))
+      }
+    }
+    return [e]
+  }
+  const ors = marks.filter((m) => m[1] === "||")
+  if (ors.length === 0) return [e]
+  const parts = []
+  let from = 0
+  for (const [at] of ors) {
+    parts.push(e.slice(from, at))
+    from = at + 2
+  }
+  parts.push(e.slice(from))
+  return parts.flatMap(valueBranches)
+}
+
+const fromTheCli = (expr) => valueBranches(expr).every((b) => REF_READ.test(b) && !/(^|\.)(text|query)(\.|$)/.test(b))
+
+// The expression in `text` from `start` to the first top-level `,`, `;` or line end, or
+// the bracket that closes around it.
+function expressionAt(text, start) {
+  let depth = 0
+  let quote = ""
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      if (c === "\\") i++
+      else if (c === quote) quote = ""
+    } else if (c === '"' || c === "'" || c === "`") quote = c
+    else if ("([{".includes(c)) depth++
+    else if (")]}".includes(c) && depth-- === 0) return text.slice(start, i)
+    else if (depth === 0 && (c === "," || c === ";" || c === "\n")) return text.slice(start, i)
+  }
+  return text.slice(start)
+}
+
+// A call's bracketed arguments, split at their top-level commas.
+function argumentsOf(bracketed) {
+  const inner = bracketed.slice(1, -1)
+  const out = []
+  let at = 0
+  while (at <= inner.length) {
+    const arg = expressionAt(inner, at)
+    out.push(arg)
+    at += arg.length + 1
+  }
+  return out.map((a) => a.trim()).filter((a) => a !== "")
+}
+
+function checkRefs(files) {
+  const out = []
+  const names = qmlNames(files).filter((n) => n !== "Service.qml")
+  for (const c of calls(files, /\.run\(/, names)) {
+    for (const m of c.args.matchAll(/"ref"\s*:\s*/g)) {
+      const value = expressionAt(c.args, m.index + m[0].length)
+      if (!fromTheCli(value)) out.push(violation(c.file, c.line, "a ref slot not read from the CLI's data: " + value.trim()))
+    }
+  }
+  for (const c of calls(files, /\b(?:installEach|readAddonReleases)\(/, names)) {
+    const code = codeOf(files[c.file])
+    if (/function\s+$/.test(code.slice(0, c.match.index))) continue
+    const args = argumentsOf(c.args)
+    if (!args[0] || !fromTheCli(args[0])) out.push(violation(c.file, c.line, "a ref argument not read from the CLI's data: " + (args[0] || "none")))
+    if (!c.match[0].startsWith("installEach") || args.length < 4) continue
+    const map = args[3]
+    if (!/^[A-Za-z_$][\w$]*$/.test(map)) {
+      out.push(violation(c.file, c.line, "a refs map that is no name: " + map))
+      continue
+    }
+    const fills = [...code.matchAll(new RegExp("\\b" + map + "\\s*\\[[^\\]\\n]*\\]\\s*=(?!=)\\s*", "g"))]
+      .map((m) => expressionAt(code, m.index + m[0].length))
+    const assigned = [...code.matchAll(new RegExp("\\b" + map + "\\s*=(?!=)", "g"))].length
+    const declared = new RegExp("\\bvar\\s+" + map + "\\s*=\\s*\\{\\s*\\}").test(code)
+    if (!declared || assigned !== 1 || fills.length === 0 || !fills.every(fromTheCli)) {
+      out.push(violation(c.file, c.line, "a refs map not filled only from the CLI's data: " + map))
+    }
   }
   return out
 }
@@ -995,6 +1119,7 @@ const CHECKS = [
   ["14. the clipboard", checkClipboard],
   ["15. the environment", checkEnvironment],
   ["16. the widget's own folder", checkOwnFolder],
+  ["17. a ref from the CLI's data", checkRefs],
 ]
 
 // ------------------------------------------------------------------ the tests
@@ -1269,6 +1394,18 @@ const PLANTED = [
   ["16. the widget's own folder", checkOwnFolder, "a classifier that lets a fix remove the panel",
     replaced(REAL, "Model.js", 'var OWN_FOLDER_PATHS = ["omarchy install", "omarchy remove"]', 'var OWN_FOLDER_PATHS = ["omarchy install"]'),
     /OWN_FOLDER_PATHS is not exactly/],
+  ["17. a ref from the CLI's data", checkRefs, "Search's install into a client takes the field's text",
+    replaced(REAL, "views/SearchView.qml", '"ref": line && line.ref ? line.ref : row.ref', '"ref": field.text'),
+    /SearchView\.qml:\d+: a ref slot not read from the CLI's data: field\.text/],
+  ["17. a ref from the CLI's data", checkRefs, "Install here falls back to a literal",
+    replaced(REAL, "views/AddonPage.qml", '"ref": line.ref || page.ref', '"ref": line.ref || "gh:o/x"'),
+    /a ref slot not read from the CLI's data/],
+  ["17. a ref from the CLI's data", checkRefs, "Versions read the page's query",
+    replaced(REAL, "views/AddonPage.qml", "svc.readAddonReleases(line.ref || page.ref, page.name)", "svc.readAddonReleases(line.ref || query, page.name)"),
+    /a ref argument not read from the CLI's data: line\.ref \|\| query/],
+  ["17. a ref from the CLI's data", checkRefs, "every client's ref filled from the field's text",
+    replaced(REAL, "views/SearchView.qml", "refs[t.id] = t.ref", "refs[t.id] = field.text"),
+    /a refs map not filled only from the CLI's data: refs/],
 ]
 
 describe("each scan catches its planted violation", () => {

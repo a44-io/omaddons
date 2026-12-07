@@ -6,6 +6,7 @@ import qs.Commons
 import "../.."
 import "../../Model.js" as Model
 import "Versions.js" as Versions
+import "Fixtures.js" as Fixtures
 import "../../Store.js" as Store
 
 // The Updates and Installed views inside the frame (pipeline step 4). Against a stub
@@ -126,9 +127,10 @@ TestCase {
       property var folders: []
       // The panel's settings as the shell applied them (the settings sheet reads them).
       property var settings: ({})
-      // Search's "Every client it works on" (omad-3rre): every installEach call.
+      // Search's "Every client it works on" (omad-3rre): every installEach call, with each
+      // client's own build (omad-8c50i.59).
       property var eachInstalls: []
-      function installEach(ref, addon, ids) { eachInstalls = eachInstalls.concat([[ref, addon, ids]]); return "" }
+      function installEach(ref, addon, ids, refs) { eachInstalls = eachInstalls.concat([[ref, addon, ids, refs]]); return "" }
 
       function readBackupsDetail(target) { detailReads = detailReads.concat([target]) }
       function clearBackupsDetail() { detailClears++; backupsDetail = null }
@@ -2296,6 +2298,116 @@ TestCase {
     compare(svc.releaseReads.length, 2)
   }
 
+  // omad-8c50i.59: BugGrabber, a catalog name with a build per client family, on the
+  // binary's retail and 3.3.5a home with nothing installed: what the catalog and `info`
+  // said there (`builds`).
+  function variantScene() {
+    svc.targets = Model.reduceStatus(JSON.parse(Fixtures.text("status-variants")), Date.now()).targets
+    svc.lists = { "targets": [] }
+  }
+
+  // Search showing BugGrabber's result for `query` in the scope, as the catalog gave it.
+  function searchBugGrabber(query) {
+    var field = findChild(content(), "searchField")
+    keyClick("s")
+    tryVerify(function() { return field.activeFocus })
+    field.text = query
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return !field.activeFocus })
+    svc.search = { "selection": { "query": query, "target": view.filter }, "skipped": [], "query": query,
+      "rows": Model.reduceSearch(JSON.parse(Fixtures.text("search-catalog-variants"))).rows.filter(function(r) { return r.name === "BugGrabber" }) }
+    tryVerify(function() { return content().rows.length === 1 && content().rows[0].name === "BugGrabber" })
+  }
+
+  function variantInfo(name) {
+    var data = Model.reduceInfo(JSON.parse(Fixtures.text(name)))
+    return { "selection": { "ref": data.ref }, "failed": "", "data": data }
+  }
+
+  function test_each_client_installs_and_versions_its_own_build() {
+    var MODERN = "wowace:bug-grabber"
+    var R152 = "wowace:bug-grabber#r152"
+    variantScene()
+    keyClick("3")
+    searchBugGrabber("bug")
+    compare(json(content().rows[0].targets.map(function(t) { return [t.id, t.ref, t.eligible] })),
+      json([["retail", MODERN, true], ["wotlk", R152, true]]))
+    // Its page under All: each line its own build's verdict and buttons.
+    keyClick("j")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    compare(json(svc.infoReads), json([MODERN]))
+    svc.addonInfo = variantInfo("info-variants")
+    compare(json(page.rows.map(function(l) { return [l.target, l.meta, l.ref, l.actions.map(function(a) { return a.name })] })), json([
+      ["retail", "not installed · probably works here", MODERN, ["install", "versions"]],
+      ["wotlk", "not installed · probably works here", R152, ["install"]]]))
+    // The 3.3.5a line: Install here takes r152; `v` has nothing to choose there.
+    keyClick("j")
+    keyClick("j")
+    compare(view.cursor, 1)
+    keyClick("v")
+    compare([findChild(view, "toastLine").text, page.versionsFor, svc.releaseReads.length], ["No versions to choose here", "", 0])
+    keyClick("i")
+    compare(json(svc.runs[0]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
+    keyClick("h")
+    compare(view.pages.length, 0)
+
+    // Opened by r152 (as the 3.3.5a scope's search names it): retail's line is the modern
+    // build's, with Versions reading that build.
+    verify(view.openAddon("BugGrabber", R152))
+    page = findChild(view, "page").item
+    tryVerify(function() { return svc.infoReads.length === 2 }, 2000, "the page reads about it")
+    compare(svc.infoReads[1], R152)
+    svc.addonInfo = variantInfo("info-variants-r152")
+    compare(json(page.rows.map(function(l) { return [l.target, l.ref, l.actions.map(function(a) { return [a.name, a.tooltip] })] })), json([
+      ["retail", MODERN, [["install", "Install here (i)"], ["versions", "Choose a version to install (v)"]]],
+      ["wotlk", R152, [["install", "Install here (i)"]]]]))
+    compare(page.page.ref, R152, "the page keeps the ref it was opened with")
+    keyClick("j")
+    compare(view.cursor, 0)
+    // Install here on Retail's line installs the modern build.
+    keyClick("i")
+    compare(json(svc.runs[1]), json(["install", { "target": "retail", "ref": MODERN }, "Install BugGrabber", []]))
+    keyClick("v")
+    compare([page.versionsFor, json(svc.releaseReads)], ["retail", json([[MODERN, "BugGrabber"]])])
+    // Its releases land: the modern build's tags, each installed by that build.
+    var releases = Model.reduceInfo(JSON.parse(Fixtures.text("info-releases-modern")))
+    svc.addonReleases = { "selection": { "ref": MODERN }, "data": releases, "failed": "" }
+    tryVerify(function() { return page.page.versions.state === "" && page.page.versions.lines.length === releases.releases.length })
+    compare(page.page.versions.lines[0].title, releases.releases[0].version)
+    while (view.cursor < page.page.versions.lines[0].index) keyClick("j")
+    keyClick(Qt.Key_Return)
+    compare(json(svc.runs[2].slice(0, 2)), json(["install_version", { "target": "retail", "version": releases.releases[0].version, "ref": MODERN }]))
+    keyClick("v")
+    keyClick("h")
+    compare(view.pages.length, 0)
+
+    // Search's + under All: the 3.3.5a client gets r152; every client, each its own.
+    keyClick("i")
+    var search = content()
+    verify(search.chooserOpen, "the chooser")
+    compare(json(search.chooserChoices.map(function(c) { return c.words })),
+      json(["Every client it works on (2)", "Works on Retail", "Works on Wrath 3.3.5a private server"]))
+    keyClick("j")
+    keyClick("j")
+    keyClick("j")
+    compare(search.chooserCursor, 2)
+    keyClick(Qt.Key_Return)
+    compare(json(svc.runs[3]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
+    keyClick("i")
+    keyClick("j")
+    compare(content().chooserCursor, 0)
+    keyClick(Qt.Key_Return)
+    compare(json(svc.eachInstalls), json([[MODERN, "BugGrabber", ["retail", "wotlk"], { "retail": MODERN, "wotlk": R152 }]]))
+
+    // The 3.3.5a client chosen in the client dropdown: `i` installs r152 there too.
+    view.setFilter("wotlk")
+    searchBugGrabber("bug")
+    keyClick("j")
+    keyClick("i")
+    compare(json(svc.runs[4]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
+  }
+
   // omad-8c50i.51: a page with no web page shows nothing at the back row's end, and its
   // `w` says why and launches nothing; its `y` still copies its source. Before a pasted
   // link's page knows its ref, `y` says there is nothing to copy.
@@ -2666,7 +2778,8 @@ TestCase {
     keyClick("j")
     compare(search.chooserCursor, 0)
     keyClick(Qt.Key_Return)
-    compare(json(svc.eachInstalls), json([["wowi:23056", "Details!", ["era", "retail"]]]))
+    // No build per client: each client's ref is the result's.
+    compare(json(svc.eachInstalls), json([["wowi:23056", "Details!", ["era", "retail"], { "era": "wowi:23056", "retail": "wowi:23056" }]]))
     compare(svc.runs.length, 0)
     verify(!findChild(search, "chooser").visible)
     // One client it works on: no such line.

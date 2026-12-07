@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Twelve player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Thirteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -20,6 +20,12 @@ import "JourneyLog.js" as JourneyLog
 //      errors marked as seen.
 //   J3 find and install: Search, a result's verdict, Every client it works on, one plan
 //      sheet naming the dependency it adds, each client's plan applied in turn.
+//   J3c find and install a catalog addon with a build per client (omad-8c50i.59): BugGrabber
+//      under All, on Retail and a 3.3.5a client; its page judges each client's line by that
+//      client's own build (r152 on the 3.3.5a client, with no versions to choose there);
+//      Retail's Versions list the modern build's tags; Install here on the 3.3.5a line
+//      previews r152, cancelled; Every client it works on previews and applies each
+//      client's own build.
 //   J4 undo yesterday: History, the change's page, its undo previewed and applied.
 //   J4b restore all settings, then undo it (omad-8c50i.57): Backups, a backup's Restore
 //      settings, all of them; the plan sheet and the result say nothing of restarting the
@@ -62,7 +68,7 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J4, J4b, J8, J9, J10, J11 and J12 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J8, J9, J10, J11 and J12 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -136,7 +142,8 @@ TestCase {
   // Each journey at 400 px with the text zoomed to 1.5 (design doc §5.6).
   function test_every_journey_at_400_with_the_text_zoomed() {
     var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyAfterSession(400, false) },
-      function() { journeyFindAndInstall(400, false) }, function() { journeyUndoYesterday(400, false) },
+      function() { journeyFindAndInstall(400, false) }, function() { journeyBuildsPerClient(400, false) },
+      function() { journeyUndoYesterday(400, false) },
       function() { journeyRestoreThenUndo(400, false) },
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
@@ -572,6 +579,191 @@ TestCase {
 
   function test_j3_search_for_an_unknown_dependency_540() { searchForAnUnknownName(540) }
   function test_j3_search_for_an_unknown_dependency_400() { searchForAnUnknownName(400) }
+
+  // ---- J3c find and install a catalog addon with a build per client (omad-8c50i.59)
+
+  // The plan id of the binary's preview `name`.
+  function planOf(name) { return JSON.parse(Fixtures.text(name)).data.plan_id }
+
+  function journeyBuildsPerClient(width, mouse) {
+    var MODERN = "wowace:bug-grabber"
+    var R152 = "wowace:bug-grabber#r152"
+    var WOTLK = "Wrath 3.3.5a private server"
+    journal("J3c find and install a catalog addon with a build per client", width, mouse)
+    log.step("open Search")
+    // The binary's retail and 3.3.5a home, BugGrabber's builds read from its catalog.
+    var answers = quiet("status-variants")
+    answers.search = the("search-catalog-variants")
+    answers.info = the("info-variants")
+    answers.releases = the("info-releases-modern")
+    begin(width, answers)
+    if (mouse) click(child("tab_search"))
+    else key("3")
+    settle(answers)
+    log.compare(frame.view, "search", "Search")
+    log.sees("Search")
+
+    log.step("find BugGrabber: a build of its own for each client")
+    var search = searchFor("buggrabber", mouse, answers)
+    var at = -1
+    for (var i = 0; i < search.rows.length; i++) if (search.rows[i].name === "BugGrabber") at = i
+    log.verify(at >= 0, "BugGrabber is a result")
+    log.compare(search.rows[at].targets.map(function(t) { return [t.client, t.words, t.ref, t.eligible] }), [
+      ["Retail", "Works on Retail", MODERN, true], [WOTLK, "Works on " + WOTLK, R152, true]],
+      "works on both clients, each by its own build")
+    log.sees("Search's results")
+
+    log.step("its page: each client's line judged by its own build")
+    var page = openResult("BugGrabber", mouse)
+    settle(answers)
+    waitFor(function() { return page.page.state === "" && page.page.clients.length === 2 }, 2000, "the read lands")
+    log.compare(ran("info").map(function(l) { return words(l.command) }), [["info", "--changelog", "--", MODERN]],
+      "the page's own read, by the ref it was opened with")
+    var here = "Install here (i)"
+    var choose = "Choose a version to install (v)"
+    log.compare(page.page.clients.map(function(l) { return [l.client, l.meta, l.actions.map(function(a) { return a.tooltip })] }), [
+      ["Retail", "not installed · probably works here", [here, choose]],
+      [WOTLK, "not installed · probably works here", [here]]],
+      "neither line not made for its client; r152 lists no versions to choose")
+    var retail = child("clientLine_retail", page)
+    if (mouse) pointAt(retail)
+    else walkTo(0)
+    log.compare(shownOn(retail), retail.narrow ? [here] : [here, choose], "Retail's buttons, the first alone where the line is narrow")
+    log.sees("BugGrabber's page, Retail's line")
+
+    log.step("nothing to choose on the 3.3.5a line")
+    var wotlk = child("clientLine_wotlk", page)
+    var reads = ran("info").length
+    if (mouse) pointAt(wotlk)
+    else walkTo(1)
+    log.compare([shownOn(wotlk), findChild(wotlk, "action_versions")], [[here], null], "Install here alone, no Versions")
+    if (!mouse) {
+      key("v")
+      waitFor(function() { return child("toastLine").text === "No versions to choose here" }, 2000, "v says why it opens nothing")
+    }
+    log.compare([page.versionsFor, ran("info").length], ["", reads], "nothing opened, no releases read")
+    log.sees("BugGrabber's page, the 3.3.5a line")
+
+    log.step("Versions on Retail's line: the modern build's tags")
+    if (mouse && retail.narrow) {
+      // At this width a cursored line shows its first button alone (AddonRow's
+      // shownActions): Versions by mouse is proven at 540, and by keys at every width.
+      pointAt(retail)
+      log.compare(shownOn(retail), [here], "Install here alone at this width")
+      log.sees("Retail's line, narrow")
+    } else {
+      if (mouse) {
+        pointAt(retail)
+        click(child("action_versions", retail))
+      } else {
+        walkTo(0)
+        key("v")
+      }
+      var read = null
+      waitFor(function() {
+        read = runningOf("info")
+        return read !== null && words(read.command).indexOf("--releases") !== -1
+      }, 2000, "its releases are read")
+      log.compare(words(read.command), ["info", "--releases", "--", MODERN], "the modern build's releases")
+      settle(answers)
+      waitFor(function() { return page.page.versions.open && page.page.versions.state === "" }, 2000, "its releases land")
+      log.compare(child("versionsHeader", page).title, "Versions on Retail", "Versions open on Retail")
+      var tags = JSON.parse(Fixtures.text("info-releases-modern")).data.releases.map(function(r) { return r.version })
+      log.compare(page.page.versions.lines.map(function(l) { return [l.title, l.meta.split(" · ").slice(-1)[0]] }),
+        tags.map(function(t) { return [t, "probably works here"] }), "each tag, judged for Retail")
+      log.sees("Retail's Versions")
+      if (!mouse) {
+        key("v")
+        waitFor(function() { return !page.page.versions.open }, 2000, "v again closes them")
+        log.compare(frame.cursor, 0, "the cursor back on Retail's line")
+      }
+    }
+
+    log.step("Install here on the 3.3.5a line: r152, previewed, then Cancel")
+    if (mouse) {
+      pointAt(wotlk)
+      click(child("action_install", wotlk))
+    } else {
+      walkTo(1)
+      key("i")
+    }
+    var preview = answerChange("install", "install-variants-wotlk")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), ["install", "-t", "wotlk", "--", R152], "r152, on the 3.3.5a client")
+    var planSheet = child("planSheet")
+    waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks")
+    log.verify(sheet().title.indexOf("Install BugGrabber on ") === 0, "its title: " + sheet().title)
+    noCommandLine(sheet().title)
+    log.sees("the plan sheet")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 2000, "the plan sheet has the keys")
+      key(Qt.Key_Escape)
+    }
+    waitFor(function() { return !planSheet.opened }, 2000, "Cancel closes it")
+    log.compare(ran("apply").length, 0, "nothing installed")
+
+    log.step("back to Search")
+    if (mouse) click(child("backButton"))
+    else key("h")
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Search")
+    log.compare(frame.view, "search", "Search, its results kept")
+    log.sees("Search's results again")
+
+    log.step("Install under All: Every client it works on, each its own build")
+    search = frame.currentView
+    if (mouse) {
+      if (search.scrollsItself) wheelToRow(at)
+      else wheelTo(rowTarget(at))
+      var row = rowTarget(at)
+      pointAt(row)
+      click(child("action_install", row))
+    } else {
+      log.note("the cursor put on row " + at)
+      frame.cursor = at
+      frame.cursorActive = true
+      key("i")
+    }
+    log.verify(search.chooserOpen, "under All, the chooser")
+    log.compare(search.chooserChoices.map(function(c) { return c.words }),
+      ["Every client it works on (2)", "Works on Retail", "Works on " + WOTLK], "every client first, then each")
+    log.sees("the chooser")
+    if (mouse) {
+      laidOut()
+      click(child("chooserTargets", search).itemAt(0))
+    } else {
+      key("j")
+      key(Qt.Key_Return)
+    }
+    var first = answerChange("install", "install-variants-retail")
+    log.compare(words(first.command), ["install", "-t", "retail", "--", MODERN], "Retail's preview: the modern build")
+    var second = answerChange("install", "install-variants-wotlk")
+    log.compare(words(second.command), ["install", "-t", "wotlk", "--", R152], "the 3.3.5a client's preview: r152")
+    var s = sheet()
+    log.verify(s.title.indexOf("Install BugGrabber on ") === 0, "one sheet: " + s.title)
+    log.compare(s.items.map(function(it) { return it.header }).filter(function(h) { return h !== "" }), ["Retail", WOTLK],
+      "a header for each client")
+    log.compare(s.items.map(function(it) { return it.text }), ["BugGrabber v12.1.1 (new)", "BugGrabber r152 (new)"],
+      "each client's own build's version")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.sees("the plan sheet, both clients")
+
+    log.step("Yes: each client's plan applied")
+    confirmSheet(mouse)
+    var applied = answerChange("apply", "install-variants-retail-apply")
+    log.compare(words(applied.command), ["apply", planOf("install-variants-retail")], "Retail's plan")
+    applied = answerChange("apply", "install-variants-wotlk-apply")
+    log.compare(words(applied.command), ["apply", planOf("install-variants-wotlk")], "the 3.3.5a client's plan")
+    settle(answers)
+    var line = resultLine()
+    log.verify(line.indexOf("Installed BugGrabber on ") === 0, "the result: " + line)
+    log.sees("the result")
+  }
+
+  function test_j3c_builds_per_client_by_keys_540() { journeyBuildsPerClient(540, false) }
+  function test_j3c_builds_per_client_by_keys_400() { journeyBuildsPerClient(400, false) }
+  function test_j3c_builds_per_client_by_mouse_540() { journeyBuildsPerClient(540, true) }
+  function test_j3c_builds_per_client_by_mouse_400() { journeyBuildsPerClient(400, true) }
 
   // ---- J4 undo yesterday
 
@@ -1243,8 +1435,9 @@ TestCase {
     return search
   }
 
-  // The result named `name` in Search's results opened, by a click (the wheel bringing a
-  // long list's row into view first) or by the cursor and Enter; its page open.
+  // The result named `name` in Search's results opened, by a click (the wheel bringing its
+  // row into view first: a long list's own, or the frame's content where a shorter list's
+  // row is below the fold) or by the cursor and Enter; its page open.
   function openResult(name, mouse) {
     var search = frame.currentView
     var at = -1
@@ -1252,6 +1445,7 @@ TestCase {
     log.verify(at >= 0, name + " is a result")
     if (mouse) {
       if (search.scrollsItself) wheelToRow(at)
+      else wheelTo(rowTarget(at))
       click(rowTarget(at))
     } else {
       log.note("the cursor put on row " + at)

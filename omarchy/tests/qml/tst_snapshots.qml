@@ -1489,6 +1489,31 @@ TestCase {
     shoot("addon-page-not-made-for-no-versions")
   }
 
+  // omad-8c50i.59: BugGrabber, a catalog name with a build per client family, under All
+  // on a retail and a 3.3.5a home. Each line is judged by its client's own build: both
+  // probably work, neither says not made for this client. The 3.3.5a line's own build,
+  // r152, lists no versions to choose, so its cursored line shows Install here alone
+  // (`page-variant-builds`); Retail's shows Install here and Versions
+  // (`page-variant-builds-forever`).
+  function test_addon_page_with_a_build_per_client() {
+    var scene = { "status": the("status-variants"), "list": { "text": ok("list", { "targets": [] }) },
+      "errors": { "text": ok("errors", { "targets": [] }) }, "backups": { "text": ok("backup list", { "targets": [] }) },
+      "changelog": the("info-variants"), "history": the("history-empty") }
+    open(scene, "installed")
+    frame.openAddon("BugGrabber", "wowace:bug-grabber")
+    settle(scene)
+    var page = findChild(frame, "page").item
+    compare(page.page.state, "")
+    compare(page.page.clients.map(function(l) { return [l.target, l.meta, l.ref, l.actions.map(function(a) { return a.name })] }), [
+      ["retail", "not installed · probably works here", "wowace:bug-grabber", ["install", "versions"]],
+      ["wotlk", "not installed · probably works here", "wowace:bug-grabber#r152", ["install"]]])
+    frame.cursor = 1
+    frame.cursorActive = true
+    shoot("page-variant-builds")
+    frame.cursor = 0
+    shoot("page-variant-builds-forever")
+  }
+
   // Its read still running: the local facts, and "Reading about it…".
   function test_addon_page_reading() {
     var scene = everyday()

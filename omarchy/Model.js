@@ -181,6 +181,7 @@ var oldestCheck = View.oldestCheck
 var installedRow = View.installedRow
 // the addon page
 var reduceInfo = View.reduceInfo
+var buildsOf = View.buildsOf
 var COMPAT_WORDS = View.COMPAT_WORDS
 var addonPage = View.addonPage
 var ADDON_PAGE_CHANGES = View.ADDON_PAGE_CHANGES
@@ -2246,6 +2247,21 @@ function hintsOf(compat) {
   return out
 }
 
+// `search`'s `builds` for a catalog name with a build per client family (omad-8c50i.58):
+// the ref `install <name> -t <id>` resolves to on each client, by id. Only a non-empty
+// string ref is kept; none left, or no map (an older binary sends none), is null.
+function buildRefs(builds) {
+  if (!builds || typeof builds !== "object" || Array.isArray(builds)) return null
+  var out = {}
+  var kept = 0
+  for (var id in builds) {
+    if (!builds.hasOwnProperty(id) || id === "__proto__" || typeof builds[id] !== "string" || builds[id] === "") continue
+    out[id] = builds[id]
+    kept++
+  }
+  return kept ? out : null
+}
+
 // The badge's text: hidden ("") at 0, the count up to 99, then "99+" (past that the
 // number only says "a lot").
 function badgeText(count) {
@@ -2982,7 +2998,9 @@ function reduceSearch(env) {
         "stars": typeof popularity.stars === "number" ? popularity.stars : null,
         "updatedAt": strOrNull(r.updated_at),
         // Every client's hint, by id (one envelope answers for all of them under All).
-        "hints": hintsOf(compat)
+        "hints": hintsOf(compat),
+        // Each client's own build (buildRefs), which an install there takes (targetsFor).
+        "builds": buildRefs(r.builds)
       }
     }),
     "skipped": Array.isArray(env.data.sources_skipped) ? env.data.sources_skipped.slice() : []
@@ -6725,6 +6743,7 @@ if (typeof module !== "undefined") {
     suggestionText: suggestionText,
     problemCount: problemCount,
     reduceInfo: reduceInfo,
+    buildsOf: buildsOf,
     addonPage: addonPage,
     refCopied: refCopied,
     dependencyInstall: dependencyInstall,

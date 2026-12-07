@@ -40,8 +40,13 @@ const DEMUX_KINDS = ["header", "qt", "result", "capped", "end"]
 // The suite's converted journeys: their steps, in order.
 const J1 = ["the panel opens on two clients behind", "Updates", "Update all, previewed", "applied as the rows showed it"]
 const J4 = ["the panel opens", "History", "the change's page", "its undo, previewed in the plan sheet", "Yes: the undo applied"]
+// omad-8c50i.59.
+const J3C = ["open Search", "find BugGrabber: a build of its own for each client", "its page: each client's line judged by its own build",
+  "nothing to choose on the 3.3.5a line", "Versions on Retail's line: the modern build's tags",
+  "Install here on the 3.3.5a line: r152, previewed, then Cancel", "back to Search",
+  "Install under All: Every client it works on, each its own build", "Yes: each client's plan applied"]
 // omad-8c50i.57.
-const J4B = ["the panel opens", "Backups", "Restore settings: all of them", "the restore, previewed in the plan sheet",
+const J4B =["the panel opens", "Backups", "Restore settings: all of them", "the restore, previewed in the plan sheet",
   "Yes: the restore applied", "its undo, previewed in the plan sheet", "Yes: the undo applied"]
 // omad-8c50i.45.
 const J8 = ["the panel opens on Updates", "Settings: Open config.toml", "the panel reopens on its view",
@@ -329,6 +334,7 @@ describe("the suite's own journey logs, from this run", () => {
   const logs = fs.existsSync(SUITE) ? fs.readdirSync(SUITE) : []
   const cases = [
     [/^Journeys\.test_j1_/, 4, [J1]],
+    [/^Journeys\.test_j3c_/, 4, [J3C]],
     [/^Journeys\.test_j4_/, 4, [J4]],
     [/^Journeys\.test_j4b_/, 4, [J4B]],
     [/^Journeys\.test_j8_/, 4, [J8]],
@@ -336,7 +342,7 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j10_/, 4, [J10]],
     [/^Journeys\.test_j11_/, 4, [J11]],
     [/^Journeys\.test_j12_/, 4, [J12]],
-    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J4, J4B, J8, J9, J10, J11, J12]],
+    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J3C, J4, J4B, J8, J9, J10, J11, J12]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

@@ -793,16 +793,21 @@ Item {
   // `targetIds`. `install` lands on one client per command, so each client's preview runs
   // in turn and one sheet shows every plan; Yes applies them in turn, each bound to its
   // own preview (`apply <plan_id>`), the first that does not commit stopping the rest.
-  function installEach(ref, addon, targetIds) {
+  // `refs` (optional), by client id: that client's own build of a catalog name with a
+  // build per client family (omad-8c50i.59), installed there in place of `ref`.
+  function installEach(ref, addon, targetIds, refs) {
     if (!canAct) return incompatibleText || Model.copy("service.not_ready")
     var ids = Array.isArray(targetIds) ? targetIds : []
     if (ids.length < 2) return Model.copy("service.choose_two")
+    var own = refs && typeof refs === "object" && !Array.isArray(refs) ? refs : {}
     var id = eachSerial + 1
     var specs = []
     // The addon by name, never its ref (omad-8c50i.23).
     var label = Model.installWords(String(addon || ""), String(ref || ""))
     for (var i = 0; i < ids.length; i++) {
-      var spec = { "template": "install", "slots": { "target": String(ids[i]), "ref": String(ref || "") },
+      var target = String(ids[i])
+      var build = own.hasOwnProperty(target) && typeof own[target] === "string" && own[target] !== "" ? own[target] : String(ref || "")
+      var spec = { "template": "install", "slots": { "target": target, "ref": build },
         "label": label, "priority": "user", "mode": "match", "shown": [], "each": true, "eachId": id }
       var refusal = trialBuild(spec)
       if (refusal) return refusal

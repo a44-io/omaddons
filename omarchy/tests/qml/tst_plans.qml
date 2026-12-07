@@ -254,6 +254,36 @@ TestCase {
     compare(service.lastResult.line, "retail failed: changed since you looked, so it is shown again; not run on era")
   }
 
+  // omad-8c50i.59: each client's own build of a catalog name with a build per client
+  // family, by client id in `refs`; a client it names with nothing installs `ref`. A plan
+  // gone stale is previewed again with that client's own build.
+  function test_an_install_on_two_clients_previews_each_with_its_own_build() {
+    compare(service.installEach("gh:o/qux", "Qux", ["retail", "era"], { "retail": "gh:o/qux-modern", "era": "" }), "")
+    compare(words(lastRun("install").command), ["install", "-t", "retail", "--", "gh:o/qux-modern"], launchLog())
+    answer(lastRun("install"), "plan-install-two-retail")
+    compare(words(lastRun("install").command), ["install", "-t", "era", "--", "gh:o/qux"], launchLog())
+    answer(lastRun("install"), "plan-install-two-era")
+    compare(sheet().items.map(function(i) { return i.header }), ["retail", "era"])
+    compare(service.confirmYes(), "")
+    var installs = runs("install").length
+    answer(lastRun("apply"), "plan-apply-stale", 1)
+    compare(runs("install").length, installs + 1, "one preview again: " + launchLog())
+    compare(words(lastRun("install").command), ["install", "-t", "retail", "--", "gh:o/qux-modern"], "by its own build")
+  }
+
+  // No map of builds (a list, a string, none): every client installs `ref`, as before.
+  function test_an_install_on_two_clients_without_builds_installs_its_ref_on_each() {
+    var calls = [["gh:o/qux", "Qux", ["retail", "era"], ["gh:o/other"]], ["gh:o/qux", "Qux", ["retail", "era"], "gh:o/other"]]
+    calls.forEach(function(args) {
+      compare(service.installEach.apply(service, args), "")
+      compare(words(lastRun("install").command), ["install", "-t", "retail", "--", "gh:o/qux"], launchLog())
+      answer(lastRun("install"), "plan-install-two-retail")
+      compare(words(lastRun("install").command), ["install", "-t", "era", "--", "gh:o/qux"], launchLog())
+      answer(lastRun("install"), "plan-install-two-era")
+      service.confirmNo()
+    })
+  }
+
   function test_a_moved_release_opens_the_dialog_with_changed_since_you_looked() {
     showList("plan-moved-list")
     answer(updateFoo(), "plan-update-moved")

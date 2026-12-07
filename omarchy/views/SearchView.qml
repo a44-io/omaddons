@@ -274,17 +274,23 @@ Item {
     return true
   }
 
+  // Into client `target`, as that client's own build (omad-8c50i.59): its line in the
+  // row's targets names the ref an install there takes, else the row's ref stands.
   function installInto(target, row) {
     if (!canChange) return false
+    var line = (row.targets || []).filter(function(t) { return t.id === target })[0] || null
     // The view shows no release for a search result: the dialog always opens (M4-D28).
-    return frame.report(svc.run("install", { "target": target, "ref": row.ref }, Model.copy("activity.label.install", { "addon": row.name }), []))
+    return frame.report(svc.run("install", { "target": target, "ref": line && line.ref ? line.ref : row.ref },
+      Model.copy("activity.label.install", { "addon": row.name }), []))
   }
 
   // Every eligible client at once (omad-3rre): each client's preview in turn, one sheet
-  // for all of them, then each plan applied in turn.
+  // for all of them, then each plan applied in turn; each client's its own build.
   function installEverywhere(row) {
     if (!canChange) return false
-    return frame.report(svc.installEach(row.ref, row.name, chooserEligible.map(function(t) { return t.id })))
+    var refs = {}
+    chooserEligible.forEach(function(t) { refs[t.id] = t.ref })
+    return frame.report(svc.installEach(row.ref, row.name, chooserEligible.map(function(t) { return t.id }), refs))
   }
 
   // The chooser's cursor moves among the eligible lines only; it starts on none.
