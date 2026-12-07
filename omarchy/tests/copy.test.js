@@ -61,7 +61,7 @@ function catalog() {
   return JSON.parse(fs.readFileSync(CATALOG, "utf8"))
 }
 
-// Every finding of the eight rules over `files` and `codes`.
+// Every finding of the nine rules over `files` and `codes`.
 function findings(files, codes, errorWords, warningWords) {
   return [
     ...G.qmlFindings(files),
@@ -69,6 +69,7 @@ function findings(files, codes, errorWords, warningWords) {
     ...G.scriptFindings(files, COMMAND_PATHS, KEY_NAMES),
     ...G.unusedFindings(files),
     ...G.ellipsisFindings(files),
+    ...G.settingsSemicolonFindings(files),
     ...G.codeFindings(codes, errorWords, warningWords)
   ]
 }
@@ -290,6 +291,19 @@ describe("each rule catches a planted violation", () => {
       .toEqual([["Words.js", line, "Add a GitHub token…"]])
     const title = Object.assign({}, REAL, { "Words.js": REAL["Words.js"].replace('"title": "GitHub rejected the token"', '"title": "Rejected…"') })
     expect(added(title).filter((k) => k.startsWith("ellipsis"))).toEqual([])
+  })
+
+  // omad-8c50i.76: the settings sheet says one thing per sentence.
+  test("settings-semicolon: a settings word holding a semicolon, with its line", () => {
+    expect(G.settingsSemicolonFindings(REAL)).toEqual([])
+    const one = plant(REAL, "Words.js", "var COPY = {\n", '  "settings.planted.about": "a; b",\n')
+    const line = one["Words.js"].split("\n").findIndex((l) => l.includes('"settings.planted.about"')) + 1
+    expect(G.settingsSemicolonFindings(one).map((f) => [f.file, f.line, f.value])).toEqual([["Words.js", line, "a; b"]])
+    expect(added(one).filter((k) => k.startsWith("settings-semicolon"))).toEqual(['settings-semicolon\tWords.js\t"a; b"'])
+    // A plural pair under settings. is its words too; another table's id is not the sheet's.
+    const pair = plant(REAL, "Words.js", "var COPY = {\n",
+      '  "settings.planted.pair": { "one": "1 client; then", "other": "{n} clients" },\n  "planted.elsewhere": "c; d",\n')
+    expect(G.settingsSemicolonFindings(pair).map((f) => f.value)).toEqual(["1 client; then"])
   })
 
   test("code-without-words: a code of the catalog with no words", () => {

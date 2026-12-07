@@ -1,6 +1,6 @@
 // The words guard's checks (design doc §6.2, omad-e49b), as pure functions over a map
 // of runtime file name to text, so tests/copy.test.js runs each over the real source and
-// over a copy holding one planted violation. Eight rules:
+// over a copy holding one planted violation. Nine rules:
 //
 // - qml-literal: a QML `text:`, `tooltipText:`, `placeholderText:` or `heading:` binding,
 //   or the `Accessible.name:` or `Accessible.description:` a screen reader says
@@ -48,6 +48,11 @@
 // modifier it starts with ("Ctrl+"), or the arguments of a diagnostic (`refuse(…)`,
 // `Error(…)`), of `console.warn(…)` and `console.log(…)`, or of Service's `cantRun(…)`,
 // which only logs its detail.
+//
+// And one for the settings sheet's voice (omad-8c50i.76):
+//
+// - settings-semicolon: a COPY word under a `settings.` id holding ";". The sheet says one
+//   thing per sentence (omad-8c50i.41, omad-8c50i.54).
 //
 // A finding is `{rule, file, line, value}`; its key, `rule \t file \t JSON(value)`, is
 // what the allowlist (tests/copy_allowlist.txt) holds.
@@ -468,6 +473,28 @@ function ellipsisFindings(files) {
   return out
 }
 
+// Rule settings-semicolon over COPY (omad-8c50i.76): a word of the settings sheet, an id
+// under `settings.`, holding ";". Each description says one thing per sentence. Only the
+// words are read, never a slot's value (a path, a client's name).
+function settingsSemicolonFindings(files) {
+  const out = []
+  const src = files[COPY_HOME] || ""
+  const spans = tableSpans(src, ["COPY"])
+  let id = ""
+  for (const literal of literals(src)) {
+    if (!inside(spans, literal)) continue
+    if (objectKey(src, literal)) {
+      // A plural pair's "one" and "other" keep the id they belong to.
+      if (literal.value.indexOf(".") !== -1) id = literal.value
+      continue
+    }
+    if (id.startsWith("settings.") && literal.value.indexOf(";") !== -1) {
+      out.push({ rule: "settings-semicolon", file: COPY_HOME, line: literal.line, value: literal.value })
+    }
+  }
+  return out
+}
+
 // Rule code-without-words: `catalog` is `robot-docs errors --json`'s envelope.
 function codeFindings(catalog, errorWords, warningWords) {
   const data = (catalog && catalog.data) || {}
@@ -508,6 +535,7 @@ module.exports = {
   namesOutsideCopy,
   unusedFindings,
   ellipsisFindings,
+  settingsSemicolonFindings,
   codeFindings,
   key,
   parseAllowlist
