@@ -2377,21 +2377,91 @@ TestCase {
     shoot("confirm-restore")
   }
 
+  // From an addon whose settings the one backup holds: "From:" said, not offered, and
+  // WeakAuras' settings, with the version that wrote them, first.
   function test_restore_chooser_for_an_addon() {
     var scene = everyday()
     open(scene, "installed")
-    verify(frame.openChooser({ "target": "retail", "addon": "Foo" }))
+    verify(frame.openChooser({ "target": "retail", "addon": "WeakAuras" }))
     settle(scene)
     shoot("chooser-addon")
   }
 
+  // From an addon the backup recorded and holds no settings of (!BugGrabber, never
+  // loaded), the client saying nothing of its settings now: Clear, with its note, at
+  // 540 and at 400 px, where the note wraps (omad-8c50i.62).
+  function test_restore_chooser_clear() {
+    var widths = [540, 400]
+    for (var i = 0; i < widths.length; i++) {
+      closePanel()
+      panelWidth = widths[i]
+      var scene = everyday()
+      open(scene, "installed")
+      verify(frame.openChooser({ "target": "retail", "addon": "!BugGrabber" }))
+      settle(scene)
+      var chooser = findChild(frame, "chooser")
+      compare(chooser.choiceTexts[0], "Clear !BugGrabber's settings")
+      shoot("chooser-addon-clear-" + widths[i])
+    }
+  }
+
+  // From the fixture's backup, which holds WeakAuras's settings and Foo's folder: one
+  // addon's settings or all of them; then which, Foo said to be a folder.
   function test_restore_chooser_for_a_backup() {
     var scene = everyday()
     open(scene, "backups")
     var backups = fixture("backups").data.targets[0].backups
     verify(frame.openChooser({ "target": "retail", "backup": backups[0].id }))
     settle(scene)
+    var chooser = findChild(frame, "chooser")
+    compare(chooser.choiceTexts.length, 2)
     shoot("chooser-backup")
+    chooser.pick(0)
+    compare(chooser.choiceTexts[0], "Foo")
+    shoot("chooser-backup-addons")
+  }
+
+  // A backup holding one addon's settings names it in the first step.
+  function test_restore_chooser_for_a_backup_with_one_addon() {
+    var scene = everyday()
+    var detail = fixture("backups-detail")
+    detail.data.targets[0].backups[0].settings = detail.data.targets[0].backups[0].settings.filter(function(s) { return s.addon === "WeakAuras" })
+    scene.backupsDetail = { "text": text(detail) }
+    open(scene, "backups")
+    var backups = fixture("backups").data.targets[0].backups
+    verify(frame.openChooser({ "target": "retail", "backup": backups[0].id }))
+    settle(scene)
+    compare(findChild(frame, "chooser").choiceTexts[0], "WeakAuras' settings (written by 5.19.2)")
+    shoot("chooser-backup-one-addon")
+  }
+
+  // The -v read failed: all of the client's settings, under why only they are offered.
+  function test_restore_chooser_for_a_backup_read_failed() {
+    var scene = everyday()
+    scene.backupsDetail = { "code": 1, "text": text({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+      "command": "backup list", "exit_code": 1, "partial": false, "data": null, "warnings": [], "commands": [],
+      "error": { "code": "io", "message": "the backups folder could not be read", "fix": null, "fix_argv": null, "alternatives": [],
+        "retryable": false } }) }
+    open(scene, "backups")
+    var backups = fixture("backups").data.targets[0].backups
+    verify(frame.openChooser({ "target": "retail", "backup": backups[0].id }))
+    settle(scene)
+    var chooser = findChild(frame, "chooser")
+    compare([findChild(chooser, "chooserNote").text, chooser.choiceTexts.length], ["Couldn't read which addons' settings it holds.", 1])
+    shoot("chooser-backup-read-failed")
+  }
+
+  // One addon's restore that only moves its files aside, as the CLI previewed it: a clear.
+  function test_sheet_restore_clear() {
+    var scene = everyday()
+    open(scene, "backups")
+    var preview = fixture("restore-addon-clear-preview")
+    scene.backup = { "text": text(preview) }
+    compare(service.run("restore_addon", { "target": "retail", "addon": "!BugGrabber", "backup": preview.data.backup.id },
+      "Restore !BugGrabber's settings"), "")
+    settle(scene)
+    verify(service.confirm !== null && service.confirm.sheet.title === "Clear !BugGrabber's settings on Retail?", "the clear's sheet")
+    shoot("sheet-restore-clear")
   }
 
   // ---------------------------------------------------------------- a change

@@ -202,6 +202,9 @@ Item {
   // The restore chooser's `backup list -v -t`, view-bound: `{selection, data}`.
   property var backupsDetail: null
   property var detailSelection: null
+  // A `-v` answer without `settings` (a binary older than the chooser, omad-8c50i.62) was
+  // warned of: once a session.
+  property bool detailWithoutSettingsWarned: false
   // The spec of the last preview the CLI refused (a restore's `ref_ambiguous` choices
   // rerun it for one folder).
   property var failedPreview: null
@@ -679,6 +682,19 @@ Item {
       "label": selection.target === "" ? Model.copy("activity.read.backups")
         : Model.copy("activity.read.backups_detail", { "owner": Model.possessive(Model.sheetClient(targets, selection.target, "")) })
     })
+  }
+
+  // A binary older than this panel's chooser answers `-v` without `settings`: the chooser
+  // and a backup's page then read `addons` as rc.4 did, which is why they may list an
+  // addon whose settings the backup doesn't hold. Said once a session.
+  function warnDetailWithoutSettings(target) {
+    if (detailWithoutSettingsWarned || !backupsDetail || !backupsDetail.data) return
+    var lacking = backupsDetail.data.targets.some(function(t) {
+      return t.backups.some(function(b) { return b.settings === undefined })
+    })
+    if (!lacking) return
+    detailWithoutSettingsWarned = true
+    console.warn("omaddons: backup list -v for", target, "has no settings field; reading addons as rc.4 did")
   }
 
   // The chooser closed: a late answer is dropped.
@@ -1691,6 +1707,7 @@ Item {
       historyAt = Date.now()
     } else if (r.resource === "backups_detail") {
       backupsDetail = { "selection": r.selection, "data": Model.reduceBackups(env) }
+      warnDetailWithoutSettings(r.selection ? r.selection.target : "")
     } else if (r.resource === "config") {
       config = Model.reduceConfig(env)
       configFailed = config ? "" : Model.copy("settings.omaddons.failed")

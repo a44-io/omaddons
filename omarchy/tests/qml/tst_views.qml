@@ -4312,13 +4312,19 @@ TestCase {
     compare(json(svc.detailReads), json(["retail"]))
   }
 
-  // The `-v` read of retail's backups, with the addon versions that wrote them.
+  // The `-v` read of retail's backups: the newer recorded WeakAuras and DBM, and holds
+  // WeakAuras's settings and those of Foo, a folder no addon omaddons manages owns; DBM
+  // never wrote any (omad-8c50i.62). The older holds the game's own settings only.
   function backupsDetail() {
     var env = backupsEnvelope()
     env.data.targets = [env.data.targets[1]]
     env.data.targets[0].backups[0].addons = [{ "name": "WeakAuras", "folders": ["WeakAuras"], "version": "5.19.2" },
       { "name": "DBM", "folders": ["DBM-Core"], "version": "12.1.14" }]
+    env.data.targets[0].backups[0].settings = [
+      { "addon": "Foo", "folders": ["Foo"], "folders_from": "folder", "captured_version": null },
+      { "addon": "WeakAuras", "folders": ["WeakAuras"], "folders_from": "backup", "captured_version": "5.19.2" }]
     env.data.targets[0].backups[1].addons = []
+    env.data.targets[0].backups[1].settings = []
     return { "selection": { "target": "retail" }, "data": Model.reduceBackups(env) }
   }
 
@@ -4343,24 +4349,84 @@ TestCase {
     compare(findChild(p, "pageTitle").text, "Retail · " + Model.whenText("2099-12-31T22:00:00Z", view.nowMs) + " · made by you")
     compare(findChild(p, "heldState").text, "Reading which addons' settings it holds…")
     svc.backupsDetail = backupsDetail()
+    // Its own settings, in the CLI's order: never DBM, which it recorded without any.
     compare(p.rowCount, 2)
     verify(!findChild(p, "heldState").visible)
-    compare(findChild(findChild(p, "heldAddon_0"), "heldName").text, "WeakAuras 5.19.2")
+    compare([findChild(findChild(p, "heldAddon_0"), "heldName").text, findChild(findChild(p, "heldAddon_0"), "heldNote").text],
+      ["Foo", "A folder omaddons doesn't manage"])
+    verify(findChild(findChild(p, "heldAddon_0"), "heldNote").visible)
+    compare(findChild(findChild(p, "heldAddon_1"), "heldName").text, "WeakAuras 5.19.2")
+    verify(!findChild(findChild(p, "heldAddon_1"), "heldNote").visible)
     // Choosing the addon: Enter does nothing until the cursor is on one.
     keyClick(Qt.Key_Return)
     compare(svc.runs.length, 0)
     keyClick("j")
-    keyClick("k")
-    compare([view.cursor, view.cursorActive], [0, true])
-    verify(findChild(findChild(p, "heldAddon_0"), "restoreHint").visible)
+    keyClick("j")
+    compare([view.cursor, view.cursorActive], [1, true])
+    verify(findChild(findChild(p, "heldAddon_1"), "restoreHint").visible)
     keyClick(Qt.Key_Return)
     compare(json(svc.runs[0]), json(["restore_addon", { "target": "retail", "addon": "WeakAuras", "backup": "01RET00000000000000000000B" },
       "Restore WeakAuras' settings"]))
     compare(json(words(svc.runs[0])), json(["backup", "restore", "-t", "retail", "--addon=WeakAuras", "--", "01RET00000000000000000000B"]))
+    // A folder omaddons doesn't manage: exactly that folder, by `folder:`.
+    keyClick("k")
+    keyClick(Qt.Key_Return)
+    compare(json(svc.runs[1]), json(["restore_addon", { "target": "retail", "addon": "folder:Foo", "backup": "01RET00000000000000000000B" },
+      "Restore Foo's settings"]))
+    compare(json(words(svc.runs[1])), json(["backup", "restore", "-t", "retail", "--addon=folder:Foo", "--", "01RET00000000000000000000B"]))
     // Back to Backups: the page's -v read goes with it.
     keyClick(Qt.Key_Escape)
     verify(page() === null || !findChild(view, "page").visible)
     compare(svc.detailClears, 1)
+  }
+
+  // omad-8c50i.62, the owner's finding 12: a backup of the game's own settings and no
+  // addon's. Its page says so, and Restore settings opens all of them in the plan sheet
+  // (their preview runs), with no chooser and no question before it.
+  function test_a_backup_of_the_games_own_settings_restores_all_of_them_at_once() {
+    backupsReady()
+    keyClick("j")
+    compare(view.cursor, 0)
+    keyClick(Qt.Key_Return)
+    var p = page()
+    compare([p.target, p.backupId], ["era", "01ERA00000000000000000000A"])
+    tryVerify(function() { return json(svc.detailReads) === json(["era"]) }, 1000, "the page reads what its backup holds")
+    var env = backupsEnvelope()
+    env.data.targets = [env.data.targets[0]]
+    env.data.targets[0].backups[0].addons = []
+    env.data.targets[0].backups[0].settings = []
+    svc.backupsDetail = { "selection": { "target": "era" }, "data": Model.reduceBackups(env) }
+    compare([findChild(p, "heldState").text, p.rowCount], ["It holds the game's own settings and no addon's.", 0])
+    verify(findChild(p, "heldState").visible)
+    keyClick("r")
+    verify(!findChild(view, "chooser").opened, "no chooser")
+    compare(json(svc.runs), json([["restore", { "target": "era", "backup": "01ERA00000000000000000000A" }, "Restore all of Classic Era's settings"]]))
+    compare(json(words(svc.runs[0])), json(["backup", "restore", "-t", "era", "--", "01ERA00000000000000000000A"]))
+    // Its manifest unreadable: whose settings it holds is unknown, and the page says so.
+    env.data.targets[0].backups[0].settings = null
+    svc.backupsDetail = { "selection": { "target": "era" }, "data": Model.reduceBackups(env) }
+    compare(findChild(p, "heldState").text, "Couldn't read which addons' settings it holds.")
+  }
+
+  // From a backup the chooser lists nothing until the client's -v read answers, so no
+  // choice appears above the cursor later; then the cursor is on the first.
+  function test_the_chooser_from_a_backup_waits_for_what_it_holds() {
+    svc.targets = [svc.targets[0], Object.assign({}, svc.targets[1], { "running": false })]
+    backupsReady()
+    keyClick("j")
+    keyClick("j")
+    compare(view.cursor, 1)
+    keyClick("r")
+    var chooser = findChild(view, "chooser")
+    verify(chooser.opened)
+    compare([json(chooser.choiceTexts), findChild(chooser, "chooserEmpty").text], ["[]", "Reading backups…"])
+    svc.backupsDetail = backupsDetail()
+    compare(json(chooser.choiceTexts), json(["One addon's settings", "All of Retail's settings"]))
+    compare(chooser.choice, 0)
+    keyClick(Qt.Key_Return)
+    compare(json(chooser.choiceTexts), json(["Foo", "WeakAuras 5.19.2"]))
+    compare(findChild(findChild(chooser, "restoreChoice_0"), "choiceNote").text, "A folder omaddons doesn't manage")
+    compare(svc.runs.length, 0)
   }
 
   function test_a_backup_page_restores_nothing_while_the_game_runs() {

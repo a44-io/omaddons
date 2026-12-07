@@ -1456,6 +1456,23 @@ describe("the mechanisms behind the scans", () => {
     }
   })
 
+  // omad-8c50i.62: a folder's restore names the folder after `folder:` inside the one
+  // `--addon=` element, so a planted folder named like a flag never becomes one; so does
+  // the same name as a plain addon.
+  test("a folder named like a flag stays inside its --addon element", () => {
+    const backup = "01M8Q2VA7K3N5P8R1T4W6X9Y0Z"
+    for (const [folder, element] of [[true, "--addon=folder:--purge"], [false, "--addon=--purge"]]) {
+      const request = M.restoreRequest("retail", backup, "--purge", [], folder)
+      const argv = M.buildArgv(request.template, request.slots, Object.assign({ preview: true }, opts)).argv
+      expect(argv.filter((a) => a.includes("--purge"))).toEqual([element])
+      expect(argv).not.toContain("--purge")
+      // The same argv handed back by the CLI (an alternative, a fix) passes the flag
+      // check: `--addon` is its flag, and nothing irreversible.
+      const handed = ["omaddons"].concat(argv.slice(argv.indexOf("backup")))
+      expect(M.classifyCliArgv(handed)).toMatchObject({ ok: true, path: "backup restore", destructive: true, reason: "" })
+    }
+  })
+
   // A dry run that stored plan `id`, offering exactly its apply.
   const PLAN_ID = "01M8Q2ZZZZZZZZZZZZZZZZZZZZ"
   const previewWith = (id) => ({ ok: true, schema_version: "1.0", tool_version: "0.1.0", command: "update", exit_code: 0, partial: false,

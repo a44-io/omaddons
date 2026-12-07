@@ -4158,86 +4158,308 @@ describe("the Backups view and the restore chooser", () => {
     expect(M.restoreBlocked([{ id: "era", running: false, runningUnknown: false }], "era")).toBe("")
   })
 
-  // 1n2p.29: what a backup holds, from its `-v` read for its client.
-  test("a backup's page: when, size, proof, and the addons whose settings it holds", () => {
+  // omad-8c50i.62: whose settings each backup holds is its `settings` (omad-8c50i.61), never
+  // `addons` (what omaddons managed when it was captured).
+  const T = [{ id: "retail", displayName: "Retail", running: false, runningUnknown: false }]
+  const RUNNING = [{ id: "retail", displayName: "Retail", running: true, runningUnknown: false }]
+  const WHOLE = ["All of Retail's settings", "Your game options, keybindings, macros, chat and every addon's settings", true]
+  const FOLDER_NOTE = "A folder omaddons doesn't manage"
+  const UNREAD = "Couldn't read which addons' settings it holds."
+  const NONE_NOTE = "None of them are in this backup."
+  const CLEAR_NOTE = "Back to the addon's defaults. Undo brings them back."
+  // `settings` entries as the CLI sends them, and `addons` as the fixture's backup recorded them.
+  const WA = (v) => ({ addon: "WeakAuras", folders: ["WeakAuras"], folders_from: "backup", captured_version: v === undefined ? "5.19.2" : v })
+  const FOO = { addon: "Foo", folders: ["Foo"], folders_from: "folder", captured_version: null }
+  const RECORDED = [{ name: "!BugGrabber", folders: ["!BugGrabber"], version: "v12.1.3" },
+    { name: "WeakAuras", folders: ["WeakAuras", "WeakAurasOptions"], version: "5.19.2" }]
+  const IDS = { newer: "01RET00000000000000000000C", older: "01RET00000000000000000000B", oldest: "01RET00000000000000000000A" }
+  const AT = { newer: "2099-12-31T22:00:00Z", older: "2099-12-30T00:00:00Z", oldest: "2099-12-29T00:00:00Z" }
+  const line = (name) => M.whenText(AT[name], NOW) + " · made by you"
+  const from = (name) => "From: " + line(name)
+  // A backup per `{name, settings, addons, restorable}` over `env`'s first, newest first;
+  // a row without `settings` leaves the field out (a binary older than it).
+  const backupsOf = (env, rows) => {
+    const base = env.data.targets[0].backups[0]
+    env.data.targets[0].backups = rows.map((b) => {
+      const out = Object.assign({}, base, { id: IDS[b.name], captured_at: AT[b.name], kind: "manual", trigger: null,
+        restorable: b.restorable !== false, addons: b.addons || RECORDED })
+      if ("settings" in b) out.settings = b.settings
+      else delete out.settings
+      return out
+    })
+    return M.reduceBackups(env)
+  }
+  // Retail's `-v` read answered with `rows`; Backups' own list of the backups `names`.
+  const read = (rows) => ({ selection: { target: "retail" }, data: backupsOf(JSON.parse(JSON.stringify(fixture("backups-detail"))), rows) })
+  const listedOf = (names) => backupsOf(JSON.parse(JSON.stringify(fixture("backups"))), names.map((name) => ({ name })))
+  const PENDING = { selection: { target: "retail" }, data: null }
+  const FAILED = { selection: { target: "retail" }, data: null, failed: "x" }
+  const listsWith = (addons) => ({ targets: [{ id: "retail", addons }] })
+
+  test.each([
+    ["present", [FOO, WA()], [{ addon: "Foo", folders: ["Foo"], foldersFrom: "folder", capturedVersion: null },
+      { addon: "WeakAuras", folders: ["WeakAuras"], foldersFrom: "backup", capturedVersion: "5.19.2" }]],
+    ["empty", [], []],
+    ["null", null, null],
+    ["absent", undefined, undefined],
+    ["entries that are not ones dropped", [null, 3, { addon: "" }, WA()], [{ addon: "WeakAuras", folders: ["WeakAuras"],
+      foldersFrom: "backup", capturedVersion: "5.19.2" }]],
+  ])("reduceBackups keeps a backup's settings: %s", (_, settings, want) => {
+    const env = JSON.parse(JSON.stringify(fixture("backups-detail")))
+    if (settings === undefined) delete env.data.targets[0].backups[0].settings
+    else env.data.targets[0].backups[0].settings = settings
+    const b = M.reduceBackups(env).targets[0].backups[0]
+    expect(b.settings).toEqual(want)
+    expect("settings" in b).toBe(true)
+  })
+
+  test("the real -v read: settings hold WeakAuras and Foo's folder; addons record !BugGrabber too", () => {
+    const b = DETAIL().targets[0].backups[0]
+    expect(b.settings).toEqual([{ addon: "Foo", folders: ["Foo"], foldersFrom: "folder", capturedVersion: null },
+      { addon: "WeakAuras", folders: ["WeakAuras"], foldersFrom: "backup", capturedVersion: "5.19.2" }])
+    expect(b.addons.map((a) => a.name)).toEqual(["!BugGrabber", "WeakAuras"])
+    // The game-only backup of the chooser's scene (finding 12): none, and one file.
+    const only = M.reduceBackups(fixture("backup-game-only-detail")).targets[0]
+    expect([only.id, only.backups[0].settings, only.backups[0].files]).toEqual(["era", [], 1])
+  })
+
+  test.each([
+    ["managed_by_name", { settings: [WA()] }, { name: "WeakAuras" }, "WeakAuras"],
+    ["managed_name_case", { settings: [WA()] }, { name: "weakauras" }, "WeakAuras"],
+    ["managed_not_a_folder_entry", { settings: [FOO] }, { name: "Foo" }, null],
+    ["folder_entry", { settings: [FOO] }, { name: "Foo", folder: true }, "Foo"],
+    ["folder_under_a_recorded_addon", { settings: [Object.assign(WA(), { folders: ["WeakAuras", "WeakAurasOptions"] })] },
+      { name: "WeakAurasOptions", folder: true }, "WeakAuras"],
+    ["folder_case", { settings: [FOO] }, { name: "FOO", folder: true }, "Foo"],
+    ["non_ascii_case_differs", { settings: [Object.assign(WA(), { addon: "Écran" })] }, { name: "écran" }, null],
+    ["not_held", { settings: [WA()] }, { name: "Bar" }, null],
+    ["settings_null", { settings: null }, { name: "WeakAuras" }, null],
+    ["settings_absent", {}, { name: "WeakAuras" }, "WeakAuras"],
+    ["settings_absent_not_recorded", { addons: [] }, { name: "WeakAuras" }, null],
+  ])("heldBy: %s", (_, row, who, want) => {
+    const b = backupsOf(JSON.parse(JSON.stringify(fixture("backups-detail"))), [Object.assign({ name: "newer" }, row)]).targets[0].backups[0]
+    const held = M.heldBy(b, who)
+    expect(held ? held.addon : null).toBe(want)
+    // From a binary older than `settings`, the recorded addon's version only.
+    if (row.settings === undefined && held) expect([held.foldersFrom, held.capturedVersion]).toEqual(["backup", "5.19.2"])
+  })
+
+  test("one restore request by name or by folder, its name one argv element", () => {
+    const opts = { binary: "/opt/omaddons", label: "Test", preview: true }
+    expect(M.restoreRequest("retail", IDS.newer, "WeakAuras", T)).toEqual({ template: "restore_addon",
+      slots: { target: "retail", addon: "WeakAuras", backup: IDS.newer }, label: "Restore WeakAuras' settings" })
+    expect(M.restoreRequest("retail", IDS.newer, "Details", T, true)).toEqual({ template: "restore_addon",
+      slots: { target: "retail", addon: "folder:Details", backup: IDS.newer }, label: "Restore Details' settings" })
+    expect(M.restoreRequest("retail", IDS.newer, "", T).label).toBe("Restore all of Retail's settings")
+    for (const [name, folder, element] of [["WeakAuras", false, "--addon=WeakAuras"], ["Details", true, "--addon=folder:Details"]]) {
+      const r = M.restoreRequest("retail", IDS.newer, name, T, folder)
+      const argv = M.buildArgv(r.template, r.slots, opts).argv
+      expect(argv.filter((a) => a.startsWith("--addon"))).toEqual([element])
+    }
+  })
+
+  // The page and the chooser read the same list (settingsHeld).
+  test.each([
+    ["ready", read([{ name: "newer", settings: [FOO, WA()] }]), "ready", "", [
+      { index: 0, name: "Foo", version: "", folder: true, note: FOLDER_NOTE, text: "Foo" },
+      { index: 1, name: "WeakAuras", version: "5.19.2", folder: false, note: "", text: "WeakAuras 5.19.2" }]],
+    ["game_only", read([{ name: "newer", settings: [] }]), "none", "It holds the game's own settings and no addon's.", []],
+    ["settings_null", read([{ name: "newer", settings: null }]), "failed", UNREAD, []],
+    ["reading", null, "reading", "Reading which addons' settings it holds…", []],
+    ["reading_pending", PENDING, "reading", "Reading which addons' settings it holds…", []],
+    ["reading_another_clients", { selection: { target: "era" }, data: read([{ name: "newer", settings: [] }]).data }, "reading",
+      "Reading which addons' settings it holds…", []],
+    ["failed", FAILED, "failed", UNREAD, []],
+    ["not_in_the_read", read([{ name: "older", settings: [WA()] }]), "failed", UNREAD, []],
+    ["old_binary_addons", read([{ name: "newer" }]), "ready", "", [
+      { index: 0, name: "!BugGrabber", version: "v12.1.3", folder: false, note: "", text: "!BugGrabber v12.1.3" },
+      { index: 1, name: "WeakAuras", version: "5.19.2", folder: false, note: "", text: "WeakAuras 5.19.2" }]],
+  ])("a backup's page lists its settings: %s", (_, detail, state, text, addons) => {
+    const page = M.backupPage(listedOf(["newer"]), detail, "retail", IDS.newer, T, NOW)
+    expect([page.addonsState, page.addonsText, page.addons]).toEqual([state, text, addons])
+    expect(M.backupAddons(detail, "retail", IDS.newer).state).toBe(state)
+  })
+
+  // 1n2p.29: when, how big, what it proves, from the real list and its `-v` read.
+  test("a backup's page: when, size, proof; its own settings, never an addon it only recorded; gone", () => {
     const listed = LISTED()
     const b = listed.targets[0].backups[0]
     const at = Date.parse(b.capturedAt) + 30 * 60000
-    const targets = [{ id: "retail", displayName: "Retail", running: false, runningUnknown: false }]
-    const reading = M.backupPage(listed, null, "retail", b.id, targets, at)
-    expect([reading.header, reading.reason, reading.addonsState, reading.addonsText, reading.blocked]).toEqual(["Retail · 30 min ago · made by you",
-      "“Fixture (bar widget)”", "reading", "Reading which addons' settings it holds…", ""])
+    const reading = M.backupPage(listed, null, "retail", b.id, T, at)
+    expect([reading.header, reading.reason, reading.addonsState, reading.blocked]).toEqual(["Retail · 30 min ago · made by you",
+      "“Fixture (bar widget)”", "reading", ""])
     expect(reading.facts).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d · 5 files · 1\.2 kB$/)
     const detail = { selection: { target: "retail" }, data: DETAIL() }
-    const page = M.backupPage(listed, detail, "retail", b.id, targets, at)
-    expect([page.addonsState, page.addons]).toEqual(["ready", [{ index: 0, name: "WeakAuras", version: "5.19.2", text: "WeakAuras 5.19.2" }]])
-    // Another client's read is not this page's; a read that failed says so.
-    expect(M.backupPage(listed, { selection: { target: "era" }, data: DETAIL() }, "retail", b.id, targets, at).addonsState).toBe("reading")
-    expect(M.backupPage(listed, { selection: { target: "retail" }, data: null, failed: "x" }, "retail", b.id, targets, at).addonsText)
-      .toBe("Couldn't read which addons' settings it holds.")
-    expect(M.backupPage(listed, detail, "retail", b.id, [{ id: "retail", displayName: "Retail", running: true }], at).blocked).toBe("Quit Retail first.")
-    expect(M.backupPage(listed, detail, "retail", "01GONE", targets, at)).toBe(null)
-    expect(M.restoreRequest("retail", b.id, "WeakAuras", targets)).toEqual({ template: "restore_addon",
-      slots: { target: "retail", addon: "WeakAuras", backup: b.id }, label: "Restore WeakAuras' settings" })
-    expect(M.restoreRequest("retail", b.id, "", targets).label).toBe("Restore all of Retail's settings")
+    const page = M.backupPage(listed, detail, "retail", b.id, T, at)
+    expect(page.addons.map((a) => [a.text, a.note])).toEqual([["Foo", FOLDER_NOTE], ["WeakAuras 5.19.2", ""]])
+    expect(M.backupPage(listed, detail, "retail", b.id, RUNNING, at).blocked).toBe("Quit Retail first.")
+    expect(M.backupPage(listed, detail, "retail", "01GONE", T, at)).toBe(null)
   })
 
-  // 1n2p.29, design doc J6: from an addon, `r`, Enter, `y`: the newest backup and the
-  // addon's own settings first; from a backup, one addon's settings or all of them.
-  test("the chooser: the narrow fix first, the backup a choice of its own, nothing while the game runs", () => {
-    const listed = JSON.parse(JSON.stringify(fixture("backups")))
-    const newer = listed.data.targets[0].backups[0]
-    const older = Object.assign({}, newer, { id: "01M72RX8V7R4DP5SRHM7DVXRF1", captured_at: "2026-11-08T13:03:41Z", kind: "auto", trigger: "post_session" })
-    listed.data.targets[0].backups.push(older)
-    const backups = M.reduceBackups(listed)
-    const verbose = JSON.parse(JSON.stringify(fixture("backups-detail")))
-    verbose.data.targets[0].backups.push(Object.assign({}, verbose.data.targets[0].backups[0], { id: older.id, captured_at: older.captured_at,
-      kind: older.kind, trigger: older.trigger, addons: [{ name: "WeakAuras", folders: ["WeakAuras"], version: "5.18.0" }] }))
-    const detail = { selection: { target: "retail" }, data: M.reduceBackups(verbose) }
-    const at = Date.parse(newer.captured_at) + 30 * 60000
-    const targets = [{ id: "retail", displayName: "Retail", running: false, runningUnknown: false }]
-    const base = { origin: "addon", target: "retail", addon: "WeakAuras", backups, detail, statusTargets: targets, nowMs: at }
-    const scope = M.restoreChooser(base)
-    expect([scope.title, scope.start, scope.blocked]).toEqual(["Restore WeakAuras' settings on Retail", 1, ""])
-    expect(scope.choices.map((c) => [c.key, c.text, c.note])).toEqual([
-      ["from", "From: 30 min ago · made by you", ""],
-      ["addon", "WeakAuras' settings (written by 5.19.2)", ""],
-      ["whole", "All of Retail's settings", "Keybindings, macros, chat and every addon's settings"]])
-    expect(scope.choices[1].run).toEqual({ template: "restore_addon", slots: { target: "retail", addon: "WeakAuras", backup: newer.id },
-      label: "Restore WeakAuras' settings" })
-    expect([scope.choices[0].next, scope.choices[2].run.template]).toEqual(["backup", "restore"])
-    // The other backups, newest first, each with the version that wrote the addon's settings.
-    const list = M.restoreChooser(Object.assign({}, base, { step: "backup", backup: newer.id }))
-    expect([list.title, list.start]).toEqual(["Restore WeakAuras' settings from which backup?", 0])
-    expect(list.choices.map((c) => [c.text.replace(/^.*? · /, ""), c.backup])).toEqual([
-      ["made by you · WeakAuras 5.19.2", newer.id], ["after play · WeakAuras 5.18.0", older.id]])
-    expect(M.restoreChooser(Object.assign({}, base, { backup: older.id })).choices[1].text).toBe("WeakAuras' settings (written by 5.18.0)")
-    // Without the -v read, no version yet.
-    expect(M.restoreChooser(Object.assign({}, base, { detail: null })).choices[1].text).toBe("WeakAuras' settings")
-    // From a backup: one addon's settings (which, from its own list) or all of them.
-    const fromBackup = M.restoreChooser({ origin: "backup", target: "retail", backup: older.id, backups, detail, statusTargets: targets, nowMs: at })
-    expect([fromBackup.title, fromBackup.from, fromBackup.choices.map((c) => [c.text, c.next])]).toEqual(["Restore on Retail",
-      "From: " + M.whenText(older.captured_at, at) + " · after play",
-      [["One addon's settings", "addon"], ["All of Retail's settings", ""]]])
-    const which = M.restoreChooser({ origin: "backup", step: "addon", target: "retail", backup: older.id, backups, detail, statusTargets: targets, nowMs: at })
-    expect([which.title, which.choices.map((c) => [c.text, c.run.slots.addon])]).toEqual(["Whose settings, on Retail?", [["WeakAuras 5.18.0", "WeakAuras"]]])
-    // While the game runs, or nobody can tell: nothing restores, the way is still shown.
-    const running = M.restoreChooser(Object.assign({}, base, { statusTargets: [{ id: "retail", displayName: "Retail", running: true }] }))
-    expect([running.blocked, running.choices.map((c) => c.enabled)]).toEqual(["Quit Retail first.", [true, false, false]])
-    // Nothing restorable: says so.
-    const none = JSON.parse(JSON.stringify(fixture("backups")))
-    none.data.targets[0].backups[0].restorable = false
-    const empty = M.restoreChooser(Object.assign({}, base, { backups: M.reduceBackups(none), detail: null }))
-    expect([empty.choices, empty.empty]).toEqual([[], "No backup of Retail can be restored."])
-    expect(M.restoreChooser({ origin: "backup", target: "retail", backup: newer.id, backups: M.reduceBackups(none), statusTargets: targets }).empty)
-      .toBe("This backup can't be restored.")
-    // Backups' own list is read with its view (1n2p.38): from an addon elsewhere, the
-    // chooser's -v read lists the backups; until one answers it waits, never "none".
-    const unread = M.restoreChooser(Object.assign({}, base, { backups: null, detail: { selection: { target: "retail" }, data: null } }))
-    expect([unread.choices, unread.empty]).toEqual([[], "Reading backups…"])
-    expect(M.restoreChooser(Object.assign({}, base, { backups: null })).choices.map((c) => c.key)).toEqual(["from", "addon", "whole"])
-    expect(M.restoreChooser(Object.assign({}, base, { backups: null, detail: { selection: { target: "retail" }, data: null, failed: "x" } })).empty)
-      .toBe("Couldn't read Retail's backups.")
+  // What the chooser shows: its title, `from` and note lines, each choice's text, note and
+  // whether it is on, where the cursor starts, what it says with no choice, and the run
+  // it takes by itself; `runs` each choice's restore as [template, addon slot, backup].
+  const shown = (c) => ({ title: c.title, from: c.from, note: c.note, blocked: c.blocked,
+    choices: c.choices.map((x) => [x.text, x.note, x.enabled]), start: c.start, empty: c.empty, direct: c.direct,
+    runs: c.choices.map((x) => x.run ? [x.run.template, x.run.slots.addon || "", x.run.slots.backup] : null) })
+  const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]))
+  const WHOLE_RUN = (name) => ({ template: "restore", slots: { target: "retail", backup: IDS[name] }, label: "Restore all of Retail's settings" })
+  const fromBackup = (detail, more) => Object.assign({ origin: "backup", backup: IDS.newer, detail }, more)
+  const fromAddon = (detail, more) => Object.assign({ origin: "addon", addon: "WeakAuras", detail }, more)
+
+  test.each([
+    // From a backup: nothing until its client's -v read answers.
+    ["backup_reading", fromBackup(PENDING, { backups: listedOf(["newer"]) }),
+      { title: "Restore on Retail", from: "", choices: [], empty: "Reading backups…", direct: null }],
+    ["backup_not_asked", fromBackup(null), { choices: [], empty: "Reading backups…", direct: null }],
+    // Finding 12: the game's own settings only: all of them, straight to the plan sheet.
+    ["backup_game_only", fromBackup(read([{ name: "newer", settings: [] }])),
+      { from: from("newer"), note: "", choices: [WHOLE], direct: WHOLE_RUN("newer") }],
+    ["backup_game_only_blocked", fromBackup(read([{ name: "newer", settings: [] }]), { statusTargets: RUNNING }),
+      { blocked: "Quit Retail first.", choices: [[WHOLE[0], WHOLE[1], false]], direct: null }],
+    ["navigated_never_direct", fromBackup(read([{ name: "newer", settings: [] }]), { navigated: true }), { choices: [WHOLE], direct: null }],
+    // One held: named in the first step, previewed at once.
+    ["backup_one_entry", fromBackup(read([{ name: "newer", settings: [WA()] }])),
+      { choices: [["WeakAuras' settings (written by 5.19.2)", "", true], WHOLE], start: 0, direct: null,
+        runs: [["restore_addon", "WeakAuras", IDS.newer], ["restore", "", IDS.newer]] }],
+    ["backup_one_folder", fromBackup(read([{ name: "newer", settings: [FOO] }])),
+      { choices: [["Foo's settings", FOLDER_NOTE, true], WHOLE], runs: [["restore_addon", "folder:Foo", IDS.newer], ["restore", "", IDS.newer]] }],
+    ["backup_some", fromBackup(read([{ name: "newer", settings: [FOO, WA()] }])),
+      { title: "Restore on Retail", choices: [["One addon's settings", "", true], WHOLE], start: 0, direct: null }],
+    // Its own list, a folder said so; never !BugGrabber, which it only recorded (finding 16).
+    ["backup_some_addon_step", fromBackup(read([{ name: "newer", settings: [FOO, WA()] }]), { step: "addon", navigated: true }),
+      { title: "Whose settings, on Retail?", from: from("newer"), choices: [["Foo", FOLDER_NOTE, true], ["WeakAuras 5.19.2", "", true]],
+        runs: [["restore_addon", "folder:Foo", IDS.newer], ["restore_addon", "WeakAuras", IDS.newer]] }],
+    ["backup_recorded_without_files", fromBackup(read([{ name: "newer", settings: [WA()] }])),
+      { choices: [["WeakAuras' settings (written by 5.19.2)", "", true], WHOLE] }],
+    ["backup_managed_now_not_held", fromBackup(read([{ name: "newer", settings: [FOO, WA()] }]),
+      { step: "addon", lists: listsWith([{ name: "Bar" }, { name: "WeakAuras" }]) }),
+      { choices: [["Foo", FOLDER_NOTE, true], ["WeakAuras 5.19.2", "", true]] }],
+    // Whose settings it holds is unknown: all of them, and why only they are offered.
+    ["backup_read_failed", fromBackup(FAILED, { backups: listedOf(["newer"]) }),
+      { from: from("newer"), note: UNREAD, choices: [WHOLE], direct: null }],
+    ["backup_read_failed_unlisted", fromBackup(FAILED), { choices: [], empty: "Couldn't read Retail's backups.", direct: null }],
+    ["backup_settings_null", fromBackup(read([{ name: "newer", settings: null }])), { note: UNREAD, choices: [WHOLE], direct: null }],
+    ["backup_not_in_the_read", fromBackup(read([{ name: "older", settings: [] }]), { backups: listedOf(["newer", "older"]) }),
+      { from: from("newer"), note: UNREAD, choices: [WHOLE], direct: null }],
+    ["backup_unrestorable", fromBackup(read([{ name: "newer", settings: [WA()], restorable: false }])),
+      { choices: [], empty: "This backup can't be restored." }],
+    // A binary older than `settings` (rc.4): its `addons`, never the addons managed now.
+    ["backup_old_binary", fromBackup(read([{ name: "newer" }])), { choices: [["One addon's settings", "", true], WHOLE], direct: null }],
+    ["backup_old_binary_addon_step", fromBackup(read([{ name: "newer" }]), { step: "addon", lists: listsWith([{ name: "Bar" }]) }),
+      { choices: [["!BugGrabber v12.1.3", "", true], ["WeakAuras 5.19.2", "", true]] }],
+    ["backup_old_binary_none", fromBackup(read([{ name: "newer", addons: [] }]), { step: "addon", lists: listsWith([{ name: "Bar" }]) }),
+      { choices: [], empty: "No addon's settings to choose." }],
+    // From an addon: nothing until the -v read answers, which says which backup holds it.
+    ["addon_reading", fromAddon(PENDING, { backups: listedOf(["newer"]) }),
+      { title: "Restore WeakAuras' settings on Retail", choices: [], empty: "Reading backups…" }],
+    ["addon_read_failed", fromAddon(FAILED, { backups: listedOf(["newer"]) }), { choices: [], empty: "Couldn't read Retail's backups." }],
+    ["addon_none_restorable", fromAddon(read([{ name: "newer", settings: [WA()], restorable: false }])),
+      { choices: [], empty: "No backup of Retail can be restored." }],
+    // One backup: said, not offered.
+    ["addon_one_backup", fromAddon(read([{ name: "newer", settings: [WA()] }])),
+      { from: from("newer"), choices: [["WeakAuras' settings (written by 5.19.2)", "", true], WHOLE], start: 0, direct: null }],
+    ["addon_newest_holding", fromAddon(read([{ name: "newer", settings: [FOO] }, { name: "older", settings: [WA("5.18.0")] }])),
+      { from: "", choices: [[from("older"), "", true], ["WeakAuras' settings (written by 5.18.0)", "", true], WHOLE], start: 1,
+        runs: [null, ["restore_addon", "WeakAuras", IDS.older], ["restore", "", IDS.older]] }],
+    ["addon_newest_when_none_holds", fromAddon(read([{ name: "newer", settings: [FOO] }, { name: "older", settings: [] }])),
+      { choices: [[from("newer"), "", true], ["Clear WeakAuras' settings", CLEAR_NOTE, true], WHOLE] }],
+    ["addon_held_without_a_version", fromAddon(read([{ name: "newer", settings: [WA(null)] }])), { choices: [["WeakAuras' settings", "", true], WHOLE] }],
+    ["addon_backup_step_marks", fromAddon(read([{ name: "newer", settings: [WA()] }, { name: "older", settings: [WA(null)] },
+      { name: "oldest", settings: [FOO] }]), { step: "backup", navigated: true }),
+      { title: "Restore WeakAuras' settings from which backup?", start: 0, choices: [[line("newer") + " · WeakAuras 5.19.2", "", true],
+        [line("older") + " · WeakAuras' settings", "", true], [line("oldest") + " · none of WeakAuras' settings", "", true]] }],
+    ["addon_backup_step_on_the_chosen", fromAddon(read([{ name: "newer", settings: [WA()] }, { name: "older", settings: [WA(null)] },
+      { name: "oldest", settings: [FOO] }]), { step: "backup", backup: IDS.oldest, navigated: true }), { start: 2 }],
+    ["addon_backup_step_unknown_says_nothing", fromAddon(read([{ name: "newer", settings: null }, { name: "older" }]), { step: "backup" }),
+      { choices: [[line("newer"), "", true], [line("older") + " · WeakAuras 5.19.2", "", true]] }],
+    // A backup without its settings: Clear where the client has some, or nobody said.
+    ["addon_clear", fromAddon(read([{ name: "newer", settings: [WA()] }, { name: "older", settings: [FOO] }]),
+      { backup: IDS.older, navigated: true, lists: listsWith([{ name: "WeakAuras", settingsSaved: true }]) }),
+      { choices: [[from("older"), "", true], ["Clear WeakAuras' settings", CLEAR_NOTE, true], WHOLE], start: 1,
+        runs: [null, ["restore_addon", "WeakAuras", IDS.older], ["restore", "", IDS.older]] }],
+    ["addon_clear_unknown", fromAddon(read([{ name: "newer", settings: [WA()] }, { name: "older", settings: [FOO] }]),
+      { backup: IDS.older, lists: listsWith([{ name: "WeakAuras" }]) }),
+      { choices: [[from("older"), "", true], ["Clear WeakAuras' settings", CLEAR_NOTE, true], WHOLE] }],
+    ["addon_none", fromAddon(read([{ name: "newer", settings: [WA()] }, { name: "older", settings: [FOO] }]),
+      { backup: IDS.older, lists: listsWith([{ name: "weakauras", settingsSaved: false }]) }),
+      { choices: [[from("older"), "", true], ["WeakAuras' settings", NONE_NOTE, false], WHOLE], runs: [null, null, ["restore", "", IDS.older]] }],
+    // All of a client's settings is never taken for one addon's (3a).
+    ["addon_picked_backup_whole_only", fromAddon(read([{ name: "newer", settings: [FOO] }]),
+      { navigated: true, lists: listsWith([{ name: "WeakAuras", settingsSaved: false }]) }),
+      { from: from("newer"), choices: [["WeakAuras' settings", NONE_NOTE, false], WHOLE], direct: null }],
+    ["addon_whole_only_never_direct", fromAddon(read([{ name: "newer", settings: [FOO] }]),
+      { lists: listsWith([{ name: "WeakAuras", settingsSaved: false }]) }), { direct: null }],
+    ["addon_settings_null", fromAddon(read([{ name: "newer", settings: null }])),
+      { note: UNREAD, choices: [["WeakAuras' settings", "", true], WHOLE], direct: null }],
+    ["addon_old_binary", fromAddon(read([{ name: "newer" }])), { choices: [["WeakAuras' settings (written by 5.19.2)", "", true], WHOLE] }],
+    ["addon_old_binary_not_recorded", fromAddon(read([{ name: "newer", addons: [] }])), { choices: [["WeakAuras' settings", "", true], WHOLE] }],
+    // A folder omaddons doesn't manage: restored by `folder:`, never cleared.
+    ["folder_held", fromAddon(read([{ name: "newer", settings: [FOO, WA()] }]), { addon: "Foo", folder: true }),
+      { title: "Restore Foo's settings on Retail", choices: [["Foo's settings", "", true], WHOLE],
+        runs: [["restore_addon", "folder:Foo", IDS.newer], ["restore", "", IDS.newer]] }],
+    ["folder_not_held", fromAddon(read([{ name: "newer", settings: [WA()] }]), { addon: "Foo", folder: true }),
+      { choices: [["Foo's settings", NONE_NOTE, false], WHOLE] }],
+    ["folder_under_a_recorded_addon", fromAddon(read([{ name: "newer", settings: [Object.assign(WA(), { folders: ["WeakAuras", "WeakAurasOptions"] })] }]),
+      { addon: "WeakAurasOptions", folder: true }),
+      { choices: [["WeakAurasOptions' settings (written by 5.19.2)", "", true], WHOLE], runs: [["restore_addon", "folder:WeakAurasOptions", IDS.newer],
+        ["restore", "", IDS.newer]] }],
+    // M3-D29: while the client runs, nothing restores; the way is still shown.
+    ["blocked", fromAddon(read([{ name: "newer", settings: [WA()] }, { name: "older", settings: [WA("5.18.0")] }]), { statusTargets: RUNNING }),
+      { blocked: "Quit Retail first.", choices: [[from("newer"), "", true], ["WeakAuras' settings (written by 5.19.2)", "", false],
+        [WHOLE[0], WHOLE[1], false]], start: 1, direct: null }],
+  ])("the chooser: %s", (_, input, want) => {
+    const out = shown(M.restoreChooser(Object.assign({ target: "retail", statusTargets: T, nowMs: NOW }, input)))
+    expect(pick(out, Object.keys(want))).toEqual(want)
+  })
+
+  test("the chooser over the real reads: the fixture's backup, and the game-only one straight to its sheet", () => {
+    const detail = { selection: { target: "retail" }, data: DETAIL() }
+    const b = detail.data.targets[0].backups[0]
+    const at = Date.parse(b.capturedAt) + 30 * 60000
+    const scope = M.restoreChooser({ origin: "backup", target: "retail", backup: b.id, detail, statusTargets: T, nowMs: at })
+    expect(scope.choices.map((c) => c.key)).toEqual(["one", "whole"])
+    const step = M.restoreChooser({ origin: "backup", step: "addon", target: "retail", backup: b.id, detail, statusTargets: T, nowMs: at })
+    expect(step.choices.map((c) => [c.text, c.note, c.run.slots.addon])).toEqual([["Foo", FOLDER_NOTE, "folder:Foo"],
+      ["WeakAuras 5.19.2", "", "WeakAuras"]])
+    const addon = M.restoreChooser({ origin: "addon", target: "retail", addon: "WeakAuras", detail, statusTargets: T, nowMs: at })
+    expect([addon.from, addon.choices.map((c) => c.text)]).toEqual(["From: 30 min ago · made by you",
+      ["WeakAuras' settings (written by 5.19.2)", "All of Retail's settings"]])
+    // !BugGrabber, recorded and never loaded: no settings to put back, and the client says
+    // it has some now or nobody says, so a backup offers to clear them.
+    const bug = M.restoreChooser({ origin: "addon", target: "retail", addon: "!BugGrabber", detail, statusTargets: T, nowMs: at })
+    expect(bug.choices.map((c) => [c.key, c.text])).toEqual([["clear", "Clear !BugGrabber's settings"], ["whole", "All of Retail's settings"]])
+    const era = { selection: { target: "era" }, data: M.reduceBackups(fixture("backup-game-only-detail")) }
+    const only = era.data.targets[0].backups[0]
+    const eraTargets = [{ id: "era", displayName: "Classic Era", running: false, runningUnknown: false }]
+    expect(M.restoreChooser({ origin: "backup", target: "era", backup: only.id, detail: era, statusTargets: eraTargets }).direct)
+      .toEqual({ template: "restore", slots: { target: "era", backup: only.id }, label: "Restore all of Classic Era's settings" })
+  })
+
+  // omad-8c50i.62: one addon's restore that puts nothing back and moves its files aside is
+  // a clear, however the sheet was opened.
+  test("one addon's restore from a backup without its settings reads as a clear", () => {
+    const targets = [{ id: "retail", key: "", displayName: "Retail" }]
+    const clears = "This backup has none of !BugGrabber's settings, so they go back to the addon's defaults. Undo brings them back."
+    const sheetOf = (env) => {
+      const s = M.confirmSheet("restore_addon", env, CONTEXT, targets)
+      return [s.title.replace(/ from \d{4}-\d\d-\d\d \d\d:\d\d\?$/, " from …?"), s.confirmLabel, s.items.map((i) => i.detail),
+        s.effects.filter((e) => e.kind === "clears").map((e) => e.text)]
+    }
+    expect(sheetOf(fixture("restore-addon-preview"))).toEqual(["Restore WeakAuras' settings on Retail from …?", "Restore WeakAuras' settings",
+      ["2 files replaced, 0 back, 0 added since (moved aside)"], []])
+    expect(sheetOf(fixture("restore-addon-clear-preview"))).toEqual(["Clear !BugGrabber's settings on Retail?", "Clear !BugGrabber's settings",
+      ["0 files replaced, 0 back, 1 added since (moved aside)"], [clears]])
+    // Two addons, one clearing: its line says so, and the sheet stays a restore.
+    const both = JSON.parse(JSON.stringify(fixture("restore-addon-preview")))
+    both.data.addons.push(fixture("restore-addon-clear-preview").data.addons[0])
+    const two = sheetOf(both)
+    expect([two[0], two[1], two[3]]).toEqual(["Restore WeakAuras and !BugGrabber's settings on Retail from …?",
+      "Restore WeakAuras and !BugGrabber's settings", [clears]])
+    // Nothing moved aside and nothing put back is no clear (the CLI refuses that one).
+    const nothing = JSON.parse(JSON.stringify(fixture("restore-addon-clear-preview")))
+    nothing.data.addons[0].files.created_since = 0
+    expect(sheetOf(nothing)[1]).toBe("Restore !BugGrabber's settings")
   })
 
   test("the dry runs read as plan sheets, the version note included", () => {

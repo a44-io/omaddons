@@ -56,6 +56,9 @@ const J3C = ["open Search", "find BugGrabber: a build of its own for each client
 // omad-8c50i.57.
 const J4B =["the panel opens", "Backups", "Restore settings: all of them", "the restore, previewed in the plan sheet",
   "Yes: the restore applied", "its undo, previewed in the plan sheet", "Yes: the undo applied"]
+// omad-8c50i.62.
+const J14 = ["the panel opens", "Backups", "the game-only backup's restore", "Esc", "Retail's backup: one addon's settings",
+  "WeakAuras, previewed", "confirmed"]
 // omad-8c50i.45.
 const J8 = ["the panel opens on Updates", "Settings: Open config.toml", "the panel reopens on its view",
   "the editor's launcher missing: the panel stays to say so", "an addon's page: its web page in the browser",
@@ -357,7 +360,8 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j11_/, 4, [J11]],
     [/^Journeys\.test_j12_/, 4, [J12]],
     [/^Journeys\.test_j13_/, 4, [J13]],
-    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J1F, J3C, J4, J4B, J6, J8, J9, J10, J11, J12, J13]],
+    [/^Journeys\.test_j14_/, 4, [J14]],
+    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J1F, J3C, J4, J4B, J6, J8, J9, J10, J11, J12, J13, J14]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

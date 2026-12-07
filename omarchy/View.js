@@ -2911,30 +2911,81 @@ function restoreBlocked(statusTargets, target) {
   return ""
 }
 
-// The addons whose settings backup `id` holds, from the service's view-bound `backup list
-// -v` read (`{selection, data, failed}`): `{state, addons}`, state "reading" until the
-// read for its client answers, "failed", "none" (it records none) or "ready"; each addon
-// `{name, version}`, the version that wrote its settings.
+// The backup `id` of `target` in a reduced `backup list` (`{targets}`), else null.
+function backupIn(listed, target, id) {
+  var t = targetById(listed && listed.targets, target)
+  for (var i = 0; t && i < t.backups.length; i++) if (t.backups[i].id === id) return t.backups[i]
+  return null
+}
+
+// The addons and folders whose settings `backup` holds, as its page and the chooser list
+// them: each entry of its `settings` (omad-8c50i.61) as `{name, version, folder}`, in the
+// CLI's order, `folder` true for a folder listed alone (restored by `folder:<name>`) and
+// `version` the one that wrote them. From a binary older than `settings`, the addons it
+// recorded, as rc.4 read them; none when its manifest can't be read (`settings: null`).
+function settingsHeld(backup) {
+  if (!backup) return []
+  if (Array.isArray(backup.settings)) {
+    return backup.settings.map(function(s) { return { "name": s.addon, "version": str(s.capturedVersion), "folder": s.foldersFrom === "folder" } })
+  }
+  if (backup.settings === undefined && Array.isArray(backup.addons)) {
+    return backup.addons.map(function(a) { return { "name": a.name, "version": str(a.version), "folder": false } })
+  }
+  return []
+}
+
+// `backup`'s settings entry for `who` (`{name, folder}`), else null (omad-8c50i.62). A
+// managed addon is the entry under its name, ASCII case ignored, that is not a folder
+// listed alone; a folder omaddons doesn't manage is any entry whose folders hold it. From
+// a binary older than `settings`, the addon as the backup recorded it (`addons`, as rc.4
+// read them), so only its version is known; nothing for `settings: null`.
+function heldBy(backup, who) {
+  if (!backup || typeof backup !== "object" || !who) return null
+  var name = asciiLower(str(who.name))
+  if (name === "") return null
+  var named = function(folders) { return folders.some(function(f) { return asciiLower(f) === name }) }
+  if (backup.settings === undefined) {
+    var recorded = Array.isArray(backup.addons) ? backup.addons : []
+    for (var r = 0; r < recorded.length; r++) {
+      var a = recorded[r]
+      if (who.folder === true ? named(a.folders || []) : asciiLower(a.name) === name) {
+        return { "addon": a.name, "folders": a.folders || [], "foldersFrom": "backup", "capturedVersion": a.version || null }
+      }
+    }
+    return null
+  }
+  if (!Array.isArray(backup.settings)) return null
+  for (var i = 0; i < backup.settings.length; i++) {
+    var s = backup.settings[i]
+    if (who.folder === true ? named(s.folders) : s.foldersFrom !== "folder" && asciiLower(s.addon) === name) return s
+  }
+  return null
+}
+
+// The addons and folders whose settings backup `id` holds, from the service's view-bound
+// `backup list -v` read (`{selection, data, failed}`): `{state, addons}`, state "reading"
+// until the read for its client answers, "failed" (the read failed, it doesn't list the
+// backup, or its manifest can't be read), "none" (it holds the game's own settings and no
+// addon's) or "ready"; each `{name, version, folder}` (settingsHeld).
 function backupAddons(detail, target, id) {
   if (!detail || !detail.selection || detail.selection.target !== target) return { "state": "reading", "addons": [] }
   if (detail.failed) return { "state": "failed", "addons": [] }
-  var t = targetById(detail.data && detail.data.targets, target)
-  var addons = []
-  for (var i = 0; t && i < t.backups.length; i++) {
-    if (t.backups[i].id === id && Array.isArray(t.backups[i].addons)) addons = t.backups[i].addons
-  }
-  return { "state": addons.length ? "ready" : "none", "addons": addons }
+  if (!detail.data) return { "state": "reading", "addons": [] }
+  var b = backupIn(detail.data, target, id)
+  if (!b || b.settings === null) return { "state": "failed", "addons": [] }
+  var held = settingsHeld(b)
+  return { "state": held.length ? "ready" : "none", "addons": held }
 }
 
 // A backup's page (design doc §2.4, 1n2p.29), pushed by Enter on its row: its client,
-// when and its kind; when exactly, its size and what it proves; its reason; the addons
-// whose settings it holds, each with the version that wrote them (each takes the cursor:
-// Enter restores that addon's settings from it); Restore settings and Delete. Null when the
-// backup is no longer listed.
+// when and its kind; when exactly, its size and what it proves; its reason; the addons and
+// folders whose settings it holds, each with the version that wrote them and a folder
+// omaddons doesn't manage said so (each takes the cursor: Enter restores that one's
+// settings from it, a folder by `folder:<name>`); Restore settings and Delete. Null when
+// the backup is no longer listed.
 function backupPage(backups, detail, target, id, statusTargets, nowMs) {
   var t = targetById(backups && backups.targets, target)
-  var b = null
-  for (var i = 0; t && i < t.backups.length; i++) if (t.backups[i].id === id) b = t.backups[i]
+  var b = backupIn(backups, target, id)
   if (!b) return null
   var row = backupRow(t, b, 0, nowMs)
   var client = sheetClient(statusTargets, target, "")
@@ -2947,124 +2998,191 @@ function backupPage(backups, detail, target, id, statusTargets, nowMs) {
     "chips": row.chips, "restorable": row.restorable, "busy": row.busy,
     "blocked": row.restorable ? restoreBlocked(statusTargets, target) : "",
     "addonsState": held.state,
-    "addonsText": held.state === "ready" ? "" : copy("backups.page." + held.state),
+    "addonsText": held.state === "ready" ? "" : held.state === "none" ? copy("restore.no_addon_settings") : copy("backups.page." + held.state),
     "addons": held.addons.map(function(a, k) {
-      return { "index": k, "name": a.name, "version": str(a.version), "text": a.name + (a.version ? " " + a.version : "") }
+      return { "index": k, "name": a.name, "version": a.version, "folder": a.folder, "note": a.folder ? copy("restore.folder.note") : "",
+        "text": a.name + (a.version ? " " + a.version : "") }
     })
   }
 }
 
 // A restore from `backup` on `target`, previewed in the plan sheet first: one addon's
-// settings (`addon`), or all of the client's (`addon` "").
-function restoreRequest(target, backup, addon, targets) {
+// settings (`addon`), or all of the client's (`addon` ""). With `folder`, `addon` is a
+// folder's name and the CLI restores exactly that folder (`--addon=folder:<name>`, one
+// argv element whatever the name); the label keeps the plain name.
+function restoreRequest(target, backup, addon, targets, folder) {
   if (addon) {
-    return { "template": "restore_addon", "slots": { "target": target, "addon": addon, "backup": backup },
+    return { "template": "restore_addon", "slots": { "target": target, "addon": (folder === true ? "folder:" : "") + addon, "backup": backup },
       "label": copy("restore.label.addon", { "owner": possessive(addon) }) }
   }
   return { "template": "restore", "slots": { "target": target, "backup": backup },
     "label": copy("restore.label.whole", { "owner": possessive(sheetClient(targets, target, "")) }) }
 }
 
-// The managed addons of `target`, for "One addon's settings…" until the backup's own list
-// is read.
-function managedAddons(lists, target) {
+// Whether `target`'s client has `addon`'s settings now, from Addons' list (its
+// `settingsSaved`, omad-8c50i.74): true, false, or undefined when nobody said.
+function settingsSavedOn(lists, target, addon) {
   var t = targetById(lists && lists.targets, target)
-  return t ? t.addons.map(function(a) { return { "name": a.name, "version": "" } }) : []
+  var name = asciiLower(addon)
+  for (var i = 0; t && Array.isArray(t.addons) && i < t.addons.length; i++) {
+    if (asciiLower(t.addons[i].name) === name) return typeof t.addons[i].settingsSaved === "boolean" ? t.addons[i].settingsSaved : undefined
+  }
+  return undefined
 }
 
-// The restore chooser (design doc §2.4, 1n2p.29): which settings, from which backup.
-// `input`: {origin, step, target, addon, backup, backups, detail, lists, statusTargets,
-// nowMs}. From an addon (origin "addon") it opens on the newest restorable backup with
-// that addon's settings first ("WeakAuras' settings (written by 5.19.2)"), all of the
-// client's settings second, and the backup above them as a choice of its own (step
-// "backup" lists the others, newest first, each with the version of the addon that
-// wrote it). From a backup (origin "backup") it offers one addon's settings (step
-// "addon": which addon) or all of them. Returns {title, from, blocked, choices, start,
-// empty}: each choice {key, text, note, enabled, next, backup, run}, where `next` is the
-// step it opens, `backup` the backup it picks and `run` the restore it previews
-// ({template, slots, label}). The chooser decides no folder, file or version: the CLI's
-// preview does (D7). While the client runs, or nobody can tell, nothing restores
-// (M3-D29).
+// The restore chooser (design doc §2.4, 1n2p.29, omad-8c50i.62): which settings, from
+// which backup. `input`: {origin, step, target, addon, folder, backup, backups, detail,
+// lists, statusTargets, nowMs, navigated}. Per backup it offers for one addon or folder
+// what `backup restore --addon` would do from it: put back where its `settings` names it,
+// Clear where they don't and the client has the addon's settings now (or nobody said; a
+// folder is never cleared), and nothing otherwise; all of the client's settings from any
+// backup. It lists nothing until the client's `-v` read answers ("Reading backups…").
+//
+// From an addon (origin "addon"; `folder` for a folder omaddons doesn't manage) it opens
+// on `backup`, else the newest restorable backup holding its settings, else the newest:
+// "From: {backup}" (a choice opening step "backup", every restorable backup newest first
+// with what each holds; the `from` text when there is one), its settings (put back, Clear,
+// or a disabled line saying none are there), then all of the client's; the narrow one
+// first (design doc J6: r, Enter, y). From a backup (origin "backup") it offers one
+// addon's settings (step "addon": which, from its `settings`) or all of them; the one it
+// holds by name when it holds one; only all of them when it holds no addon's.
+//
+// Returns {title, from, note, blocked, choices, start, empty, direct}: `note` says its
+// `settings` couldn't be read; each choice {key, text, note, enabled, next, backup, run},
+// `next` the step it opens, `backup` the backup it picks and `run` the restore it
+// previews ({template, slots, label}). `direct` is the run of the one choice left when
+// the chooser, as the player opened it (not `navigated`), asks nothing more: one enabled
+// choice, a restore, no broader than what the player asked for (never all of a client's
+// settings from an addon) and no `note`; the plan sheet is then the one question
+// (omad-8c50i.60's rule). The chooser decides no folder, file or version: the CLI's
+// preview does (D7). While the client runs, or nobody can tell, nothing restores (M3-D29).
 function restoreChooser(input) {
   var i = input || {}
   var target = str(i.target)
   var addon = str(i.addon)
+  var folder = i.folder === true
   var origin = i.origin === "addon" ? "addon" : "backup"
   var step = i.step === "backup" || i.step === "addon" ? i.step : "scope"
   var nowMs = typeof i.nowMs === "number" ? i.nowMs : Date.now()
   var targets = Array.isArray(i.statusTargets) ? i.statusTargets : []
   var client = sheetClient(targets, target, "")
   var blocked = restoreBlocked(targets, target)
-  // The client's `-v` read lists its backups too, the freshest: Backups' own list may not
-  // be read yet (it is read with its view, 1n2p.38).
+  var owner = possessive(addon)
+  var out = { "title": "", "from": "", "note": "", "blocked": blocked, "choices": [], "start": 0, "empty": "", "direct": null }
+  // The client's `-v` read: its backups, the freshest, and whose settings each holds.
   var mine = !!i.detail && !!i.detail.selection && i.detail.selection.target === target
-  var detail = mine && i.detail.data ? i.detail.data : null
-  var detailed = targetById(detail && detail.targets, target)
-  var listed = detailed || targetById(i.backups && i.backups.targets, target)
-  var all = listed ? listed.backups : []
-  var restorable = all.filter(function(b) { return b.restorable })
-  // Neither read has answered: the chooser waits for them, it never says there is none.
-  var waiting = !listed ? (mine && i.detail.failed ? copy("restore.failed", { "owner": possessive(client) }) : copy("restore.reading")) : ""
-  // The version of `addon` that wrote each backup's settings, from the `-v` read.
-  var versions = {}
-  for (var d = 0; addon && detailed && d < detailed.backups.length; d++) {
-    var held = Array.isArray(detailed.backups[d].addons) ? detailed.backups[d].addons : []
-    for (var h = 0; h < held.length; h++) if (held[h].name === addon && held[h].version) versions[detailed.backups[d].id] = held[h].version
-  }
-  var backupId = str(i.backup) || (origin === "addon" && restorable.length ? restorable[0].id : "")
-  var chosen = null
-  for (var c = 0; c < all.length; c++) if (all[c].id === backupId) chosen = all[c]
+  var failed = mine && !!i.detail.failed
+  var detailed = targetById(mine && i.detail.data ? i.detail.data.targets : null, target)
+  var unread = failed ? copy("restore.failed", { "owner": possessive(client) }) : copy("restore.reading")
   var describe = function(b) { return dotted([backupWhen(b, nowMs), backupKindText(b, true)]) }
-  var restoreAddon = function(name) { return restoreRequest(target, backupId, name, targets) }
-  var whole = { "key": "whole", "text": copy("restore.whole", { "owner": possessive(client) }), "note": copy("restore.whole.note"),
-    "enabled": blocked === "", "next": "", "backup": "", "run": restoreRequest(target, backupId, "", targets) }
-  var out = { "title": "", "from": "", "blocked": blocked, "choices": [], "start": 0, "empty": "" }
-  if (step === "backup") {
-    out.title = copy("restore.title.backup", { "owner": possessive(addon) })
-    out.choices = restorable.map(function(b) {
-      return { "key": b.id, "text": dotted([describe(b), versions[b.id] ? addon + " " + versions[b.id] : ""]), "note": "", "enabled": true,
-        "next": "", "backup": b.id, "run": null }
-    })
-    for (var k = 0; k < out.choices.length; k++) if (out.choices[k].backup === backupId) out.start = k
-    out.empty = waiting || copy("restore.none", { "client": client })
-    return out
-  }
-  if (!chosen || !chosen.restorable) {
-    out.title = origin === "addon" ? copy("restore.title.owner", { "owner": possessive(addon), "client": client }) : copy("restore.title.client", { "client": client })
-    out.empty = chosen ? copy("restore.unrestorable") : (waiting || copy("restore.none", { "client": client }))
-    return out
-  }
-  if (step === "addon") {
-    out.title = copy("restore.title.addon", { "client": client })
-    out.from = copy("restore.from", { "backup": describe(chosen) })
-    var own = backupAddons(i.detail, target, backupId)
-    var names = own.state === "ready" ? own.addons : managedAddons(i.lists, target)
-    out.choices = names.map(function(a) {
-      return { "key": a.name, "text": a.name + (a.version ? " " + a.version : ""), "note": "", "enabled": blocked === "",
-        "next": "", "backup": "", "run": restoreAddon(a.name) }
-    })
-    out.empty = copy("restore.no_addons")
-    return out
+  var whole = function(id) {
+    return { "key": "whole", "text": copy("restore.whole", { "owner": possessive(client) }), "note": copy("restore.whole.note"),
+      "enabled": blocked === "", "next": "", "backup": "", "run": restoreRequest(target, id, "", targets) }
   }
   if (origin === "addon") {
-    out.title = copy("restore.title.owner", { "owner": possessive(addon), "client": client })
-    var version = versions[backupId] || ""
-    out.choices = [
-      { "key": "from", "text": copy("restore.from", { "backup": describe(chosen) }), "note": "", "enabled": true, "next": "backup",
-        "backup": "", "run": null },
-      { "key": "addon", "text": copy(version ? "restore.addon.written" : "restore.addon", { "owner": possessive(addon), "version": version }),
-        "note": "", "enabled": blocked === "", "next": "", "backup": "", "run": restoreAddon(addon) },
-      whole
-    ]
-    // The narrow fix first (design doc J6: r, Enter, y).
-    out.start = 1
-    return out
+    out.title = copy(step === "backup" ? "restore.title.backup" : "restore.title.owner", { "owner": owner, "client": client })
+    // Which backup holds the addon's settings is in the `-v` read: until it answers the
+    // chooser opens on none, so it never moves to another under the player.
+    if (!detailed) {
+      out.empty = unread
+      return out
+    }
+    var who = { "name": addon, "folder": folder }
+    var restorable = detailed.backups.filter(function(b) { return b.restorable })
+    var holding = restorable.filter(function(b) { return heldBy(b, who) !== null })
+    var backupId = str(i.backup) || (holding.length ? holding[0].id : restorable.length ? restorable[0].id : "")
+    if (step === "backup") {
+      // What each holds of the addon's settings: the version that wrote them, that it
+      // holds them, or none (nothing said when its `settings` is unknown).
+      var holds = function(b) {
+        var h = heldBy(b, who)
+        if (h && h.capturedVersion) return addon + " " + h.capturedVersion
+        if (!Array.isArray(b.settings)) return ""
+        return copy(h ? "restore.backup.held" : "restore.backup.none", { "owner": owner })
+      }
+      out.choices = restorable.map(function(b) {
+        return { "key": b.id, "text": dotted([describe(b), holds(b)]), "note": "", "enabled": true, "next": "", "backup": b.id, "run": null }
+      })
+      for (var k = 0; k < out.choices.length; k++) if (out.choices[k].backup === backupId) out.start = k
+      out.empty = copy("restore.none", { "client": client })
+      return out
+    }
+    var chosen = backupIn({ "targets": [detailed] }, target, backupId)
+    if (!chosen || !chosen.restorable) {
+      out.empty = chosen ? copy("restore.unrestorable") : copy("restore.none", { "client": client })
+      return out
+    }
+    var held = heldBy(chosen, who)
+    var known = Array.isArray(chosen.settings)
+    var version = held ? str(held.capturedVersion) : ""
+    var run = restoreRequest(target, backupId, addon, targets, folder)
+    var own
+    if (held || !known) {
+      // Put back; where the backup's `settings` is unknown, offered as rc.4 offered it,
+      // and its preview says what it does.
+      own = { "key": "addon", "text": copy(version ? "restore.addon.written" : "restore.addon", { "owner": owner, "version": version }),
+        "note": "", "enabled": blocked === "", "next": "", "backup": "", "run": run }
+    } else if (!folder && settingsSavedOn(i.lists, target, addon) !== false) {
+      own = { "key": "clear", "text": copy("restore.clear", { "owner": owner }), "note": copy("restore.clear.note"),
+        "enabled": blocked === "", "next": "", "backup": "", "run": run }
+    } else {
+      own = { "key": "none", "text": copy("restore.addon", { "owner": owner }), "note": copy("restore.addon.none"),
+        "enabled": false, "next": "", "backup": "", "run": null }
+    }
+    if (chosen.settings === null) out.note = copy("backups.page.failed")
+    // One restorable backup: no list to open, so it is said, not offered.
+    if (restorable.length > 1) {
+      out.choices.push({ "key": "from", "text": copy("restore.from", { "backup": describe(chosen) }), "note": "", "enabled": true,
+        "next": "backup", "backup": "", "run": null })
+    } else out.from = copy("restore.from", { "backup": describe(chosen) })
+    out.start = out.choices.length
+    out.choices.push(own, whole(backupId))
+  } else {
+    out.title = copy(step === "addon" ? "restore.title.addon" : "restore.title.client", { "client": client })
+    // Until the `-v` read answers, nothing: a choice listed now could go when it does.
+    // A read that failed leaves Backups' own line for the backup, and all of its settings.
+    var id = str(i.backup)
+    var detailedBackup = backupIn({ "targets": detailed ? [detailed] : [] }, target, id)
+    var listedBackup = detailedBackup || backupIn(i.backups, target, id)
+    if (!detailed && !failed) {
+      out.empty = unread
+      return out
+    }
+    if (!listedBackup || !listedBackup.restorable) {
+      out.empty = listedBackup ? copy("restore.unrestorable") : failed ? unread : copy("restore.none", { "client": client })
+      return out
+    }
+    out.from = copy("restore.from", { "backup": describe(listedBackup) })
+    // Whose settings it holds is unknown: the read failed, doesn't list it, or its
+    // manifest can't be read. All of them stay offered, and the chooser says why only
+    // those are.
+    var unknown = !detailedBackup || detailedBackup.settings === null
+    var legacy = !unknown && detailedBackup.settings === undefined
+    var entries = unknown ? [] : settingsHeld(detailedBackup)
+    var restoreEntry = function(e) { return restoreRequest(target, id, e.name, targets, e.folder) }
+    if (unknown) out.note = copy("backups.page.failed")
+    if (step === "addon") {
+      out.choices = entries.map(function(e) {
+        return { "key": e.name, "text": e.name + (e.version ? " " + e.version : ""), "note": e.folder ? copy("restore.folder.note") : "",
+          "enabled": blocked === "", "next": "", "backup": "", "run": restoreEntry(e) }
+      })
+      out.empty = copy("restore.no_addons")
+      return out
+    }
+    // A binary older than `settings` (rc.4): "One addon's settings" always, as it offered.
+    if (legacy || entries.length > 1) {
+      out.choices.push({ "key": "one", "text": copy("restore.one"), "note": "", "enabled": blocked === "", "next": "addon", "backup": "", "run": null })
+    } else if (entries.length === 1) {
+      var e = entries[0]
+      out.choices.push({ "key": "addon", "text": copy(e.version ? "restore.addon.written" : "restore.addon", { "owner": possessive(e.name), "version": e.version }),
+        "note": e.folder ? copy("restore.folder.note") : "", "enabled": blocked === "", "next": "", "backup": "", "run": restoreEntry(e) })
+    }
+    out.choices.push(whole(id))
   }
-  out.title = copy("restore.title.client", { "client": client })
-  out.from = copy("restore.from", { "backup": describe(chosen) })
-  out.choices = [
-    { "key": "one", "text": copy("restore.one"), "note": "", "enabled": blocked === "", "next": "addon", "backup": "", "run": null },
-    whole
-  ]
+  // One choice left, as the player opened it: its plan sheet is the question (3a).
+  var enabled = out.choices.filter(function(c) { return c.enabled })
+  if (i.navigated !== true && out.note === "" && enabled.length === 1 && enabled[0].run && !(origin === "addon" && enabled[0].key === "whole")) {
+    out.direct = enabled[0].run
+  }
   return out
 }

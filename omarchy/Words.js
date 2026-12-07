@@ -267,6 +267,9 @@ var COPY = {
   "sheet.confirm.restore": "Restore all settings",
   "sheet.title.restore_addon": "Restore {owner} settings on {client} from {date}?",
   "sheet.confirm.restore_addon": "Restore {owner} settings",
+  // One addon's restore that puts nothing back and moves its files aside (omad-8c50i.62).
+  "sheet.title.clear_addon": "Clear {owner} settings on {client}?",
+  "sheet.confirm.clear_addon": "Clear {owner} settings",
   "sheet.item.restore": "{files} back, {differed} differ now, {created} added since (moved aside)",
   "sheet.item.restore_addon": "{replaced} replaced, {restored} back, {created} added since (moved aside)",
 
@@ -333,7 +336,6 @@ var COPY = {
   "backups.page.held": "Addon settings in it",
   "backups.page.reading": "Reading which addons' settings it holds…",
   "backups.page.failed": "Couldn't read which addons' settings it holds.",
-  "backups.page.none": "It holds no addon's settings by name.",
   "backups.page.gone": "This backup is gone.",
   "backups.page.restore_one": "Restore its settings",
 
@@ -498,8 +500,19 @@ var COPY = {
   "restore.from": "From: {backup}",
   "restore.addon": "{owner} settings",
   "restore.addon.written": "{owner} settings (written by {version})",
+  // One addon's settings from a backup that holds none of them (omad-8c50i.62): a clear
+  // where the client has some now, else nothing to put back.
+  "restore.clear": "Clear {owner} settings",
+  "restore.clear.note": "Back to the addon's defaults. Undo brings them back.",
+  "restore.addon.none": "None of them are in this backup.",
+  // What each backup holds of one addon's settings, on its line in the backup step.
+  "restore.backup.held": "{owner} settings",
+  "restore.backup.none": "none of {owner} settings",
+  // A folder whose settings a backup holds, with no addon omaddons manages over it.
+  "restore.folder.note": "A folder omaddons doesn't manage",
+  "restore.no_addon_settings": "It holds the game's own settings and no addon's.",
   "restore.whole": "All of {owner} settings",
-  "restore.whole.note": "Keybindings, macros, chat and every addon's settings",
+  "restore.whole.note": "Your game options, keybindings, macros, chat and every addon's settings",
   "restore.one": "One addon's settings",
   "restore.label.addon": "Restore {owner} settings",
   "restore.label.whole": "Restore all of {owner} settings",
@@ -594,6 +607,7 @@ var COPY = {
   "sheet.effect.verified": "Checked against the backup's checksums.",
   "sheet.effect.settings_version": "Settings written by {addon} {captured}; installed now: {installed}.",
   "sheet.effect.not_in_backup": "{folder} isn't in this backup and stays as it is.",
+  "sheet.effect.clears": "This backup has none of {owner} settings, so they go back to the addon's defaults. Undo brings them back.",
   "sheet.effect.busy": "{id} is in use and is kept.",
   "sheet.effect.forget_untouched": "Nothing in its folder is touched.",
   "sheet.effect.forget_record": "omaddons keeps its record of {addons}.",

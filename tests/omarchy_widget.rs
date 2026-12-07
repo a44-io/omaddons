@@ -2675,14 +2675,21 @@ fn install_zip(home: &Home, r: &str, version: &str, folders: &[&str]) {
 }
 
 /// Retail's `WTF/` (WeakAuras's and Foo's settings, `Config.wtf`) backed up through the
-/// widget's `backup_target` with WeakAuras 5.19.2 installed, then WeakAuras updated to
-/// 5.20.0 and a session played (both settings files rewritten). The home, its `WTF/`
-/// and the backup's id.
+/// widget's `backup_target` with WeakAuras 5.19.2 and BugGrabber installed, then
+/// WeakAuras updated to 5.20.0 and a session played (both settings files rewritten).
+/// BugGrabber never loaded, so the backup records it and holds none of its settings; Foo
+/// is a folder no addon omaddons manages owns (omad-8c50i.62). The home, its `WTF/` and
+/// the backup's id.
 #[cfg(test)]
 fn restore_scene(t: &BTreeMap<String, Value>) -> (Home, std::path::PathBuf, String) {
+    restore_scene_in(Home::new(&["wow"]), t)
+}
+
+/// [`restore_scene`] on `home`'s Retail.
+#[cfg(test)]
+fn restore_scene_in(home: Home, t: &BTreeMap<String, Value>) -> (Home, std::path::PathBuf, String) {
     use common::wtf::Wtf;
 
-    let home = Home::new(&["wow"]);
     let wtf = Wtf::at(home.client("_retail_"))
         .config_wtf("SET locale \"enUS\"\n")
         .saved_variables("WeakAuras", 400)
@@ -2694,6 +2701,7 @@ fn restore_scene(t: &BTreeMap<String, Value>) -> (Home, std::path::PathBuf, Stri
         "5.19.2",
         &["WeakAuras", "WeakAurasOptions"],
     );
+    install_zip(&home, "gh:o/BugGrabber", "v12.1.3", &["!BugGrabber"]);
     let created = home
         .exec(&fill(t, "backup_target", &[("target", "retail")]))
         .expect(0);
@@ -4537,6 +4545,159 @@ fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// The restore chooser's scene (omad-8c50i.62) on one home of two clients: Retail as
+/// [`restore_scene`] leaves it, and Classic Era, whose `WTF/` holds only `Config.wtf` (the
+/// game's own settings and no addon's: the owner's finding 12), backed up too. Status,
+/// both clients' backups and each one's `-v` read: Retail's backup holds WeakAuras's
+/// settings and Foo's folder, records BugGrabber and holds none of its settings; Era's
+/// holds no addon's. Then Era's whole restore previewed, WeakAuras's previewed and
+/// applied, and, once BugGrabber has written settings in play, its restore from that
+/// backup previewed: a clear.
+#[cfg(test)]
+fn chooser_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use common::wtf::Wtf;
+
+    let (home, wtf, id) = restore_scene_in(Home::new(&["wow", "wow_classic_era"]), t);
+    Wtf::at(home.client("_classic_era_"))
+        .config_wtf("SET locale \"enUS\"\n")
+        .build();
+    let era = home
+        .exec(&fill(t, "backup_target", &[("target", "era")]))
+        .expect(0);
+    let era_id = era["data"]["targets"][0]["backup"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    write_fixture(
+        dir,
+        "chooser-status",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let backups = write_fixture(
+        dir,
+        "chooser-backups",
+        &home.exec(&fill(t, "backups", &[])),
+        0,
+    );
+    let ids: Vec<&str> = backups["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["target"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2, "{backups}");
+    let detail = |target: &str| fill(t, "backups_detail", &[("target", target)]);
+    let retail = write_fixture(
+        dir,
+        "chooser-backups-detail",
+        &home.exec(&detail("retail")),
+        0,
+    );
+    let held = &retail["data"]["targets"][0]["backups"][0];
+    assert_eq!(held["id"], id.as_str(), "{retail}");
+    let names = |key: &str, field: &str| -> Vec<String> {
+        held[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a[field].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // Recorded, never loaded: in `addons`, not in `settings` (finding 16).
+    assert!(
+        names("addons", "name").contains(&"!BugGrabber".to_owned()),
+        "{retail}"
+    );
+    assert_eq!(names("settings", "addon"), ["Foo", "WeakAuras"], "{retail}");
+    assert_eq!(
+        names("settings", "folders_from"),
+        ["folder", "backup"],
+        "{retail}"
+    );
+    let game_only = write_fixture(
+        dir,
+        "backup-game-only-detail",
+        &home.exec(&detail("era")),
+        0,
+    );
+    let only = &game_only["data"]["targets"][0]["backups"][0];
+    assert_eq!(
+        (
+            only["id"].as_str(),
+            only["files"].as_u64(),
+            &only["settings"]
+        ),
+        (Some(era_id.as_str()), Some(1), &serde_json::json!([])),
+        "{game_only}"
+    );
+    let preview = |name: &str, slots: &[(&str, &str)]| {
+        let mut argv = fill(t, name, slots);
+        let at = argv.iter().position(|a| a == "backup").unwrap();
+        argv.insert(at, "--dry-run".to_owned());
+        argv
+    };
+    let whole = write_fixture(
+        dir,
+        "restore-game-only-preview",
+        &home.exec(&preview(
+            "restore",
+            &[("target", "era"), ("backup", era_id.as_str())],
+        )),
+        0,
+    );
+    assert!(whole["data"]["precondition"].is_string(), "{whole}");
+    let addon = write_fixture(
+        dir,
+        "chooser-addon-preview",
+        &home.exec(&preview(
+            "restore_addon",
+            &[
+                ("target", "retail"),
+                ("addon", "WeakAuras"),
+                ("backup", id.as_str()),
+            ],
+        )),
+        0,
+    );
+    let applied = write_fixture(
+        dir,
+        "chooser-addon-apply",
+        &home.exec(&support::apply_of(&support::planned(&addon))),
+        0,
+    );
+    assert_eq!(
+        applied["data"]["outcomes"][0]["status"], "committed",
+        "{applied}"
+    );
+    // BugGrabber loaded once since: its settings are live, and the backup has none.
+    fs::write(
+        wtf.join("Account/FAKEACCT/SavedVariables/!BugGrabber.lua"),
+        "BugGrabberDB = { session = 1 }\n",
+    )
+    .unwrap();
+    let clear = write_fixture(
+        dir,
+        "restore-addon-clear-preview",
+        &home.exec(&preview(
+            "restore_addon",
+            &[
+                ("target", "retail"),
+                ("addon", "!BugGrabber"),
+                ("backup", id.as_str()),
+            ],
+        )),
+        0,
+    );
+    let files = &clear["data"]["addons"][0]["files"];
+    assert_eq!(
+        (files["replaced"].as_u64(), files["restored"].as_u64()),
+        (Some(0), Some(0)),
+        "{clear}"
+    );
+    assert!(files["created_since"].as_u64().unwrap() > 0, "{clear}");
+}
+
 /// History's envelopes (1n2p.30): `history -v` of a home that changed nothing, then of
 /// one with every kind of row History words: an update of two clients from the panel,
 /// a removal an agent made with its reason and a person's undo of it, a backup, a
@@ -6032,6 +6193,7 @@ fn write_widget_fixtures() {
     errors_fixtures(&dir, &t);
     error_link_fixtures(&dir, &t);
     backups_fixtures(&dir, &t);
+    chooser_fixtures(&dir, &t);
     history_fixtures(&dir, &t);
     plans_fixtures(&dir, &t);
     undo_sheet_fixtures(&dir, &t);

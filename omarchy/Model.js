@@ -261,10 +261,13 @@ var backupNothing = View.backupNothing
 var wtfOf = View.wtfOf
 var pruneRequest = View.pruneRequest
 var restoreBlocked = View.restoreBlocked
+var backupIn = View.backupIn
+var settingsHeld = View.settingsHeld
+var heldBy = View.heldBy
 var backupAddons = View.backupAddons
 var backupPage = View.backupPage
 var restoreRequest = View.restoreRequest
-var managedAddons = View.managedAddons
+var settingsSavedOn = View.settingsSavedOn
 var restoreChooser = View.restoreChooser
 
 // -------------------------------------------------- the widget, and how it finds omaddons
@@ -3211,13 +3214,25 @@ function autoOf(auto) {
     "last": last ? { "at": str(last.at), "result": str(last.result) } : null }
 }
 
+// A backup's `settings` (`backup list -v`, omad-8c50i.61): `[{addon, folders, foldersFrom,
+// capturedVersion}]`, `null` as the CLI sends it (its manifest unreadable), `undefined`
+// when the field is absent.
+function backupSettings(settings) {
+  if (settings === null) return null
+  if (!Array.isArray(settings)) return undefined
+  return settings.filter(function(s) { return !!s && typeof s === "object" && str(s.addon) !== "" }).map(function(s) {
+    return { "addon": str(s.addon), "folders": stringList(s.folders), "foldersFrom": str(s.folders_from),
+      "capturedVersion": strOrNull(s.captured_version) }
+  })
+}
+
 // `backup list`: per target, newest first as the CLI lists them.
 function reduceBackups(env) {
   if (!envelopeOk(env) || !env.ok || !env.data || !Array.isArray(env.data.targets)) return { "targets": [] }
   return {
     "targets": env.data.targets.map(function(t) {
       var target = t.target && typeof t.target === "object" ? t.target : {}
-      var backups = Array.isArray(t.backups) ? t.backups : []
+      var backups = (Array.isArray(t.backups) ? t.backups : []).filter(function(b) { return !!b && typeof b === "object" })
       return {
         "id": str(target.id),
         "total": num(t.total),
@@ -3245,10 +3260,15 @@ function reduceBackups(env) {
             "integrity": str(b.integrity),
             "baseline": strOrNull(b.baseline),
             "busy": b.busy === true,
-            // `backup list -v`: the addon versions that wrote these settings.
-            "addons": addons ? addons.map(function(a) {
+            // `backup list -v`: the addons omaddons managed when it was captured, whether
+            // or not it holds their settings, each with its version then.
+            "addons": addons ? addons.filter(function(a) { return !!a && typeof a === "object" }).map(function(a) {
               return { "name": str(a.name), "version": strOrNull(a.version), "folders": stringList(a.folders) }
-            }) : null
+            }) : null,
+            // `backup list -v`: whose settings it holds (omad-8c50i.61), every addon and
+            // folder as `backup restore --addon` resolves it; null when its manifest can't be
+            // read, absent (undefined) from a binary older than that or a read without -v.
+            "settings": backupSettings(b.settings)
           }
         })
       }
@@ -6189,9 +6209,17 @@ function undoSheet(env, context, targets, history) {
   return sheet
 }
 
+// One addon's restore that puts nothing back and moves files aside (omad-8c50i.62): the
+// backup holds none of its settings, so they go back to the addon's defaults.
+function restoreClears(a) {
+  var f = a && a.files && typeof a.files === "object" ? a.files : {}
+  return num(f.replaced) + num(f.restored) === 0 && num(f.created_since) > 0
+}
+
 // A restore's sheet (D7, D8): what it puts back, from when; a whole one says what else
 // it changes and whether today's settings are kept first, one addon's which version
-// wrote the settings and what the backup does not hold.
+// wrote the settings and what the backup does not hold. One addon's that only moves its
+// files aside is named a clear and says so, whichever way it was opened (omad-8c50i.62).
 function restoreSheet(env, targets) {
   var data = env.data && typeof env.data === "object" ? env.data : {}
   var backup = data.backup && typeof data.backup === "object" ? data.backup : {}
@@ -6203,15 +6231,17 @@ function restoreSheet(env, targets) {
   var effects = []
   var sheet = {}
   if (data.mode === "addons") {
-    var addons = Array.isArray(data.addons) ? data.addons : []
+    var addons = (Array.isArray(data.addons) ? data.addons : []).filter(function(a) { return !!a && typeof a === "object" })
     var owner = possessive(joinNames(addons.map(function(a) { return str(a.addon) }).filter(function(n) { return n !== "" })))
-    sheet.title = copy("sheet.title.restore_addon", { "owner": owner, "client": client, "date": date })
-    sheet.confirmLabel = copy("sheet.confirm.restore_addon", { "owner": owner })
+    var clears = addons.length > 0 && addons.every(restoreClears)
+    sheet.title = copy(clears ? "sheet.title.clear_addon" : "sheet.title.restore_addon", { "owner": owner, "client": client, "date": date })
+    sheet.confirmLabel = copy(clears ? "sheet.confirm.clear_addon" : "sheet.confirm.restore_addon", { "owner": owner })
     addons.forEach(function(a) {
       var f = a.files && typeof a.files === "object" ? a.files : {}
       items.push(sheetItem({ "op": "restore", "addon": a.addon, "client": client, "name": a.addon,
         "detail": copy("sheet.item.restore_addon", { "replaced": plural(num(f.replaced), "file"), "restored": num(f.restored),
           "created": num(f.created_since) }) }))
+      if (restoreClears(a)) effects.push(sheetEffect("clears", copy("sheet.effect.clears", { "owner": possessive(str(a.addon)) })))
       var captured = str(a.captured_version)
       var installed = str(a.installed_version)
       if (captured && installed && captured !== installed) {
@@ -7169,9 +7199,13 @@ if (typeof module !== "undefined") {
     backupNothing: backupNothing,
     pruneRequest: pruneRequest,
     restoreBlocked: restoreBlocked,
+    backupIn: backupIn,
+    settingsHeld: settingsHeld,
+    heldBy: heldBy,
     backupAddons: backupAddons,
     backupPage: backupPage,
     restoreRequest: restoreRequest,
+    settingsSavedOn: settingsSavedOn,
     restoreChooser: restoreChooser,
     ambiguityChoices: ambiguityChoices,
     backupFolderOf: backupFolderOf,

@@ -8,12 +8,15 @@ import "../Model.js" as Model
 
 // A backup's page (1n2p.29, design doc §2.4), pushed from Backups by Enter: its client,
 // when and its kind; when exactly, its size and what it proves; its reason; its markers;
-// and the addons whose settings it holds, each with the version that wrote them
-// (Model.backupPage, from the `backup list -v` read the page asks for its client). Each
-// addon takes the cursor: Enter restores that addon's settings from this backup, so one
-// addon's settings come back in three steps (Enter on the backup, Enter on the addon, y
-// in the plan sheet). `r` opens the restore chooser on the backup (one addon's settings
-// or all of them), `x` deletes it, previewed (never one in use). Restores wait for the
+// and the addons and folders whose settings it holds (its `settings`, omad-8c50i.62), each
+// with the version that wrote them and a folder omaddons doesn't manage said so
+// (Model.backupPage, from the `backup list -v` read the page asks for its client); "It
+// holds the game's own settings and no addon's." when it holds none. Each takes the
+// cursor: Enter restores that one's settings from this backup (a folder by
+// `folder:<name>`), so one addon's settings come back in three steps (Enter on the
+// backup, Enter on the addon, y in the plan sheet). `r` opens the restore chooser on the
+// backup (one addon's settings or all of them; with nothing but all of them, their plan
+// sheet at once), `x` deletes it, previewed (never one in use). Restores wait for the
 // game to close (M3-D29). The page is read from Backups' data by the client and id, so a
 // doorbell's re-read keeps it current. The keys are Model.KEYMAP's page rows.
 Item {
@@ -61,7 +64,7 @@ Item {
     if (!page) return false
     if (name === "enter") {
       var addon = frame.cursorActive && cursor >= 0 && cursor < rows.length ? rows[cursor] : null
-      if (addon) restore(addon.name)
+      if (addon) restore(addon.name, addon.folder)
       return true
     }
     if (name === "restore") {
@@ -77,8 +80,9 @@ Item {
     return false
   }
 
-  // One addon's settings back from this backup, previewed first.
-  function restore(addon) {
+  // One addon's settings back from this backup, previewed first; `folder` for a folder
+  // omaddons doesn't manage.
+  function restore(addon, folder) {
     if (!page.restorable) {
       frame.report(Model.copy("restore.unrestorable"))
       return
@@ -88,7 +92,7 @@ Item {
       return
     }
     if (!canChange) return
-    var request = Model.restoreRequest(target, backupId, addon, statusTargets)
+    var request = Model.restoreRequest(target, backupId, addon, statusTargets, folder === true)
     frame.report(svc.run(request.template, request.slots, request.label))
   }
 
@@ -196,7 +200,7 @@ Item {
       fontFamily: root.fontFamily
     }
 
-    // Reading, a read that failed, or none by name.
+    // Reading, a read that failed, or the game's own settings and no addon's.
     PlainLabel {
       objectName: "heldState"
       visible: !!root.page && root.page.addonsText !== ""
@@ -221,26 +225,46 @@ Item {
         readonly property bool cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === index
         objectName: "heldAddon_" + index
         width: column.width
-        implicitHeight: Math.max(addonName.implicitHeight, hint.implicitHeight) + Style.spacing.sm * 2
+        implicitHeight: Math.max(names.implicitHeight, hint.implicitHeight) + Style.spacing.sm * 2
         hasCursor: cursored
         foreground: root.foreground
-        // One addon's settings in the backup; Enter restores them (1n2p.40).
+        // One addon's settings in the backup, a folder said so; Enter restores them (1n2p.40).
         Accessible.role: Accessible.ListItem
         Accessible.name: String(modelData.text || "")
-        Accessible.description: Model.withKey(Model.copy("backups.page.restore_one"), "enter", "page")
+        Accessible.description: Model.dotted([String(modelData.note || ""),
+          Model.withKey(Model.copy("backups.page.restore_one"), "enter", "page")])
 
-        PlainLabel {
-          id: addonName
-          objectName: "heldName"
+        Column {
+          id: names
           anchors.left: parent.left
           anchors.right: hint.visible ? hint.left : parent.right
           anchors.leftMargin: Style.spacing.lg
           anchors.rightMargin: Style.spacing.md
           anchors.verticalCenter: parent.verticalCenter
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.body
-          text: line.modelData.text
+          spacing: Style.spacing.xs
+
+          PlainLabel {
+            id: addonName
+            objectName: "heldName"
+            width: parent.width
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            text: line.modelData.text
+          }
+
+          // "A folder omaddons doesn't manage" (omad-8c50i.62).
+          PlainLabel {
+            objectName: "heldNote"
+            visible: line.modelData.note !== ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            text: line.modelData.note
+          }
         }
 
         PlainLabel {

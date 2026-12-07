@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Thirteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Fourteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -30,6 +30,12 @@ import "JourneyLog.js" as JourneyLog
 //   J4b restore all settings, then undo it (omad-8c50i.57): Backups, a backup's Restore
 //      settings, all of them; the plan sheet and the result say nothing of restarting the
 //      game (no restore runs while it does), and neither do the undo's.
+//   J14 from a backup, one addon's settings or all (omad-8c50i.62): Classic Era's backup of
+//      the game's own settings, from its row's restore, reads what it holds and goes
+//      straight to the whole restore's plan sheet (no question), dismissed; Retail's backup
+//      offers one addon's settings, whose list is the backup's own (Foo's folder, said so,
+//      and WeakAuras 5.19.2, never !BugGrabber, which it only recorded); WeakAuras's
+//      restore previewed and applied.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
 //      over from Issues, where Updates' sentence leads; BugGrabber offered in Errors (no
 //      card above the views).
@@ -73,7 +79,7 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12 and J13 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12, J13 and J14 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -155,7 +161,7 @@ TestCase {
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
       function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) },
       function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) },
-      function() { journeyWhatsNew(400, false) }]
+      function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -1035,6 +1041,141 @@ TestCase {
   function test_j4b_restore_then_undo_by_keys_400() { journeyRestoreThenUndo(400, false) }
   function test_j4b_restore_then_undo_by_mouse_540() { journeyRestoreThenUndo(540, true) }
   function test_j4b_restore_then_undo_by_mouse_400() { journeyRestoreThenUndo(400, true) }
+
+  // ---- J14 from a backup, one addon's settings or all (omad-8c50i.62)
+
+  // The running `backup list -v` read of `target` (the chooser's), answered with the
+  // binary's fixture `name`.
+  function answerDetail(target, name) {
+    var launch = null
+    waitFor(function() {
+      launch = null
+      var all = pending()
+      for (var i = 0; i < all.length; i++) {
+        var w = words(all[i].command)
+        if (w[0] === "backup" && w[1] === "list" && w.indexOf("-v") !== -1 && w[w.indexOf("-t") + 1] === target) launch = all[i]
+      }
+      return launch !== null
+    }, 2000, "the read of what " + target + "'s backups hold runs")
+    launch.process.finish(0, Fixtures.text(name), "streamFirst")
+    if (log) log.answered(words(launch.command), name, 0)
+    wait(10)
+    return launch
+  }
+
+  // The Backups view's row of backup `id`.
+  function backupRowAt(id) {
+    var rows = frame.currentView.rows
+    for (var i = 0; i < rows.length; i++) if (rows[i].id === id) return i
+    return -1
+  }
+
+  // `r` on Backups' row `at`, or a click on its restore button.
+  function restoreFromRow(at, mouse) {
+    if (mouse) {
+      var row = rowTarget(at)
+      wheelTo(row)
+      pointAt(row)
+      click(child("action_restore", row))
+    } else {
+      log.note("the cursor put on row " + at)
+      frame.cursor = at
+      frame.cursorActive = true
+      key("r")
+    }
+  }
+
+  function journeyFromABackup(width, mouse) {
+    journal("J14 from a backup, one addon's settings or all", width, mouse)
+    log.step("the panel opens")
+    var answers = quiet("chooser-status")
+    answers.backup = the("chooser-backups")
+    begin(width, answers)
+    log.sees("the panel, opened")
+    log.step("Backups")
+    if (mouse) click(child("tab_backups"))
+    else key("6")
+    settle(answers)
+    var listed = JSON.parse(Fixtures.text("chooser-backups")).data.targets
+    var only = listed.filter(function(t) { return t.target.id === "era" })[0].backups[0]
+    var held = listed.filter(function(t) { return t.target.id === "retail" })[0].backups[0]
+    var era = backupRowAt(only.id)
+    var retail = backupRowAt(held.id)
+    log.verify(era >= 0 && retail >= 0, "both clients' backups are listed")
+    log.sees("both clients' cards, Classic Era's backup of the game's own settings")
+    log.step("the game-only backup's restore")
+    restoreFromRow(era, mouse)
+    var chooser = child("chooser")
+    waitFor(function() { return chooser.opened }, 2000, "the chooser opens on the backup")
+    log.compare([chooser.choiceTexts, child("chooserEmpty", chooser).text], [[], Model.copy("restore.reading")],
+      "no question before the read says what the backup holds")
+    answerDetail("era", "backup-game-only-detail")
+    // It holds no addon's settings: all of them is the one choice, so its preview runs.
+    var whole = answerChange("backup", "restore-game-only-preview")
+    log.verify(whole.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(whole.command), ["backup", "restore", "-t", "era", "--", only.id], "the preview is the whole restore")
+    log.verify(!chooser.opened, "the chooser closed without asking")
+    var s = sheet()
+    noCommandLine(s.title)
+    log.compare(s.title, Model.copy("sheet.title.restore", { "owner": "Classic Era's", "date": Model.dateText(only.captured_at) }),
+      "the plan sheet names all of Classic Era's settings and the backup's date")
+    log.compare(sheetLines(s).slice(1), [Model.copy("sheet.effect.restore_scope"), Model.copy("sheet.effect.before_restore_skipped")],
+      "what else it restores, then that today's settings aren't kept first")
+    log.sees("the whole restore's plan sheet, no chooser")
+    log.step("Esc")
+    var planSheet = child("planSheet")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 5000, "the plan sheet has the keys")
+      key(Qt.Key_Escape)
+    }
+    waitFor(function() { return !frame.confirming }, 2000, "the sheet closes")
+    log.compare(ran("apply").length, 0, "nothing restored")
+    if (!mouse) log.compare([frame.cursor, frame.cursorActive], [era, true], "the cursor still on the row")
+    log.sees("Backups, the sheet closed")
+    log.step("Retail's backup: one addon's settings")
+    restoreFromRow(retail, mouse)
+    waitFor(function() { return chooser.opened }, 2000, "the chooser opens on the backup")
+    answerDetail("retail", "chooser-backups-detail")
+    log.compare(chooser.choiceTexts, [Model.copy("restore.one"), Model.copy("restore.whole", { "owner": "Retail's" })],
+      "one addon's settings, or all of them")
+    if (mouse) click(child("restoreChoice_0", chooser))
+    else key(Qt.Key_Return)
+    log.compare(chooser.choiceTexts, ["Foo", "WeakAuras 5.19.2"], "its own list: Foo's folder and WeakAuras, never !BugGrabber, which it only recorded")
+    log.compare(child("choiceNote", child("restoreChoice_0", chooser)).text, Model.copy("restore.folder.note"),
+      "Foo is a folder omaddons doesn't manage")
+    log.sees("whose settings: Foo, said to be a folder, and WeakAuras 5.19.2")
+    log.step("WeakAuras, previewed")
+    if (mouse) click(child("restoreChoice_1", chooser))
+    else {
+      key("j")
+      key(Qt.Key_Return)
+    }
+    var addon = answerChange("backup", "chooser-addon-preview")
+    log.verify(addon.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(addon.command), ["backup", "restore", "-t", "retail", "--addon=WeakAuras", "--", held.id], "the preview is WeakAuras's restore")
+    var a = sheet()
+    noCommandLine(Model.dialogText(a))
+    log.compare(a.title, Model.copy("sheet.title.restore_addon", { "owner": "WeakAuras'", "client": "Retail", "date": Model.dateText(held.captured_at) }),
+      "the plan sheet names WeakAuras's settings and the backup's date")
+    log.compare(a.items.map(function(i) { return [i.name, i.detail] }), [["WeakAuras", "2 files replaced, 0 back, 0 added since (moved aside)"]],
+      "what it puts back")
+    log.compare(a.effects.map(function(e) { return e.text }), ["Settings written by WeakAuras 5.19.2; installed now: 5.20.0."],
+      "the version that wrote them")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.sees("WeakAuras's plan sheet")
+    log.step("confirmed")
+    confirmSheet(mouse)
+    var applied = answerChange("apply", "chooser-addon-apply")
+    log.compare(words(applied.command), ["apply", JSON.parse(Fixtures.text("chooser-addon-preview")).data.plan_id], "the preview's plan applied")
+    log.compare(resultLine(), "Restored WeakAuras' settings on Retail", "the result, with nothing after it")
+    log.sees("the result")
+  }
+
+  function test_j14_from_a_backup_by_keys_540() { journeyFromABackup(540, false) }
+  function test_j14_from_a_backup_by_keys_400() { journeyFromABackup(400, false) }
+  function test_j14_from_a_backup_by_mouse_540() { journeyFromABackup(540, true) }
+  function test_j14_from_a_backup_by_mouse_400() { journeyFromABackup(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 
