@@ -214,6 +214,23 @@ function historyLine(history, tx) {
   return null
 }
 
+// The change that reverting `line` (History's) makes, through a chain of undos, each
+// naming the line it reverted (`reverts`): `line` itself when it is no undo, undone.
+// Otherwise the change at the chain's end (`original`), made again (`redo`) when the
+// chain holds an odd number of undo lines, and undone again when it holds an even number
+// (the undo of a redo). A line of the chain History does not hold is taken for the
+// original, the likelier: `original` null, `redo` counted from the undo lines read.
+var UNDO_CHAIN_MAX = 64
+function undoOrigin(history, line) {
+  var at = line || null
+  var depth = 0
+  while (at && at.kind === "undo" && depth < UNDO_CHAIN_MAX) {
+    at = historyLine(history, at.reverts)
+    depth++
+  }
+  return { "original": at && at.kind !== "undo" ? at : null, "redo": depth % 2 === 1 }
+}
+
 // The change a line of kind `kind` made, as a gerund phrase: "installing BugSack",
 // "updating 2 addons", "matching your addon list", "the repair". Its addons are counted
 // as historyTitle counts them.
@@ -305,9 +322,11 @@ function undoDirection(item) {
 
 // The "before …" phrase an undo's lead ends with: "before the update", "before you
 // matched your addon list", "before the repair" (a repair, or an update that only
-// reinstalled), "before the undo" (a redo).
+// reinstalled), "before the undo" (a redo), "before the redo" (the undo of a redo, whose
+// reverted line is an undo too).
 function undoBefore(kind, items, redo) {
   if (redo) return copy("sheet.undo.before.redo")
+  if (kind === "undo") return copy("sheet.undo.before.again")
   if (kind === "sync") return copy("sheet.undo.before.sync")
   var list = Array.isArray(items) ? items : []
   if (kind === "repair" || (kind === "update" && list.length > 0 && list.every(function(item) { return item && item.change === "reinstalled" }))) {

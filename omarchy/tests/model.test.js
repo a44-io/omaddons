@@ -7849,7 +7849,7 @@ describe("the undo sheet (omad-8c50i.65)", () => {
     + "Offer again on " + (n === 1 ? "its row" : "their rows") + " in Updates."]
   // The History read with each real undo preview, where it is not the `history` scene's.
   const REAL_HISTORY = { "skip-undo-preview": "skip-history", "plan-undo": "plan-history", "undo-install-preview": "undo-install-history",
-    "restore-undo-preview": "restore-history" }
+    "restore-undo-preview": "restore-history", "undo-redo-preview": "redo-chain-history" }
 
   // Every row of the bead's "Before and after" table, by its kind column.
   const BEFORE_AND_AFTER = [
@@ -8003,6 +8003,44 @@ describe("the undo sheet (omad-8c50i.65)", () => {
       history: historyOf(line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10", moved: 0 }], "T1")) },
     { title: "Redo the change on WoW: Forever?", lead: "This puts BugSack on WoW: Forever back as it was before the undo.", items: [], effects: [],
       confirm: "Redo the change", details: [REDOES] }],
+    // The undo of a redo undoes the change again: T3 (the redo) reverts T2 (the undo),
+    // which reverts the install T1. Its settings go back as they were before the redo.
+    ["undo of a redone install", {
+      env: folderUndo({ reverted: { tx: "T3", kind: "undo" }, removed: ["BugSack"], folders: { removed: ["BugSack"] },
+        saved_variables: { restored: 1 }, transactions: [tx("T3", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T3", "undo", "forever", [{ addon: "BugSack", change: "reverted", to: "v12.1.10" }], "T2"),
+        line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10" }], "T1"),
+        line("T1", "install", "forever", [{ addon: "BugSack", change: "installed", to: "v12.1.10" }])) },
+    { title: "Undo installing BugSack?", lead: "This removes BugSack v12.1.10 from WoW: Forever.", items: [],
+      effects: [["urgent", "Also puts BugSack's settings back as they were before the redo: 1 file the game changed since (undo data keeps it)."]],
+      confirm: "Remove BugSack",
+      details: [gone("BugSack"), UNDOES, ["normal", "Puts back 1 addon settings file the game changed since (undo data keeps the current one)."]] }],
+    // And its undo makes the install again: three undo lines.
+    ["redo of a redone install undone again", {
+      env: folderUndo({ reverted: { tx: "T4", kind: "undo" }, folders: { restored: ["BugSack"] }, transactions: [tx("T4", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T4", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10" }], "T3"),
+        line("T3", "undo", "forever", [{ addon: "BugSack", change: "reverted", to: "v12.1.10" }], "T2"),
+        line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10" }], "T1"),
+        line("T1", "install", "forever", [{ addon: "BugSack", change: "installed", to: "v12.1.10" }])) },
+    { title: "Redo installing BugSack?", lead: "This puts BugSack v12.1.10 back on WoW: Forever.", items: [], effects: [], confirm: "Put back BugSack",
+      details: [REDOES, back("BugSack")] }],
+    // The install past History's read: taken for the original, so the chain's two undo
+    // lines make this an undo, of the change on its client.
+    ["undo of a redo whose original is past History's read", {
+      env: folderUndo({ reverted: { tx: "T3", kind: "undo" }, removed: ["BugSack"], folders: { removed: ["BugSack"] },
+        transactions: [tx("T3", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T3", "undo", "forever", [{ addon: "BugSack", change: "reverted", to: "v12.1.10" }], "T2"),
+        line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10" }], "T1")) },
+    { title: "Undo the change on WoW: Forever?", lead: "This removes BugSack v12.1.10 from WoW: Forever.", items: [], effects: [],
+      confirm: "Remove BugSack", details: [gone("BugSack"), UNDOES] }],
+    ["undo of a redone whole restore", {
+      env: folderUndo({ reverted: { tx: "T3", kind: "undo" }, changed_since: 2, transactions: [tx("T3", "retail")] }), targets: RETAIL,
+      history: historyOf(line("T3", "undo", "retail", [{ change: "reverted", moved: 0 }], "T2"),
+        line("T2", "undo", "retail", [{ change: "reverted", moved: 0 }], "T1"),
+        line("T1", "restore", "retail", [{ change: "settings_restored", moved: 0 }])) },
+    { title: "Undo restoring the settings?", lead: "This puts every setting on Retail back as it was before the redo.", items: [],
+      effects: [["urgent", "Also undoes every play session since the redo: 2 files the game changed (undo data keeps them)."]], confirm: "Undo the restore",
+      details: [UNDOES, ["urgent", "Also undoes every play session since the redo: 2 files the game changed (undo data keeps them)."]] }],
     ["History unreadable (fallback), install", {
       env: folderUndo({ removed: ["BugSack"], folders: { removed: ["BugSack"] } }), targets: FOREVER, history: null },
     { title: "Undo the install on WoW: Forever?", lead: "This puts WoW: Forever back as it was before the install.",
@@ -8054,6 +8092,13 @@ describe("the undo sheet (omad-8c50i.65)", () => {
       ["undo-install-preview without History", ["undo-install-preview", null, RETAIL], {
         title: "Undo the install on Retail?", lead: "This puts Retail back as it was before the install.",
         items: [["", "Removes the folder Foo.", ""]], effects: [], confirm: "Undo the install" }],
+      // That install undone, then redone: the redo's undo removes Foo again.
+      ["undo-redo-preview", ["undo-redo-preview", M.reduceHistory(fixture("redo-chain-history")), RETAIL], {
+        title: "Undo installing Foo?", lead: "This removes Foo v1 from Retail.", items: [], effects: [], confirm: "Remove Foo" }],
+      // Without History the preview says only that it reverts an undo: taken for a redo.
+      ["undo-redo-preview without History", ["undo-redo-preview", null, RETAIL], {
+        title: "Redo the change on Retail?", lead: "This puts Retail back as it was before the undo.",
+        items: [["", "Removes the folder Foo.", ""]], effects: [], confirm: "Redo the change" }],
       ["plan-undo", ["plan-undo", M.reduceHistory(fixture("plan-history")), BOTH], {
         title: "Undo updating 2 addons?", lead: "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.",
         items: [["Classic Era", "Bar", "v2 → v1"], ["", "Foo", "v2 → v1"], ["Retail", "Bar", "v2 → v1"]],
@@ -8175,8 +8220,31 @@ describe("the undo sheet (omad-8c50i.65)", () => {
       ["reinstall_only_update", ["update", items("reinstalled", "DBM", "Foo"), false], "before the repair"],
       ["partly_reinstalled", ["update", items("reinstalled", "DBM").concat(items("updated", "Foo")), false], "before the update"],
       ["redo", ["update", items("updated", "DBM"), true], "before the undo"],
+      ["undo_of_a_redo", ["undo", items("reverted", "DBM"), false], "before the redo"],
       ["unknown", ["config", [], false], "before the change"],
     ], ([kind, list, redo]) => M.undoBefore(kind, list, redo))
+  })
+
+  test("undoOrigin follows a chain of undos to the change, and says which way it goes", () => {
+    const install = line("T1", "install", "forever", [])
+    const undo = line("T2", "undo", "forever", [], "T1")
+    const redo = line("T3", "undo", "forever", [], "T2")
+    const again = line("T4", "undo", "forever", [], "T3")
+    // Two undos naming each other never come from the CLI; the walk stops all the same.
+    const loopA = line("A", "undo", "forever", [], "B")
+    const loopB = line("B", "undo", "forever", [], "A")
+    const full = historyOf(again, redo, undo, install)
+    const of = ([history, at]) => { const o = M.undoOrigin(history, at); return [o.original ? o.original.tx : null, o.redo] }
+    table([
+      ["no_undo", [full, install], ["T1", false]],
+      ["an_undo", [full, undo], ["T1", true]],
+      ["the_undo_of_a_redo", [full, redo], ["T1", false]],
+      ["three_undos", [full, again], ["T1", true]],
+      ["an_undo_whose_change_is_unread", [historyOf(undo), undo], [null, true]],
+      ["a_redo_whose_change_is_unread", [historyOf(redo, undo), redo], [null, false]],
+      ["no_line", [full, null], [null, false]],
+      ["a_loop", [historyOf(loopA, loopB), loopA], [null, M.UNDO_CHAIN_MAX % 2 === 1]],
+    ], of)
   })
 
   test("undoNeedsHistory: only a folder undo whose reverted line History lacks", () => {
@@ -8256,7 +8324,7 @@ describe("the undo sheet (omad-8c50i.65)", () => {
     const envelopes = BEFORE_AND_AFTER.map(([name, input]) => [name, input])
       .concat(BEFORE_AND_AFTER.map(([name, input]) => [name + " without History", Object.assign({}, input, { history: null })]))
       .concat(["history-undo-preview", "history-undo-target-preview", "history-undo-remove-preview", "history-undo-restore-preview", "undo-preview",
-        "restore-undo-preview", "plan-undo", "repair-undo-preview", "skip-undo-preview", "undo-install-preview"].flatMap((name) => [
+        "restore-undo-preview", "plan-undo", "repair-undo-preview", "skip-undo-preview", "undo-install-preview", "undo-redo-preview"].flatMap((name) => [
         [name, { env: fixture(name), history: REAL_HISTORY[name] ? M.reduceHistory(fixture(REAL_HISTORY[name])) : history, targets: BOTH }],
         [name + " without History", { env: fixture(name), history: null, targets: BOTH }]]))
     // The words each reason kind's lines start with in Details: a kind with none fails.
@@ -8296,7 +8364,8 @@ describe("the undo sheet (omad-8c50i.65)", () => {
     const sheets = BEFORE_AND_AFTER.map(([name, input]) => [name, sheetOf(input)])
       .concat(BEFORE_AND_AFTER.map(([name, input]) => [name + " without History", sheetOf(Object.assign({}, input, { history: null }))]))
       .concat(["history-undo-preview", "history-undo-target-preview", "history-undo-remove-preview", "history-undo-restore-preview",
-        "undo-preview", "restore-undo-preview", "plan-undo", "repair-undo-preview", "skip-undo-preview", "undo-install-preview"].flatMap((name) => [
+        "undo-preview", "restore-undo-preview", "plan-undo", "repair-undo-preview", "skip-undo-preview", "undo-install-preview",
+        "undo-redo-preview"].flatMap((name) => [
         [name, sheetOf({ env: fixture(name), history: REAL_HISTORY[name] ? M.reduceHistory(fixture(REAL_HISTORY[name])) : history, targets: BOTH })],
         [name + " without History", sheetOf({ env: fixture(name), history: null, targets: BOTH })]]))
     for (const [name, s] of sheets) {
@@ -8306,11 +8375,12 @@ describe("the undo sheet (omad-8c50i.65)", () => {
         if (/back as it was$/.test(l)) broken.push(["a bare past participle", l])
         if (/Undo brings it back/.test(l)) broken.push(["Undo as the remedy on an undo's sheet", l])
       }
-      // A lead that removes an addon has no line that puts it back, and the other way.
+      // A lead that removes an addon has no line that puts it back, and the other way. Its
+      // settings may go back ("puts BugSack's settings back"): the addon stays removed.
       const removes = (s.lead.match(/^This removes (.+?)(?: v[\d.]+)? from /) || [])[1]
       const putsBack = (s.lead.match(/^This puts (.+?)(?: v[\d.]+)? back on /) || [])[1]
       for (const l of undoSheetLines(s)) {
-        if (removes && new RegExp("puts " + removes + "\\b.* back|Put back " + removes).test(l)) broken.push(["contradicts the lead", l])
+        if (removes && new RegExp("puts " + removes + "\\b(?!'s settings).* back|Put back " + removes).test(l)) broken.push(["contradicts the lead", l])
         if (putsBack && new RegExp("^(This )?removes " + putsBack + "\\b|^Remove " + putsBack, "i").test(l)) broken.push(["contradicts the lead", l])
       }
       expect([name, broken]).toEqual([name, []])
@@ -8343,6 +8413,24 @@ describe("the undo sheet (omad-8c50i.65)", () => {
         { target: { id: "era" }, reverted: "T3", status: "failed", error: { code: "locked", message: "m", details: {} } }]),
         "Redid the change on Retail; not on Classic Era: omaddons is busy"],
     ], (env) => M.resultLine(env, null, BOTH))
+    // With History: the undo of a redo (T3, reverting the undo T2 of the install T1)
+    // undoes the install again.
+    const undid = result([{ target: { id: "retail" }, reverted: "T3", status: "undone", error: null }])
+    const install = line("T1", "install", "retail", [{ addon: "Foo", change: "installed", to: "v1" }])
+    const undo = line("T2", "undo", "retail", [{ addon: "Foo", change: "reverted", from: "v1" }], "T1")
+    const redo = line("T3", "undo", "retail", [{ addon: "Foo", change: "reverted", to: "v1" }], "T2")
+    table([
+      ["a_redo", [result([{ target: { id: "retail" }, reverted: "T2", status: "undone", error: null }]), historyOf(undo, install)],
+        "Redid the change on Retail"],
+      ["the_undo_of_a_redo", [undid, historyOf(redo, undo, install)], "Undid the install on Retail"],
+      ["its_install_unread", [undid, historyOf(redo, undo)], "Undid the change on Retail"],
+      ["no_history", [undid, null], "Redid the change on Retail"],
+      ["history_without_it", [undid, historyOf(install)], "Redid the change on Retail"],
+      // The binary's own: Foo installed, undone, redone, and the redo's undo applied
+      // through its plan, read as the Service reads an apply.
+      ["the_real_chain", [M.applyResult(fixture("undo-redo-applied")), M.reduceHistory(fixture("redo-chain-history"))], "Undid the install on Retail"],
+      ["the_real_chain_unread", [M.applyResult(fixture("undo-redo-applied")), null], "Redid the change on Retail"],
+    ], ([env, history]) => M.resultLine(env, null, BOTH, null, history))
   })
 })
 

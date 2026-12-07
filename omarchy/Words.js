@@ -131,6 +131,7 @@ var COPY = {
   "sheet.undo.before.sync": "before you matched your addon list",
   "sheet.undo.before.repair": "before the repair",
   "sheet.undo.before.redo": "before the undo",
+  "sheet.undo.before.again": "before the redo",
   // The lead: what clicking does, in plain words. One item names its addon (with its
   // version, when known), its client; several name up to three of each, or count them.
   "sheet.undo.lead.remove": "This removes {addon} from {client}.",
@@ -581,6 +582,11 @@ var COPY = {
   "sheet.effect.changed_since.redo": {
     "one": "Also undoes every play session since the undo: 1 file the game changed (undo data keeps it).",
     "other": "Also undoes every play session since the undo: {n} files the game changed (undo data keeps them)."
+  },
+  // The undo of a redo's: the play since the redo it undoes.
+  "sheet.effect.changed_since.again": {
+    "one": "Also undoes every play session since the redo: 1 file the game changed (undo data keeps it).",
+    "other": "Also undoes every play session since the redo: {n} files the game changed (undo data keeps them)."
   },
   "sheet.effect.restore_scope": "Also restores your game options, keybindings, macros, chat and every other addon's settings.",
   "sheet.effect.kept_backup": "Your current settings are kept as a backup first.",

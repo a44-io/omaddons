@@ -1870,7 +1870,7 @@ Item {
       } else {
         // A plan's apply reads as the command it ran ("Updated 1 addon").
         var view = r.purpose === "planned" ? (Model.applyResult(env) || env) : env
-        lastResult = { "ok": outcome === "ok", "line": Model.resultLine(view, root.context, targets, Model.askedOf(r)), "partial": !!env && env.partial === true,
+        lastResult = { "ok": outcome === "ok", "line": Model.resultLine(view, root.context, targets, Model.askedOf(r), root.history), "partial": !!env && env.partial === true,
           "commands": commandsOf, "fixes": Model.itemFixes(view, targets) }
         lastError = outcome === "ok" ? null : errorOf(env, Model.copy("failure.failed", { "label": r.label }), r)
         // A client added by its folder (1n2p.32): the clients read with their scan, which

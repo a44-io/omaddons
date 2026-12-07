@@ -1096,6 +1096,23 @@ TestCase {
     compare([service.confirm.sheet.title, service.confirm.sheet.confirmLabel], ["Undo installing Foo?", "Remove Foo"])
   }
 
+  // That install undone and redone (undo_sheet_fixtures): the redo's undo undoes the
+  // install again, in its sheet and in its result line, both read from History's chain.
+  function test_the_undo_of_a_redo_says_it_undoes_the_change_again() {
+    ready(0)
+    var history = JSON.parse(Fixtures.text("redo-chain-history"))
+    service.history = Model.reduceHistory(history)
+    var redo = history.data.entries.filter(function(e) { return e.kind === "undo" })[0].run
+    compare(service.runCliArgv(["omaddons", "undo", "--run", redo], "Undo: Redid the install"), "")
+    answer(lastRun("undo"), Fixtures.text("undo-redo-preview"))
+    compare(historyReads().length, 0, "History already holds the chain")
+    compare([service.confirm.sheet.title, service.confirm.sheet.lead, service.confirm.sheet.confirmLabel],
+      ["Undo installing Foo?", "This removes Foo v1 from " + retail() + ".", "Remove Foo"])
+    compare(service.confirmYes(), "")
+    answer(lastRun("apply"), Fixtures.text("undo-redo-applied"))
+    compare(service.lastResult.line, "Undid the install on " + retail())
+  }
+
   // ---- the doctor's repairs (G2, M4-D44): a bound preview of `doctor fix --only`, Yes
   // the same argv bound to its token, the undo through `undo`'s stored plan. The doctor's
   // envelope has the report's keys at the top level and no `data` (M4-D34).

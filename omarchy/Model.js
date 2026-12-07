@@ -88,6 +88,8 @@ var historyStanding = View.historyStanding
 var historyItemText = View.historyItemText
 var historyTitle = View.historyTitle
 var historyLine = View.historyLine
+var UNDO_CHAIN_MAX = View.UNDO_CHAIN_MAX
+var undoOrigin = View.undoOrigin
 var undoWhat = View.undoWhat
 var undoEffectOf = View.undoEffectOf
 var undoEffect = View.undoEffect
@@ -3617,7 +3619,7 @@ function isChange(item) {
 // The result line of a command whose envelope reports no items: what it did. An undo
 // names the change it reverted and where; a dismissal counts the errors that stopped
 // being new. "" for any other command. `ctx` (`{targets, home}`) words a failure it
-// names (failureTitle).
+// names (failureTitle); its `history` tells the undo of a redo from a redo.
 function commandResultLine(command, data, ctx) {
   // A pasted list applied (1n2p.37), in History's word for a sync.
   if (command === "sync") return syncResultLine(data, ctx)
@@ -3682,8 +3684,14 @@ function commandResultLine(command, data, ctx) {
     if (txs.length === 0 && reverted.target) where.push(str(reverted.target.id))
     // The kind in the undo sheet's words; "the last change" when the CLI named none.
     var change = str(reverted.kind) !== "" ? changeWord(reverted.kind) : copy("result.undo.last_change")
-    // An undo of an undo is a redo (omad-8c50i.65): "Redid the change on Retail".
+    // An undo of an undo is a redo (omad-8c50i.65): "Redid the change on Retail". The
+    // undo of a redo undoes the change again, when History holds its chain.
     var redid = str(reverted.kind) === "undo"
+    var again = redid ? undoneAgain(ctx && ctx.history, data) : null
+    if (again !== null) {
+      redid = false
+      change = changeWord(again)
+    }
     var line = (where.length || failedAt.length === 0)
       ? copy(redid ? (where.length ? "result.redo" : "result.redo.nowhere") : (where.length ? "result.undo" : "result.undo.nowhere"),
         { "change": change, "clients": clientNames(known, where) })
@@ -3881,15 +3889,16 @@ function fixLabel(action, targets, alternative) {
 }
 
 // `asked` is what the request named, for what a failure acted on (errorWords):
-// `{argv, target, addon, ref}`, as Model.askedOf gives it.
-function resultLine(env, context, targets, asked) {
+// `{argv, target, addon, ref}`, as Model.askedOf gives it. `history` (reduceHistory's, or
+// null) tells the undo of a redo from a redo.
+function resultLine(env, context, targets, asked, history) {
   if (!envelopeOk(env)) return "omaddons did not answer"
   // A repair's report is an answer whatever its exit (a dry run that plans exits 1).
   if (doctorResult(env)) return doctorResultLine(env, context, targets)
   // A failure in its code's words, never its message, when the code has words.
   var a = asked && typeof asked === "object" ? asked : {}
   var ctx = { "targets": targets, "home": context && typeof context === "object" ? str(context.HOME) : "",
-    "argv": a.argv, "target": a.target, "addon": a.addon, "ref": a.ref }
+    "argv": a.argv, "target": a.target, "addon": a.addon, "ref": a.ref, "history": history || null }
   if (!env.ok) return env.error && typeof env.error === "object" ? failureTitle(env.error, ctx) || "omaddons failed" : "omaddons failed"
   var data = env.data && typeof env.data === "object" ? env.data : {}
   var targets = Array.isArray(data.targets) ? data.targets : [data]
@@ -5838,6 +5847,17 @@ function undoTxIds(data) {
   return ids
 }
 
+// The kind of the change the undo of a redo undoes again (History's chain, undoOrigin),
+// "" when `history` does not hold the chain's end; null for any other undo, or one whose
+// reverted line `history` does not hold.
+function undoneAgain(history, data) {
+  var ids = undoTxIds(data)
+  var line = ids.length ? historyLine(history, ids[0]) : null
+  if (!line || line.kind !== "undo") return null
+  var origin = undoOrigin(history, line)
+  return origin.redo ? null : origin.original ? origin.original.kind : ""
+}
+
 // Whether an undo's preview waits for History before its sheet opens: a folder undo
 // naming a reverted transaction `history` does not hold. Never a repair's, nor one that
 // names no transaction; a redo whose reverted undo is held does not wait for its
@@ -5870,17 +5890,22 @@ function namedOrCounted(names, word) {
 
 // The undo's addons from History's lines of the transactions it reverts, each
 // `{addon, client, clientKey, effect}`, sorted by client, effect, then addon; `whatKind`
-// and `whatItems` name the change it undoes (for a redo, the original's, when read);
-// `read` false when History lacks a line, or the lines name nothing.
+// and `whatItems` name the change it undoes or makes again (through a chain of undos,
+// the original's: undoOrigin), and `redo` whether it makes it again; `original` false
+// when a line of that chain is not read; `read` false when History lacks a line of the
+// undo, or the lines name nothing. `redo` is what to assume until History says.
 function undoAddons(ids, history, targets, redo) {
-  var out = { "read": false, "items": [], "whatKind": "", "whatItems": [], "lineItems": [], "original": !redo }
+  var out = { "read": false, "items": [], "whatKind": "", "whatItems": [], "lineItems": [], "original": !redo, "redo": redo }
   var lines = ids.map(function(id) { return historyLine(history, id) })
   if (!ids.length || lines.some(function(l) { return l === null })) return out
   var originals = 0
-  lines.forEach(function(line) {
+  lines.forEach(function(line, at) {
     var t = line.targets[0] || { "id": "", "key": "" }
     var client = sheetClient(targets, t.id, t.key)
-    var original = redo ? historyLine(history, line.reverts) : null
+    // A redo makes the original change again; the undo of a redo undoes it again.
+    var origin = undoOrigin(history, line)
+    var original = origin.original
+    if (at === 0) out.redo = origin.redo
     if (original) {
       originals++
       if (!out.whatKind) out.whatKind = original.kind
@@ -5888,21 +5913,14 @@ function undoAddons(ids, history, targets, redo) {
     }
     out.lineItems = out.lineItems.concat(line.items)
     line.items.forEach(function(item) {
-      var effect = null
-      if (!redo) effect = undoEffect(item, false)
-      else {
-        var match = original ? original.items.filter(function(o) { return asciiLower(str(o.addon)) === asciiLower(str(item.addon)) })[0] : null
-        // The original not read: the opposite of what the undone undo did.
-        effect = match ? undoEffect(match, true) : undoInverse(undoDirection(item))
-      }
+      var match = original === line ? item
+        : original ? original.items.filter(function(o) { return asciiLower(str(o.addon)) === asciiLower(str(item.addon)) })[0] : null
+      // A line of the chain not read: the opposite of what the reverted undo did.
+      var effect = match ? undoEffect(match, origin.redo) : undoInverse(undoDirection(item))
       out.items.push({ "addon": str(item.addon), "client": client, "clientKey": str(t.key) || str(t.id), "effect": effect })
     })
   })
-  if (!redo) {
-    out.whatKind = lines[0].kind
-    out.whatItems = out.lineItems
-  }
-  out.original = !redo || originals === lines.length
+  out.original = originals === lines.length
   out.read = out.items.length > 0
   out.items.sort(function(a, b) {
     if (a.client !== b.client) return a.client < b.client ? -1 : 1
@@ -6040,6 +6058,19 @@ function undoRemovedFolders(data, approval) {
   return txs.length <= 1 ? stringList(folders.removed) : []
 }
 
+// The undo of a whole restore reverts every play since it too: `changed_since` counts the
+// files the game changed (kept in the undo's snapshot), `null` when it cannot. A redo's
+// is the play since the undo; the undo of a redo's (an undo, `kind`, undone the other
+// way), the play since the redo.
+function undoChangedSince(effects, data, kind, redo) {
+  var id = redo ? "sheet.effect.changed_since.redo" : kind === "undo" ? "sheet.effect.changed_since.again" : "sheet.effect.changed_since"
+  if (typeof data.changed_since === "number" && data.changed_since > 0) {
+    effects.push(sheetEffect("changed_since", copy(id, { "n": data.changed_since })))
+  } else if (data.changed_since === null && kind === "restore") {
+    effects.push(sheetEffect("changed_since", copy("sheet.effect.changed_since.uncounted")))
+  }
+}
+
 // An undo's sheet (or a repair's undo, E7), from its preview and History (`history`,
 // reduceHistory's, or null).
 function undoSheet(env, context, targets, history) {
@@ -6056,16 +6087,9 @@ function undoSheet(env, context, targets, history) {
   var names = []
   ids.forEach(function(id) { var n = sheetClient(targets, id, ""); if (names.indexOf(n) === -1) names.push(n) })
   var effects = []
-  // The undo of a whole restore reverts every play since it too: `changed_since` counts
-  // the files the game changed (kept in the undo's snapshot), `null` when it cannot. A
-  // redo's is the play since the undo.
-  if (typeof data.changed_since === "number" && data.changed_since > 0) {
-    effects.push(sheetEffect("changed_since", copy(redo ? "sheet.effect.changed_since.redo" : "sheet.effect.changed_since", { "n": data.changed_since })))
-  } else if (data.changed_since === null && kind === "restore") {
-    effects.push(sheetEffect("changed_since", copy("sheet.effect.changed_since.uncounted")))
-  }
   var sheet = { "effects": effects, "glyph": SHEET_VERB_GLYPHS.undo }
   if (repair) {
+    undoChangedSince(effects, data, kind, redo)
     var ops = Array.isArray(data.repairs) ? data.repairs : []
     sheet.items = ops.map(function(op) { return sheetItem({ "op": "undo", "name": repairActionLine(op, context, targets) }) })
     sheet.title = copy(redo ? "sheet.title.redo" : "sheet.title.undo", { "what": copy("undo.what.repair") })
@@ -6076,6 +6100,9 @@ function undoSheet(env, context, targets, history) {
   }
   var txIds = undoTxIds(data)
   var found = undoAddons(txIds, history, targets, redo)
+  // History's chain says which way it goes: the undo of a redo undoes the change again.
+  redo = found.redo
+  undoChangedSince(effects, data, kind, redo)
   var addons = []
   var clients = []
   found.items.forEach(function(it) {
@@ -6088,7 +6115,8 @@ function undoSheet(env, context, targets, history) {
   var before = undoBefore(redo ? "undo" : kind, found.lineItems, redo)
   var sv = data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {}
   var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
-  var originalKind = redo ? (found.original ? found.whatKind : "") : kind
+  // The change it undoes or makes again: an undo's own kind, else the chain's original.
+  var originalKind = kind === "undo" ? (found.original ? found.whatKind : "") : kind
   // Every addon as a sheet item, with what happens to it: listed when there are several,
   // and read by the still-needed and running lines (`named`) in every case.
   var named = found.items.map(function(it) {
@@ -6097,8 +6125,10 @@ function undoSheet(env, context, targets, history) {
       "group": mixed ? copy("sheet.undo.group." + it.effect.effect) : "" })
   })
   if (found.read) {
-    sheet.title = redo && !found.original
-      ? copy(names.length ? "sheet.title.redo.fallback" : "sheet.title.redo.fallback.nowhere", { "clients": joinNames(names) })
+    // The change and its clients when History does not hold the original change.
+    var unread = redo ? (names.length ? "sheet.title.redo.fallback" : "sheet.title.redo.fallback.nowhere")
+      : (names.length ? "sheet.title.undo.fallback" : "sheet.title.undo.nowhere")
+    sheet.title = !found.original ? copy(unread, { "clients": joinNames(names), "change": changeWord(originalKind) })
       : copy(redo ? "sheet.title.redo" : "sheet.title.undo", { "what": undoWhat(found.whatKind, found.whatItems) })
     var slots = { "n": addons.length, "addons": namedOrCounted(addons, "addon"), "clients": namedOrCounted(clients, "client"), "before": before }
     sheet.lead = found.items.length === 1 ? undoLeadOne(found.items[0], before)
@@ -6120,8 +6150,7 @@ function undoSheet(env, context, targets, history) {
   // The addon settings the game changed since, which go back too (urgent): counted for
   // one transaction (`data.saved_variables` describes the first only). A restore's
   // and a repair's undo say it in their changed-since line.
-  var whatKind = redo ? originalKind : kind
-  if (num(sv.restored) > 0 && whatKind !== "restore" && whatKind !== "repair") {
+  if (num(sv.restored) > 0 && originalKind !== "restore" && originalKind !== "repair") {
     if (txs.length <= 1) {
       var owner =addons.length === 1 ? possessive(addons[0]) : copy("sheet.undo.owner.several")
       effects.push(sheetEffect("played", copy("sheet.undo.played", { "n": num(sv.restored), "owner": owner, "before": before })))
@@ -6144,7 +6173,7 @@ function undoSheet(env, context, targets, history) {
   // The button: what happens, when every addon has one effect.
   var one = found.items[0] || null
   var counted = { "n": addons.length, "addon": addons.length === 1 ? addons[0] : "", "then": one ? one.effect.then : "" }
-  var change = { "change": changeWord(redo ? originalKind : kind) }
+  var change = { "change": changeWord(originalKind) }
   if (found.read && !mixed && UNDO_CONFIRMS.hasOwnProperty(used[0]) && addons.length) sheet.confirmLabel = copy(UNDO_CONFIRMS[used[0]], counted)
   else if (found.read && !mixed && UNDO_COUNTED_CONFIRMS.hasOwnProperty(used[0]) && addons.length) {
     sheet.confirmLabel = copy(UNDO_COUNTED_CONFIRMS[used[0]] + (addons.length === 1 ? ".one" : ".many"), counted)
@@ -7225,6 +7254,9 @@ if (typeof module !== "undefined") {
     historyItemText: historyItemText,
     historyTitle: historyTitle,
     historyLine: historyLine,
+    UNDO_CHAIN_MAX: UNDO_CHAIN_MAX,
+    undoOrigin: undoOrigin,
+    undoneAgain: undoneAgain,
     undoWhat: undoWhat,
     undoEffect: undoEffect,
     undoDirection: undoDirection,

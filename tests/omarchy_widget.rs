@@ -3462,6 +3462,86 @@ fn undo_sheet_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         "{preview}"
     );
     log.note("undo-install-preview: folders_removed, and data.folders.removed is [\"Foo\"]");
+
+    // The undo of a redo undoes the install again: the install undone, that undo undone
+    // (the redo), then History, which holds the chain, and the redo's undo.
+    log.step("the install undone, and that undo undone (a redo)");
+    log.run(&home, &fill(t, "undo_run", &[("run", &run)])).ok();
+    let undo_run = newest_run(&log, &home, t, "undo");
+    log.run(&home, &fill(t, "undo_run", &[("run", &undo_run)]))
+        .ok();
+    log.step("History after the redo");
+    let history = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "redo-chain-history",
+        &fill(t, "history", &[]),
+        0,
+    );
+    let lines: Vec<&Value> = history["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
+    let redo = lines
+        .iter()
+        .find(|e| e["kind"] == "undo" && e["run"] != undo_run.as_str())
+        .unwrap_or_else(|| panic!("no redo line: {history}"));
+    let undone = lines
+        .iter()
+        .find(|e| e["run"] == undo_run.as_str())
+        .unwrap_or_else(|| panic!("no undo line: {history}"));
+    assert_eq!(
+        redo["reverts"], undone["tx"],
+        "the redo reverts the undo: {history}"
+    );
+    assert_eq!(
+        undone["reverts"], install["tx"],
+        "the undo reverts the install: {history}"
+    );
+    let redo_run = redo["run"].as_str().unwrap().to_owned();
+    log.note(format!(
+        "redo-chain-history: install {run}, its undo {undo_run}, the redo {redo_run}"
+    ));
+
+    log.step("the redo's undo, previewed and applied");
+    let undo = support::preview_of(fill(t, "undo_run", &[("run", &redo_run)]));
+    let preview = plan_fixture(&log, &home, dir, "undo-redo-preview", &undo, 0);
+    assert_eq!(preview["data"]["reverted"]["kind"], "undo", "{preview}");
+    assert_eq!(
+        preview["data"]["folders"]["removed"],
+        serde_json::json!(["Foo"]),
+        "it removes Foo again: {preview}"
+    );
+    // Applied through its stored plan, as the panel's Yes runs it.
+    let id = support::planned(&preview);
+    let applied = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "undo-redo-applied",
+        &support::apply_of(&id),
+        0,
+    );
+    assert_eq!(applied["data"]["applied"]["command"], "undo", "{applied}");
+    log.note(
+        "undo-redo-preview: reverted.kind undo, Foo's folder removed; undo-redo-applied: its apply",
+    );
+}
+
+/// The run of the newest History line of `kind` on `home`.
+#[cfg(test)]
+fn newest_run(log: &TestLog, home: &Home, t: &BTreeMap<String, Value>, kind: &str) -> String {
+    let ran = log.run(home, &fill(t, "history", &[]));
+    let history = ran.run.expect(0);
+    let line = history["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} line: {history}"));
+    line["run"].as_str().unwrap().to_owned()
 }
 
 /// A catalog name with a build per client family (omad-8c50i.58), on a retail client and
