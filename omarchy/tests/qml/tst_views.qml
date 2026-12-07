@@ -2912,11 +2912,27 @@ TestCase {
     compare(json(svc.infoReads), json(["wowi:23056"]))
   }
 
+  // omad-8c50i.60: under All, a result one client can take goes straight to that client's
+  // preview, with no chooser; two or more open the chooser, none preselected, a client
+  // that can't take it greyed with why and never under the cursor.
   function test_under_all_a_chooser_preselects_no_client() {
     searchReady({ "retail": "likely", "era": "no" })
     compare(searchMeta(0), "Probably works on 1 of 2 clients · WoWInterface · 515.9k downloads")
     keyClick("i")
     var search = content()
+    verify(!search.chooserOpen, "one client can take it: no chooser")
+    verify(!findChild(search, "chooser").visible)
+    compare(json(svc.runs), json([["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]]),
+      "Retail's preview at once")
+    tryVerify(function() { return findChild(view, "keyCatcher").activeFocus })
+    // Two of three clients can take it: the chooser.
+    svc.runs = []
+    svc.targets = svc.targets.concat([{ "id": "classic", "displayName": "Mists of Pandaria Classic", "running": false,
+      "runningUnknown": false, "clientDir": "/games/classic", "updates": null, "issues": [] }])
+    searchReady({ "retail": "likely", "era": "no", "classic": "yes" })
+    compare(searchMeta(0), "Works on 1 of 3 clients, probably on 1 more · WoWInterface · 515.9k downloads")
+    keyClick("i")
+    search = content()
     verify(findChild(search, "chooser").visible)
     compare(search.chooserCursor, -1)
     tryVerify(function() { return findChild(search, "chooserKeys").activeFocus })
@@ -2925,15 +2941,21 @@ TestCase {
     // era (hint no) is greyed, says why, and is never under the cursor.
     var targets = findChild(search, "chooserTargets")
     compare(findChild(search, "chooserTitle").text, "Install Details! on: (j/k, Enter, Esc)")
-    compare([findChild(targets.itemAt(0), "choice").text, findChild(targets.itemAt(1), "choice").text],
-      ["Not made for Classic Era", "Probably works on Retail"])
-    compare(targets.itemAt(0).opacity, 0.4)
+    compare([0, 1, 2, 3].map(function(i) { return findChild(targets.itemAt(i), "choice").text }),
+      ["Every client it works on (2)", "Not made for Classic Era", "Probably works on Retail", "Works on Mists of Pandaria Classic"])
+    compare(targets.itemAt(1).opacity, 0.4)
     keyClick("j")
-    compare(search.chooserCursor, 1)
+    compare(search.chooserCursor, 0)
     keyClick("j")
-    compare(search.chooserCursor, 1)
+    compare(search.chooserCursor, 2, "past Classic Era")
+    keyClick("j")
+    compare(search.chooserCursor, 3)
+    keyClick("j")
+    compare(search.chooserCursor, 3)
+    keyClick("k")
+    compare(search.chooserCursor, 2)
     keyClick(Qt.Key_Return)
-    compare(json(svc.runs[0]), json(["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]))
+    compare(json(svc.runs), json([["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]]))
     verify(!findChild(search, "chooser").visible)
     tryVerify(function() { return findChild(view, "keyCatcher").activeFocus })
   }
@@ -2957,10 +2979,12 @@ TestCase {
     compare(json(svc.eachInstalls), json([["wowi:23056", "Details!", ["era", "retail"], { "era": "wowi:23056", "retail": "wowi:23056" }]]))
     compare(svc.runs.length, 0)
     verify(!findChild(search, "chooser").visible)
-    // One client it works on: no such line.
+    // One client it works on: no chooser at all, that client's preview (omad-8c50i.60).
     searchReady({ "retail": "likely", "era": "no" })
     keyClick("i")
-    compare(findChild(findChild(content(), "chooserTargets").itemAt(0), "choice").text, "Not made for Classic Era")
+    verify(!content().chooserOpen, "no chooser")
+    compare(json(svc.runs), json([["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]]))
+    compare(svc.eachInstalls.length, 1, "no install on every client")
   }
 
   // The search box, focused (`s` in Search).

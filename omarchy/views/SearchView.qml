@@ -259,13 +259,20 @@ Item {
 
   // `i` on a row: a link's page; a result into the scope's client where its hint allows,
   // under All the chooser; else what stands in the way, in words.
+  // `i` or +: the scope's client, or the one client that can take it, straight to its
+  // plan sheet, which names it; the chooser only when two or more can (omad-8c50i.60).
   function install(row) {
     if (row.kind === "link") return open(row)
     if (row.action !== "install") {
       frame.keyNote = row.note
       return false
     }
-    if (filter) return installInto(filter, row)
+    var choice = Model.installChoice(row, filter)
+    if (!choice) {
+      frame.keyNote = row.note
+      return false
+    }
+    if (choice.target) return installInto(choice.target.id, row)
     frame.pointerGate.reset()
     chooserRow = row
     chooserCursor = -1

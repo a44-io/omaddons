@@ -23,6 +23,10 @@ import "JourneyLog.js" as JourneyLog
 //   J3 find and install: Search, a result's verdict (in words, no check mark: omad-8c50i.47),
 //      Every client it works on, one plan sheet naming the dependency it adds, each
 //      client's plan applied in turn.
+//   J3b find and install on the only client it works on (omad-8c50i.60): Bar, made for
+//      Retail alone, says so in its meta; Bartender4, which both clients can take, opens
+//      the chooser (Esc); Bar's Install goes straight to Retail's preview and its sheet,
+//      "Install Bar on Retail?", with no chooser; Yes installs it there.
 //   J3c find and install a catalog addon with a build per client (omad-8c50i.59): BugGrabber
 //      under All, on Retail and a 3.3.5a client; its page judges each client's line by that
 //      client's own build (r152 on the 3.3.5a client, with no versions to choose there);
@@ -97,7 +101,8 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11, J12, J13, J14, J15 and J16 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J3, J3b, J3c, J4, J4b, J5, J6, J8, J9, J10,
+// J11, J12, J13, J14, J15 and J16 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -172,7 +177,8 @@ TestCase {
   function test_every_journey_at_400_with_the_text_zoomed() {
     var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyBeforeRaid(400, false, true) },
       function() { journeyAfterSession(400, false) },
-      function() { journeyFindAndInstall(400, false) }, function() { journeyBuildsPerClient(400, false) },
+      function() { journeyFindAndInstall(400, false) }, function() { journeyInstallOnTheOneClient(400, false) },
+      function() { journeyBuildsPerClient(400, false) },
       function() { journeyUndoYesterday(400, false) },
       function() { journeyRestoreThenUndo(400, false) },
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
@@ -723,6 +729,104 @@ TestCase {
   function test_j3_find_and_install_by_keys_400() { journeyFindAndInstall(400, false) }
   function test_j3_find_and_install_by_mouse_540() { journeyFindAndInstall(540, true) }
   function test_j3_find_and_install_by_mouse_400() { journeyFindAndInstall(400, true) }
+
+  // ---- J3b find and install on the only client it works on (omad-8c50i.60)
+
+  function journeyInstallOnTheOneClient(width, mouse) {
+    journal("J3b find and install on the only client it works on", width, mouse)
+    log.step("open Search")
+    // The binary's Retail and Classic Era home, searched for "bar": Bar's catalog entry
+    // is made for Retail alone, Bartender4's for both.
+    var answers = quiet("status-updates")
+    answers.search = the("search-one-client")
+    begin(width, answers)
+    if (mouse) click(child("tab_search"))
+    else key("3")
+    settle(answers)
+    log.compare(frame.view, "search", "Search")
+    log.sees("Search")
+
+    log.step("find Bar: it works on Retail alone")
+    var search = searchFor("bar", mouse, answers)
+    var at = -1
+    var both = -1
+    for (var i = 0; i < search.rows.length; i++) {
+      if (search.rows[i].name === "Bar") at = i
+      if (search.rows[i].name === "Bartender4") both = i
+    }
+    log.verify(at >= 0 && both >= 0, "Bar and Bartender4 are results")
+    var bar = search.rows[at]
+    log.compare(bar.targets.map(function(t) { return [t.client, t.words, t.eligible] }),
+      [["Classic Era", "Not made for Classic Era", false], ["Retail", "Works on Retail", true]], "one client can take it")
+    log.verify(bar.meta.indexOf("Works on 1 of 2 clients") === 0, "its meta says so: " + bar.meta)
+    noCommandLine(bar.meta)
+    log.sees("Search's results, Bar's row")
+
+    log.step("Bartender4, which both can take: the chooser, then Esc")
+    if (mouse) {
+      if (search.scrollsItself) wheelToRow(both)
+      else wheelTo(rowTarget(both))
+      var row = rowTarget(both)
+      pointAt(row)
+      click(child("action_install", row))
+    } else {
+      log.note("the cursor put on row " + both)
+      frame.cursor = both
+      frame.cursorActive = true
+      key("i")
+    }
+    log.verify(search.chooserOpen, "two clients can take it: the chooser")
+    log.compare([search.chooserChoices[0].words, search.chooserCursor], [Model.copy("search.chooser.every", { "n": 2 }), -1],
+      "every client first, none preselected")
+    log.sees("Bartender4's chooser")
+    key(Qt.Key_Escape)
+    waitFor(function() { return !search.chooserOpen }, 2000, "Esc closes it")
+    log.compare(ran("install").length, 0, "nothing previewed")
+
+    log.step("install Bar: straight to Retail's preview, no chooser")
+    if (mouse) {
+      if (search.scrollsItself) wheelToRow(at)
+      else wheelTo(rowTarget(at))
+      var target = rowTarget(at)
+      pointAt(target)
+      log.compare(frame.cursor, at, "the pointer puts the cursor on Bar's row")
+      click(child("action_install", target))
+    } else {
+      log.note("the cursor put on row " + at)
+      frame.cursor = at
+      frame.cursorActive = true
+      key("i")
+    }
+    log.verify(!search.chooserOpen, "no chooser")
+    var preview = answerChange("install", "plan-install-one-retail")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), ["install", "-t", "retail", "--", "gh:o/bar"], "Bar, on Retail")
+    log.verify(!search.chooserOpen, "still no chooser")
+    log.sees("Retail's preview")
+
+    log.step("the sheet names Retail")
+    var s = sheet()
+    log.compare(s.title, "Install Bar on Retail?", "its title")
+    log.verify(!search.chooserOpen, "no chooser behind it")
+    log.compare(ran("install").length, 1, "one preview, on Retail alone")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    noCommandLine(Model.dialogText(s))
+    log.sees("the plan sheet")
+
+    log.step("Yes: installed on Retail")
+    confirmSheet(mouse)
+    var applied = answerChange("apply", "plan-install-one-retail-apply")
+    log.compare(words(applied.command), ["apply", planOf("plan-install-one-retail")], "Retail's plan")
+    settle(answers)
+    // A one-client change's result counts what it did (Model.resultLine's result.changed).
+    log.compare(resultLine(), "Installed 1 addon", "the result")
+    log.sees("the result")
+  }
+
+  function test_j3b_find_and_install_on_the_one_client_by_keys_540() { journeyInstallOnTheOneClient(540, false) }
+  function test_j3b_find_and_install_on_the_one_client_by_keys_400() { journeyInstallOnTheOneClient(400, false) }
+  function test_j3b_find_and_install_on_the_one_client_by_mouse_540() { journeyInstallOnTheOneClient(540, true) }
+  function test_j3b_find_and_install_on_the_one_client_by_mouse_400() { journeyInstallOnTheOneClient(400, true) }
 
   // ---- J3 from an addon page (omad-z5il): a dependency nothing is known for
 

@@ -432,4 +432,42 @@ TestCase {
     verify(install.command.indexOf("--dry-run") !== -1, "previewed first")
     verify(!search.chooserOpen)
   }
+
+  // omad-8c50i.60: under All, + on a result one client can take previews it there at once;
+  // the chooser never opens.
+  function test_plus_on_a_result_one_client_can_take_previews_there() {
+    var answers = quiet("status-updates")
+    answers.search = the("search-one-client")
+    begin(answers)
+    frame.showView("search")
+    settle(answers)
+    keyClick("s")
+    var search = frame.currentView
+    var field = child("searchField", search)
+    tryVerify(function() { return field.activeFocus })
+    field.text = "bar"
+    keyClick(Qt.Key_Return)
+    settle(answers)
+    tryVerify(function() { return search.rowCount > 0 })
+    var at = -1
+    for (var i = 0; i < search.rows.length && at < 0; i++) if (search.rows[i].name === "Bar") at = i
+    verify(at >= 0, "Bar is a result")
+    compare(search.rows[at].targets.filter(function(t) { return t.eligible }).map(function(t) { return t.id }), ["retail"],
+      "Retail alone can take it")
+    var row = rowTarget(at)
+    mouseMove(row, 30, 10)
+    mouseMove(row, 40, 10)
+    compare(frame.cursor, at)
+    tryVerify(function() { return row.shownActions.length > 0 }, 1000, "the cursored row shows its buttons")
+    laidOut()
+    var plus = child("action_install", row)
+    mouseClick(plus, plus.width / 2, plus.height / 2)
+    verify(!search.chooserOpen, "no chooser")
+    var install = null
+    tryVerify(function() { install = runningOf("install"); return install !== null }, 1000)
+    var argv = words(install.command)
+    compare(argv.slice(argv.indexOf("-t")), ["-t", "retail", "--", "gh:o/bar"], "Bar, on Retail: " + JSON.stringify(argv))
+    verify(install.command.indexOf("--dry-run") !== -1, "previewed first")
+    verify(!search.chooserOpen, "still no chooser")
+  }
 }

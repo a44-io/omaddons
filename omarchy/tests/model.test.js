@@ -3696,6 +3696,43 @@ describe("the Issues and Search views", () => {
     expect(M.installTargets(Object.assign({}, result, { hints: { retail: "no" } }), targets)[0].eligible).toBe(false)
   })
 
+  // omad-8c50i.60: `i` and + ask where only when there is a choice. Each case's clients
+  // are [id, hint, installed there]; a target is that client's line, with the ref an
+  // install there takes.
+  test("installChoice: the scope's client, the one client that can take it, else the chooser", () => {
+    const NAMES = { retail: "Retail", era: "Classic Era", classic: "Mists of Pandaria Classic", forever: "WoW: Forever",
+      wotlk: "Wrath 3.3.5a private server" }
+    const rowOf = (clients, extra) => {
+      const result = Object.assign({ ref: "gh:o/foo", builds: null,
+        hints: Object.fromEntries(clients.map(([id, hint]) => [id, hint])) }, extra || {})
+      const status = clients.map(([id]) => ({ id, displayName: NAMES[id] }))
+      const installed = clients.filter(([, , has]) => has).map(([id]) => ({ id }))
+      return { ref: result.ref, targets: M.targetsFor(result, status, installed) }
+    }
+    const of = (choice) => choice === null ? null : choice.chooser ? { chooser: true } : { target: [choice.target.id, choice.target.ref] }
+    const BUILD = "wowace:bug-grabber#r152"
+    const cases = [
+      ["scope_chosen", "retail", rowOf([["retail", "yes"], ["era", "no"]]), { target: ["retail", "gh:o/foo"] }],
+      ["scope_without_a_line", "wotlk", rowOf([["retail", "yes"]]), { target: ["wotlk", "gh:o/foo"] }],
+      ["one_among_no_unknown_installed", "", rowOf([["retail", "likely"], ["era", "no"], ["classic", "unknown"], ["forever", "yes", true]]),
+        { target: ["retail", "gh:o/foo"] }],
+      ["one_client_on_the_machine", "", rowOf([["retail", "yes"]]), { target: ["retail", "gh:o/foo"] }],
+      ["one_with_its_own_build", "", rowOf([["retail", "yes", true], ["wotlk", "yes"]], { ref: "wowace:bug-grabber", builds: { wotlk: BUILD } }),
+        { target: ["wotlk", BUILD] }],
+      ["two_eligible", "", rowOf([["retail", "yes"], ["era", "likely"], ["wotlk", "no"]]), { chooser: true }],
+      ["three_eligible", "", rowOf([["retail", "yes"], ["era", "yes"], ["classic", "yes"]]), { chooser: true }],
+      ["none_eligible", "", rowOf([["retail", "no"], ["era", "yes", true]]), null],
+    ]
+    for (const [name, filter, row, expected] of cases) {
+      expect([name, of(M.installChoice(row, filter))], JSON.stringify(row.targets)).toEqual([name, expected])
+    }
+    // The target is the row's own line, every field of it (the chooser's line is the same).
+    const own = rowOf([["retail", "yes", true], ["wotlk", "yes"]], { ref: "wowace:bug-grabber", builds: { wotlk: BUILD } })
+    expect(M.installChoice(own, "").target).toBe(own.targets[1])
+    // Nothing to go on: no row, no targets.
+    expect([M.installChoice(null, ""), M.installChoice({ targets: [] }, "")]).toEqual([null, null])
+  })
+
   test("raw lines only for the row that asked; popularity", () => {
     const raw = { selection: { target: "retail", addon: "Foo" }, data: M.reduceErrors(fixture("errors-raw")) }
     const row = { target: "retail", addon: "Foo" }

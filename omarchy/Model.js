@@ -233,6 +233,7 @@ var installedIndex = View.installedIndex
 var installedIn = View.installedIn
 var installTargets = View.installTargets
 var targetsFor = View.targetsFor
+var installChoice = View.installChoice
 var searchVerdictOf = View.searchVerdictOf
 var installedChip = View.installedChip
 var searchRows = View.searchRows
@@ -7185,6 +7186,8 @@ if (typeof module !== "undefined") {
     dismissPlan: dismissPlan,
     searchRequest: searchRequest,
     installTargets: installTargets,
+    targetsFor: targetsFor,
+    installChoice: installChoice,
     installedOf: installedOf,
     searchLink: searchLink,
     searchesLive: searchesLive,

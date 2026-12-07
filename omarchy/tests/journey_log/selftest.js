@@ -46,7 +46,10 @@ const J1 = J1_UPDATE.concat(["History answers: the sheet names the addons", "Can
 const J1F = J1_UPDATE.concat(["History fails: the sheet says what it can", "Cancel"])
 const J3 = ["Search", "advanced, searched", "results, no check mark", "Install: the chooser",
   "every client it works on: previewed, then one sheet", "Yes: installed on both"]
-const J5 = ["the panel opens on no client: the welcome card", "Add a client folder", "a folder with no client: the failure card",
+// omad-8c50i.60.
+const J3B = ["open Search", "find Bar: it works on Retail alone", "Bartender4, which both can take: the chooser, then Esc",
+  "install Bar: straight to Retail's preview, no chooser", "the sheet names Retail", "Yes: installed on Retail"]
+const J5 =["the panel opens on no client: the welcome card", "Add a client folder", "a folder with no client: the failure card",
   "~/pserver: added", "Updates leads to Issues", "Issues' take-over row, no mark", "Take over: previewed, then applied",
   "Errors: Classic Era's section offers BugGrabber", "Install BugGrabber: previewed"]
 const J4 = ["the panel opens", "History", "the change's page", "its undo, previewed in the plan sheet", "Details, then back",
@@ -365,6 +368,7 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j1_before_a_raid_/, 4, [J1]],
     [/^Journeys\.test_j1_undo_when_history_fails_/, 4, [J1F]],
     [/^Journeys\.test_j3_find_and_install_/, 4, [J3]],
+    [/^Journeys\.test_j3b_/, 4, [J3B]],
     [/^Journeys\.test_j3c_/, 4, [J3C]],
     [/^Journeys\.test_j5_/, 4, [J5]],
     [/^Journeys\.test_j4_/, 4, [J4]],
@@ -380,7 +384,7 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j15_/, 4, [J15]],
     [/^Journeys\.test_j16_/, 4, [J16]],
     [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1,
-      [J1, J1F, J3, J3C, J4, J4B, J5, J6, J8, J9, J10, J11, J12, J13, J14, J15, J16]],
+      [J1, J1F, J3, J3B, J3C, J4, J4B, J5, J6, J8, J9, J10, J11, J12, J13, J14, J15, J16]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

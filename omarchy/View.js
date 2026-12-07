@@ -789,7 +789,7 @@ var KEYMAP = [
   { "keys": ["v"], "context": "page", "action": "versions", "label": "an addon page: its versions and channels on the client line's client (again: close them)", "hint": "v", "nothing": "No versions to choose here" },
   { "keys": ["y"], "context": "page", "action": "copy", "label": "copy an error page's report, a problem page's command, or an addon page's source, which Search opens", "hint": "y", "nothing": "Nothing to copy here" },
   { "keys": ["Enter", "Space"], "context": "search", "action": "enter", "label": "open the result's page (a pasted link's: where it works, and Install)", "hint": "Enter" },
-  { "keys": ["i"], "context": "search", "action": "install", "label": "install the result where it works (under All, choose the client)", "hint": "i", "nothing": "Nothing to install here" },
+  { "keys": ["i"], "context": "search", "action": "install", "label": "install the result where it works (under All, choose the client when more than one can take it)", "hint": "i", "nothing": "Nothing to install here" },
   { "keys": ["Enter"], "context": "field", "action": "search", "label": "search now, and go to the results", "hint": "Enter" },
   { "keys": ["Down", "Up"], "context": "field", "action": "move", "label": "move the cursor in the results (the box keeps the keys)", "hint": "Down Up" },
   { "keys": ["Esc"], "context": "field", "action": "leave", "label": "leave the box (its text stays: Esc again clears the search)", "hint": "Esc" },
@@ -2602,10 +2602,29 @@ function targetsFor(result, statusTargets, installed) {
   })
 }
 
-// One result's verdict in the scope (design doc §2.3, §6.3): `{words, action, note}`. For one client, its own hint in words; under All, how many clients it works
-// on. `action` is what the row offers: "install" where a client is eligible, "check"
-// (its page, whose `info` read decides) when no client's hint is known, else "" (Enter
-// still opens its page). `note` is what `i` says when it installs nothing.
+// Where `i` or + installs a search result (omad-8c50i.60), from its row's `targets`:
+// `{target}` for the scope's client when one is chosen (its line, else the row's ref
+// there) or for the one client that can take it, `{chooser: true}` when two or more
+// can, else null. One client goes straight to its plan sheet, whose title names it, so
+// a hint is never made a destination silently and nothing asks twice; the chooser opens
+// only where there is a choice. A target carries the ref an install there takes.
+function installChoice(row, filter) {
+  var targets = row && Array.isArray(row.targets) ? row.targets : []
+  var scope = str(filter)
+  if (scope) {
+    var line = targets.filter(function(t) { return t && t.id === scope })[0]
+    return { "target": line || { "id": scope, "ref": str(row && row.ref) } }
+  }
+  var eligible = targets.filter(function(t) { return !!t && t.eligible === true })
+  if (eligible.length === 1) return { "target": eligible[0] }
+  return eligible.length >= 2 ? { "chooser": true } : null
+}
+
+// One result's verdict in the scope (design doc §2.3, §6.3): `{words, action, note}`.
+// For one client, its own hint in words; under All, how many clients it works on.
+// `action` is what the row offers: "install" where a client is eligible, "check" (its
+// page, whose `info` read decides) when no client's hint is known, else "" (Enter still
+// opens its page). `note` is what `i` says when it installs nothing.
 function searchVerdictOf(targets, filter) {
   var scoped = filter ? targets.filter(function(t) { return t.id === filter }) : targets
   if (scoped.length === 1) {

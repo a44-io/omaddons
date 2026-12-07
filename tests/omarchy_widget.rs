@@ -1672,6 +1672,8 @@ mod support {
         "plan-install-two-era",
         "plan-install-two-retail-apply",
         "plan-install-two-era-apply",
+        "plan-install-one-retail",
+        "plan-install-one-retail-apply",
     ];
 
     /// Every fixture `repair_fixtures` writes (G2): the doctor's repairs as the real
@@ -2301,6 +2303,76 @@ fn plans_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
             "{client}'s plan, applied after the other's: {applied}"
         );
     }
+
+    // Scene G (omad-8c50i.60): an install only one client can take, as Search runs it
+    // under All with no chooser. Bar's catalog entry declares mainline alone and its
+    // release is built for Retail alone, so it works on Retail and not on Classic Era:
+    // + goes straight to Retail's preview, then its apply.
+    log.step("scene G: an install on the one client it works on");
+    let home = Home::new(&["wow", "wow_classic_era"]);
+    let catalog = home.env.config().join("omaddons/catalog.d");
+    fs::create_dir_all(&catalog).unwrap();
+    fs::write(
+        catalog.join("bar.toml"),
+        "schema_version = \"1.0\"\n\n[[addon]]\nname = \"Bar\"\nref = \"gh:o/bar\"\nfamilies = [\"mainline\"]\nfolders = [\"Bar\"]\n",
+    )
+    .unwrap();
+    let retail_only: &[(&str, u32)] = &[("mainline", 120_105)];
+    let bar_toc = "## Interface: 120105\n## Title: Bar\n## Version: v1\n";
+    gh_release_v(
+        &home.http,
+        support::BAR,
+        "v1",
+        &[(
+            "Bar.zip",
+            retail_only,
+            vec![("Bar/Bar.toc", bar_toc), ("Bar/core.lua", "-- Bar v1")],
+        )],
+    );
+    gh_latest(&home.http, support::BAR, "v1");
+    wowi_filelist(&home.http, &[]);
+    tukui_list(&home.http, &[]);
+    github_search(&home.http, "bar", &[]);
+    let found = log.run(&home, &fill(t, "search_all", &[("query", "bar")]));
+    let found = write_fixture(dir, "search-one-client", &found.run, 0);
+    log.json("search-one-client", &found);
+    let bar = found["data"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Bar");
+    assert_eq!(
+        bar.map(|r| (r["ref"].clone(), r["compat"].clone())),
+        Some((
+            "gh:o/bar".into(),
+            serde_json::json!({"era": "no", "retail": "yes"})
+        )),
+        "Bar works on Retail alone: {found}"
+    );
+    let preview = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "plan-install-one-retail",
+        &preview_of(fill(
+            t,
+            "install",
+            &[("target", "retail"), ("ref", "gh:o/bar")],
+        )),
+        0,
+    );
+    let applied = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "plan-install-one-retail-apply",
+        &apply_of(&planned(&preview)),
+        0,
+    );
+    assert_eq!(
+        applied["data"]["outcomes"][0]["status"], "committed",
+        "Bar on Retail: {applied}"
+    );
 
     let mut written: Vec<String> = fs::read_dir(dir)
         .unwrap()
