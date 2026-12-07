@@ -3578,6 +3578,7 @@ TestCase {
     keyClick(Qt.Key_Return)
     var p = page()
     verify(p !== null, "the backup's page")
+    verify(!findChild(view, "pageWeb").visible, "no Web page on a backup page (omad-8c50i.51)")
     compare([p.target, p.backupId], ["retail", "01RET00000000000000000000B"])
     tryVerify(function() { return json(svc.detailReads) === json(["retail"]) }, 1000, "the page reads what its backup holds")
     compare(findChild(p, "pageTitle").text, "Retail · " + Model.whenText("2099-12-31T22:00:00Z", view.nowMs) + " · made by you")

@@ -259,6 +259,7 @@ TestCase {
     tryVerify(function() { return !!frame.current && frame.current !== history })
     var page = frame.current
     compare(page.changeKey, history.rows[at].key)
+    verify(!findChild(frame, "pageWeb").visible, "no Web page on a change page (omad-8c50i.51)")
     compare(findChild(page, "pageTitle").text.indexOf("Updated 2 addons · "), 0)
     compare(page.page.undos.map(function(u) { return u.text }), ["Undo all of it", "Undo on Classic Era only", "Undo on Retail only"])
     // One client's part: `undo -t <client> --run=<run>`, previewed.
