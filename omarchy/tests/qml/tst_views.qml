@@ -85,6 +85,8 @@ TestCase {
       property string incompatibleText: ""
       property string unreachableText: ""
       property string binary: "/opt/omaddons-fixture/omaddons"
+      // The session's home, which a typed "~/" stands for (Service.home).
+      property string home: "/home/fixture"
       property string requestedView: ""
       property var lists: null
       property var changelog: null
@@ -2922,7 +2924,8 @@ TestCase {
 
   // 1n2p.31: the settings sheet's Clients. A name typed and run through its template by
   // the client's key (else its id); the default client stepped (`targets default`); Scan
-  // for clients; Add a client by its folder opens its page under the closed sheet.
+  // for clients; Add a client by its folder is typed in its own row (omad-8c50i.55): the
+  // sheet stays open, and no page opens.
   function test_the_settings_clients_rename_choose_the_default_scan_and_add() {
     keyClick(",")
     var sheet = findChild(view, "settings")
@@ -2951,19 +2954,250 @@ TestCase {
     compare(svc.rescans, 0)
     keyClick(Qt.Key_Return)
     compare(svc.rescans, 1)
+    // h passes over the folder's row; Enter (or l, or a click) opens its box.
     sheet.choice = at("add")
+    keyClick("h")
+    compare(sheet.editing, "")
     keyClick(Qt.Key_Return)
-    verify(!view.settingsOpen)
-    compare(view.topPage.title, Model.copy("addclient.title"))
-    // The page opened over the clients already here stays, and the stack says so: back
-    // from it is the view, never the panel closing (omad-5k9k).
-    compare(view.pages.length, 1)
-    compare(view.topPage, view.pages[0])
-    // It goes back once `status` lists one more live client: the one added.
+    compare(sheet.editing, "add")
+    verify(view.settingsOpen, "the sheet stays open")
+    compare(view.pages.length, 0, "no page opens")
+    var box = findChild(sheet, "settingEdit")
+    tryVerify(function() { return box.activeFocus })
+    verify(within(box, findChild(sheet, "setting_add")), "the box is in its row")
+  }
+
+  // ---- Add a client by its folder, typed in its row (omad-8c50i.55)
+
+  // The add row's box, opened by Enter, with the keys.
+  function openAddBox(sheet) {
+    sheet.choice = settingsAt(sheet, "add")
+    keyClick(Qt.Key_Return)
+    compare(sheet.editing, "add")
+    var field = findChild(sheet, "settingEdit")
+    tryVerify(function() { return field !== null && field.activeFocus }, 1000, "the box has the keys")
+    return field
+  }
+
+  // The add row's lines under its box: `[the path's own problem, the add's outcome]`, ""
+  // for a line not shown.
+  function addLines(sheet) {
+    var row = findChild(sheet, "setting_add")
+    var error = findChild(row, "settingError")
+    var outcome = findChild(row, "settingOutcome")
+    return [error.visible ? error.text : "", outcome.visible ? outcome.text : ""]
+  }
+
+  // Enter on the row opens a box inside it, in view, with the keys: its example as the
+  // placeholder, the instruction under it, Add beside it, and the foot line's own keys.
+  // The sheet stays open and no page opens. A path that is none says why under the box
+  // and runs nothing; a Windows path says what it is; "~/" is the session's home.
+  function test_add_a_client_by_its_folder_is_typed_in_its_row() {
+    sevenClients()
+    var sheet = openSheet()
+    var runs = svc.runs.length
+    var row = findChild(sheet, "setting_add")
+    var field = openAddBox(sheet)
+    verify(within(field, row), "the box is in its row")
+    verify(view.settingsOpen, "the sheet stays open")
+    compare(view.pages.length, 0, "no page opens")
+    compare(view.panelState.sheet, "settings")
+    compare([field.text, field.placeholderText], ["", "~/Games/World of Warcraft"])
+    compare(findChild(row, "settingEditHelp").text, "The game's folder, with Wow.exe (or WowClassic.exe) and its Interface folder in it, "
+      + "or the one above _retail_ and _classic_. Type it from / or ~/, then Enter.")
+    verify(findChild(row, "settingAbout").visible, "the row still says what it is for")
+    var add = findChild(row, "settingSave")
+    compare([add.text, add.Accessible.name], ["Add", "Add a client by its folder"])
+    compare(findChild(sheet, "referenceNote").text, "Enter to add · Esc closes the box")
+    laidOut()
+    tryVerify(function() { return inSheetView(sheet, row) }, 1000, "the row is shown whole, its box with it")
+    compare(findAll(sheet, "settingEdit").length, 1, "no box but this row's")
+    // Not a whole path: said under the box, which stays open with what was typed.
+    field.text = "Games/wow"
+    keyClick(Qt.Key_Return)
+    compare(addLines(sheet), ["Type the whole path, from / or ~/.", ""])
+    compare([svc.runs.length, sheet.editing, field.text], [runs, "add", "Games/wow"])
+    laidOut()
+    var error = findChild(row, "settingError")
+    verify(error.mapToItem(row, 0, 0).y >= field.mapToItem(row, 0, field.height).y, "said under the box")
+    // Nothing typed.
+    field.text = "  "
+    keyClick(Qt.Key_Return)
+    compare(addLines(sheet), ["Type the folder's path first.", ""])
+    // A Windows path, as a guide writes one.
+    field.text = "C:\\Games\\WoW"
+    keyClick(Qt.Key_Return)
+    compare(addLines(sheet), ["That's a Windows path. Type where the game's folder is on Linux, inside Wine's drive_c folder.", ""])
+    compare(svc.runs.length, runs, "nothing ran")
+    // "~/" is the session's home: the add runs, and the row says so while it does.
+    field.text = "~/pserver"
+    keyClick(Qt.Key_Return)
+    compare(svc.runs.length, runs + 1)
+    compare(json(svc.runs[runs]), json(["targets_add", { "path": "/home/fixture/pserver" }, "Add a client"]))
+    compare(json(words(svc.runs[runs])), json(["targets", "add", "--", "/home/fixture/pserver"]))
+    compare(addLines(sheet), ["", "Adding…"])
+    compare(outcomeOf(sheet, "add").slice(0, 4), [true, "Adding…", false, false], "running: dim words, no glyph")
+    compare(json(view.panelState.settingsOutcome), json({ "key": "add", "state": "running", "text": "Adding…" }))
+    compare([sheet.editing, field.text], ["add", "~/pserver"], "the box stays, holding the path, while the add runs")
+    // Enter, or Add, while it runs: nothing more.
+    keyClick(Qt.Key_Return)
+    add.clicked()
+    compare(svc.runs.length, runs + 1)
+    compare(addLines(sheet), ["", "Adding…"])
+    // A folder with no client: the CLI's words under the box, which keeps the path.
+    var noClient = "No game client in that folder. Choose the folder the game is installed in: the one with Wow.exe and Interface beside it, "
+      + "or the Battle.net folder."
+    svc.runDone(false, noClient, "failed")
+    compare(outcomeOf(sheet, "add"), [true, noClient, true, true, 0xF0028, String(sheet.urgent)])
+    compare([sheet.editing, field.text], ["add", "~/pserver"], "the box keeps the path")
+    verify(field.activeFocus, "and the keys")
+    laidOut()
+    var said = findChild(row, "settingOutcome")
+    verify(said.mapToItem(row, 0, 0).y >= field.mapToItem(row, 0, field.height).y, "said under the box")
+    tryVerify(function() { return inSheetView(sheet, row) }, 1000, "the row is still shown whole")
+    // A path that is none, typed after it: one line under the box, the path's own.
+    field.text = "pserver"
+    keyClick(Qt.Key_Return)
+    compare(addLines(sheet), ["Type the whole path, from / or ~/.", ""])
+    compare(view.panelState.settingsOutcome, null)
+    // A file manager's copied location and a terminal's quoted path are the folder.
+    field.text = "file:///home/fixture/Games/World%20of%20Warcraft"
+    keyClick(Qt.Key_Return)
+    compare(json(svc.runs[svc.runs.length - 1]), json(["targets_add", { "path": "/home/fixture/Games/World of Warcraft" }, "Add a client"]))
+    compare(addLines(sheet), ["", "Adding…"])
+    svc.runDone(false, noClient, "failed")
+    field.text = "'/home/fixture/Games/World of Warcraft'"
+    keyClick(Qt.Key_Return)
+    compare(json(words(svc.runs[svc.runs.length - 1])), json(["targets", "add", "--", "/home/fixture/Games/World of Warcraft"]))
+    compare(svc.runs.length, runs + 3)
+  }
+
+  // A folder that holds a client closes the box: the row says what was added, the new
+  // client's rows appear above it, and the cursor stays on the row. A client known
+  // already closes it too, and says so.
+  function test_a_client_added_from_its_row_closes_the_box_and_says_so_in_the_row() {
+    var sheet = openSheet()
+    var field = openAddBox(sheet)
+    field.text = "~/pserver"
+    keyClick(Qt.Key_Return)
+    var before = settingsAt(sheet, "add")
+    svc.runDone(true, "Added Wrath 3.3.5a private server", "ok")
+    compare(sheet.editing, "", "the box closes")
+    compare(findAll(sheet, "settingEdit").length, 0)
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus }, 1000, "the sheet has the keys again")
+    compare(outcomeOf(sheet, "add"), [true, "Added Wrath 3.3.5a private server", true, true, 0xF05E0, String(sheet.accent)])
+    compare(findChild(sheet, "setting_add").Accessible.name, "Add a client by its folder. Added Wrath 3.3.5a private server")
+    compare(findChild(sheet, "referenceNote").text, Model.copy("settings.keys"))
+    // The scan after the add lists the client: its rows above, the cursor still on Add.
     svc.targets = svc.targets.concat([Object.assign({}, svc.targets[0],
-      { "id": "classic", "displayName": "Mists of Pandaria Classic", "missing": false })])
-    tryVerify(function() { return view.topPage === null }, 1000, "the page goes back once the client is here")
+      { "id": "wrath", "displayName": "Wrath 3.3.5a private server", "missing": false, "isDefault": false })])
+    verify(settingsAt(sheet, "name:wrath") !== -1, "the new client's name row")
+    verify(settingsAt(sheet, "add") > before, "the add row moved down")
+    compare(sheet.choice, settingsAt(sheet, "add"), "the cursor stays on its row")
+    compare(outcomeOf(sheet, "add").slice(0, 2), [true, "Added Wrath 3.3.5a private server"])
     compare(view.pages.length, 0)
+    verify(view.settingsOpen)
+    // Opened again, the box is empty: the path added is not kept.
+    keyClick(Qt.Key_Return)
+    field = findChild(sheet, "settingEdit")
+    tryVerify(function() { return field !== null && field.activeFocus })
+    compare(field.text, "")
+    // A client omaddons knows already: the box closes, and the row says so.
+    field.text = "/games/retail"
+    keyClick(Qt.Key_Return)
+    svc.runDone(true, "Nothing new to add: omaddons knows this client already", "ok")
+    compare(sheet.editing, "")
+    compare(outcomeOf(sheet, "add").slice(0, 2), [true, "Nothing new to add: omaddons knows this client already"])
+  }
+
+  // While another change runs, Enter or Add says so under the box and runs nothing. Esc
+  // closes the box and runs nothing; Esc while its add runs closes the box, and the row
+  // then says how the add ended, a box opened again since left as it is.
+  function test_add_a_client_refused_while_busy_and_esc_while_it_runs() {
+    var sheet = openSheet()
+    var runs = svc.runs.length
+    var field = openAddBox(sheet)
+    // Esc: the box closes, nothing ran, the sheet stays.
+    field.text = "/srv/wow"
+    keyClick(Qt.Key_Escape)
+    compare([sheet.editing, svc.runs.length, sheet.opened], ["", runs, true])
+    compare(addLines(sheet), ["", ""])
+    // Busy: said under the box, which stays with its path.
+    field = openAddBox(sheet)
+    compare(field.text, "", "what was typed before Esc is gone")
+    field.text = "/srv/wow"
+    svc.action = { "label": "Update all", "current": 1, "total": 4, "message": "retail: download 1/4" }
+    keyClick(Qt.Key_Return)
+    compare(addLines(sheet), ["", "Another change is running. Try this again when it ends."])
+    compare([svc.runs.length, sheet.editing, field.text], [runs, "add", "/srv/wow"])
+    findChild(findChild(sheet, "setting_add"), "settingSave").clicked()
+    compare(svc.runs.length, runs, "Add runs nothing either")
+    svc.action = null
+    // The change ended: Enter adds.
+    keyClick(Qt.Key_Return)
+    compare(svc.runs.length, runs + 1)
+    compare(addLines(sheet), ["", "Adding…"])
+    // Esc while it runs: the box closes, the row still says it is adding, then how it ended.
+    var first = svc.runDone
+    keyClick(Qt.Key_Escape)
+    compare(sheet.editing, "")
+    verify(sheet.opened, "Esc in the box closes the box, not the sheet")
+    compare(outcomeOf(sheet, "add").slice(0, 2), [true, "Adding…"])
+    // Enter on the row while its add runs opens the box again; Enter there adds nothing more.
+    field = openAddBox(sheet)
+    field.text = "/srv/other"
+    keyClick(Qt.Key_Return)
+    compare(svc.runs.length, runs + 1)
+    // The first add ends well: its line, and the box opened since stays with its text.
+    first(true, "Added Wrath 3.3.5a private server", "ok")
+    compare(outcomeOf(sheet, "add").slice(0, 2), [true, "Added Wrath 3.3.5a private server"])
+    compare([sheet.editing, findChild(sheet, "settingEdit").text], ["add", "/srv/other"])
+    // Esc, then an add that fails after its box closed: said on the row.
+    keyClick(Qt.Key_Return)
+    compare(svc.runs.length, runs + 2)
+    keyClick(Qt.Key_Escape)
+    svc.runDone(false, "No game client in that folder.", "failed")
+    compare(outcomeOf(sheet, "add"), [true, "No game client in that folder.", true, true, 0xF0028, String(sheet.urgent)])
+    compare(sheet.editing, "")
+  }
+
+  // The row finished with the mouse alone: a click opens its box, Add adds, a click on the
+  // row puts the keys back in the box, and a click on another row closes it, nothing run.
+  function test_add_a_client_by_its_folder_with_the_mouse_alone() {
+    var sheet = openSheet()
+    var runs = svc.runs.length
+    var row = findChild(sheet, "setting_add")
+    laidOut()
+    tryVerify(function() { return inSheetView(sheet, row) })
+    mouseClick(findChild(row, "settingLabel"))
+    compare(sheet.editing, "add")
+    compare(sheet.choice, settingsAt(sheet, "add"))
+    verify(view.settingsOpen)
+    compare(view.pages.length, 0)
+    var field = findChild(row, "settingEdit")
+    tryVerify(function() { return field !== null && field.activeFocus })
+    field.text = "/srv/pserver"
+    var add = findChild(row, "settingSave")
+    verify(within(add, row))
+    laidOut()
+    mouseClick(add)
+    compare(json(svc.runs[svc.runs.length - 1]), json(["targets_add", { "path": "/srv/pserver" }, "Add a client"]))
+    compare(svc.runs.length, runs + 1)
+    compare(addLines(sheet), ["", "Adding…"])
+    // The keys elsewhere; a click on the row, off its box, puts them back in it.
+    findChild(sheet, "sheetKeys").forceActiveFocus()
+    mouseClick(findChild(row, "settingLabel"))
+    compare(sheet.editing, "add")
+    tryVerify(function() { return field.activeFocus })
+    svc.runDone(false, "No game client in that folder.", "failed")
+    compare([sheet.editing, field.text], ["add", "/srv/pserver"])
+    // A click on another row closes the box; that row does what it does.
+    var rescan = findChild(sheet, "setting_rescan")
+    laidOut()
+    mouseClick(findChild(rescan, "settingLabel"))
+    compare(sheet.editing, "")
+    compare(svc.rescans, 1)
+    compare(svc.runs.length, runs + 1)
   }
 
   // A client named at length (the CLI keeps a name of 200 characters) can be renamed: the

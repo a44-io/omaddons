@@ -21,7 +21,10 @@ import "Model.js" as Model
 // - Clients: each client's name (typed: `config set targets.<key>.name`), its game where
 //   omaddons can't tell it, the default client (`targets default`), each client no
 //   longer installed (Enter forgets it through the plan sheet, never a purge), Scan for
-//   clients, and Add a client by its folder (its page, under the closed sheet).
+//   clients, and Add a client by its folder, typed in its row as the binary is
+//   (omad-8c50i.55): Enter or its Add runs `targets add` on the folder as typed or pasted
+//   (Model.clientPath), the box stays with the path while the add runs and after a
+//   failure, said under it, and closes once the client is added or known already.
 // - GitHub (omad-r0to): the token's state from `status` in words, never the token; Use
 //   the gh login (`auth github --from-gh`) and Forget the token (`auth github clear`)
 //   where a stored token counts; setting one by hand is a command copied for a terminal.
@@ -55,8 +58,12 @@ Sheet {
     for (var i = 0; i < sections.length; i++) out = out.concat(sections[i].rows)
     return out
   }
-  // The key of the row whose box has the keys (the binary's path, a client's name), or "".
+  // The key of the row whose box has the keys (the binary's path, a client's name, a
+  // client's folder), or "".
   property string editing: ""
+  // How many boxes were opened: an answer that closes its box closes that one only, never
+  // one opened again since.
+  property int editOpens: 0
   // That row's box, made by its row while it is edited (null otherwise), and what is
   // typed in it, kept here so a refresh that builds the rows again keeps it too.
   property Item editField: null
@@ -120,8 +127,9 @@ Sheet {
 
   title: Model.copy("settings.title")
   choosing: true
-  // While a box is open, its keys; what the row takes is said in the row.
-  keysText: Model.copy(editing === "" ? "settings.keys" : "settings.edit.keys")
+  // While a box is open, its keys (by what its row takes); what the row takes is said in
+  // the row.
+  keysText: editing === "" ? Model.copy("settings.keys") : Model.editKeys(editRow)
   choiceCount: rows.length
   choiceItem: function(i) { return root.rowItems[i] || null }
   foreground: frame ? frame.foreground : Commons.Color.foreground
@@ -223,12 +231,14 @@ Sheet {
   }
 
   // A template's change from `row`, its end said in the row; `quiet` for a row whose new
-  // value is its success. A refusal also goes to the panel's notice, as before.
-  function runChange(row, template, slots, label, running, quiet) {
+  // value is its success. A refusal also goes to the panel's notice, as before. `worked`,
+  // when given, is called first once the change worked.
+  function runChange(row, template, slots, label, running, quiet, worked) {
     if (!svc || stillRunning(row)) return
     if (!canChange) return failNow(row, cantChangeText())
     var id = startOutcome(row, quiet ? "" : running)
     var refusal = svc.run(template, slots, label, undefined, undefined, function(ok, line, how) {
+      if (ok && typeof worked === "function") worked()
       root.endOutcome(id, how === "cancelled" ? "cancelled" : (!ok ? "failed" : (quiet ? "quiet" : "ok")), line)
     })
     if (refusal) {
@@ -294,8 +304,9 @@ Sheet {
     if (opened && at !== -1 && choice === at) Qt.callLater(root.showChoice)
   }
 
-  // Row `index` changed by one step: a switch flips, a number moves, a path or a name
-  // opens its box, a choice runs its change, an action acts (on Enter or a click only).
+  // Row `index` changed by one step: a switch flips, a number moves, a path, a name or a
+  // client's folder opens its box, a choice runs its change, an action acts (on Enter or
+  // a click only).
   function change(index, step, wrap) {
     var row = rows[index]
     if (!row) return
@@ -305,7 +316,7 @@ Sheet {
       if (request) runChange(row, request.template, request.slots, request.label, "", true)
       return
     }
-    if (row.kind === "path" || row.kind === "name") {
+    if (row.kind === "path" || row.kind === "name" || row.kind === "folder") {
       if (step > 0 || wrap) startEditing(row)
       return
     }
@@ -316,16 +327,13 @@ Sheet {
     settingRequested(row.key, Model.steppedSetting(settings, row.key, step, wrap))
   }
 
-  // A Clients action: scan again, add a client by its folder (its page, the sheet
-  // closed), or forget one no longer installed (the plain `targets rm` its own problem
-  // offers, through the plan sheet). Each says in its row how it goes (omad-8c50i.54).
+  // A Clients action: scan again, or forget a client no longer installed (the plain
+  // `targets rm` its own problem offers, through the plan sheet). Each says in its row
+  // how it goes (omad-8c50i.54).
   function act(row) {
     if (!frame) return
     if (row.action === "rescan") {
       scanChange(row)
-    } else if (row.action === "add") {
-      frame.settingsOpen = false
-      frame.stateAction("add")
     } else if (row.action === "forget") {
       var targets = svc && Array.isArray(svc.targets) ? svc.targets : []
       var target = null
@@ -371,6 +379,7 @@ Sheet {
   function startEditing(row) {
     editError = ""
     editText = row.value === null || row.value === undefined ? "" : String(row.value)
+    editOpens = editOpens + 1
     editing = row.key
     if (editField) editField.forceActiveFocus()
     showEdited()
@@ -408,13 +417,18 @@ Sheet {
     choose(index)
   }
 
-  // The box's Enter, and its Save. A path: a full one or nothing is saved, anything else
-  // says what a path is. A client's name: one line of at most 200 characters, run as its
-  // `config set` (empty brings back the built-in name).
+  // The box's Enter, and its Save (a folder's Add). A path: a full one or nothing is
+  // saved, anything else says what a path is. A client's name: one line of at most 200
+  // characters, run as its `config set` (empty brings back the built-in name). A client's
+  // folder: added (addFolder).
   function commit() {
     var row = editRow
     if (!row) {
       stopEditing()
+      return
+    }
+    if (row.kind === "folder") {
+      addFolder(row)
       return
     }
     if (row.kind === "name") {
@@ -441,6 +455,29 @@ Sheet {
     // The binary saved: whether it starts, said in its row once omaddons answers through
     // it (omad-8c50i.54). An unchanged value runs nothing new, and says nothing.
     if (key === "binary" && String(path) !== before) checkBinary(row, path)
+  }
+
+  // Add a client by its folder (omad-8c50i.55): `targets add` on what the box holds, as a
+  // player types or pastes a folder (Model.clientPath, which says why it takes none).
+  // Unlike a value's box, this one stays open with its path while the add runs and after
+  // a failure, said under it as the row's outcome, so a typo in a long path is corrected
+  // and never typed again; it closes once the add worked (the client added, or known
+  // already), which the row then says. Enter or Add while the add runs does nothing more;
+  // Esc closes the box, and the row still says how the add ended.
+  function addFolder(row) {
+    if (outcome && outcome.state === "running" && outcome.key === row.key) return
+    var checked = Model.clientPath(editText, svc ? svc.home : "")
+    if (checked.error !== "") {
+      // One line under the box: the path's own problem takes the last add's place.
+      if (outcome && outcome.key === row.key) outcome = null
+      editError = checked.error
+      return
+    }
+    editError = ""
+    var key = row.key
+    var box = editOpens
+    runChange(row, "targets_add", { "path": checked.path }, Model.copy("addclient.title"), Model.copy("addclient.adding"), false,
+      function() { if (root.editing === key && root.editOpens === box) root.stopEditing() })
   }
 
   Repeater {
@@ -642,16 +679,18 @@ Sheet {
     }
   }
 
-  // A typed row's box and its Save, side by side, or Save under the box where both don't
-  // fit (a narrow panel, a large text zoom). Its row's Loader makes it; it hands the sheet
-  // its box, filled with editText, and takes the keys, so a box a refresh made again
-  // holds what was typed and keeps them.
+  // A typed row's box and its Save (Add, for a client's folder: Model.editButton), side
+  // by side, or the button under the box where both don't fit (a narrow panel, a large
+  // text zoom). Its row's Loader makes it; it hands the sheet its box, filled with
+  // editText, and takes the keys, so a box a refresh made again holds what was typed and
+  // keeps them.
   Component {
     id: editBox
 
     Item {
       id: box
 
+      readonly property var button: Model.editButton(root.editRow)
       readonly property bool stacked: save.implicitWidth + Style.spacing.md + Style.space(160) > width
       implicitHeight: stacked ? field.implicitHeight + Style.spacing.xs + save.height
         : Math.max(field.implicitHeight, save.height)
@@ -693,13 +732,13 @@ Sheet {
         x: box.width - width
         y: box.stacked ? field.height + Style.spacing.xs : (box.height - height) / 2
         height: Math.max(implicitHeight, Style.spacing.controlHeight)
-        text: Model.copy("settings.edit.save")
+        text: box.button.text
         bordered: true
         foreground: root.foreground
         fontFamily: root.fontFamily
         fontSize: Style.font.bodySmall
         Accessible.role: Accessible.Button
-        Accessible.name: Model.copy("settings.edit.save.named", { "label": root.editRow ? String(root.editRow.label) : "" })
+        Accessible.name: box.button.name
         onClicked: root.commit()
       }
     }

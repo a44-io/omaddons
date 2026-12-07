@@ -202,6 +202,8 @@ var COPY = {
   // A typed row's box, in the row it edits (omad-8c50i.41): the foot line while it is
   // open, and the button beside it that does what Enter does.
   "settings.edit.keys": "Enter to save · Esc keeps the one before",
+  // The box that adds a client (omad-8c50i.55): nothing was there before to keep.
+  "settings.edit.keys.add": "Enter to add · Esc closes the box",
   "settings.edit.save": "Save",
   "settings.edit.save.named": "Save {label}",
   "settings.section.panel": "Panel",
@@ -279,6 +281,9 @@ var COPY = {
   "settings.clients.forget.running": "Forgetting {client}…",
   "settings.clients.add": "Add a client by its folder",
   "settings.clients.add.about": "For a client omaddons doesn't find by itself, such as a private server's.",
+  // Under its box, typed in the row (omad-8c50i.55): the page's sentence with no colon,
+  // as the sheet's other instructions have none (omad-8c50i.41).
+  "settings.clients.add.edit": "The game's folder, with Wow.exe (or WowClassic.exe) and its Interface folder in it, or the one above _retail_ and _classic_. Type it from / or ~/, then Enter.",
   // The GitHub section (omad-r0to).
   "settings.section.github": "GitHub",
   // The token's state as a row's value (omad-8c50i.54), never the token.
@@ -1036,6 +1041,8 @@ var COPY = {
   "addclient.title": "Add a client",
   "addclient.sentence": "The folder that holds the game: the one with Wow.exe (or WowClassic.exe) and its Interface folder, or the one above _retail_ and _classic_. Type it from / or ~/.",
   "addclient.placeholder": "~/Games/World of Warcraft",
+  // The box's name to a screen reader: its placeholder is an example, never its name.
+  "addclient.field": "The game's folder",
   "addclient.add": "Add",
   "addclient.adding": "Adding…",
   "addclient.result": "Added {clients}",
@@ -1043,6 +1050,9 @@ var COPY = {
   "addclient.error.empty": "Type the folder's path first.",
   "addclient.error.relative": "Type the whole path, from / or ~/.",
   "addclient.error.bad": "That isn't a path a folder can have: one line, at most 4096 bytes.",
+  // A path copied from a Windows guide (C:\Program Files (x86)\World of Warcraft): a
+  // whole path, of a computer this one is not (omad-8c50i.55).
+  "addclient.error.windows": "That's a Windows path. Type where the game's folder is on Linux, inside Wine's drive_c folder.",
 
   // A change a crash or a reload cut off (1n2p.34).
   "interrupted.title.none": "A change was interrupted",

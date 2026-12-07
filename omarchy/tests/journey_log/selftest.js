@@ -58,6 +58,10 @@ const J10 = ["the settings sheet opens over six clients", "Scan for clients: not
   "while an update runs, a change from the sheet waits", "Forget a client no longer installed: No, then Yes",
   "the omaddons binary: one that isn't there, then the one on PATH", "out of the sheet: the toast and the card as they were",
   "a GitHub rate limit's card: Add a GitHub token opens its row"]
+// omad-8c50i.55.
+const J11 = ["the settings sheet: Clients ends with Scan for clients and Add a client by its folder",
+  "Add a client by its folder: a box in its row", "a path that isn't whole: said under the box", "a Windows path: said for what it is",
+  "a folder with no client, pasted: the box keeps it", "the private server's folder: added", "out of the sheet: the toast says it too"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")
@@ -326,7 +330,8 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j8_/, 4, [J8]],
     [/^Journeys\.test_j9_/, 4, [J9]],
     [/^Journeys\.test_j10_/, 4, [J10]],
-    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J4, J4B, J8, J9, J10]],
+    [/^Journeys\.test_j11_/, 4, [J11]],
+    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J4, J4B, J8, J9, J10, J11]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

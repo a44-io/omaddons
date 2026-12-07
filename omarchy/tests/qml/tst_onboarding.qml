@@ -225,26 +225,68 @@ TestCase {
     var field = child("pathField", page)
     tryVerify(function() { return field.activeFocus }, 1000, "the path box takes the keys")
     verify(frame.typing, "the frame leaves the keys to the box")
+    // Named for what goes in it; its placeholder is an example (omad-8c50i.55).
+    compare([field.Accessible.name, field.Accessible.description], ["The game's folder", "~/Games/World of Warcraft"])
+    var note = child("addClientNote", page)
+    var add = child("addClient", page)
     // Not a full path: said, nothing runs.
     field.text = "Games/wow"
     keyClick(Qt.Key_Return)
-    compare(child("addClientNote", page).text, "Type the whole path, from / or ~/.")
+    compare(note.text, "Type the whole path, from / or ~/.")
     compare(runningOf("targets"), null)
-    // A folder that holds no client: the CLI says so in the failure card.
+    // A Windows path from a guide: said for what it is.
+    field.text = "C:\\Program Files (x86)\\World of Warcraft"
+    keyClick(Qt.Key_Return)
+    compare(note.text, "That's a Windows path. Type where the game's folder is on Linux, inside Wine's drive_c folder.")
+    compare(runningOf("targets"), null)
+    // While another change runs, Enter and Add say so and run nothing (omad-8c50i.55): the
+    // button stays enabled, so a click says why.
+    compare(service.run("config_backups", { "value": "daily-copy" }, "Automatic backups"), "")
+    var other = runningOf("config")
+    verify(other !== null && frame.busy, "another change runs")
+    field.text = "/srv/empty"
+    keyClick(Qt.Key_Return)
+    compare(note.text, "Another change is running. Try this again when it ends.")
+    field.text = "/srv/empty "
+    compare(note.text, "", "typing clears what the box was told")
+    verify(add.enabled, "Add is never dimmed")
+    add.clicked()
+    compare(note.text, "Another change is running. Try this again when it ends.")
+    compare(runningOf("targets"), null, "nothing ran")
+    other.process.finish(0, Fixtures.text("config-set"), "streamFirst")
+    // The setting's change reads omaddons' settings again, then the lane is free.
+    var after = scene("status-none")
+    after.config = the("config")
+    settle(after)
+    verify(!frame.busy)
+    // A folder that holds no client: the CLI says so in the failure card. The note says
+    // "Adding…" until this add ends, whatever else fails meanwhile.
     field.text = "/srv/empty"
     keyClick(Qt.Key_Return)
     var refused = runningOf("targets")
     verify(refused !== null, "targets add runs")
     compare(words(refused.command), ["targets", "add", "--", "/srv/empty"])
+    compare(note.text, "Adding…")
+    // Enter again while it runs: nothing more, and the note stays.
+    keyClick(Qt.Key_Return)
+    add.clicked()
+    compare(pending().filter(function(l) { return words(l.command)[0] === "targets" }).length, 1)
+    compare(note.text, "Adding…")
+    service.lastError = { "message": "another change's failure", "code": "network_error", "fixes": [], "fixText": "" }
+    wait(10)
+    compare(note.text, "Adding…", "another change's failure is not this add's end")
     refused.process.finish(3, Fixtures.text("targets-add-none"), "streamFirst")
     wait(10)
     compare(service.lastError.code, "target_not_found")
-    compare(child("addClientNote", page).text, "", "no longer adding")
+    compare(note.text, "", "no longer adding")
     verify(frame.topPage !== null, "still on the page")
-    // "~/" is the session's home; the client is added, the scan lists it, the page goes back.
-    field.text = "~/pserver"
-    child("addClient", page).clicked()
+    settle(scene("status-none"))
+    // A file manager's copied location is the folder (omad-8c50i.55): the home's pserver,
+    // percent-encoded. The client is added, the scan lists it, the page goes back.
+    field.text = "file://" + encodeURI(Quickshell.env("HOME") + "/pserver")
+    add.clicked()
     var added = runningOf("targets")
+    verify(added !== null, "targets add runs")
     compare(words(added.command), ["targets", "add", "--", Quickshell.env("HOME") + "/pserver"])
     var before = ProcessRegistry.launches.length
     added.process.finish(0, Fixtures.text("targets-add"), "streamFirst")
@@ -258,6 +300,81 @@ TestCase {
     verify(scanned, "the add is followed by a scan")
     tryVerify(function() { return frame.topPage === null }, 1000, "the page goes back once a client is here")
     compare(welcome(), null)
+  }
+
+  // omad-8c50i.55: the same add from Settings, typed in the row itself, on the real
+  // service over the binary's envelopes. A folder with no client: the CLI's words under
+  // the box, which keeps the path. "~/" is the session's home: the client added, the row
+  // says so, the scan that follows lists it above the row, and the cursor stays on it. The
+  // sheet is never left and no page opens.
+  function test_a_client_is_added_by_its_folder_from_its_settings_row() {
+    var none = scene("status-none")
+    none.config = the("config")
+    settle(none)
+    tryVerify(function() { return child("keyCatcher").activeFocus }, 1000)
+    keyClick(",")
+    verify(frame.settingsOpen, "the settings sheet opens")
+    var sheet = child("settings")
+    tryVerify(function() { return child("sheetKeys", sheet).activeFocus }, 1000)
+    settle(none)
+    var at = function(key) {
+      for (var i = 0; i < sheet.rows.length; i++) if (sheet.rows[i].key === key) return i
+      return -1
+    }
+    var line = function() {
+      var outcome = child("settingOutcome", child("setting_add", sheet))
+      return outcome.visible ? outcome.text : ""
+    }
+    verify(at("add") !== -1, "Clients offers Add a client by its folder")
+    sheet.choice = at("add")
+    keyClick(Qt.Key_Return)
+    compare(sheet.editing, "add")
+    var field = child("settingEdit", child("setting_add", sheet))
+    tryVerify(function() { return field.activeFocus }, 1000, "the box has the keys")
+    compare([frame.settingsOpen, frame.pages.length], [true, 0], "the sheet stays, and no page opens")
+    // A folder that holds no client.
+    field.text = "/srv/empty"
+    keyClick(Qt.Key_Return)
+    var refused = runningOf("targets")
+    verify(refused !== null, "targets add runs")
+    compare(words(refused.command), ["targets", "add", "--", "/srv/empty"])
+    compare(line(), "Adding…")
+    refused.process.finish(3, Fixtures.text("targets-add-none"), "streamFirst")
+    wait(10)
+    compare(service.lastError.code, "target_not_found")
+    compare(line(), "No game client in that folder. Choose the folder the game is installed in: the one with Wow.exe and Interface beside it, "
+      + "or the Battle.net folder.")
+    settle(none)
+    compare(sheet.editing, "add", "the box stays open")
+    field = child("settingEdit", child("setting_add", sheet))
+    compare(field.text, "/srv/empty", "and keeps the path")
+    tryVerify(function() { return field.activeFocus }, 1000, "and the keys")
+    // The private server's folder.
+    field.text = "~/pserver"
+    keyClick(Qt.Key_Return)
+    var added = runningOf("targets")
+    verify(added !== null, "targets add runs")
+    compare(words(added.command), ["targets", "add", "--", Quickshell.env("HOME") + "/pserver"])
+    compare(line(), "Adding…")
+    var before = ProcessRegistry.launches.length
+    added.process.finish(0, Fixtures.text("targets-add"), "streamFirst")
+    wait(10)
+    compare(sheet.editing, "", "the box closes")
+    compare(line(), "Added Wrath 3.3.5a private server")
+    var listed = scene("status-added", "status-added")
+    listed.config = the("config")
+    settle(listed)
+    var scanned = ProcessRegistry.launches.slice(before).some(function(l) {
+      var w = words(l.command)
+      return w[0] === "status" && w.indexOf("--cached") === -1
+    })
+    verify(scanned, "the add is followed by a scan")
+    var names = sheet.rows.filter(function(r) { return r.kind === "name" }).map(function(r) { return r.label })
+    compare(names, ["Wrath 3.3.5a private server"], "the new client's name row")
+    compare(sheet.rows[sheet.choice].key, "add", "the cursor stays on its row")
+    compare(line(), "Added Wrath 3.3.5a private server")
+    compare([frame.settingsOpen, frame.pages.length], [true, 0])
+    tryVerify(function() { return child("sheetKeys", sheet).activeFocus }, 1000, "the sheet has the keys")
   }
 
   // Take over the folders already on a client (1n2p.32), over the binary's envelopes:

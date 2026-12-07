@@ -1882,6 +1882,91 @@ TestCase {
     }
   }
 
+  // ---- Add a client by its folder, typed in its row (omad-8c50i.55)
+
+  // The add row's box, opened by its row's Enter.
+  function addBoxOf(sheet) {
+    sheet.choose(sheet.choice)
+    compare(sheet.editing, "add")
+    var field = null
+    tryVerify(function() { field = findChild(findChild(sheet, "setting_add"), "settingEdit"); return field !== null }, 2000,
+      "the add row's box opens")
+    return field
+  }
+
+  // The row's states over a home with Retail, as the binary printed it: its box open and
+  // empty (a folder as one is typed for its placeholder, the instruction under it, Add,
+  // the foot line's own keys); a 200-character path the CLI found no client in, said
+  // under the box, which keeps the path and scrolls it inside itself; and a client
+  // added, said on the row, its rows above. At both widths and the text zoom's ends.
+  function test_settings_adding_a_client() {
+    var long = "/srv/games"
+    while (long.length < 200) long += "/World of Warcraft"
+    long = long.slice(0, 200)
+    var states = {
+      "settings-adding-a-client": function(scene) {
+        var sheet = settingsOn(scene, "add")
+        var field = addBoxOf(sheet)
+        compare([field.text, field.placeholderText], ["", "~/Games/World of Warcraft"])
+        var row = findChild(sheet, "setting_add")
+        var add = findChild(row, "settingSave")
+        compare(add.text, "Add")
+        compare(findChild(sheet, "referenceNote").text, "Enter to add · Esc closes the box")
+        // Beside the box where both fit; under it at the narrow width with the text zoomed.
+        wait(30)
+        var under = add.mapToItem(row, 0, 0).y >= field.mapToItem(row, 0, field.height).y - 1
+        if (panelWidth === 400 && frame.uiScale === 2.0) verify(under, "Add stacks under the box")
+        if (frame.uiScale === 1.0) verify(!under, "Add sits beside the box")
+        verify(add.mapToItem(row, 0, 0).x >= 0 && add.mapToItem(row, add.width, 0).x <= row.width + 1, "Add inside the row")
+      },
+      "settings-adding-a-client-refused": function(scene) {
+        scene.targets = the("targets-add-none", 3)
+        var sheet = settingsOn(scene, "add")
+        var field = addBoxOf(sheet)
+        field.text = long
+        sheet.commit()
+        settle(scene)
+        outcomeSays(sheet, "add", "No game client in that folder. Choose the folder the game is installed in: the one with Wow.exe and "
+          + "Interface beside it, or the Battle.net folder.")
+        var refusedRow = findChild(sheet, "setting_add")
+        var box = findChild(refusedRow, "settingEdit")
+        compare([sheet.editing, box.text.length, box.text], ["add", 200, long], "the box keeps the path")
+        verify(box.mapToItem(refusedRow, 0, 0).x >= 0 && box.mapToItem(refusedRow, box.width, 0).x <= refusedRow.width + 1,
+          "the box stays inside its row, the path scrolling in it")
+      },
+      "settings-added-a-client": function(scene) {
+        scene.targets = the("targets-add-beside")
+        var sheet = settingsOn(scene, "add")
+        var field = addBoxOf(sheet)
+        field.text = "/srv/pserver"
+        // The scan after the add lists the private server beside Retail.
+        scene.status = the("status-added-beside")
+        sheet.commit()
+        settle(scene)
+        outcomeSays(sheet, "add", "Added Wrath 3.3.5a private server")
+        tryVerify(function() { return sheet.rows.some(function(r) { return r.kind === "name" && r.label === "Wrath 3.3.5a private server" }) },
+          2000, "the new client's name row")
+        compare([sheet.editing, sheet.rows[sheet.choice].key], ["", "add"], "the box closed, the cursor on its row")
+      }
+    }
+    for (var name in states) {
+      for (var w of [600, 400]) {
+        for (var z of [1.0, 2.0]) {
+          cleanup()
+          panelWidth = w
+          var scene = everyday()
+          scene.status = the("status-before-add")
+          scene.config = the("config")
+          open(scene, "updates")
+          frame.uiScale = z
+          states[name](scene)
+          wait(30)
+          shoot(name + "-" + w + "-x" + Math.round(z * 10))
+        }
+      }
+    }
+  }
+
   // The chooser over a backup's page: one addon's settings or all of them.
   function test_restore_chooser_over_a_backup_page() {
     var scene = everyday()

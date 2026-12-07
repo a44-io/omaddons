@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Ten player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Eleven player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -48,12 +48,16 @@ import "JourneyLog.js" as JourneyLog
 //      no gh and then with it, Forget the token, a client forgotten through the plan sheet,
 //      the binary checked), refused while another change runs; a GitHub token's failure card
 //      opens the sheet on the token's row.
+//   J11 add a private server's client from Settings (omad-8c50i.55): Add a client by its
+//      folder is typed in its own row, the sheet never left; a path that isn't whole and a
+//      Windows path are said under the box; a pasted folder with no client keeps the box and
+//      its path; the server's folder is added, said in the row, its client listed above it.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J4, J4b, J8, J9 and J10 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J4, J4b, J8, J9, J10 and J11 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -131,7 +135,8 @@ TestCase {
       function() { journeyRestoreThenUndo(400, false) },
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
-      function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) }]
+      function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) },
+      function() { journeyAddClientFromSettings(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -939,6 +944,20 @@ TestCase {
     var page = frame.current
     var field = child("pathField", page)
     tryVerify(function() { return field.activeFocus })
+    // A file manager's copied location of a folder with no client (omad-8c50i.55): the
+    // folder it names is tried, the failure card says there is no client in it, and the
+    // page's note stops saying "Adding…" when that add ends.
+    field.text = "file:///srv/empty%20folder"
+    if (mouse) click(child("addClient", page))
+    else keyClick(Qt.Key_Return)
+    compare(child("addClientNote", page).text, "Adding…")
+    var refused = answerChange("targets", "targets-add-none", 3)
+    compare(words(refused.command), ["targets", "add", "--", "/srv/empty folder"])
+    settle(quiet("status-none"))
+    compare(child("errorTitle").text, "No game client in that folder")
+    verify(child("errorCard").visible, "the failure card shows over the page")
+    compare(child("addClientNote", page).text, "", "the note no longer says Adding…")
+    verify(frame.topPage !== null, "still on the page")
     field.text = "~/pserver"
     if (mouse) click(child("addClient", page))
     else keyClick(Qt.Key_Return)
@@ -1673,4 +1692,132 @@ TestCase {
   function test_j10_change_settings_by_keys_400() { journeyChangeSettings(400, false) }
   function test_j10_change_settings_by_mouse_540() { journeyChangeSettings(540, true) }
   function test_j10_change_settings_by_mouse_400() { journeyChangeSettings(400, true) }
+
+  // ---- J11 add a private server's client from Settings (omad-8c50i.55)
+
+  // The add row's box, once it has the keys (a refresh that builds the rows again makes
+  // it again).
+  function addBox(settings) {
+    var field = null
+    waitFor(function() {
+      field = findChild(child("setting_add", settings), "settingEdit")
+      return field !== null && field.activeFocus
+    }, 2000, "the add row's box has the keys")
+    return field
+  }
+
+  // `text` typed (or pasted) into the add row's box, then Enter, or a click on Add.
+  function addFolder(settings, text, mouse) {
+    var field = addBox(settings)
+    log.input("type", "settingEdit", text)
+    field.text = text
+    if (mouse) click(child("settingSave", child("setting_add", settings)))
+    else key(Qt.Key_Return)
+  }
+
+  // The add row's lines under its box: `[the path's own problem, how the add goes]`, ""
+  // for a line that does not show.
+  function underAddBox(settings) {
+    var row = child("setting_add", settings)
+    var error = child("settingError", row)
+    var outcome = child("settingOutcome", row)
+    return [error.visible ? error.text : "", outcome.visible ? outcome.text : ""]
+  }
+
+  function journeyAddClientFromSettings(width, mouse) {
+    journal("J11 add a private server's client from Settings", width, mouse)
+    log.step("the settings sheet: Clients ends with Scan for clients and Add a client by its folder")
+    var answers = quiet("status-before-add")
+    answers.config = the("config")
+    begin(width, answers)
+    var settings = openSettings(mouse, answers)
+    var clients = settings.rows.filter(function(r) { return r.section === "clients" })
+    log.compare(clients.map(function(r) { return r.label }), ["Retail", "Scan for clients", "Add a client by its folder"], "Clients' rows")
+    log.sees("the settings sheet")
+
+    log.step("Add a client by its folder: a box in its row")
+    pressSetting(settings, "add", mouse)
+    var row = child("setting_add", settings)
+    var field = addBox(settings)
+    log.compare([frame.settingsOpen, frame.pages.length], [true, 0], "the sheet stays open, and no page opens")
+    log.compare([field.text, field.placeholderText], ["", "~/Games/World of Warcraft"], "the box, empty, shows a folder as one is typed")
+    log.compare(child("settingEditHelp", row).text, Model.copy("settings.clients.add.edit"), "the instruction under it")
+    var add = child("settingSave", row)
+    log.compare([add.text, add.Accessible.name], ["Add", "Add a client by its folder"], "its button")
+    log.compare(child("referenceNote", settings).text, "Enter to add · Esc closes the box", "the foot line")
+    waitFor(function() { return inSettingsView(settings, row) }, 2000, "the row in view, its box with it")
+    // Under the box at this width, or beside it: never past the row.
+    laidOut()
+    log.verify(add.mapToItem(row, 0, 0).x >= 0 && add.mapToItem(row, add.width, 0).x <= row.width + 1, "Add inside the row")
+    log.compare(ran("targets").length, 0, "nothing ran")
+    log.sees("the box in its row")
+
+    log.step("a path that isn't whole: said under the box")
+    addFolder(settings, "Games/wow", mouse)
+    log.compare(underAddBox(settings), ["Type the whole path, from / or ~/.", ""], "under the box")
+    log.compare([settings.editing, addBox(settings).text], ["add", "Games/wow"], "the box stays, with what was typed")
+    log.compare(ran("targets").length, 0, "nothing ran")
+    log.sees("the path refused")
+
+    log.step("a Windows path: said for what it is")
+    addFolder(settings, "C:\\Games\\WoW", mouse)
+    log.compare(underAddBox(settings),
+      ["That's a Windows path. Type where the game's folder is on Linux, inside Wine's drive_c folder.", ""], "under the box")
+    log.compare(ran("targets").length, 0, "nothing ran")
+    log.sees("the Windows path refused")
+
+    log.step("a folder with no client, pasted: the box keeps it")
+    // By keys, a file manager's copied location; by mouse, a terminal's quoted path.
+    var pasted = mouse ? "'/srv/empty folder'" : "file:///srv/empty%20folder"
+    addFolder(settings, pasted, mouse)
+    log.compare(underAddBox(settings), ["", "Adding…"], "the row says it is adding")
+    var refused = answerChange("targets", "targets-add-none", 3)
+    log.compare(words(refused.command), ["targets", "add", "--", "/srv/empty folder"], "what was pasted, as the folder it names")
+    settle(answers)
+    var noClient = "No game client in that folder. Choose the folder the game is installed in: the one with Wow.exe and Interface beside it, "
+      + "or the Battle.net folder."
+    waitFor(function() { return underAddBox(settings)[1] === noClient }, 2000, "the failure under the box")
+    log.compare(child("alertGlyph", settingLine(settings, "add")).text.codePointAt(0), 0xF0028, "beside the alert glyph")
+    log.compare([settings.editing, addBox(settings).text], ["add", pasted], "the box keeps what was pasted")
+    noCommandLine(noClient)
+    waitFor(function() { return inSettingsView(settings, child("setting_add", settings)) }, 2000, "the row still in view")
+    log.sees("no client in that folder")
+
+    log.step("the private server's folder: added")
+    addFolder(settings, "~/pserver", mouse)
+    log.compare(underAddBox(settings), ["", "Adding…"], "the row says it is adding")
+    log.sees("adding")
+    var before = ProcessRegistry.launches.length
+    var added = answerChange("targets", "targets-add-beside")
+    log.compare(words(added.command), ["targets", "add", "--", Quickshell.env("HOME") + "/pserver"], "~/ is the session's home")
+    answers.status = answers.status_full = the("status-added-beside")
+    settle(answers)
+    waitFor(function() { return settings.editing === "" && findChild(settings, "settingEdit") === null }, 2000, "the box closes")
+    waitFor(function() { return underAddBox(settings)[1] === "Added Wrath 3.3.5a private server" }, 2000, "the row says what was added")
+    log.compare(child("alertGlyph", settingLine(settings, "add")).text.codePointAt(0), 0xF05E0, "beside the done glyph")
+    log.verify(ProcessRegistry.launches.slice(before).some(function(l) {
+      var w = words(l.command)
+      return w[0] === "status" && w.indexOf("--cached") === -1
+    }), "the add is followed by a scan")
+    clients = settings.rows.filter(function(r) { return r.section === "clients" })
+    log.compare(clients.filter(function(r) { return r.kind === "name" }).map(function(r) { return r.label }).sort(),
+      ["Retail", "Wrath 3.3.5a private server"], "the new client's name row in Clients, beside Retail's")
+    log.compare(settings.rows[settings.choice].key, "add", "the cursor stays on Add a client by its folder")
+    waitFor(function() { return child("sheetKeys", settings).activeFocus }, 2000, "the sheet has the keys again")
+    log.compare(child("referenceNote", settings).text, Model.copy("settings.keys"), "the foot line is the sheet's again")
+    log.compare(ran("targets").length, 2, "two adds ran: the refused one, and this")
+    log.sees("the client added")
+
+    log.step("out of the sheet: the toast says it too")
+    key(Qt.Key_Escape)
+    waitFor(function() { return !frame.settingsOpen }, 2000, "the sheet closes")
+    log.compare(resultLine(), "Added Wrath 3.3.5a private server", "the toast")
+    log.compare(frame.pages.length, 0, "no page was opened on the way")
+    log.sees("the panel")
+  }
+
+  function test_j11_add_a_client_from_settings_by_keys_540() { journeyAddClientFromSettings(540, false) }
+  function test_j11_add_a_client_from_settings_by_keys_400() { journeyAddClientFromSettings(400, false) }
+  function test_j11_add_a_client_from_settings_by_mouse_540() { journeyAddClientFromSettings(540, true) }
+  function test_j11_add_a_client_from_settings_by_mouse_400() { journeyAddClientFromSettings(400, true) }
 }

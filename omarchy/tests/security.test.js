@@ -1366,6 +1366,56 @@ describe("the mechanisms behind the scans", () => {
     expect(Object.keys(M.cliArgv(["omaddons", "list"], planted))).toEqual(["argv"])
   })
 
+  // omad-8c50i.55: the path box takes more forms than a typed path (a quoted one, a
+  // file manager's `file://` location, percent-decoded), and its check is a courtesy to
+  // the player: the `{path}` slot's own check is the last word. Planted: a path box that
+  // hands on what it was given with no check at all. Every hostile form is still refused
+  // when its `targets add` is built, and what the real box takes builds as one argument
+  // after `--`.
+  test("a path box that checked nothing: the targets_add slot still refuses what is no path", () => {
+    const unchecked = (typed) => ({ path: typed, error: "" })
+    const decoded = (typed) => ({ path: decodeURIComponent(typed.replace(/^file:\/\//, "")), error: "" })
+    // Each row: the planted box, what was typed, the builder's refusal of what that box
+    // hands on, and the path the real box makes of the same text ("" where it refuses).
+    const cases = [
+      [unchecked, "/srv/wow\n--purge", "bad_path", ""],
+      [unchecked, "/srv/wow\u0000", "bad_value", ""],
+      [unchecked, "--purge", "bad_path", ""],
+      [unchecked, "-t", "bad_path", ""],
+      [unchecked, "Games/wow", "bad_path", ""],
+      [unchecked, "", "bad_value", ""],
+      [unchecked, "C:\\Games\\WoW", "bad_path", ""],
+      [unchecked, "/" + "x".repeat(M.PATH_MAX_BYTES), "bad_path", ""],
+      // Forms the real box turns into a path are no path as they stand.
+      [unchecked, "~/Games/wow", "bad_path", "/home/fixture/Games/wow"],
+      [unchecked, "file:///srv/wow", "bad_path", "/srv/wow"],
+      [unchecked, "'/srv/wow'", "bad_path", "/srv/wow"],
+      // A location decoded with no check after it.
+      [decoded, "file:///srv/wow%0A--purge", "bad_path", ""],
+      [decoded, "file:///srv/wow%00", "bad_value", ""],
+      [decoded, "file://--purge", "bad_path", ""],
+      [decoded, "file:///" + "%78".repeat(M.PATH_MAX_BYTES), "bad_path", ""],
+    ]
+    for (const [box, typed, refusal, real] of cases) {
+      const shown = typed.slice(0, 40)
+      let reason = "built"
+      try {
+        M.buildArgv("targets_add", { path: box(typed).path }, opts)
+      } catch (e) {
+        reason = e.reason
+      }
+      expect([shown, reason]).toEqual([shown, refusal])
+      expect([shown, M.clientPath(typed, "/home/fixture").path]).toEqual([shown, real])
+    }
+    // What the real box takes is built whole, as one argument after `--`.
+    for (const typed of ["file:///srv/World%20of%20Warcraft", "'/srv/World of Warcraft'", "  \"/srv/World of Warcraft\" "]) {
+      const checked = M.clientPath(typed, "/home/fixture")
+      expect([typed, checked]).toEqual([typed, { path: "/srv/World of Warcraft", error: "" }])
+      const argv = M.buildArgv("targets_add", { path: checked.path }, opts).argv
+      expect(argv.slice(argv.indexOf("targets"))).toEqual(["targets", "add", "--", "/srv/World of Warcraft"])
+    }
+  })
+
   // 1n2p.37: standard input is a checked addon list, for sync -'s preview alone.
   const LIST = 'schema_version = "1.0"\n\n[family.mainline]\naddons = ["DBM"]\n'
   test("standard input reaches only sync -'s preview, checked again when it is built", () => {

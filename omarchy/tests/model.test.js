@@ -368,7 +368,10 @@ describe("settings", () => {
     const rows = M.clientSettingRows(targets)
     const live = targets.filter((t) => !t.missing)
     expect(rows.filter((r) => r.kind === "name").map((r) => r.label)).toEqual(live.map((t) => t.displayName))
-    expect(rows.slice(-2).map((r) => [r.key, r.action])).toEqual([["rescan", "rescan"], ["add", "add"]])
+    // Scan for clients acts; Add a client by its folder is typed in its row, as the
+    // binary is (omad-8c50i.55), so it is no action.
+    expect(rows.slice(-2).map((r) => [r.key, r.kind, r.action, r.value])).toEqual([
+      ["rescan", "action", "rescan", undefined], ["add", "folder", undefined, ""]])
     const def = rows.find((r) => r.key === "default")
     expect(def.values).toEqual(live.map((t) => t.id))
     const chosen = live.find((t) => t.isDefault)
@@ -469,10 +472,40 @@ describe("settings", () => {
     // The words the box and its row use, none with a semicolon or a colon.
     expect([M.copy("settings.edit.keys"), M.copy("settings.edit.save"), M.copy("settings.edit.save.named", { "label": "omaddons binary" })])
       .toEqual(["Enter to save · Esc keeps the one before", "Save", "Save omaddons binary"])
-    for (const id of ["settings.edit.keys", "settings.edit.save", "settings.edit.save.named", "settings.clients.name.placeholder",
-      "settings.clients.name.edit", "settings.panel.binary.edit"]) {
+    for (const id of ["settings.edit.keys", "settings.edit.keys.add", "settings.edit.save", "settings.edit.save.named",
+      "settings.clients.name.placeholder", "settings.clients.name.edit", "settings.panel.binary.edit", "settings.clients.add.edit"]) {
       expect([id, /[;:]/.test(M.COPY[id])]).toEqual([id, false])
     }
+  })
+
+  // omad-8c50i.55: Add a client by its folder is typed in its row. Each typed row by its
+  // kind: what its empty box shows, the sentence under it, its button and that button's
+  // name, and the sheet's foot line while the box is open. A value is saved and Esc keeps
+  // the one before; a folder is added, and Esc has nothing before to keep.
+  test("a typed row by its kind: placeholder, sentence, button and foot line", () => {
+    const targets = [{ "id": "retail", "displayName": "My main", "missing": false, "isDefault": true }]
+    const clients = M.clientSettingRows(targets)
+    const save = "Enter to save · Esc keeps the one before"
+    const cases = [
+      { row: M.panelSettingRows({}).find((r) => r.key === "binary"), kind: "path", placeholder: "the one on your PATH",
+        help: "Type a full path, then Enter. Esc keeps the one before.", button: "Save", named: "Save omaddons binary", keys: save },
+      { row: clients.find((r) => r.key === "name:retail"), kind: "name", placeholder: "the built-in name",
+        help: "Type its name, then Enter. Empty brings back the built-in name, and Esc keeps this one.",
+        button: "Save", named: "Save My main", keys: save },
+      { row: clients.find((r) => r.key === "add"), kind: "folder", placeholder: "~/Games/World of Warcraft",
+        help: "The game's folder, with Wow.exe (or WowClassic.exe) and its Interface folder in it, or the one above _retail_ and _classic_. "
+          + "Type it from / or ~/, then Enter.",
+        button: "Add", named: "Add a client by its folder", keys: "Enter to add · Esc closes the box" },
+    ]
+    for (const c of cases) {
+      expect([c.row.key, c.row.kind, M.editPlaceholder(c.row), M.editHelp(c.row), M.editButton(c.row), M.editKeys(c.row)])
+        .toEqual([c.row.key, c.kind, c.placeholder, c.help, { text: c.button, name: c.named }, c.keys])
+    }
+    // No row (its client gone in a refresh): the saving words, naming nothing.
+    expect([M.editButton(null), M.editKeys(null)]).toEqual([{ text: "Save", name: "Save " }, save])
+    // The folder row's box is the welcome card's page's: the same example, the same button.
+    expect([M.editPlaceholder(cases[2].row), M.editButton(cases[2].row).text])
+      .toEqual([M.COPY["addclient.placeholder"], M.COPY["addclient.add"]])
   })
 
   test("a valid value is kept", () => {
@@ -1521,6 +1554,68 @@ describe("first run", () => {
     }
     // With no home known, "~" stays relative.
     expect(M.clientPath("~/Games", "").error).toBe("Type the whole path, from / or ~/.")
+  })
+
+  // omad-8c50i.55: a folder as a player is handed one. A file manager copies a location
+  // (`file://`, percent-encoded), a terminal a quoted path, a guide a Windows path. The
+  // first two are the folder; the third is a whole path of another computer, and is told
+  // so in its own words. What comes out still passes every check the typed path does.
+  test("the path box takes a folder as a file manager or a terminal copies it, and says what a Windows path is", () => {
+    const home = CONTEXT.HOME
+    const relative = "Type the whole path, from / or ~/."
+    const bad = M.COPY["addclient.error.bad"]
+    const windows = "That's a Windows path. Type where the game's folder is on Linux, inside Wine's drive_c folder."
+    const cases = [
+      // A file manager's copied location.
+      ["file://" + home + "/Games/World%20of%20Warcraft", home + "/Games/World of Warcraft", ""],
+      ["file://localhost/srv/wow", "/srv/wow", ""],
+      ["FILE://LOCALHOST/srv/wow", "/srv/wow", ""],
+      ["file:/srv/wow", "/srv/wow", ""],
+      ["file:///srv/caf%C3%A9", "/srv/café", ""],
+      // Another computer's folder, and escapes that decode to nothing.
+      ["file://otherhost/srv/wow", "", bad],
+      ["file:///srv/%E0%A4", "", bad],
+      ["file:///srv/%ZZ", "", bad],
+      // What it decodes to is checked as what is typed is.
+      ["file:///srv/a%0Ab", "", bad],
+      ["file:///srv/a%00b", "", bad],
+      ["file:///" + "%78".repeat(M.PATH_MAX_BYTES), "", bad],
+      ["file:///" + "%78".repeat(M.PATH_MAX_BYTES - 1), "/" + "x".repeat(M.PATH_MAX_BYTES - 1), ""],
+      // No path after the host: nothing a folder is at.
+      ["file://", "", relative],
+      ["file://localhost", "", relative],
+      // A terminal's quoted path, one pair of quotes, the same at both ends.
+      ["'" + home + "/Games/WoW'", home + "/Games/WoW", ""],
+      ["\"~/Games/WoW\"", home + "/Games/WoW", ""],
+      ["'/srv/World of Warcraft'", "/srv/World of Warcraft", ""],
+      ["  'file:///srv/wow'  ", "/srv/wow", ""],
+      ["' /srv/wow '", "/srv/wow", ""],
+      ["'unbalanced", "", relative],
+      ["'/srv/wow\"", "", relative],
+      ["''/srv/wow''", "", relative],
+      ["''", "", "Type the folder's path first."],
+      ["\"  \"", "", "Type the folder's path first."],
+      ["'", "", relative],
+      // A Windows path from a guide.
+      ["C:\\Program Files (x86)\\World of Warcraft", "", windows],
+      ["c:/Games/WoW", "", windows],
+      ["\"D:\\Games\\World of Warcraft\"", "", windows],
+      // Not a drive path: a relative one.
+      ["C:", "", relative],
+      ["C:Games", "", relative],
+      ["wow:/Games", "", relative],
+    ]
+    for (const [typed, path, error] of cases) {
+      expect([typed, M.clientPath(typed, home)]).toEqual([typed, { path, error }])
+    }
+    // Whatever was taken, the path a `targets add` gets is one buildArgv takes as its slot,
+    // after `--`: clientPath is no way past the slot's own check.
+    for (const [typed, path] of cases.filter((c) => c[2] === "")) {
+      const argv = M.buildArgv("targets_add", { path }, opts({ label: "Add a client" })).argv
+      expect([typed, argv.slice(argv.indexOf("targets"))]).toEqual([typed, ["targets", "add", "--", path]])
+    }
+    // The new sentences name no omaddons command line (the sweep below reads addclient.*).
+    expect([M.COPY["addclient.error.windows"], M.COPY["addclient.field"]]).toEqual([windows, "The game's folder"])
   })
 
   test("over the binary's envelopes: no client, an add refused, then an add the scan lists", () => {

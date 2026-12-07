@@ -489,13 +489,16 @@ function typedPath(text) {
 }
 
 // A typed row's box, in the row it edits (omad-8c50i.41): what it shows while empty, and
-// the sentence under it. Empty is a value for both: the binary's is the one on PATH, and
-// a client's name the built-in one, said in words, since `status` reports only the name
-// a client goes by and the widget never makes one up (M3-D2). "" for any other row.
+// the sentence under it. Empty is a value for the binary and a name: the binary's is the
+// one on PATH, and a client's name the built-in one, said in words, since `status`
+// reports only the name a client goes by and the widget never makes one up (M3-D2). A
+// client's folder (`folder`, omad-8c50i.55) shows a path as one is typed. "" for any
+// other row.
 function editPlaceholder(row) {
   if (!row) return ""
   if (row.kind === "path" && row.key === "binary") return copy("settings.value.binary_found")
   if (row.kind === "name") return copy("settings.clients.name.placeholder")
+  if (row.kind === "folder") return copy("addclient.placeholder")
   return ""
 }
 
@@ -503,7 +506,23 @@ function editHelp(row) {
   if (!row) return ""
   if (row.kind === "path" && row.key === "binary") return copy("settings.panel.binary.edit")
   if (row.kind === "name") return copy("settings.clients.name.edit")
+  if (row.kind === "folder") return copy("settings.clients.add.edit")
   return ""
+}
+
+// The button beside a typed row's box, which does what Enter does: `{text, name}`, its
+// words and its name to a screen reader. A value is saved ("Save", "Save omaddons
+// binary"); a client's folder is added ("Add", named by its row).
+function editButton(row) {
+  var label = row ? str(row.label) : ""
+  if (row && row.kind === "folder") return { "text": copy("addclient.add"), "name": label }
+  return { "text": copy("settings.edit.save"), "name": copy("settings.edit.save.named", { "label": label }) }
+}
+
+// The sheet's foot line while `row`'s box is open: Esc keeps the value before, or, where
+// nothing was there before (a client's folder), closes the box.
+function editKeys(row) {
+  return copy(row && row.kind === "folder" ? "settings.edit.keys.add" : "settings.edit.keys")
 }
 
 // omaddons' own settings in the sheet (design doc §2.7): each key, the template that sets
@@ -584,7 +603,7 @@ var CLIENT_FAMILIES = ["mainline", "vanilla", "tbc", "wrath", "cata", "mists", "
 // present by its name (Enter types a new one; empty restores the built-in one), its game
 // where omaddons can't tell it, which client is the default (with more than one), each
 // client no longer installed (Enter forgets it, through the plan sheet), Scan for
-// clients, and Add a client by its folder.
+// clients, and Add a client by its folder (`folder`: typed in its row, omad-8c50i.55).
 function clientSettingRows(statusTargets) {
   var list = Array.isArray(statusTargets) ? statusTargets : []
   var live = list.filter(function(t) { return t && t.missing !== true })
@@ -621,8 +640,8 @@ function clientSettingRows(statusTargets) {
   })
   rows.push({ "section": "clients", "key": "rescan", "kind": "action", "action": "rescan", "label": copy("settings.clients.rescan"),
     "text": "", "about": copy("settings.clients.rescan.about") })
-  rows.push({ "section": "clients", "key": "add", "kind": "action", "action": "add", "label": copy("settings.clients.add"),
-    "text": "", "about": copy("settings.clients.add.about") })
+  rows.push({ "section": "clients", "key": "add", "kind": "folder", "label": copy("settings.clients.add"),
+    "value": "", "text": "", "about": copy("settings.clients.add.about") })
   return rows
 }
 
@@ -2762,13 +2781,34 @@ function takeOverCount(t) {
   return { "n": t ? num(t.adoptable) : 0, "addons": false }
 }
 
-// The path a player typed into the path box, made usable: surrounding blanks gone, a
-// leading "~" as the session's home; `{path, error}`, the error a sentence when it cannot
-// be a client folder (not absolute, more than one line, too long). The CLI judges what
-// the folder holds.
+// The path a player typed or pasted into a path box (the welcome card's page, Settings'
+// Add a client by its folder), made usable: surrounding blanks gone, a leading "~" as the
+// session's home; `{path, error}`, the error a sentence when it cannot be a client folder
+// (not absolute, more than one line, too long). The CLI judges what the folder holds.
+// It takes a folder as a player is handed one (omad-8c50i.55): in one pair of quotes, as
+// a terminal's or a file manager's "copy path" gives it, and as a `file://` location of
+// this computer, percent-decoded (another host's, or a broken escape, is no path here).
+// A Windows drive path is a whole path of another computer, and is told so. Whatever it
+// takes, what it returns passes the same checks, and buildArgv checks the slot again.
 function clientPath(text, home) {
-  var s = String(text === null || text === undefined ? "" : text).replace(/^\s+|\s+$/g, "")
+  var trim = function(v) { return v.replace(/^\s+|\s+$/g, "") }
+  var s = trim(String(text === null || text === undefined ? "" : text))
+  var quote = s.charAt(0)
+  if (s.length >= 2 && (quote === "'" || quote === "\"") && s.charAt(s.length - 1) === quote) s = trim(s.slice(1, -1))
   if (s === "") return { "path": "", "error": copy("addclient.error.empty") }
+  // `file:///path`, `file://localhost/path`, and the short `file:/path`; one with no
+  // path after its host is left with nothing, which is no whole path.
+  var uri = /^file:(?:\/\/([^\/]*))?(.*)$/i.exec(s)
+  if (uri) {
+    var host = str(uri[1]).toLowerCase()
+    if (host !== "" && host !== "localhost") return { "path": "", "error": copy("addclient.error.bad") }
+    try {
+      s = decodeURIComponent(uri[2])
+    } catch (e) {
+      return { "path": "", "error": copy("addclient.error.bad") }
+    }
+  }
+  if (/^[A-Za-z]:[\\\/]/.test(s)) return { "path": "", "error": copy("addclient.error.windows") }
   if ((s === "~" || s.indexOf("~/") === 0) && typeof home === "string" && home.charAt(0) === "/") s = home.replace(/\/+$/, "") + s.slice(1)
   if (s.charAt(0) !== "/") return { "path": "", "error": copy("addclient.error.relative") }
   if (!PATH_PATTERN.test(s) || utf8Length(s) > PATH_MAX_BYTES) return { "path": "", "error": copy("addclient.error.bad") }
@@ -6437,6 +6477,8 @@ if (typeof module !== "undefined") {
     typedPath: typedPath,
     editPlaceholder: editPlaceholder,
     editHelp: editHelp,
+    editButton: editButton,
+    editKeys: editKeys,
     settingsSections: settingsSections,
     githubSettingRows: githubSettingRows,
     otherSettingRows: otherSettingRows,

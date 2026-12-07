@@ -3280,53 +3280,291 @@ fn addon_info_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// The player names of the clients a `status` or `targets add` envelope lists, with
+/// whether each is missing, in the envelope's order.
+#[cfg(test)]
+fn clients_listed(envelope: &Value) -> Vec<(String, bool)> {
+    envelope["data"]["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            (
+                c["display_name"].as_str().unwrap_or_default().to_owned(),
+                c["missing"] == true,
+            )
+        })
+        .collect()
+}
+
+/// The widget's `targets add -- <path>`, as its path box builds it.
+#[cfg(test)]
+fn targets_add(t: &BTreeMap<String, Value>, path: &std::path::Path) -> Vec<String> {
+    fill(t, "targets_add", &[("path", &path.display().to_string())])
+}
+
 /// The first run (1n2p.32): a home where discovery finds no client, `targets add` refused
 /// for a folder that holds none, then accepted for a 3.3.5a private server discovery does
-/// not reach, and `status` with its scan once it is added.
+/// not reach, and `status` with its scan once it is added. Then the same add from
+/// Settings on a home that has Retail already (omad-8c50i.55): `status` before it, the
+/// add, and `status` listing the private server beside Retail.
 #[cfg(test)]
 fn first_run_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     use common::trees::CustomRoot;
 
+    let log = tlog!();
+    log.step("a home where discovery finds no client");
     let home = Home::new(&[]);
     // A scan first, as the panel's opening makes: the discovery cache then exists.
-    home.run(&["status"]).expect(0);
-    let status = write_fixture(dir, "status-none", &home.exec(&fill(t, "status", &[])), 0);
-    assert_eq!(status["data"]["targets"], serde_json::json!([]), "{status}");
+    log.run(&home, &["status", "--json"]).ok();
+    let status = plan_fixture(&log, &home, dir, "status-none", &fill(t, "status", &[]), 0);
+    log.assert_eq(
+        "status lists no client",
+        &status["data"]["targets"],
+        &serde_json::json!([]),
+    );
+
+    log.step("a folder that holds no client is refused");
     let empty = home.env.root().join("empty");
     fs::create_dir_all(&empty).unwrap();
-    let refused = write_fixture(
+    let refused = plan_fixture(
+        &log,
+        &home,
         dir,
         "targets-add-none",
-        &home.exec(&fill(
-            t,
-            "targets_add",
-            &[("path", &empty.display().to_string())],
-        )),
+        &targets_add(t, &empty),
         3,
     );
-    assert_eq!(refused["error"]["code"], "target_not_found", "{refused}");
-    let server = CustomRoot::at(home.env.root().join("pserver")).build();
-    let added = write_fixture(
-        dir,
-        "targets-add",
-        &home.exec(&fill(
-            t,
-            "targets_add",
-            &[("path", &server.display().to_string())],
-        )),
-        0,
+    log.assert_eq(
+        "the refusal's code, and the path it names",
+        &(
+            &refused["error"]["code"],
+            &refused["error"]["details"]["path"],
+        ),
+        &(
+            &Value::from("target_not_found"),
+            &Value::from(empty.display().to_string()),
+        ),
     );
-    assert_eq!(added["command"], "targets add", "{added}");
+
+    log.step("a private server's folder is added");
+    let server = CustomRoot::at(home.env.root().join("pserver")).build();
+    let added = plan_fixture(&log, &home, dir, "targets-add", &targets_add(t, &server), 0);
+    log.assert_eq(
+        "targets add added it",
+        &(&added["command"], &added["data"]["changed"]),
+        &(&Value::from("targets add"), &Value::Bool(true)),
+    );
     // The widget's cached read lists the client added since the last scan, live
     // (omad-jp9k): the discovery cache written before the add does not hold it.
-    let status = write_fixture(dir, "status-added", &home.exec(&fill(t, "status", &[])), 0);
-    let listed: Vec<(&str, bool)> = status["data"]["targets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| (c["display_name"].as_str().unwrap(), c["missing"] == true))
-        .collect();
-    assert_eq!(listed, [("Wrath 3.3.5a private server", false)], "{status}");
+    let status = plan_fixture(&log, &home, dir, "status-added", &fill(t, "status", &[]), 0);
+    log.assert_eq(
+        "the cached status lists it",
+        &clients_listed(&status),
+        &vec![("Wrath 3.3.5a private server".to_owned(), false)],
+    );
+
+    log.step("the same add from Settings, beside a client already here");
+    let home = Home::new(&["wow"]);
+    log.run(&home, &["status", "--json"]).ok();
+    let before = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "status-before-add",
+        &fill(t, "status", &[]),
+        0,
+    );
+    log.assert_eq(
+        "status lists Retail alone",
+        &clients_listed(&before),
+        &vec![("Retail".to_owned(), false)],
+    );
+    let server = CustomRoot::at(home.env.root().join("pserver")).build();
+    let added = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "targets-add-beside",
+        &targets_add(t, &server),
+        0,
+    );
+    log.assert_eq(
+        "targets add added the private server",
+        &(clients_listed(&added), &added["data"]["changed"]),
+        &(
+            vec![("Wrath 3.3.5a private server".to_owned(), false)],
+            &Value::Bool(true),
+        ),
+    );
+    let after = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "status-added-beside",
+        &fill(t, "status", &[]),
+        0,
+    );
+    let mut listed = clients_listed(&after);
+    listed.sort();
+    log.assert_eq(
+        "status lists it beside Retail",
+        &listed,
+        &vec![
+            ("Retail".to_owned(), false),
+            ("Wrath 3.3.5a private server".to_owned(), false),
+        ],
+    );
+}
+
+/// The folder forms the widget's path box sends (omad-8c50i.55): `targets add -- <path>`
+/// exactly as `Model.buildArgv` builds it, for each folder a player may name. A Battle.net
+/// root adds every flavor in it and its flavor folder that flavor alone; a custom client
+/// is added by its root, its `Interface` or its `Interface/AddOns`; a path with a space
+/// (what `Model.clientPath` decodes `%20` to) is one argument after `--`. A folder that
+/// does not exist and one that holds no client are both `target_not_found`, naming the
+/// path; a client added again changes nothing.
+#[test]
+fn targets_add_takes_each_folder_form_the_widget_sends() {
+    use common::trees::{BattlenetRoot, CustomRoot};
+
+    let t = templates();
+    let log = tlog!();
+    // Each form on a home of its own, where discovery finds no client by itself, so what
+    // the add reports is that folder's alone.
+    let fresh = |label: &str| -> Home {
+        log.step(label);
+        let home = Home::new(&[]);
+        let status = log.run(&home, &fill(&t, "status_full", &[]));
+        status.ok();
+        log.assert_eq(
+            "discovery finds no client by itself",
+            &status.data()["targets"],
+            &serde_json::json!([]),
+        );
+        home
+    };
+    let added = |home: &Home, path: &std::path::Path| -> Vec<String> {
+        let ran = log.run(home, &targets_add(&t, path));
+        ran.ok();
+        ran.assert_private();
+        log.assert_eq(
+            "the add changed something",
+            &ran.data()["changed"],
+            &Value::Bool(true),
+        );
+        let mut ids: Vec<String> = ran.data()["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| c["id"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let ids = |list: &[&str]| -> Vec<String> { list.iter().map(|id| (*id).to_owned()).collect() };
+
+    let home = fresh("a Battle.net root holding _retail_ and _classic_era_");
+    let root = BattlenetRoot::at(home.env.root().join("bnet/World of Warcraft"))
+        .product("wow")
+        .product("wow_classic_era")
+        .build();
+    log.assert_eq(
+        "both flavors added",
+        &added(&home, &root),
+        &ids(&["era", "retail"]),
+    );
+
+    let home = fresh("a Battle.net root's _retail_ folder");
+    let root = BattlenetRoot::at(home.env.root().join("bnet/World of Warcraft"))
+        .product("wow")
+        .product("wow_classic_era")
+        .build();
+    log.assert_eq(
+        "that flavor alone",
+        &added(&home, &root.join("_retail_")),
+        &ids(&["retail"]),
+    );
+
+    let home = fresh("a custom client's root");
+    let server = CustomRoot::at(home.env.root().join("pserver")).build();
+    log.assert_eq(
+        "the private server",
+        &added(&home, &server),
+        &ids(&["wotlk"]),
+    );
+
+    let home = fresh("a custom client's Interface folder");
+    let server = CustomRoot::at(home.env.root().join("pserver")).build();
+    log.assert_eq(
+        "the private server",
+        &added(&home, &server.join("Interface")),
+        &ids(&["wotlk"]),
+    );
+
+    let home = fresh("a custom client's Interface/AddOns folder");
+    let server = CustomRoot::at(home.env.root().join("pserver")).build();
+    log.assert_eq(
+        "the private server",
+        &added(&home, &server.join("Interface/AddOns")),
+        &ids(&["wotlk"]),
+    );
+
+    let home = fresh("a path with a space, as the box decodes %20");
+    let server = CustomRoot::at(home.env.root().join("Games/World of Warcraft")).build();
+    let argv = targets_add(&t, &server);
+    log.assert_eq(
+        "the path is one argument after --",
+        &argv[argv.len() - 2..].to_vec(),
+        &vec!["--".to_owned(), server.display().to_string()],
+    );
+    log.assert_eq(
+        "the private server",
+        &added(&home, &server),
+        &ids(&["wotlk"]),
+    );
+
+    let home = fresh("a folder that does not exist");
+    let absent = home.env.root().join("Games/nowhere");
+    let ran = log.run(&home, &targets_add(&t, &absent));
+    ran.fails(3, "target_not_found");
+    ran.assert_private();
+    log.assert_eq(
+        "the refusal names the path",
+        &ran.envelope()["error"]["details"]["path"],
+        &Value::from(absent.display().to_string()),
+    );
+
+    let home = fresh("an empty folder");
+    let empty = home.env.root().join("Games/empty");
+    fs::create_dir_all(&empty).unwrap();
+    let ran = log.run(&home, &targets_add(&t, &empty));
+    ran.fails(3, "target_not_found");
+    ran.assert_private();
+    log.assert_eq(
+        "the refusal names the path",
+        &ran.envelope()["error"]["details"]["path"],
+        &Value::from(empty.display().to_string()),
+    );
+    let after = log.run(&home, &fill(&t, "status_full", &[]));
+    after.ok();
+    log.assert_eq(
+        "a refused add registers nothing",
+        &after.data()["targets"],
+        &serde_json::json!([]),
+    );
+
+    let home = fresh("a client added twice");
+    let server = CustomRoot::at(home.env.root().join("pserver")).build();
+    log.assert_eq("the first add", &added(&home, &server), &ids(&["wotlk"]));
+    let again = log.run(&home, &targets_add(&t, &server));
+    again.ok();
+    again.assert_private();
+    log.assert_eq(
+        "the second add changes nothing",
+        &again.data()["changed"],
+        &Value::Bool(false),
+    );
 }
 
 /// The client switcher's home (omad-widget-user-first-1n2p.20), laid out like the
