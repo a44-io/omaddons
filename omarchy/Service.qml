@@ -133,13 +133,26 @@ Item {
   // What the last plan preview decided (M4-D28), for state(): `{resource, decision,
   // planId}`, null before the first.
   property var lastPreview: null
+  // The settings sheet's scan for clients (omad-8c50i.54): each rescan() asks with the
+  // next number, and the scan that answered it says how it went: `{ask, ok, line}`, `line`
+  // the failure's words. A scan that took a queued one's place answers both (Model.enqueue).
+  property int scanAsks: 0
+  property var lastScan: null
+  // The omaddons binary's check once the setting changed it (omad-8c50i.54): the first
+  // answer of the binary it names says whether it starts. `{binary, ok, version, phase,
+  // text}`: the setting's value, the version that answered, the phase it left, and the
+  // words of an incompatible or unreachable one. `binaryAsked` is the generation it waits
+  // for (-1 when none).
+  property var binaryCheck: null
+  property int binaryAsked: -1
   property string incompatibleText: ""
   property string unreachableText: ""
   // The last outcome per resource, for the views and state().
   property var outcomes: ({})
   property string requestedView: ""
   // What the open panel shows, for state(): `{scope, view, stackDepth, sheet, zoomed,
-  // textZoom}` (design doc §2.1), set by the panel while it is open; null otherwise.
+  // textZoom, settingsOutcome}` (design doc §2.1; the settings sheet's last line,
+  // omad-8c50i.54), set by the panel while it is open; null otherwise.
   property var panelState: null
   // The scope a panel showed last ("" is All), so the next one to open, on any bar,
   // starts there unless exactly one client runs (design doc §2.2). In memory only: it
@@ -328,6 +341,7 @@ Item {
   // the old one no longer apply.
   function applySettings(next) {
     var before = root.binary
+    var chosenBefore = String(Model.setting(settings, "binary") || "")
     var autoBefore = Model.setting(settings, "autoUpdate")
     // A setting renamed since the player chose it keeps its value (1n2p.35).
     settings = Model.migrateSettings(next)
@@ -347,7 +361,18 @@ Item {
       pendingInstalls = []
       eachOutcome = null
       pendingDismissals = []
+      // The first answer of the new binary says whether it starts (omad-8c50i.54).
+      if (String(Model.setting(settings, "binary") || "") !== chosenBefore) binaryAsked = contextGeneration
       refresh()
+    } else if (String(Model.setting(settings, "binary") || "") !== chosenBefore) {
+      // The setting changed and the binary run did not (emptied, where the last answer
+      // named that same path): what the panel knows of it is the answer, or the first
+      // answer still to come.
+      binaryAsked = contextGeneration
+      if (phase !== "starting") {
+        binaryChecked(contextGeneration, phase, phase === "incompatible" ? incompatibleText
+          : (phase === "unreachable" && phaseCard ? String(phaseCard.title || "") : ""))
+      }
     }
     // `refreshIntervalSec` sets when an answer goes stale.
     refreshBar()
@@ -404,8 +429,19 @@ Item {
       "mode": "", "shown": null, "again": false, "plan": null, "continuation": false, "deadlineMs": -1, "inactivity": false
     }
     for (var key in fields) if (fields.hasOwnProperty(key)) r[key] = fields[key]
+    var before = queues
     var queued = Model.enqueue(queues, r)
     queues = queued.queues
+    // A queued change a newer one took the place of never runs: whoever asked for it
+    // hears so (omad-8c50i.54).
+    if (queued.replaced !== null && queued.replaced !== undefined) {
+      var lanes = ["mutation", "local", "network"]
+      for (var l = 0; l < lanes.length; l++) {
+        var gone = (before[lanes[l]] || []).filter(function(q) { return q.id === queued.replaced })[0]
+        // Not when the newer one carries the same change on (its spec, and its answer).
+        if (gone && gone.kind === "mutation" && !(gone.spec && gone.spec === r.spec)) answerDone(gone, false, "", "cancelled")
+      }
+    }
     if (!queued.accepted) console.warn("omaddons: the network lane is full; dropped", r.resource)
     pump()
     return queued.accepted
@@ -416,9 +452,30 @@ Item {
   }
 
   // A missing client's Rescan clients (design doc §2.2): `status` with its scan, not
-  // the cached clients, so a client installed again comes back.
+  // the cached clients, so a client installed again comes back. Returns its ask, which
+  // `lastScan` names once it answered (omad-8c50i.54), or 0 when it was not taken.
   function rescan() {
-    return request({ "resource": "status", "template": "status_full", "label": Model.copy("activity.read.scan") })
+    var ask = scanAsks + 1
+    scanAsks = ask
+    var taken = request({ "resource": "status", "template": "status_full", "label": Model.copy("activity.read.scan"), "scanAsk": ask })
+    return taken ? ask : 0
+  }
+
+  // The scan request `r` carried an ask for ended (omad-8c50i.54): `line` says why it did
+  // not work, in the failure's words, else the scan's own.
+  function scanEnded(r, ok, line) {
+    if (!r || !r.scanAsk) return
+    lastScan = { "ask": r.scanAsk, "ok": ok === true,
+      "line": ok === true ? "" : String(line || Model.copy("settings.clients.rescan.failed")) }
+  }
+
+  // The binary's check ended for the generation it waits for (applySettings): `phase`
+  // "ok", "missing", "incompatible" or "unreachable", with its words for the last two.
+  function binaryChecked(generation, phase, text) {
+    if (binaryAsked < 0 || generation !== binaryAsked) return
+    binaryAsked = -1
+    binaryCheck = { "binary": String(Model.setting(settings, "binary") || ""), "ok": phase === "ok",
+      "version": phase === "ok" ? toolVersion : "", "phase": phase, "text": String(text || "") }
   }
 
   // Whether the check was taken: false when the network lane's queue is full (UX-42).
@@ -957,6 +1014,8 @@ Item {
   // apply the plan, ask in the dialog, refresh, or run nothing and say why. Elsewhere
   // (`targets rm`), M3's dialog: Yes runs the command bound to its token, or confirmed.
   function applyPreview(r, outcome, env) {
+    // A confirmation still open for another change is let go for this one's answer.
+    if (pendingConfirm && pendingConfirm.spec && pendingConfirm.spec !== r.spec) dropConfirm("cancelled", "")
     confirm = null
     pendingConfirm = null
     // One client's preview of an install on several (omad-3rre): a step of the install
@@ -979,13 +1038,16 @@ Item {
       } else if (repair.kind === "refresh") {
         // Nothing left to repair: the view refreshes, saying nothing (omad-vqkd).
         changed()
+        answerDone(r, true, "", "ok")
       } else if (repair.kind === "refuse") {
         lastError = { "message": repair.line, "code": "not_previewed", "fixes": [], "fixText": repair.fixText || "" }
         changed()
+        answerDone(r, false, repair.line, "failed")
       } else {
         failedPreview = r.spec
         lastError = errorOf(env, Model.copy("service.failed",
           { "label": r.label, "why": outcome === "ok" ? Model.copy("service.no_repair_report") : outcome }), r)
+        answerDone(r, false, Model.changeFailedLine(lastError, r.label), "failed")
       }
       return
     }
@@ -998,6 +1060,9 @@ Item {
       // A pasted list the CLI refused (1n2p.37): where its mistake is, in the panel's words.
       var pasted = typeof r.stdin === "string" ? Model.pasteFailure(env) : null
       if (pasted) lastError = { "message": pasted, "code": "desired_state_invalid", "fixes": [], "fixText": "", "choices": [], "folder": "" }
+      // The row's words: the card's when the answer had an envelope, else the panel's for
+      // how it ended (a timeout), never "label: timeout".
+      answerDone(r, false, env ? Model.changeFailedLine(lastError, r.label) : Model.failureWords(r.label, outcome), "failed")
       return
     }
     var path = r.cli ? Model.classifyCliArgv(r.cli).path : Model.templateShape(r.template, templates).path
@@ -1021,10 +1086,12 @@ Item {
     } else if (decision.kind === "refresh") {
       // Nothing to do: the view refreshes, saying nothing (omad-vqkd).
       changed()
+      answerDone(r, true, "", "ok")
     } else {
       lastError = { "message": decision.line || Model.copy("service.failed", { "label": r.label, "why": Model.copy("service.no_answer") }),
         "code": "not_previewed", "fixes": [], "fixText": decision.fixText || "" }
       changed()
+      answerDone(r, false, lastError.message, "failed")
     }
   }
 
@@ -1046,12 +1113,40 @@ Item {
     }
   }
 
+  // A change's answer to whoever asked for it (omad-8c50i.54): `done(ok, line, how)` on
+  // request `r`, or on the spec it carries on (its preview's, its plan's), called once and
+  // never again. `how` is "ok", "failed" or "cancelled"; `line` is what the toast says of
+  // a change that worked, the failure's words (Model.changeFailedLine) of one that did not,
+  // and "" for one cancelled. The view that asked may be gone by then, so a throw is
+  // logged, as a copy's answer is.
+  function answerDone(r, ok, line, how) {
+    var holder = r && typeof r.done === "function" ? r : (r && r.spec && typeof r.spec.done === "function" ? r.spec : null)
+    if (!holder) return
+    var done = holder.done
+    holder.done = null
+    try {
+      done(ok === true, String(line || ""), String(how || (ok ? "ok" : "failed")))
+    } catch (e) {
+      console.warn("omaddons: a change's answer reached no view:", e)
+    }
+  }
+
+  // The open confirmation let go without its Yes (No, a newer preview in its place, a
+  // binary turned incompatible): its change is answered as `how`, with `line`.
+  function dropConfirm(how, line) {
+    var pending = pendingConfirm
+    confirm = null
+    pendingConfirm = null
+    if (pending && pending.spec) answerDone({ "spec": pending.spec }, false, line || "", how)
+  }
+
   // A mutating template by name: a `preview` template (and any destructive one) runs its
   // dry run first (M3-D9, M4-D28), silent ones run in the background. `shown` is what
   // the view showed of the change, for a `match` preview. `input` is a pasted addon list
   // for a template that takes one on standard input (1n2p.37); buildArgv checks it again.
+  // `done(ok, line, how)` hears how it ended, once (answerDone), when it was taken.
   // Returns "" or why it was refused.
-  function run(name, slots, label, shown, input) {
+  function run(name, slots, label, shown, input, done) {
     if (!canAct) return incompatibleText || Model.copy("service.not_ready")
     var template = templates.hasOwnProperty(name) ? templates[name] : null
     if (!template || template.mutates !== true) return cantRun("no such action: " + name)
@@ -1061,14 +1156,18 @@ Item {
     if (typeof input === "string") spec.stdin = input
     var refusal = trialBuild(spec)
     if (refusal) return refusal
+    var answer = typeof done === "function" ? done : null
     var path = Model.templateShape(name, templates).path
     if (template.preview || Model.CLI_PATHS[path].destructive) {
       // `bind` (a repair): Yes runs the same argv bound to the preview's token.
       spec.mode = template.preview === "match" ? "match" : (template.preview === "bind" ? "bind" : "confirm")
       spec.shown = Array.isArray(shown) ? shown : []
+      // On the spec, which its preview, its plan and a preview again carry on.
+      spec.done = answer
       previewOf(spec, "", false)
     } else {
-      mutation({ "resource": name, "template": name, "slots": spec.slots, "label": spec.label, "priority": spec.priority })
+      mutation({ "resource": name, "template": name, "slots": spec.slots, "label": spec.label, "priority": spec.priority,
+        "done": answer })
     }
     return ""
   }
@@ -1095,22 +1194,25 @@ Item {
   }
 
   // An argv from CLI output (a fix, a recommendation, an undo): runnable only when the
-  // classifier accepts it; destructive ones preview first.
-  function runCliArgv(argv, label) {
+  // classifier accepts it; destructive ones preview first. `done` hears how a change
+  // ended, as run's does; a read never calls it.
+  function runCliArgv(argv, label, done) {
     if (!canAct) return incompatibleText || Model.copy("service.not_ready")
     var verdict = Model.classifyCliArgv(argv)
     if (!verdict.ok) return cantRun("not a command the widget runs (" + verdict.reason + ")")
     // With no label, the words of the command it runs (Model.fixLabel), never its path.
     var spec = { "cli": argv.slice(), "label": String(label || Model.fixLabel({ "argv": argv }, targets, false)), "priority": "user" }
+    var answer = typeof done === "function" ? done : null
     // A destructive command, an install or an update the CLI offered (Install BugGrabber,
     // a failure's fix, 1n2p.32): its dry run first, then the plan sheet, as README
     // promises for every install and update; the view never showed what it would bring.
     if (verdict.destructive || verdict.path === "install" || verdict.path === "update") {
       spec.mode = "confirm"
       spec.shown = []
+      spec.done = answer
       previewOf(spec, "", false)
     } else if (verdict.mutates) {
-      mutation({ "resource": "cli:" + verdict.path, "cli": spec.cli, "label": spec.label })
+      mutation({ "resource": "cli:" + verdict.path, "cli": spec.cli, "label": spec.label, "done": answer })
     } else {
       // A read that asks the sources runs on the network lane, as its templates do:
       // its deadline then follows its progress, and status refreshes never wait on it.
@@ -1153,8 +1255,7 @@ Item {
   }
 
   function confirmNo() {
-    confirm = null
-    pendingConfirm = null
+    dropConfirm("cancelled", "")
   }
 
   function trialBuild(spec) {
@@ -1194,6 +1295,7 @@ Item {
       if (!r) continue
       if (r.kind === "mutation" && (phase === "incompatible" || r.contextGeneration !== contextGeneration)) {
         lastError = { "message": incompatibleText || Model.copy("service.changed_meanwhile"), "code": "incompatible", "fixes": [] }
+        answerDone(r, false, lastError.message, "failed")
         again = true
         continue
       }
@@ -1202,6 +1304,8 @@ Item {
         built = argvOf(r)
       } catch (e) {
         lastError = { "message": String(e.message || e), "code": "refused", "fixes": [] }
+        // The build's own message is the panel's detail, for the log; the row has words.
+        answerDone(r, false, Model.copy("service.cant_run"), "failed")
         again = true
         continue
       }
@@ -1327,10 +1431,14 @@ Item {
       var asked = Model.askedOf(r)
       var words = Model.errorWords(env.error, { "targets": targets, "argv": asked.argv, "target": asked.target,
         "addon": asked.addon, "ref": asked.ref, "home": context ? context.HOME : "" })
+      // Use the gh login that got no token (omad-8c50i.54): the shell line that sets one
+      // by hand is no fix for gh, so the card shows none.
+      var fromGh = Model.argvFromGh(asked.argv) && ["auth_required", "usage"].indexOf(String(env.error.code)) !== -1
       return { "message": String(env.error.message || fallback), "code": String(env.error.code || ""),
         "title": words ? words.title : "", "sentence": words ? words.sentence : "",
         "buttons": words ? words.buttons : [], "retry": retrySpec(r),
-        "fixes": Model.fixButtonsBesideSearch(env, targets), "fixText": Model.searchFixOf(env) !== "" ? "" : Model.fixText(env),
+        "fixes": Model.fixButtonsBesideSearch(env, targets),
+        "fixText": fromGh || Model.searchFixOf(env) !== "" ? "" : Model.fixText(env),
         // A restore's ownership choices, and the backup's folder for a copy by hand.
         "choices": Model.ambiguityChoices(env), "folder": Model.backupFolderOf(env),
         // A name nothing is known for: Search for it, in place of its command (omad-z5il).
@@ -1410,9 +1518,15 @@ Item {
         phase = "missing"
         statusFailure = failureFacts(r, outcome, tail)
         scheduleRetry()
+        // The settings sheet's binary check: nothing starts there (omad-8c50i.54).
+        binaryChecked(r.contextGeneration, "missing", "")
       }
       refreshBar()
-      if (r.kind === "mutation") lastError = failureOf(r, outcome, tail)
+      if (r.kind === "mutation") {
+        lastError = failureOf(r, outcome, tail)
+        answerDone(r, false, lastError.message, "failed")
+      }
+      scanEnded(r, false, Model.failureWords(r.label, outcome))
       // An automatic update goes no further without its binary (1n2p.36).
       if (r.spec && r.spec.auto === true) autoUpdateStage = ""
     } else if (outcome === "incompatible" && r.contextGeneration === contextGeneration) {
@@ -1421,12 +1535,18 @@ Item {
       // below as every other late answer is.
       if (r.resource === "status") learn(r, env)
       enterIncompatible(env)
+      binaryChecked(r.contextGeneration, "incompatible", incompatibleText)
+      answerDone(r, false, incompatibleText, "failed")
+      scanEnded(r, false, incompatibleText)
     } else if (Model.acceptResult(r, lastApplied, selectionFor(r), contextGeneration)) {
       if (r.kind !== "mutation") lastApplied = Model.markApplied(lastApplied, r)
       apply(r, outcome, env, tail)
     } else {
       console.log("omaddons: dropped a late", r.resource, "answer")
       if (r.spec && r.spec.auto === true) autoUpdateStage = ""
+      // Whoever asked hears that the answer came too late to show (omad-8c50i.54).
+      answerDone(r, false, Model.copy("service.answered_late"), "failed")
+      scanEnded(r, false, Model.copy("service.answered_late"))
     }
     pump()
   }
@@ -1586,6 +1706,10 @@ Item {
         lastFullScanAt = Date.now()
         lastFullScanFailedAt = 0
       }
+      // The settings sheet's scan and binary check end here (omad-8c50i.54): an answer
+      // came, so the binary starts; a failed status says why the scan did not work.
+      binaryChecked(r.contextGeneration, "ok", "")
+      scanEnded(r, outcome === "ok", outcome === "ok" ? "" : Model.changeFailedLine(lastError, "", Model.copy("settings.clients.rescan.failed")))
       if (outcome === "ok") statusApplied()
       // The first status that answers after an open, whichever asked it: a refresh may
       // have taken the open's place in the queue, or answered while it waited.
@@ -1609,6 +1733,7 @@ Item {
       lastFullScanFailedAt = Date.now()
       lastError = failureOf(r, outcome, tail)
       lastErrorResource = "status"
+      scanEnded(r, false, lastError.message)
       return
     }
     // malformed, oversized, timeout, cancelled or stuck: no answer to show. The card says
@@ -1621,6 +1746,9 @@ Item {
     statusFailure = failureFacts(r, outcome, tail)
     scheduleRetry()
     refreshBar()
+    // The sheet's binary check and scan say what the card says (omad-8c50i.54).
+    binaryChecked(r.contextGeneration, "unreachable", phaseCard ? String(phaseCard.title || "") : "")
+    scanEnded(r, false, phaseCard ? String(phaseCard.title || "") : Model.failureWords(r.label, outcome))
   }
 
   function applyAction(r, outcome, env, tail) {
@@ -1643,8 +1771,12 @@ Item {
     if (r.priority === "background" && outcome === "ok") {
       // Silent (M3-D11): a background change shows nothing unless it fails.
       changed()
+      answerDone(r, true, "", "ok")
       return
     }
+    // A change previewed again (its plan or its token went stale) has not ended: its
+    // answer waits for the new preview's end (omad-8c50i.54).
+    var carriedOn = false
     if (outcome === "ok" || outcome === "failed") {
       var commandsOf = []
       if (env && Array.isArray(env.commands)) {
@@ -1679,12 +1811,18 @@ Item {
         if (String(r.template).indexOf("config_") === 0) readConfig()
         // A plan gone stale or gone, or a client's part gone stale: the action is previewed
         // again (first in line), never applied again (M4-D28).
-        if (r.purpose === "planned" && r.spec && Model.needsPreviewAgain(env)) previewOf(r.spec, Model.staleText(env, targets), true)
+        if (r.purpose === "planned" && r.spec && Model.needsPreviewAgain(env)) {
+          previewOf(r.spec, Model.staleText(env, targets), true)
+          carriedOn = true
+        }
       }
       var stale = outcome === "failed" && env.error && env.error.code === "plan_stale"
       // A preview gone stale is previewed again, never rerun with the same token; first
       // in line, as the preview after a refused plan is.
-      if (stale && r.purpose === "confirmed" && r.spec) previewOf(r.spec, Model.staleText(env, targets), false, true)
+      if (stale && r.purpose === "confirmed" && r.spec) {
+        previewOf(r.spec, Model.staleText(env, targets), false, true)
+        carriedOn = true
+      }
       if (stale && r.purpose === "bind") {
         lastError = { "message": Model.boundStaleText(r.template, env), "code": "plan_stale", "fixes": [], "fixText": "" }
       }
@@ -1714,6 +1852,13 @@ Item {
         dismissOne(rest[0])
       }
     }
+    // Last, whoever asked hears how it ended (omad-8c50i.54): the toast's line when it
+    // worked, the failure's words when it did not.
+    if (!carriedOn) {
+      var worked = !!lastResult && lastResult.ok === true
+      answerDone(r, worked, worked ? lastResult.line : (lastError ? Model.changeFailedLine(lastError, r.label) : (lastResult ? lastResult.line : "")),
+        worked ? "ok" : "failed")
+    }
   }
 
   // An answer in another contract than this panel reads (omad-widget-plugin-3bcbh.4):
@@ -1725,13 +1870,15 @@ Item {
     phase = "incompatible"
     incompatibleText = Model.incompatibleText(env, contractMin)
     incompatible = Model.incompatibleOf(env, contractMin)
-    confirm = null
-    pendingConfirm = null
+    // Every change let go here is answered, so no row waits on it (omad-8c50i.54).
+    dropConfirm("failed", incompatibleText)
     pendingDismissals = []
     eachInstall = null
     pendingInstalls = []
     eachOutcome = null
+    var dropped = queues.mutation
     queues = { "mutation": [], "local": queues.local.slice(), "network": queues.network.slice() }
+    for (var i = 0; i < dropped.length; i++) answerDone(dropped[i], false, incompatibleText, "failed")
     // An automatic update's queued step went with them (1n2p.36).
     autoUpdateStage = ""
     queuedAction = ""

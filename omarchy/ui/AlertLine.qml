@@ -8,7 +8,9 @@ import "../Model.js" as Model
 // its words in the foreground beside an urgent glyph, so urgent stays a mark's colour
 // (as text it falls below 4.5:1 on some themes) and the alert is never told by colour
 // alone; unmarked, dim words and no glyph ("Reading…" before "Couldn't read…"). The
-// words wrap beside the glyph, and come from the CLI or COPY as plain text.
+// words wrap beside the glyph, and come from the CLI or COPY as plain text. A line that
+// says a change worked (the settings sheet's, omad-8c50i.54) marks it with the done glyph
+// in another colour (`markColor`, the accent).
 Item {
   id: root
 
@@ -24,6 +26,8 @@ Item {
   property color foreground: Commons.Color.foreground
   property color dim: Model.dimColor(foreground, Commons.Color.popups.background)
   property color urgent: Commons.Color.urgent
+  // The glyph's colour: urgent, unless the line marks something done.
+  property color markColor: urgent
   property string fontFamily: Style.font.family
 
   readonly property real gap: mark.visible ? mark.implicitWidth + Style.spacing.sm : 0
@@ -40,7 +44,7 @@ Item {
     visible: root.marked
     textFormat: Text.PlainText
     text: String.fromCodePoint(root.glyph)
-    color: root.urgent
+    color: root.markColor
     font.family: root.fontFamily
     font.pixelSize: root.pixelSize
   }

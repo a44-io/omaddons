@@ -1346,7 +1346,7 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `h` `l` `Left` `Right` | Anywhere | previous or next view (on a page, h goes back) |
 | `1` `2` `3` `4` `5` `6` `7` | Anywhere | view 1 to 7: Updates, Addons, Search, Errors, Issues, Backups, History |
 | `?` | Anywhere | this key reference |
-| `,` | Anywhere | settings: the panel's, omaddons' and the clients' |
+| `,` | Anywhere | settings: the panel's, omaddons' and the clients' (from a GitHub token's failure, its token row) |
 | `z` | Anywhere | fill the screen, and back |
 | `Ctrl+=` `Ctrl+-` `Ctrl+0` | Anywhere | bigger or smaller text, and back to normal (or Ctrl+wheel) |
 | `Esc` | Anywhere | back out one layer: a page, then a filter or a search, then the panel closes |
@@ -2232,7 +2232,7 @@ A release candidate's tag, `vX.Y.Z-rc.N`, is published as a GitHub pre-release. 
 
 `argc gate` runs `scripts/gate.sh`. It needs `cargo`, `git`, [`ubs`](https://github.com/Dicklesworthstone/ultimate_bug_scanner), `cargo-deny` and [`bun`](https://bun.sh), and Qt 6's `qmltestrunner` when the QML step runs. When no changed file is in a language UBS scans, it exits 3, "nothing scanned", and the gate goes on.
 
-The widget pipeline (`scripts/widget-test.sh`) runs four steps over a fresh temporary directory: the real binary writes the envelopes the widget reads, `bun` tests `omarchy/Model.js` over them, the binary's own parser checks every command line bun built, and, when anything under `omarchy/` changed, `qmltestrunner` runs the QML tests, which walk nine player journeys end to end by keys and by mouse. Nothing generated is committed.
+The widget pipeline (`scripts/widget-test.sh`) runs four steps over a fresh temporary directory: the real binary writes the envelopes the widget reads, `bun` tests `omarchy/Model.js` over them, the binary's own parser checks every command line bun built, and, when anything under `omarchy/` changed, `qmltestrunner` runs the QML tests, which walk ten player journeys end to end by keys and by mouse. Nothing generated is committed.
 
 ### Generated files: the agent guide and the embedded schemas
 

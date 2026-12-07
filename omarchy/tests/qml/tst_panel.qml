@@ -858,10 +858,12 @@ TestCase {
     child("errorButton_rescan").clicked()
     compare([svc.rescans, svc.dismissals], [1, 1])
     verify(!child("errorCard").visible)
-    // A source that asked to wait: Add a GitHub token… opens the settings sheet.
+    // A source that asked to wait: Add a GitHub token opens the settings sheet, its key
+    // `,` named in its tooltip (omad-8c50i.54).
     svc.lastError = { "message": "GitHub rate limit", "code": "rate_limited", "title": "GitHub asked to wait",
       "sentence": "Try again after 18:02. A GitHub token raises GitHub's limit.",
-      "buttons": [{ "name": "settings", "text": "Add a GitHub token…" }], "retry": null, "fixes": [], "fixText": "" }
+      "buttons": [{ "name": "settings", "text": "Add a GitHub token", "key": "github:state" }], "retry": null, "fixes": [], "fixText": "" }
+    compare(child("errorButton_settings").tooltipText, "Add a GitHub token (,)")
     child("errorButton_settings").clicked()
     verify(view.settingsOpen)
     view.settingsOpen = false
@@ -1647,15 +1649,21 @@ TestCase {
   }
 
   function test_the_open_panel_publishes_its_scope_view_stack_sheet_and_zoom() {
-    compare(json(svc.panelState), json({ "scope": "", "view": "updates", "stackDepth": 0, "sheet": null, "zoomed": false, "textZoom": 1 }))
+    compare(json(svc.panelState), json({ "scope": "", "view": "updates", "stackDepth": 0, "sheet": null, "zoomed": false, "textZoom": 1,
+      "settingsOutcome": null }))
     keyClick("t")
     keyClick("2")
     view.push({ "title": "DBM", "component": fakeView })
     keyClick("z")
-    compare(json(svc.panelState), json({ "scope": "era", "view": "installed", "stackDepth": 1, "sheet": null, "zoomed": true, "textZoom": 1 }))
+    compare(json(svc.panelState), json({ "scope": "era", "view": "installed", "stackDepth": 1, "sheet": null, "zoomed": true, "textZoom": 1,
+      "settingsOutcome": null }))
     keyClick("?")
     compare(svc.panelState.sheet, "help")
     keyClick("?")
+    // The settings sheet (omad-8c50i.54): named, its outcome null until a change from it.
+    keyClick(",")
+    compare([svc.panelState.sheet, svc.panelState.settingsOutcome], ["settings", null])
+    keyClick(Qt.Key_Escape)
     svc.confirm = { "sheet": planSheet("Remove Foo from Retail?"), "stale": "" }
     compare(svc.panelState.sheet, "confirm")
     svc.confirm = null

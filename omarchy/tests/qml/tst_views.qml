@@ -69,8 +69,13 @@ TestCase {
       ]
       // The scope a panel showed last (§2.2), and the missing client card's Rescan.
       property string scope: ""
+      // As Service.rescan: the scan's ask (a count, never 0), whose answer `lastScan`
+      // carries (`{ask, ok, line}`), set by the test (omad-8c50i.54).
       property int rescans: 0
-      function rescan() { rescans++; return true }
+      function rescan() { rescans++; return rescans }
+      property var lastScan: null
+      // As Service.binaryCheck: whether the binary saved starts, set by the test.
+      property var binaryCheck: null
       property var lastChange: null
       property var action: null
       property string queuedAction: ""
@@ -129,13 +134,22 @@ TestCase {
       property var dismissals: []
 
       // `shown` (what the view showed, for a previewed update) is recorded when given.
-      function run(name, slots, label, shown) { runs = runs.concat([shown === undefined ? [name, slots, label] : [name, slots, label, shown]]); return "" }
+      // `done` (how the change ended, omad-8c50i.54) waits in `runDone` for the test to
+      // answer, as `done(ok, line, how)`.
+      property var runDone: null
+      function run(name, slots, label, shown, input, done) {
+        runs = runs.concat([shown === undefined ? [name, slots, label] : [name, slots, label, shown]])
+        runDone = typeof done === "function" ? done : null
+        return ""
+      }
       // As Service.runCliArgv: the classifier first, which takes a real array only (a
-      // Repeater's `modelData` copy is none).
-      function runCliArgv(argv, label) {
+      // Repeater's `modelData` copy is none). Its `done` waits in `cliDone`.
+      property var cliDone: null
+      function runCliArgv(argv, label, done) {
         var verdict = Model.classifyCliArgv(argv)
         if (!verdict.ok) return "not a command the widget runs (" + verdict.reason + ")"
         cliRuns = cliRuns.concat([[argv, label]])
+        cliDone = typeof done === "function" ? done : null
         return ""
       }
       function readView(view) { reads = reads.concat([view]) }
@@ -3142,7 +3156,8 @@ TestCase {
       for (var i = 0; i < sheet.rows.length; i++) if (sheet.rows[i].key === key) return i
       return -1
     }
-    compare(sheet.rows[at("github:state")].label, "A token omaddons stored")
+    // The token's state, a row like the others (omad-8c50i.54): its label, its value.
+    compare([sheet.rows[at("github:state")].label, sheet.rows[at("github:state")].text], ["GitHub token", "saved"])
     sheet.choice = at("github:from_gh")
     keyClick(Qt.Key_Return)
     compare(json(svc.runs[svc.runs.length - 1]), json(["auth_from_gh", {}, "Use the gh login for GitHub"]))
@@ -3169,20 +3184,24 @@ TestCase {
     compare(json(svc.editorLaunches), json([["omarchy-launch-editor", "/home/fixture/.config/omaddons/config.toml"]]))
     compare(json(Quickshell.detachedCommands), json([]), "never detached, so a start is known")
     compare(configValue.text, "", "an editor that opens needs no word")
-    // The launcher missing: the row says so for a moment, then reads as before.
+    // The launcher missing: the row's outcome line says so until the sheet closes
+    // (omad-8c50i.54), and its value reads as before.
+    var configOutcome = findChild(findChild(sheet, "setting_other:config"), "settingOutcome")
     svc.editorOk = false
     keyClick(Qt.Key_Return)
     compare(svc.editorLaunches.length, 2)
-    compare(configValue.text, "Couldn't open config.toml (omarchy-launch-editor is missing)")
-    tryCompare(configValue, "text", "", 3000)
-    // Choosing the row, as its click does, is the same as Enter.
+    compare([configOutcome.visible, configOutcome.text, configValue.text],
+      [true, "Couldn't open config.toml (omarchy-launch-editor is missing)", ""])
+    // Choosing the row, as its click does, is the same as Enter; the line goes once the
+    // editor started.
     svc.editorOk = true
     sheet.choose(at("other:config"))
     compare(svc.editorLaunches.length, 3)
-    compare(configValue.text, "")
+    compare([configOutcome.visible, configValue.text], [false, ""])
     // A token from the environment: only its state, nothing here would change it.
     svc.github = { "configured": true, "source": "env" }
-    compare([sheet.rows[at("github:state")].label, at("github:from_gh"), at("github:clear")], ["From OMADDONS_GITHUB_TOKEN", -1, -1])
+    compare([sheet.rows[at("github:state")].label, sheet.rows[at("github:state")].text, at("github:from_gh"), at("github:clear")],
+      ["GitHub token", "from OMADDONS_GITHUB_TOKEN", -1, -1])
   }
 
   // omad-8c50i.45: a control that opens a window of its own (the editor, the browser,
@@ -3224,8 +3243,17 @@ TestCase {
     keyClick(Qt.Key_Return)
     compare(closed.n, 0)
     verify(sheet.opened)
-    compare(findChild(findChild(sheet, "setting_other:config"), "settingValue").text,
-      "Couldn't open config.toml (omarchy-launch-editor is missing)")
+    // Said in the row's outcome line, with the alert glyph, until the sheet closes
+    // (omad-8c50i.54): never gone before it can be read.
+    var line = findChild(findChild(sheet, "setting_other:config"), "settingOutcome")
+    compare([line.visible, line.text, findChild(line, "alertGlyph").visible],
+      [true, "Couldn't open config.toml (omarchy-launch-editor is missing)", true])
+    wait(2000)
+    compare([line.visible, line.text], [true, "Couldn't open config.toml (omarchy-launch-editor is missing)"])
+    keyClick(Qt.Key_Escape)
+    keyClick(",")
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    compare(findChild(findChild(sheet, "setting_other:config"), "settingOutcome").visible, false, "reopened, it says nothing")
   }
 
   // An answer that comes after the sheet closed (Esc, or a closed and reopened panel)
@@ -3340,6 +3368,264 @@ TestCase {
     sheet.choice = row
     keyClick(Qt.Key_Return)
     compare(json(svc.cliRuns[svc.cliRuns.length - 1]), json([["omaddons", "targets", "rm", "classic"], "Forget Mists of Pandaria Classic"]))
+  }
+
+  // ---- what a change from the settings sheet says in its row (omad-8c50i.54)
+
+  // Mists Classic, no longer installed, with its own problem's plain `targets rm`.
+  function missingClassic() {
+    var forget = Model.cliAction("omaddons targets rm classic", ["omaddons", "targets", "rm", "classic"], true)
+    svc.targets = svc.targets.concat([{ "id": "classic", "displayName": "Mists of Pandaria Classic", "missing": true,
+      "running": false, "runningUnknown": false, "updates": null, "issues": [{ "id": "fm-x", "severity": "P2", "urgent": false,
+        "title": "Mists of Pandaria Classic is no longer installed", "addon": null, "remediation": forget,
+        "autoFixable": false, "explain": null, "forced": false }] }])
+  }
+
+  // The sheet, open, its keys taken.
+  function openSheet() {
+    keyClick(",")
+    var sheet = findChild(view, "settings")
+    tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus })
+    return sheet
+  }
+
+  // Row `key`'s outcome line: `[visible, text, marked, glyph shown, glyph, its colour]`.
+  function outcomeOf(sheet, key) {
+    var line = findChild(findChild(sheet, "setting_" + key), "settingOutcome")
+    var glyph = findChild(line, "alertGlyph")
+    return [line.visible, line.text, line.marked, glyph.visible, glyph.text.codePointAt(0), String(glyph.color)]
+  }
+
+  function test_use_the_gh_login_says_in_its_row_what_it_is_doing_and_how_it_ended() {
+    svc.github = { "configured": false, "source": "none" }
+    var sheet = openSheet()
+    compare([sheet.rows[settingsAt(sheet, "github:state")].label, sheet.rows[settingsAt(sheet, "github:state")].text], ["GitHub token", "none"])
+    sheet.choice = settingsAt(sheet, "github:from_gh")
+    keyClick(Qt.Key_Return)
+    compare(json(svc.runs[svc.runs.length - 1]), json(["auth_from_gh", {}, "Use the gh login for GitHub"]))
+    var dim = outcomeOf(sheet, "github:from_gh")
+    compare([dim[0], dim[1], dim[2], dim[3]], [true, "Asking gh for its token…", false, false], "running: dim words, no glyph")
+    compare(json(view.panelState.settingsOutcome), json({ "key": "github:from_gh", "state": "running", "text": "Asking gh for its token…" }))
+    // Enter again while it runs: nothing more runs.
+    var runs = svc.runs.length
+    keyClick(Qt.Key_Return)
+    compare(svc.runs.length, runs)
+    var stored = svc.runDone
+    stored(true, "GitHub token stored from the gh login", "ok")
+    compare(outcomeOf(sheet, "github:from_gh"), [true, "GitHub token stored from the gh login", true, true, 0xF05E0, String(sheet.accent)])
+    compare(findChild(sheet, "setting_github:from_gh").Accessible.name, "Use the gh login. GitHub token stored from the gh login")
+    compare(view.panelState.sheet, "settings")
+    // The status after it: the state row's value.
+    svc.github = { "configured": true, "source": "file" }
+    compare(sheet.rows[settingsAt(sheet, "github:state")].text, "saved")
+    compare(outcomeOf(sheet, "github:from_gh")[1], "GitHub token stored from the gh login")
+    // Forget the token: once its row is gone, the line shows on the state row, the cursor there.
+    sheet.choice = settingsAt(sheet, "github:clear")
+    keyClick(Qt.Key_Return)
+    compare(outcomeOf(sheet, "github:clear")[1], "Forgetting the token…")
+    // An answer for the change before changes nothing.
+    stored(false, "a late answer", "failed")
+    compare(outcomeOf(sheet, "github:clear")[1], "Forgetting the token…")
+    compare(findChild(findChild(sheet, "setting_github:from_gh"), "settingOutcome").visible, false, "one line: the last change's")
+    svc.runDone(true, "GitHub token forgotten", "ok")
+    svc.github = { "configured": false, "source": "none" }
+    compare(settingsAt(sheet, "github:clear"), -1)
+    compare(outcomeOf(sheet, "github:state").slice(0, 2), [true, "GitHub token forgotten"])
+    compare([sheet.choice, sheet.rows[sheet.choice].text], [settingsAt(sheet, "github:state"), "none"])
+    // A failure: its words beside the alert glyph, in urgent.
+    sheet.choice = settingsAt(sheet, "github:from_gh")
+    keyClick(Qt.Key_Return)
+    svc.runDone(false, "Couldn't get a token from gh. gh isn't installed here, or isn't logged in to GitHub.", "failed")
+    compare(outcomeOf(sheet, "github:from_gh"), [true, "Couldn't get a token from gh. gh isn't installed here, or isn't logged in to GitHub.",
+      true, true, 0xF0028, String(sheet.urgent)])
+    compare(view.panelState.settingsOutcome.state, "failed")
+    // Closed and opened again, it says nothing.
+    keyClick(Qt.Key_Escape)
+    compare(view.panelState.settingsOutcome, null)
+    sheet = openSheet()
+    compare(findChild(findChild(sheet, "setting_github:from_gh"), "settingOutcome").visible, false)
+  }
+
+  // A change while another runs is refused in its row, and runs nothing; a choice whose
+  // value is its answer says only "Saving…" when pressed again, and a failure.
+  function test_a_settings_change_refused_or_pressed_again_says_so_in_its_row() {
+    svc.github = { "configured": false, "source": "none" }
+    missingClassic()
+    var sheet = openSheet()
+    svc.action = { "label": "Update all", "current": 1, "total": 4, "message": "retail: download 1/4" }
+    var runs = [svc.runs.length, svc.cliRuns.length]
+    sheet.choice = settingsAt(sheet, "github:from_gh")
+    keyClick(Qt.Key_Return)
+    compare(outcomeOf(sheet, "github:from_gh").slice(0, 3), [true, "Another change is running. Try this again when it ends.", true])
+    sheet.choice = settingsAt(sheet, "forget:classic")
+    keyClick(Qt.Key_Return)
+    compare(outcomeOf(sheet, "forget:classic").slice(0, 2), [true, "Another change is running. Try this again when it ends."])
+    compare([svc.runs.length, svc.cliRuns.length], runs, "nothing ran")
+    svc.action = null
+    // The default client: its new value says it worked; pressed again, "Saving…".
+    sheet.choice = settingsAt(sheet, "default")
+    keyClick("l")
+    compare(svc.runs.length, runs[0] + 1)
+    compare(findChild(findChild(sheet, "setting_default"), "settingOutcome").visible, false, "a choice says nothing while it saves")
+    keyClick("l")
+    compare(svc.runs.length, runs[0] + 1, "pressed again, nothing more runs")
+    compare(outcomeOf(sheet, "default").slice(0, 3), [true, "Saving…", false])
+    svc.runDone(true, "Default client: Retail", "ok")
+    compare(findChild(findChild(sheet, "setting_default"), "settingOutcome").visible, false, "its value says it")
+    keyClick("l")
+    svc.runDone(false, "omaddons is busy", "failed")
+    compare(outcomeOf(sheet, "default").slice(0, 3), [true, "omaddons is busy", true])
+  }
+
+  // Scan for clients: what it is doing, then what that scan found, once the scan it
+  // asked for answered (an older scan's answer changes nothing).
+  function test_scan_for_clients_says_what_it_found() {
+    var sheet = openSheet()
+    sheet.choice = settingsAt(sheet, "rescan")
+    keyClick(Qt.Key_Return)
+    compare(svc.rescans, 1)
+    compare(outcomeOf(sheet, "rescan").slice(0, 3), [true, "Looking for clients…", false])
+    svc.lastScan = { "ask": 0, "ok": true, "line": "" }
+    compare(outcomeOf(sheet, "rescan")[1], "Looking for clients…", "an older scan's answer")
+    svc.targets = svc.targets.concat([Object.assign({}, svc.targets[0], { "id": "classic", "displayName": "Mists Classic", "missing": false })])
+    svc.lastScan = { "ask": 1, "ok": true, "line": "" }
+    compare(outcomeOf(sheet, "rescan").slice(0, 3), [true, "Found Mists Classic", true])
+    compare(sheet.choice, settingsAt(sheet, "rescan"), "the cursor stays on its row as the rows grow")
+    keyClick(Qt.Key_Return)
+    svc.lastScan = { "ask": 2, "ok": true, "line": "" }
+    compare(outcomeOf(sheet, "rescan").slice(0, 2), [true, "No new clients found"])
+    keyClick(Qt.Key_Return)
+    svc.lastScan = { "ask": 3, "ok": false, "line": "The scan for clients didn't work" }
+    compare(outcomeOf(sheet, "rescan").slice(0, 3), [true, "The scan for clients didn't work", true])
+  }
+
+  // The cursor by key: rows built again above it keep it on its row; its row gone, it
+  // goes to the row that says what happened.
+  function test_the_settings_cursor_keeps_its_row_when_the_rows_are_built_again() {
+    missingClassic()
+    var sheet = openSheet()
+    sheet.choice = settingsAt(sheet, "rescan")
+    var before = sheet.choice
+    // A client whose family is unknown: its name and family rows, above Scan for clients.
+    svc.targets = svc.targets.concat([Object.assign({}, svc.targets[0], { "id": "custom", "displayName": "Custom", "family": "unknown",
+      "missing": false })])
+    compare(sheet.choice, settingsAt(sheet, "rescan"))
+    compare(sheet.choice, before + 2)
+    // Forget a client: No says nothing; Yes, then the client gone, says it on the Clients
+    // section's first row, the cursor there.
+    sheet.choice = settingsAt(sheet, "forget:classic")
+    keyClick(Qt.Key_Return)
+    compare(outcomeOf(sheet, "forget:classic").slice(0, 2), [true, "Forgetting Mists of Pandaria Classic…"])
+    svc.cliDone(false, "", "cancelled")
+    compare(findChild(findChild(sheet, "setting_forget:classic"), "settingOutcome").visible, false)
+    keyClick(Qt.Key_Return)
+    compare(json(svc.cliRuns[svc.cliRuns.length - 1]), json([["omaddons", "targets", "rm", "classic"], "Forget Mists of Pandaria Classic"]))
+    svc.cliDone(true, "Forgot Mists of Pandaria Classic", "ok")
+    svc.targets = svc.targets.filter(function(t) { return t.id !== "classic" })
+    var first = -1
+    for (var i = 0; i < sheet.rows.length && first === -1; i++) if (sheet.rows[i].section === "clients") first = i
+    compare([sheet.choice, sheet.rows[first].key], [first, "name:era"])
+    compare(outcomeOf(sheet, "name:era").slice(0, 3), [true, "Forgot Mists of Pandaria Classic", true])
+  }
+
+  // The omaddons binary saved: whether it starts, once omaddons answered through it.
+  function test_the_binary_says_whether_it_starts() {
+    view.settingRequested.connect(function(key, value) {
+      var next = Object.assign({}, svc.settings)
+      next[key] = value
+      svc.settings = next
+    })
+    var sheet = openSheet()
+    var edit = function(text) {
+      sheet.choice = settingsAt(sheet, "binary")
+      keyClick(Qt.Key_Return)
+      var field = findChild(sheet, "settingEdit")
+      tryVerify(function() { return field.activeFocus })
+      field.text = text
+      keyClick(Qt.Key_Return)
+    }
+    // Unchanged: nothing new runs, nothing is said.
+    edit("")
+    compare(findChild(findChild(sheet, "setting_binary"), "settingOutcome").visible, false)
+    edit("/opt/omaddons/omaddons")
+    compare(outcomeOf(sheet, "binary").slice(0, 3), [true, "Checking that omaddons starts…", false])
+    // Another binary's answer changes nothing.
+    svc.binaryCheck = { "binary": "", "ok": true, "version": "0.3.0", "phase": "ok", "text": "" }
+    compare(outcomeOf(sheet, "binary")[1], "Checking that omaddons starts…")
+    svc.binaryCheck = { "binary": "/opt/omaddons/omaddons", "ok": true, "version": "0.3.0", "phase": "ok", "text": "" }
+    compare(outcomeOf(sheet, "binary").slice(0, 5), [true, "Found omaddons 0.3.0 there", true, true, 0xF05E0])
+    edit("/nonexistent/omaddons")
+    svc.binaryCheck = { "binary": "/nonexistent/omaddons", "ok": false, "version": "", "phase": "missing", "text": "" }
+    compare(outcomeOf(sheet, "binary").slice(0, 3),
+      [true, "Nothing starts at /nonexistent/omaddons. Check the path, or empty it to use the omaddons on your PATH.", true])
+    edit("")
+    svc.binaryCheck = { "binary": "", "ok": true, "version": "0.3.0", "phase": "ok", "text": "" }
+    compare(outcomeOf(sheet, "binary")[1], "Found omaddons 0.3.0 on your PATH")
+  }
+
+  // The line's row is brought into view when the cursor is on it; a cursor moved away
+  // keeps where the player scrolled.
+  function test_a_settings_outcome_scrolls_only_to_the_cursors_row() {
+    sevenClients()
+    svc.github = { "configured": false, "source": "none" }
+    var sheet = openSheet()
+    var body = findChild(sheet, "sheetBody")
+    tryVerify(function() { return body.contentHeight > body.height + 100 }, 1000, "the body scrolls")
+    sheet.choice = settingsAt(sheet, "github:from_gh")
+    sheet.showChoice()
+    keyClick(Qt.Key_Return)
+    keyClick("k")
+    keyClick("k")
+    laidOut()
+    var y = body.contentY
+    svc.runDone(true, "GitHub token stored from the gh login", "ok")
+    laidOut()
+    compare(body.contentY, y, "the cursor moved away: no scroll")
+    sheet.choice = settingsAt(sheet, "github:from_gh")
+    keyClick(Qt.Key_Return)
+    body.contentY = 0
+    svc.runDone(false, "Couldn't get a token from gh. gh isn't installed here, or isn't logged in to GitHub.", "failed")
+    laidOut()
+    tryVerify(function() { return inSheetView(sheet, findChild(sheet, "setting_github:from_gh")) }, 1000, "its row in view, line and all")
+  }
+
+  // A GitHub token's failure card: its button, and `,`, open the sheet on the token's row,
+  // in view.
+  function test_a_token_failure_card_opens_the_sheet_on_the_token_row() {
+    sevenClients()
+    svc.github = { "configured": true, "source": "file" }
+    var cards = [
+      ["rate_limited", { "reset_at": "2100-01-01T18:02:00Z" }],
+      ["auth_required", {}],
+      ["auth_rejected", {}],
+    ]
+    for (var i = 0; i < cards.length; i++) {
+      for (var how = 0; how < 2; how++) {
+        var error = { "code": cards[i][0], "message": "the CLI's own message", "fix": "", "fix_argv": null, "details": cards[i][1] }
+        var words = Model.errorWords(error, { "targets": [], "argv": ["omaddons", "install", "-t", "era", "--", "gh:o/r"] })
+        svc.lastError = Object.assign({ "message": error.message, "code": error.code, "retry": null, "fixes": [], "fixText": "" }, words)
+        var button = findChild(view, "errorButton_settings")
+        verify(button !== null && button.visible, cards[i][0])
+        if (how === 0) {
+          laidOut()
+          mouseClick(button)
+        } else {
+          keyClick(",")
+        }
+        var sheet = findChild(view, "settings")
+        tryVerify(function() { return sheet.rows[sheet.choice] && sheet.rows[sheet.choice].key === "github:state" }, 1000,
+          cards[i][0] + (how === 0 ? " by click" : " by key"))
+        laidOut()
+        tryVerify(function() { return inSheetView(sheet, findChild(sheet, "setting_github:state")) }, 1000, "the token's row in view")
+        keyClick(Qt.Key_Escape)
+        verify(!view.settingsOpen)
+      }
+    }
+    // With no such card, `,` opens the sheet where its cursor was.
+    svc.lastError = null
+    var choice = findChild(view, "settings").choice
+    keyClick(",")
+    compare(findChild(view, "settings").choice, choice)
   }
 
   // The items under `item` named `name`, in the order they are drawn.

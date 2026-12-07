@@ -684,6 +684,20 @@ TestCase {
     shoot("phase-missing")
   }
 
+  // Its buttons wrap at 400 px with the text zoomed, never past the panel's edge
+  // (found by omad-8c50i.54's settings-binary-missing).
+  function test_phase_missing_binary_400_zoomed() {
+    panelWidth = 400
+    start(true)
+    wait(30)
+    show({ }, "updates")
+    frame.uiScale = 2.0
+    compare(service.phase, "missing")
+    var buttons = findChild(frame, "cardButtons")
+    verify(buttons !== null && buttons.visible, "the card has its buttons")
+    shoot("phase-missing-400-x20")
+  }
+
   function test_phase_unreachable() {
     start(false)
     settle({ "status": { "text": "", "code": 101,
@@ -1738,6 +1752,132 @@ TestCase {
         verify(findChild(frame, "settingEdit") !== null)
         wait(30)
         shoot("settings-editing-binary-" + w + "-x" + Math.round(z * 10))
+      }
+    }
+  }
+
+  // ---- what a change from the settings sheet says in its row (omad-8c50i.54)
+
+  // `status` with the GitHub token as `status-github-<source>` reports it.
+  function withToken(status, source) {
+    var env = JSON.parse(status.text)
+    env.data.github = fixture("status-github-" + source).data.github
+    return { "text": text(env) }
+  }
+
+  // The settings sheet open over `scene`, the cursor on row `rowKey`.
+  function settingsOn(scene, rowKey) {
+    frame.settingsOpen = true
+    settle(scene)
+    var sheet = findChild(frame, "settings")
+    var at = -1
+    for (var i = 0; i < sheet.rows.length; i++) if (sheet.rows[i].key === rowKey) at = i
+    verify(at >= 0, "the sheet has " + rowKey)
+    sheet.choice = at
+    return sheet
+  }
+
+  // The line under row `rowKey`, once it says `said`.
+  function outcomeSays(sheet, rowKey, said) {
+    var line = findChild(findChild(sheet, "setting_" + rowKey), "settingOutcome")
+    verify(line !== null, rowKey + " has an outcome line")
+    tryVerify(function() { return line.visible && line.text === said }, 2000, rowKey + " says: " + said + " (it says: " + line.text + ")")
+    return line
+  }
+
+  // Each state of a row's outcome line, at both widths and the text zoom's ends.
+  function test_settings_outcomes() {
+    var states = {
+      "settings-outcome-running": function(scene) {
+        var sheet = settingsOn(scene, "github:from_gh")
+        sheet.choose(sheet.choice)
+        var line = outcomeSays(sheet, "github:from_gh", "Asking gh for its token…")
+        compare(line.marked, false, "no glyph while it runs")
+      },
+      "settings-outcome-ok": function(scene) {
+        scene.auth = the("auth-from-gh")
+        var sheet = settingsOn(scene, "github:from_gh")
+        sheet.choose(sheet.choice)
+        scene.status = withToken(scene.status, "file")
+        settle(scene)
+        outcomeSays(sheet, "github:from_gh", "GitHub token stored from the gh login")
+        tryVerify(function() { return sheet.rows.some(function(r) { return r.key === "github:state" && r.text === "saved" }) }, 2000,
+          "the state row says saved")
+      },
+      "settings-outcome-failed": function(scene) {
+        scene.auth = the("auth-from-gh-missing", 1)
+        var sheet = settingsOn(scene, "github:from_gh")
+        sheet.choose(sheet.choice)
+        settle(scene)
+        outcomeSays(sheet, "github:from_gh", "Couldn't get a token from gh. gh isn't installed here, or isn't logged in to GitHub.")
+      },
+      "settings-outcome-busy": function(scene) {
+        // Update all's preview, left running.
+        verify(frame.updateAll(), "Update all starts")
+        tryVerify(function() { return frame.busy }, 2000, "a change runs")
+        var sheet = settingsOn(scene, "github:from_gh")
+        sheet.choose(sheet.choice)
+        outcomeSays(sheet, "github:from_gh", "Another change is running. Try this again when it ends.")
+      },
+      "settings-scan-found": function(scene) {
+        var sheet = settingsOn(scene, "rescan")
+        sheet.choose(sheet.choice)
+        scene.status = the("status-clients-found")
+        settle(scene)
+        outcomeSays(sheet, "rescan", "Found Retail PTR")
+      },
+      "settings-binary-missing": function(scene) {
+        // As BarWidget does: a setting the panel saves is applied to the service.
+        frame.settingRequested.connect(function(name, value) {
+          var next = Object.assign({}, service.settings)
+          next[name] = value
+          service.applySettings(next)
+        })
+        ProcessRegistry.missingPrograms = ["/nonexistent/omaddons"]
+        var sheet = settingsOn(scene, "binary")
+        sheet.choose(sheet.choice)
+        var field = findChild(frame, "settingEdit")
+        verify(field !== null, "the binary's box opens")
+        field.text = "/nonexistent/omaddons"
+        sheet.commit()
+        settle(scene)
+        outcomeSays(sheet, "binary",
+          "Nothing starts at /nonexistent/omaddons. Check the path, or empty it to use the omaddons on your PATH.")
+      },
+      "settings-from-token-card": function(scene) {
+        var limited = { "code": "rate_limited", "message": "GitHub rate limit", "fix": "", "fix_argv": null,
+          "details": { "reset_at": "2100-01-01T18:02:00Z" } }
+        service.lastError = Object.assign({ "message": limited.message, "code": limited.code, "retry": null, "fixes": [], "fixText": "" },
+          Model.errorWords(limited, { "targets": service.targets, "argv": ["omaddons", "install", "-t", "retail", "--", "gh:o/foo"] }))
+        var button = findChild(frame, "errorButton_settings")
+        tryVerify(function() { return button !== null && button.visible }, 2000, "the card offers Add a GitHub token")
+        wait(30)
+        mouseClick(button, button.width / 2, button.height / 2)
+        var sheet = findChild(frame, "settings")
+        tryVerify(function() { return sheet.opened && sheet.rows[sheet.choice] && sheet.rows[sheet.choice].key === "github:state" }, 2000,
+          "the sheet opens on the token's row")
+        var row = findChild(sheet, "setting_github:state")
+        var body = findChild(sheet, "sheetBody")
+        tryVerify(function() {
+          var top = row.mapToItem(body, 0, 0).y
+          return top >= -1 && top + row.height <= body.height + 1
+        }, 2000, "the token's row in view")
+      }
+    }
+    for (var name in states) {
+      for (var w of [600, 400]) {
+        for (var z of [1.0, 2.0]) {
+          cleanup()
+          panelWidth = w
+          var scene = everyday()
+          scene.config = the("config")
+          if (name === "settings-scan-found") scene.status = the("status-clients")
+          open(scene, "updates")
+          frame.uiScale = z
+          states[name](scene)
+          wait(30)
+          shoot(name + "-" + w + "-x" + Math.round(z * 10))
+        }
       }
     }
   }

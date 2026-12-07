@@ -29,6 +29,16 @@ import "Model.js" as Model
 //   Model.configEditorArgv, Omarchy's omarchy-launch-editor, on the path `config`
 //   reported), and a launcher that is missing said on the row.
 // What the sheet shows comes back from the service, so it shows what was applied.
+//
+// How a change from the sheet goes is said in the row that ran it (omad-8c50i.54), since
+// the sheet covers the panel's toast, activity bar and failure card: its running words,
+// then how it ended (the toast's line beside the done glyph, or the failure's words beside
+// the alert glyph), until the sheet closes or the next change from it starts. A row whose
+// own value shows the change (a choice, a client's name) says only a failure, a refusal,
+// or "Saving…" when pressed again while it saves. When the row that ran is gone (Forget
+// the token, Forget a client), the line shows on the first row of its section. The cursor
+// stays on its row by key when a refresh rebuilds the rows; it moves to the line's row
+// only when its own row is gone.
 Sheet {
   id: root
 
@@ -52,8 +62,7 @@ Sheet {
   property Item editField: null
   property string editText: ""
   // The row whose command was just copied (GitHub's "Set a token in a terminal"), or "",
-  // and what it says for that moment: copied, or that wl-copy did not take it (UX-36);
-  // also "Open config.toml" when Omarchy's editor launcher never started (omad-8c50i.16).
+  // and what it says for that moment: copied, or that wl-copy did not take it (UX-36).
   property string copiedKey: ""
   property string copiedText: ""
   Timer {
@@ -72,6 +81,41 @@ Sheet {
   readonly property Item focusItem: editing !== "" && editField ? editField : keyItem
   property var rowItems: ({})
 
+  // How the last change from the sheet goes (omad-8c50i.54): `{id, key, section, state,
+  // text}`, `state` "running", "ok" or "failed", `text` what its row says ("" says
+  // nothing); null when none. `id` is the change's own, so an answer for an older one, or
+  // one that comes after the sheet closed, changes nothing.
+  property var outcome: null
+  property int outcomeIds: 0
+  // The row that shows it: the row that ran it, else its section's first row (the row is
+  // gone: Forget the token, Forget a client); -1 for none.
+  readonly property int outcomeAt: outcomeIndex()
+  function outcomeIndex() {
+    if (!outcome) return -1
+    var first = -1
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].key === outcome.key) return rows[i].index
+      if (first === -1 && rows[i].section === outcome.section) first = rows[i].index
+    }
+    return first
+  }
+  // The scan the sheet asked for, and the binary it saved, while their answers are awaited.
+  property var scanWait: null
+  property var checkWait: null
+  // The cursor's row by key (omad-8c50i.54): a refresh that rebuilds the rows (a client
+  // found, added or forgotten) keeps the cursor on that row, wherever it now is.
+  property string choiceKey: ""
+  property var keyedRows: null
+  onChoiceChanged: if (rows === keyedRows && rows[choice]) choiceKey = rows[choice].key
+  onRowsChanged: syncChoice()
+  // The answers the sheet waits for.
+  Connections {
+    target: root.svc
+    ignoreUnknownSignals: true
+    function onLastScanChanged() { root.scanAnswered() }
+    function onBinaryCheckChanged() { root.binaryAnswered() }
+  }
+
   signal settingRequested(string key, var value)
 
   title: Model.copy("settings.title")
@@ -88,12 +132,166 @@ Sheet {
   onChosen: function(index) { root.change(index, 1, true) }
   onStepped: function(index, step) { root.change(index, step, false) }
   onOpenedChanged: {
+    // What the last change said goes with the sheet: reopened, it says nothing.
+    outcome = null
+    scanWait = null
+    checkWait = null
     if (!opened) {
       stopEditing()
       return
     }
     // omaddons' settings as config.toml holds them now.
     if (svc && typeof svc.readConfig === "function") svc.readConfig()
+  }
+  Component.onCompleted: syncChoice()
+
+  // ---- the cursor by key (omad-8c50i.54)
+
+  function indexOfKey(key) {
+    for (var i = 0; key !== "" && i < rows.length; i++) if (rows[i].key === key) return rows[i].index
+    return -1
+  }
+
+  // The rows were built again: the cursor goes back to its row's new place; when its row
+  // is gone, to the row that shows the outcome line (then shown whole), else as far down
+  // as the rows now go.
+  function syncChoice() {
+    var at = indexOfKey(choiceKey)
+    var moved = false
+    if (at === -1 && choiceKey !== "" && outcomeIndex() !== -1) {
+      at = outcomeIndex()
+      moved = true
+    }
+    if (at === -1) at = Math.max(0, Math.min(choice, rows.length - 1))
+    keyedRows = rows
+    choice = at
+    choiceKey = rows[at] ? rows[at].key : ""
+    if (moved && opened) Qt.callLater(root.showChoice)
+  }
+
+  // The cursor on the row `key` names, in view (a token failure's Settings button); false
+  // when no row has it (no status has said yet), the sheet left where it was.
+  function focusKey(key) {
+    var at = indexOfKey(String(key || ""))
+    if (at === -1) return false
+    choice = at
+    choiceKey = rows[at].key
+    showChoice()
+    return true
+  }
+
+  // ---- how a change from the sheet goes (omad-8c50i.54)
+
+  // A change from `row` starts: its running words in its row (none for a row whose value
+  // shows it), and the id its answer must carry.
+  function startOutcome(row, running) {
+    outcomeIds = outcomeIds + 1
+    outcome = { "id": outcomeIds, "key": row.key, "section": row.section, "state": "running", "text": String(running || "") }
+    return outcomeIds
+  }
+
+  // Change `id` ended: "ok" or "failed" with its words, "quiet" (a row whose value says it)
+  // or "cancelled" with no line. Nothing for a change no longer the last.
+  function endOutcome(id, state, text) {
+    if (!outcome || outcome.id !== id) return
+    if (state === "cancelled" || state === "quiet") {
+      outcome = null
+      return
+    }
+    outcome = { "id": id, "key": outcome.key, "section": outcome.section, "state": state, "text": String(text || "") }
+    showOutcome()
+  }
+
+  // A change from `row` refused before it ran: why, in its row.
+  function failNow(row, text) {
+    endOutcome(startOutcome(row, ""), "failed", text)
+  }
+
+  // Why a change can't start now: another runs, or omaddons can't take one.
+  function cantChangeText() {
+    if (frame && frame.canAct && frame.busy) return Model.copy("settings.outcome.busy")
+    return svc && svc.incompatibleText ? String(svc.incompatibleText) : Model.copy("service.not_ready")
+  }
+
+  // Whether `row`'s own change still runs: pressed again, it runs nothing more, and a
+  // row whose value shows the change says "Saving…".
+  function stillRunning(row) {
+    if (!outcome || outcome.state !== "running" || outcome.key !== row.key) return false
+    if (outcome.text === "") outcome = { "id": outcome.id, "key": outcome.key, "section": outcome.section, "state": "running",
+      "text": Model.copy("settings.outcome.saving") }
+    return true
+  }
+
+  // A template's change from `row`, its end said in the row; `quiet` for a row whose new
+  // value is its success. A refusal also goes to the panel's notice, as before.
+  function runChange(row, template, slots, label, running, quiet) {
+    if (!svc || stillRunning(row)) return
+    if (!canChange) return failNow(row, cantChangeText())
+    var id = startOutcome(row, quiet ? "" : running)
+    var refusal = svc.run(template, slots, label, undefined, undefined, function(ok, line, how) {
+      root.endOutcome(id, how === "cancelled" ? "cancelled" : (!ok ? "failed" : (quiet ? "quiet" : "ok")), line)
+    })
+    if (refusal) {
+      frame.report(refusal)
+      endOutcome(id, "failed", refusal)
+    }
+  }
+
+  // Forget a client: its `targets rm` through the plan sheet; No says nothing.
+  function runCliChange(row, command, label, running) {
+    if (!frame || stillRunning(row)) return
+    if (!canChange) return failNow(row, cantChangeText())
+    var id = startOutcome(row, running)
+    var taken = frame.runCli(command, label, function(ok, line, how) {
+      root.endOutcome(id, how === "cancelled" ? "cancelled" : (ok ? "ok" : "failed"), line)
+    })
+    // The panel's notice says why it was refused.
+    if (!taken) endOutcome(id, "failed", frame.notice || cantChangeText())
+  }
+
+  // Scan for clients: a read, so a running change never refuses it. What it found is
+  // said once the scan that answers its ask ends (Service.lastScan).
+  function scanChange(row) {
+    if (!svc || stillRunning(row)) return
+    var before = (Array.isArray(svc.targets) ? svc.targets : []).map(function(t) { return { "id": t.id, "missing": t.missing === true } })
+    var id = startOutcome(row, Model.copy("settings.clients.rescan.running"))
+    var ask = typeof svc.rescan === "function" ? svc.rescan() : 0
+    if (!ask) {
+      endOutcome(id, "failed", Model.copy("settings.clients.rescan.failed"))
+      return
+    }
+    scanWait = { "id": id, "ask": ask, "before": before }
+  }
+
+  function scanAnswered() {
+    var scan = svc ? svc.lastScan : null
+    if (!scanWait || !scan || scan.ask < scanWait.ask) return
+    var wait = scanWait
+    scanWait = null
+    endOutcome(wait.id, scan.ok ? "ok" : "failed",
+      scan.ok ? Model.scanLine(Model.scanOutcome(wait.before, svc.targets)) : scan.line)
+  }
+
+  // The omaddons binary saved as `value`: whether it starts, once the first answer of
+  // that binary came (Service.binaryCheck). The bar saves it, so the answer may come late.
+  function checkBinary(row, value) {
+    var id = startOutcome(row, Model.copy("settings.panel.binary.checking"))
+    checkWait = { "id": id, "binary": String(value) }
+  }
+
+  function binaryAnswered() {
+    var check = svc ? svc.binaryCheck : null
+    if (!checkWait || !check || String(check.binary) !== checkWait.binary) return
+    var wait = checkWait
+    checkWait = null
+    endOutcome(wait.id, check.ok ? "ok" : "failed", Model.binaryCheckLine(check))
+  }
+
+  // The line just changed: the row that shows it is brought into view when the cursor is
+  // on it; a cursor the player moved elsewhere stays where it is.
+  function showOutcome() {
+    var at = outcomeIndex()
+    if (opened && at !== -1 && choice === at) Qt.callLater(root.showChoice)
   }
 
   // Row `index` changed by one step: a switch flips, a number moves, a path or a name
@@ -102,8 +300,9 @@ Sheet {
     var row = rows[index]
     if (!row) return
     if (row.kind === "choice") {
+      // Its new value is its success: the row says only a failure, or "Saving…".
       var request = Model.configRequest(row, step, wrap)
-      if (request && canChange) frame.report(svc.run(request.template, request.slots, request.label))
+      if (request) runChange(row, request.template, request.slots, request.label, "", true)
       return
     }
     if (row.kind === "path" || row.kind === "name") {
@@ -119,11 +318,11 @@ Sheet {
 
   // A Clients action: scan again, add a client by its folder (its page, the sheet
   // closed), or forget one no longer installed (the plain `targets rm` its own problem
-  // offers, through the plan sheet).
+  // offers, through the plan sheet). Each says in its row how it goes (omad-8c50i.54).
   function act(row) {
     if (!frame) return
     if (row.action === "rescan") {
-      frame.stateAction("rescan")
+      scanChange(row)
     } else if (row.action === "add") {
       frame.settingsOpen = false
       frame.stateAction("add")
@@ -132,12 +331,13 @@ Sheet {
       var target = null
       for (var i = 0; i < targets.length; i++) if (targets[i].id === row.id) target = targets[i]
       var forget = Model.forgetAction(target)
-      if (forget && canChange) frame.runCli(forget, Model.copy("settings.clients.forget.label", { "client": row.client }))
+      if (forget) runCliChange(row, forget, Model.copy("settings.clients.forget.label", { "client": row.client }),
+        Model.copy("settings.clients.forget.running", { "client": row.client }))
     } else if (row.action === "from_gh") {
-      // GitHub (omad-r0to): the gh login's token stored, the result line saying so.
-      if (canChange) frame.report(svc.run("auth_from_gh", {}, Model.copy("settings.github.from_gh.label")))
+      // GitHub (omad-r0to): the gh login's token stored, the row saying so.
+      runChange(row, "auth_from_gh", {}, Model.copy("settings.github.from_gh.label"), Model.copy("settings.github.from_gh.running"), false)
     } else if (row.action === "clear") {
-      if (canChange) frame.report(svc.run("auth_clear", {}, Model.copy("settings.github.clear.label")))
+      runChange(row, "auth_clear", {}, Model.copy("settings.github.clear.label"), Model.copy("settings.github.clear.running"), false)
     } else if (row.action === "copy_set") {
       // The token goes on standard input in a terminal: the command, copied, said once
       // wl-copy answers.
@@ -149,20 +349,19 @@ Sheet {
       })
     } else if (row.action === "open_config") {
       // Everything else: config.toml in the player's editor, the path `config` said,
-      // through Omarchy's launcher; a launcher that never started is said for a moment,
-      // as a copy wl-copy did not take is (omad-8c50i.16). One that started closes the
+      // through Omarchy's launcher; a launcher that never started is said in the row until
+      // the sheet closes (omad-8c50i.16, omad-8c50i.54). One that started closes the
       // panel, which would cover the editor's window (omad-8c50i.45), unless the sheet
       // closed meanwhile: a closed and reopened panel is not closed by an old answer.
-      var configRow = row.key
       var sheetFrame = frame
+      var opening = startOutcome(row, "")
       if (svc) svc.openInEditor(row.path, function(ok) {
         if (ok) {
+          root.endOutcome(opening, "quiet", "")
           if (root.opened) sheetFrame.closePanel()
           return
         }
-        root.copiedText = Model.copy("settings.other.config_failed")
-        root.copiedKey = configRow
-        copiedTimer.restart()
+        root.endOutcome(opening, "failed", Model.copy("settings.other.config_failed"))
       })
     }
   }
@@ -224,11 +423,10 @@ Sheet {
         editError = Model.copy("settings.clients.name.invalid")
         return
       }
-      if (canChange) {
-        var request = Model.clientNameRequest(row, name)
-        frame.report(svc.run(request.template, request.slots, request.label))
-      }
+      // Its new name is its success: the row says only a failure, or "Saving…".
+      var request = Model.clientNameRequest(row, name)
       stopEditing()
+      runChange(row, request.template, request.slots, request.label, "", true)
       return
     }
     var path = Model.typedPath(editText)
@@ -236,8 +434,13 @@ Sheet {
       editError = Model.copy("settings.panel.binary.invalid")
       return
     }
-    settingRequested(editing, path)
+    var key = editing
+    var before = row.value === null || row.value === undefined ? "" : String(row.value)
+    settingRequested(key, path)
     stopEditing()
+    // The binary saved: whether it starts, said in its row once omaddons answers through
+    // it (omad-8c50i.54). An unchanged value runs nothing new, and says nothing.
+    if (key === "binary" && String(path) !== before) checkBinary(row, path)
   }
 
   Repeater {
@@ -282,14 +485,18 @@ Sheet {
           required property var modelData
           readonly property bool cursored: root.choice === modelData.index
           readonly property bool editingHere: root.editing !== "" && root.editing === modelData.key
+          // The sheet's last change, when this row says it (omad-8c50i.54).
+          readonly property var said: root.outcomeAt === modelData.index && root.outcome && root.outcome.text !== ""
+            ? root.outcome : null
           objectName: "setting_" + modelData.key
           width: section.width
           implicitHeight: lines.implicitHeight + Style.spacing.sm * 2
           hasCursor: cursored
           foreground: root.foreground
-          // "Width, 540 px", and what it does (1n2p.40).
+          // "Width, 540 px", and what it does (1n2p.40); then what its change said
+          // ("Use the gh login. GitHub token stored from the gh login", omad-8c50i.54).
           Accessible.role: Accessible.ListItem
-          Accessible.name: modelData.label + ", " + modelData.text
+          Accessible.name: modelData.label + (modelData.text ? ", " + modelData.text : "") + (said ? ". " + said.text : "")
           Accessible.description: String(modelData.about || "")
 
           Component.onCompleted: root.rowItems[modelData.index] = entry
@@ -387,6 +594,21 @@ Sheet {
               urgent: root.urgent
               fontFamily: root.fontFamily
               text: root.editError
+            }
+
+            // How the sheet's last change goes (omad-8c50i.54): running words dim with no
+            // glyph, done beside the accent's check, failed beside the urgent alert.
+            AlertLine {
+              objectName: "settingOutcome"
+              visible: entry.said !== null
+              width: parent.width
+              marked: !!entry.said && entry.said.state !== "running"
+              glyph: !!entry.said && entry.said.state === "ok" ? 0xF05E0 : 0xF0028
+              markColor: !!entry.said && entry.said.state === "ok" ? root.accent : root.urgent
+              foreground: root.foreground
+              urgent: root.urgent
+              fontFamily: root.fontFamily
+              text: entry.said ? entry.said.text : ""
             }
 
             // What the cursored row does, and the edited one's whatever the cursor.

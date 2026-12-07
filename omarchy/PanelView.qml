@@ -151,6 +151,16 @@ Item {
   // Its own buttons; Try again only when the failure kept a change to run again.
   readonly property var errorButtons: errorWorded && Array.isArray(lastError.buttons)
     ? lastError.buttons.filter(function(b) { return b.name !== "retry" || !!lastError.retry }) : []
+  // The settings row the failure card's Settings button names (a GitHub token's failure,
+  // omad-8c50i.54), while the card shows: `,` opens the sheet there, as the button does,
+  // so the card's way out has a key. "" otherwise.
+  readonly property string cardSettingsKey: {
+    if (!lastError || cardMode || busy) return ""
+    for (var i = 0; i < errorButtons.length; i++) {
+      if (errorButtons[i].name === "settings" && errorButtons[i].key) return String(errorButtons[i].key)
+    }
+    return ""
+  }
   // What the corner toast shows (Model.toastView, omad-92d5): a passing note, else the
   // last result while it is held, never a failure the card already states.
   readonly property var toastView: Model.toastView(toastNote, lastResult, !!svc && svc.resultShown !== false,
@@ -219,11 +229,14 @@ Item {
   readonly property real viewTop: content.y
 
   // For IPC's state() (design doc §2.1): the scope, view, page depth, open sheet and
-  // zoom, set on the service while this panel is open.
+  // zoom, set on the service while this panel is open; with the settings sheet open, what
+  // its last change said in its row (`{key, state, text}`, omad-8c50i.54), else null.
   readonly property var panelState: ({
     "scope": filter, "view": view, "stackDepth": pages.length,
-    "sheet": confirming ? "confirm" : (chooser.opened ? "restore" : (helpOpen ? "help" : null)),
-    "zoomed": zoomed, "textZoom": uiScale
+    "sheet": confirming ? "confirm" : (chooser.opened ? "restore" : (helpOpen ? "help" : (settingsOpen ? "settings" : null))),
+    "zoomed": zoomed, "textZoom": uiScale,
+    "settingsOutcome": settingsOpen && settingsSheet.outcome
+      ? { "key": settingsSheet.outcome.key, "state": settingsSheet.outcome.state, "text": settingsSheet.outcome.text } : null
   })
 
   function alpha(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
@@ -533,10 +546,8 @@ Item {
       helpOpen = true
       return true
     }
-    if (action === "settings") {
-      settingsOpen = true
-      return true
-    }
+    // From a GitHub token's failure card, on its token row, as the card's button opens it.
+    if (action === "settings") return openSettings(cardSettingsKey)
     if (action === "zoom") {
       zoomed = !zoomed
       return true
@@ -694,9 +705,10 @@ Item {
     return true
   }
 
-  function runCli(command, label) {
+  // `done` hears how the change ended (Service.runCliArgv, omad-8c50i.54).
+  function runCli(command, label, done) {
     if (busy || !command || !command.argv) return false
-    return report(svc.runCliArgv(command.argv, label))
+    return report(svc.runCliArgv(command.argv, label, done))
   }
 
   // `d` (and the Issues view's Dismiss): the filtered client's new errors, or each
@@ -801,22 +813,29 @@ Item {
   }
 
   // A failure card's own button (omad-8c50i.18, Model.errorWords): Try again runs the
-  // failed change again from its preview, Rescan clients scans, Add a GitHub token… opens
-  // the settings sheet, whose GitHub section takes one.
-  function errorAction(name) {
+  // failed change again from its preview, Rescan clients scans, Add a GitHub token and
+  // Open Settings open the settings sheet on the row its `key` names (omad-8c50i.54).
+  function errorAction(name, key) {
     if (!svc) return false
     if (name === "retry") return typeof svc.retryFailure === "function" && report(svc.retryFailure())
     // The scan answers the card's question: it goes, and the views show what was found.
     if (name === "rescan") {
-      if (typeof svc.rescan !== "function" || svc.rescan() === false) return false
+      if (typeof svc.rescan !== "function" || !svc.rescan()) return false
       if (typeof svc.dismissError === "function") svc.dismissError()
       return true
     }
-    if (name === "settings") {
-      settingsOpen = true
-      return true
-    }
+    if (name === "settings") return openSettings(key || "")
     return false
+  }
+
+  // The settings sheet, opened with its cursor on the row `key` names and that row in
+  // view, once its rows are laid out (omad-8c50i.54); at its top when no row has it yet
+  // (no status has named GitHub's state). With no key it opens where its cursor was, as
+  // `,` opens it.
+  function openSettings(key) {
+    settingsOpen = true
+    if (key) Qt.callLater(function() { if (root.settingsOpen) settingsSheet.focusKey(key) })
+    return true
   }
 
   // The failure card's Copy details.
@@ -872,7 +891,7 @@ Item {
     if (name === "not_now") return putAwayTakeOver()
     // A missing client's card (§2.2): scan for the clients again, or forget this one
     // through the plain `targets rm` its own problem offers (the forget plan sheet).
-    if (name === "rescan") return typeof svc.rescan === "function" && svc.rescan() !== false
+    if (name === "rescan") return typeof svc.rescan === "function" && !!svc.rescan()
     // The welcome card's Add a client folder (1n2p.32): a page with a path box.
     if (name === "add") return push({ "title": Model.copy("addclient.title"), "component": addClientComponent, "props": {} })
     if (name === "forget") {
@@ -1232,7 +1251,10 @@ Item {
                 }
               }
 
-              Row {
+              // Its buttons wrap where the panel is narrow and the text zoomed.
+              Flow {
+                objectName: "cardButtons"
+                width: parent.width
                 spacing: Style.spacing.md
 
                 Repeater {
@@ -1255,10 +1277,12 @@ Item {
                   }
                 }
 
+                // As tall as a button, its words centred beside the last one.
                 PlainLabel {
                   objectName: "cardCopied"
                   visible: text !== ""
-                  anchors.verticalCenter: parent.verticalCenter
+                  height: cardButtons.count > 0 && cardButtons.itemAt(0) ? cardButtons.itemAt(0).height : implicitHeight
+                  verticalAlignment: Text.AlignVCenter
                   color: root.cardDim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.caption
@@ -1513,13 +1537,15 @@ Item {
                   enabled: modelData.name !== "retry" || (root.canAct && !root.busy)
                   opacity: enabled ? 1.0 : 0.4
                   text: String(modelData.text || "")
+                  // Settings is `,`'s (omad-8c50i.54): its tooltip says the key.
+                  tooltipText: modelData.name === "settings" ? Model.withKey(text, "settings") : ""
                   Accessible.role: Accessible.Button
                   Accessible.name: text
                   bordered: true
                   foreground: root.foreground
                   fontFamily: root.fontFamily
                   fontSize: Style.font.caption
-                  onClicked: root.errorAction(modelData.name)
+                  onClicked: root.errorAction(modelData.name, modelData.key || "")
                 }
               }
 

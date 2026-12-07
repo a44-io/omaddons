@@ -443,7 +443,8 @@ function progressText(value) {
   return /ing$/.test(first.replace(/[^A-Za-z]/g, ""))
 }
 
-// Rule ellipsis-label over COPY and every `.qml` file of `files`.
+// Rule ellipsis-label over COPY, the failure cards' buttons (the `text` of each `buttons`
+// entry in ERROR_WORDS, omad-8c50i.54) and every `.qml` file of `files`.
 function ellipsisFindings(files) {
   const out = []
   const check = (name, literal) => {
@@ -453,7 +454,14 @@ function ellipsisFindings(files) {
   }
   const src = files[COPY_HOME] || ""
   const spans = tableSpans(src, ["COPY"])
-  for (const literal of literals(src)) if (inside(spans, literal)) check(COPY_HOME, literal)
+  const errorSpans = tableSpans(src, ["ERROR_WORDS"])
+  for (const literal of literals(src)) {
+    if (inside(spans, literal)) check(COPY_HOME, literal)
+    // A button's words: the value of a `"text":` key, in a table of error words.
+    else if (inside(errorSpans, literal) && /"text"\s*:\s*$/.test(src.slice(Math.max(0, literal.start - 16), literal.start))) {
+      check(COPY_HOME, literal)
+    }
+  }
   for (const name of Object.keys(files).filter((n) => n.endsWith(".qml")).sort()) {
     for (const literal of literals(files[name])) check(name, literal)
   }

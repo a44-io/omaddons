@@ -225,6 +225,8 @@ const COLOUR_STATES = {
     "the severity word itself, beside the problem's glyph",
   "ui/AlertLine.qml\tcolor: root.marked ? root.foreground : root.dim":
     "a marked line carries the alert glyph (alertGlyph)",
+  "SettingsSheet.qml\tmarkColor: !!entry.said && entry.said.state === \"ok\" ? root.accent : root.urgent":
+    "a settings row's outcome: the glyph itself says it, the done check or the alert (omad-8c50i.54), beside its words",
   "ui/TabStrip.qml\tdim: tab.selected ? root.foreground : Model.dimColor(root.foreground, Commons.Color.popups.background)":
     "the selected tab is its view, named by the content and Accessible.selected; this keeps its figures readable",
 }

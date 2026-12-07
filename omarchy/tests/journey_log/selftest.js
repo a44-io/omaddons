@@ -49,6 +49,12 @@ const J9 = ["Search: bug", "BugGrabber's page, while it reads about it", "the re
   "back to Search: an author still ends a result's line", "Skada's page: its Web page at the back row's right end",
   "its web page in the browser", "y: its source copied, for Search", "pasted in Search, it opens Skada's page",
   "BugGrabber's page: no web page until its read, then WowAce's; its source copied"]
+// omad-8c50i.54.
+const J10 = ["the settings sheet opens over six clients", "Scan for clients: nothing new", "Scan for clients again: a client found",
+  "Use the gh login with no gh: the row says why, and so does the card", "Use the gh login: the token stored", "Forget the token",
+  "while an update runs, a change from the sheet waits", "Forget a client no longer installed: No, then Yes",
+  "the omaddons binary: one that isn't there, then the one on PATH", "out of the sheet: the toast and the card as they were",
+  "a GitHub rate limit's card: Add a GitHub token opens its row"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")
@@ -315,7 +321,8 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j4_/, 4, [J4]],
     [/^Journeys\.test_j8_/, 4, [J8]],
     [/^Journeys\.test_j9_/, 4, [J9]],
-    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J4, J8, J9]],
+    [/^Journeys\.test_j10_/, 4, [J10]],
+    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J4, J8, J9, J10]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

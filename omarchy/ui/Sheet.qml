@@ -102,7 +102,16 @@ Item {
   function reset() {
     selectedIndex = 0
     scroller.contentY = 0
+    holdChoice = false
     gate.reset()
+  }
+
+  // A list's choice once shown stays in view while the sheet settles (omad-8c50i.54): the
+  // panel grows to fit an opened sheet, and a row grows with a line it says, after the
+  // choice was shown. A resize then shows it again, until the player scrolls the body.
+  property bool holdChoice: false
+  function keepChoice() {
+    if (opened && choosing && holdChoice) showItem(choiceItem(choice))
   }
 
   // The dialog's keys; true when the sheet took the key (it takes every key).
@@ -155,9 +164,14 @@ Item {
     if (gate.moved(area, mouse)) choice = index
   }
 
-  // The body scrolled the least that shows the cursor's choice whole.
+  // The body scrolled the least that shows the cursor's choice whole, and kept so.
   function showChoice() {
-    var item = choiceItem(choice)
+    holdChoice = true
+    showItem(choiceItem(choice))
+  }
+
+  // The body scrolled the least that shows `item`, one of its items, whole.
+  function showItem(item) {
     if (!item) return
     var top = item.mapToItem(body, 0, 0).y
     var bottom = Math.max(0, scroller.contentHeight - scroller.height)
@@ -248,12 +262,19 @@ Item {
         clip: true
         interactive: contentHeight > height
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        // The player's own scroll (the wheel, a drag, the scroll bar) lets the choice go.
+        onMovementStarted: root.holdChoice = false
+        onHeightChanged: Qt.callLater(root.keepChoice)
+        ScrollBar.vertical: ScrollBar {
+          policy: ScrollBar.AsNeeded
+          onPressedChanged: if (pressed) root.holdChoice = false
+        }
 
         Column {
           id: body
           width: scroller.width
           spacing: Style.spacing.sm
+          onImplicitHeightChanged: Qt.callLater(root.keepChoice)
         }
       }
 

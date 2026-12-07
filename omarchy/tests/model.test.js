@@ -114,21 +114,34 @@ describe("settings", () => {
   })
 
   // omad-r0to: the GitHub section, from status's `github` (the binary's), and the sheet's
-  // last line, config.toml in the player's editor.
-  test("GitHub: the token's state in words, and only the changes that count where it comes from", () => {
+  // last line, config.toml in the player's editor. omad-8c50i.54: the token's state is a
+  // row like every other, "GitHub token" with its value, and the old sentences its about.
+  test("GitHub: the token's state as a value, and only the changes that count where it comes from", () => {
     const stored = M.reduceStatus(fixture("status-github-file"), NOW).github
     expect(stored).toEqual({ configured: true, source: "file" })
-    expect(M.reduceStatus(fixture("status-github-none"), NOW).github).toEqual({ configured: false, source: "none" })
-    const rows = (github) => M.githubSettingRows(github).map((r) => [r.label, r.action])
-    expect(rows(stored)).toEqual([["A token omaddons stored", ""], ["Use the gh login", "from_gh"], ["Set a token in a terminal", "copy_set"],
-      ["Forget the token", "clear"]])
-    expect(rows({ configured: false, source: "none" })).toEqual([["No token: GitHub allows 60 requests an hour", ""],
-      ["Use the gh login", "from_gh"], ["Set a token in a terminal", "copy_set"]])
+    const none = M.reduceStatus(fixture("status-github-none"), NOW).github
+    expect(none).toEqual({ configured: false, source: "none" })
+    const rows = (github) => M.githubSettingRows(github).map((r) => [r.label, r.text, r.action])
+    const state = (github) => { const r = M.githubSettingRows(github)[0]; return [r.key, r.label, r.text, r.about] }
+    // Each source, by the binary's fixtures where it has them: label, value and about.
+    const STATES = [
+      [none, "none", "Without one, GitHub allows 60 requests an hour, enough for a few dozen addons from GitHub. A token raises it to 5,000. Most players never need one."],
+      [stored, "saved", "omaddons saved it and sends it only to api.github.com. With it, GitHub allows 5,000 requests an hour."],
+      [{ configured: true, source: "env" }, "from OMADDONS_GITHUB_TOKEN", "The environment's token comes first: change it where it is set."],
+      [{ configured: true, source: "config" }, "from config.toml", "config.toml names where the token comes from: change it there."],
+      [{ configured: false, source: "config" }, "can't be read", "Its credential isn't there: GitHub is asked without a token until it is."],
+    ]
+    for (const [github, value, about] of STATES) expect(state(github)).toEqual(["github:state", "GitHub token", value, about])
+    expect(rows(stored)).toEqual([["GitHub token", "saved", ""], ["Use the gh login", "", "from_gh"], ["Set a token in a terminal", "", "copy_set"],
+      ["Forget the token", "", "clear"]])
+    expect(rows(none)).toEqual([["GitHub token", "none", ""], ["Use the gh login", "", "from_gh"], ["Set a token in a terminal", "", "copy_set"]])
     // The environment and config.toml outrank a stored token: nothing here would change it.
-    expect(rows({ configured: true, source: "env" })).toEqual([["From OMADDONS_GITHUB_TOKEN", ""]])
-    expect(rows({ configured: true, source: "config" })).toEqual([["From config.toml's credential", ""]])
-    expect(rows({ configured: false, source: "config" })).toEqual([["config.toml names a token omaddons can't read", ""]])
+    expect(rows({ configured: true, source: "env" })).toEqual([["GitHub token", "from OMADDONS_GITHUB_TOKEN", ""]])
+    expect(rows({ configured: true, source: "config" })).toEqual([["GitHub token", "from config.toml", ""]])
+    expect(rows({ configured: false, source: "config" })).toEqual([["GitHub token", "can't be read", ""]])
     expect(rows(null)).toEqual([])
+    expect(M.githubSettingRows(none).find((r) => r.key === "github:from_gh").about)
+      .toBe("If you use GitHub's gh tool, saves the token it's logged in with. omaddons asks gh only when you choose this.")
     for (const r of M.githubSettingRows(stored)) expect(r.about.length > 0 && !r.label.startsWith("settings.")).toBe(true)
     // The command copied puts the token on standard input, never in argv.
     expect(M.GITHUB_SET_COMMAND).toBe("echo \"$TOKEN\" | omaddons auth github set")
@@ -137,6 +150,95 @@ describe("settings", () => {
     expect(M.buildArgv("auth_clear", {}, opts({ label: "Forget the GitHub token" })).argv.slice(-3)).toEqual(["auth", "github", "clear"])
     expect(M.resultLine(fixture("auth-from-gh"), CONTEXT, [])).toBe("GitHub token stored from the gh login")
     expect(M.resultLine(fixture("auth-clear"), CONTEXT, [])).toBe("GitHub token forgotten")
+  })
+
+  // omad-8c50i.54: what a row says of the change it ran, since the sheet covers the
+  // toast, the activity bar and the failure card.
+  test("a row's line: what a scan found, whether the binary starts, a failure, a client forgotten", () => {
+    const client = (id, displayName, missing) => ({ id, displayName, missing: missing === true })
+    const retail = client("retail", "Retail")
+    const era = client("era", "Classic Era")
+    const classic = client("classic", "Mists Classic")
+    const long = "A".repeat(200)
+    // scanOutcome(before, after): new clients and clients back; one gone is Issues' to say.
+    const SCANS = [
+      ["first", [], [retail], { found: ["Retail"], back: [] }],
+      ["same", [retail], [retail], { found: [], back: [] }],
+      ["back", [client("wotlk", "Wrath 3.3.5a private server", true)], [client("wotlk", "Wrath 3.3.5a private server")],
+        { found: [], back: ["Wrath 3.3.5a private server"] }],
+      ["two new", [retail], [retail, era, classic], { found: ["Classic Era", "Mists Classic"], back: [] }],
+      ["one gone", [retail], [], { found: [], back: [] }],
+      ["new but missing", [], [client("anniversary", "Anniversary", true)], { found: [], back: [] }],
+      ["long name", [], [client("x", long)], { found: [long], back: [] }],
+      ["no name", [], [client("x", "")], { found: ["x"], back: [] }],
+      ["nothing", null, undefined, { found: [], back: [] }],
+    ]
+    for (const [label, before, after, expected] of SCANS) expect([label, M.scanOutcome(before, after)]).toEqual([label, expected])
+    const LINES = [
+      [{ found: [], back: [] }, "No new clients found"],
+      [{ found: ["Mists Classic"], back: [] }, "Found Mists Classic"],
+      [{ found: ["Classic Era", "Mists Classic"], back: [] }, "Found Classic Era and Mists Classic"],
+      [{ found: [], back: ["Anniversary"] }, "Found Anniversary again"],
+      [{ found: ["Mists Classic"], back: ["Anniversary"] }, "Found Mists Classic. Found Anniversary again"],
+      [null, "No new clients found"],
+    ]
+    for (const [outcome, line] of LINES) expect([outcome, M.scanLine(outcome)]).toEqual([outcome, line])
+    // The binary: found where it was typed, or on PATH, or not there; too old in the card's words.
+    const BINARY = [
+      [{ binary: "/opt/omaddons/bin/omaddons", ok: true, version: "0.3.0", phase: "ok" }, "Found omaddons 0.3.0 there"],
+      [{ binary: "", ok: true, version: "0.3.0", phase: "ok" }, "Found omaddons 0.3.0 on your PATH"],
+      [{ binary: "/nonexistent/omaddons", ok: false, phase: "missing" },
+        "Nothing starts at /nonexistent/omaddons. Check the path, or empty it to use the omaddons on your PATH."],
+      [{ binary: "", ok: false, phase: "missing" }, "Can't find omaddons on your PATH."],
+      [{ binary: "/old/omaddons", ok: false, phase: "incompatible", text: "This omaddons is too old for the panel" },
+        "This omaddons is too old for the panel"],
+      [null, "Can't find omaddons"],
+    ]
+    for (const [check, line] of BINARY) expect([check, M.binaryCheckLine(check)]).toEqual([check, line])
+    // A change that failed: its code's words, the panel's own, else the fallback.
+    const FAILED = [
+      [{ title: "Couldn't get a token from gh", sentence: "gh isn't installed here, or isn't logged in to GitHub.", message: "the CLI's" }, "Use the gh login", "",
+        "Couldn't get a token from gh. gh isn't installed here, or isn't logged in to GitHub."],
+      [{ title: "omaddons is busy", sentence: "", message: "the CLI's" }, "Forget the token", "", "omaddons is busy"],
+      [{ title: "", sentence: "", message: "the CLI's own message" }, "Forget the token", "", "Forget the token didn't work"],
+      [{ title: "", sentence: "", message: "the CLI's own message" }, "Scan", "The scan for clients didn't work", "The scan for clients didn't work"],
+      [{ message: "omaddons didn't answer in time" }, "Forget the token", "", "omaddons didn't answer in time"],
+      [{ title: "Not sure?", sentence: "Try again." }, "x", "", "Not sure? Try again."],
+      [null, "Forget the token", "", "Forget the token didn't work"],
+    ]
+    for (const [error, label, fallback, line] of FAILED) expect([error, M.changeFailedLine(error, label, fallback)]).toEqual([error, line])
+    // Forget a client: in the names the sheet showed it by, never the dry run's.
+    const rm = (data) => Object.assign({}, fixture("targets-rm"), { data })
+    const forgot = { id: "classic", managed_addons: 0, was_default: false, dry_run: false }
+    expect(M.resultLine(rm(forgot), CONTEXT, [retail, classic])).toBe("Forgot Mists Classic")
+    expect(M.resultLine(rm(forgot), CONTEXT, [retail])).toBe("Forgot classic")
+    expect(M.resultLine(fixture("targets-rm"), CONTEXT, [client(fixture("targets-rm").data.id, "Anniversary")])).toBe("Forgot Anniversary")
+    expect(M.resultLine(rm(Object.assign({}, forgot, { dry_run: true })), CONTEXT, [classic])).not.toBe("Forgot Mists Classic")
+  })
+
+  // omad-8c50i.54: each new word, filled, as the design record writes it.
+  test("the sheet's new words", () => {
+    const WORDS = [
+      ["settings.panel.binary.checking", {}, "Checking that omaddons starts…"],
+      ["settings.panel.binary.ok", { version: "0.3.0" }, "Found omaddons 0.3.0 there"],
+      ["settings.panel.binary.ok_path", { version: "0.3.0" }, "Found omaddons 0.3.0 on your PATH"],
+      ["settings.panel.binary.missing", { path: "/nonexistent/omaddons" },
+        "Nothing starts at /nonexistent/omaddons. Check the path, or empty it to use the omaddons on your PATH."],
+      ["settings.panel.binary.missing_path", {}, "Can't find omaddons on your PATH."],
+      ["settings.outcome.saving", {}, "Saving…"],
+      ["settings.outcome.busy", {}, "Another change is running. Try this again when it ends."],
+      ["settings.clients.rescan.running", {}, "Looking for clients…"],
+      ["settings.clients.rescan.found", { clients: "Mists Classic" }, "Found Mists Classic"],
+      ["settings.clients.rescan.back", { clients: "Anniversary" }, "Found Anniversary again"],
+      ["settings.clients.rescan.none", {}, "No new clients found"],
+      ["settings.clients.rescan.failed", {}, "The scan for clients didn't work"],
+      ["settings.clients.forget.running", { client: "Anniversary" }, "Forgetting Anniversary…"],
+      ["settings.github.from_gh.running", {}, "Asking gh for its token…"],
+      ["settings.github.clear.running", {}, "Forgetting the token…"],
+      ["result.forgot", { client: "Anniversary" }, "Forgot Anniversary"],
+      ["service.answered_late", {}, "omaddons changed while this ran, so its answer isn't shown"],
+    ]
+    for (const [id, slots, text] of WORDS) expect([id, M.copy(id, slots)]).toEqual([id, text])
   })
 
   test("everything else: config.toml where `config` said, through its builder only", () => {
@@ -1109,6 +1211,31 @@ describe("scheduler", () => {
     q = M.enqueue(M.emptyQueues(), req({ resource: "status", template: "status" })).queues
     q = M.enqueue(q, req({ resource: "status", template: "status_full" })).queues
     expect(q.local[0].template).toBe("status_full")
+  })
+
+  // omad-8c50i.54: the settings sheet's scan carries its ask through every merge, so the
+  // sheet can tell when the scan it asked for answered, and stays the player's.
+  test("a queued scan keeps the sheet's ask and the player's priority", () => {
+    const full = (ask, priority, label) => req({ resource: "status", template: "status_full", scanAsk: ask, priority, label })
+    const kept = (queued, incoming) => {
+      const q = queued ? M.enqueue(M.emptyQueues(), queued).queues : M.emptyQueues()
+      const r = M.enqueue(q, incoming)
+      expect(r.queues.local.length).toBe(1)
+      const k = r.queues.local[0]
+      return [k.template, k.scanAsk, k.priority, k.label]
+    }
+    const CASES = [
+      ["full ask 3 user, status background", full(3, "user", "Scan for clients"), req({ resource: "status", template: "status", priority: "background", label: "Refresh" }),
+        ["status_full", 3, "user", "Scan for clients"]],
+      ["full ask 3 background, full ask 4 user", full(3, "background", "Refresh"), full(4, "user", "Scan for clients"),
+        ["status_full", 4, "user", "Scan for clients"]],
+      ["status, full ask 5", req({ resource: "status", template: "status", label: "Refresh" }), full(5, "user", "Scan for clients"),
+        ["status_full", 5, "user", "Scan for clients"]],
+      ["nothing queued, full ask 6", null, full(6, "user", "Scan for clients"), ["status_full", 6, "user", "Scan for clients"]],
+      ["full with no ask, status with none", full(undefined, "user", "Scan for clients"), req({ resource: "status", template: "status", priority: "user", label: "Refresh" }),
+        ["status_full", undefined, "user", "Refresh"]],
+    ]
+    for (const [label, queued, incoming, expected] of CASES) expect([label, kept(queued, incoming)]).toEqual([label, expected])
   })
 
   test("the network lane holds four, and a newer search replaces a queued one", () => {
@@ -4554,6 +4681,32 @@ describe("the other reducers", () => {
         ["That source is turned off", "CurseForge and Wago addons aren't supported yet.", []])
       check("auth_required", said(error("auth_required", {}), install), ["The GitHub token can't be used", "Check it in Settings.", ["settings"]])
       check("auth_rejected", said(error("auth_rejected", {}), install), ["GitHub rejected the token", "It may have expired.", ["settings"]])
+    })
+
+    // omad-8c50i.54: a token's failure opens Settings on the token's own row, its button
+    // says what it does with no "…", and Use the gh login that got no token says gh, with
+    // no button (nothing in Settings fixes gh), whichever code the binary gave.
+    test("a GitHub token's failures open its row, and gh giving no token says gh", () => {
+      const buttons = (e, argv) => M.errorWords(e, ctx(argv)).buttons.map((b) => [b.name, b.text, b.key])
+      const row = "github:state"
+      expect([buttons(error("rate_limited", { reset_at: "2026-12-06T18:02:00Z" }), install), buttons(error("auth_required", {}), install),
+        buttons(error("auth_rejected", {}), install)])
+        .toEqual([[["settings", "Add a GitHub token", row]], [["settings", "Open Settings", row]], [["settings", "Open Settings", row]]])
+      const fromGh = ["omaddons", "--json", "auth", "github", "--from-gh"]
+      const gh = ["Couldn't get a token from gh", "gh isn't installed here, or isn't logged in to GitHub.", []]
+      check("from_gh_missing", said(error("auth_required", {}), fromGh), gh)
+      check("from_gh_not_a_token", said(error("usage", {}), fromGh), gh)
+      // Another `usage` is still the panel's bug, and another auth_required still the token's.
+      check("usage_elsewhere", said(error("usage", {}), ["omaddons", "auth", "github", "clear"]),
+        ["The panel asked for something omaddons doesn't accept", "That's a bug in the panel.", []])
+      check("auth_required_clear", said(error("auth_required", {}), ["omaddons", "auth", "github", "clear"]),
+        ["The GitHub token can't be used", "Check it in Settings.", ["settings"]])
+      // Which argv is Use the gh login: `auth github --from-gh`, flags before it or not.
+      const ARGV = [
+        [fromGh, true], [["omaddons", "auth", "github", "--from-gh"], true], [["omaddons", "auth", "github", "set"], false],
+        [["omaddons", "auth", "--from-gh"], false], [["omaddons", "install", "--", "--from-gh"], false], [null, false], [[], false],
+      ]
+      for (const [argv, is] of ARGV) expect([argv, M.argvFromGh(argv)]).toEqual([argv, is])
     })
 
     test("undo_conflict, scope_denied, state_too_new, state_corrupt and filesystem_unsupported: what stands in the way", () => {

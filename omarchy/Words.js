@@ -224,6 +224,15 @@ var COPY = {
   "settings.panel.binary.about": "Empty runs the omaddons on your PATH. A full path runs another build.",
   "settings.panel.binary.edit": "Type a full path, then Enter. Esc keeps the one before.",
   "settings.panel.binary.invalid": "A full path starts with /. Empty runs the one on your PATH.",
+  // The binary's check once saved (omad-8c50i.54), said in its row.
+  "settings.panel.binary.checking": "Checking that omaddons starts…",
+  "settings.panel.binary.ok": "Found omaddons {version} there",
+  "settings.panel.binary.ok_path": "Found omaddons {version} on your PATH",
+  "settings.panel.binary.missing": "Nothing starts at {path}. Check the path, or empty it to use the omaddons on your PATH.",
+  "settings.panel.binary.missing_path": "Can't find omaddons on your PATH.",
+  // How a change from the sheet goes, said in the row that ran it (omad-8c50i.54).
+  "settings.outcome.saving": "Saving…",
+  "settings.outcome.busy": "Another change is running. Try this again when it ends.",
   "settings.value.on": "On",
   "settings.value.off": "Off",
   "settings.value.px": "{n} px",
@@ -262,29 +271,39 @@ var COPY = {
   "settings.clients.forget.none": "It's no longer installed. Issues says what can be done about it.",
   "settings.clients.rescan": "Scan for clients",
   "settings.clients.rescan.about": "Looks for World of Warcraft clients again: new ones, and ones that moved.",
+  "settings.clients.rescan.running": "Looking for clients…",
+  "settings.clients.rescan.found": "Found {clients}",
+  "settings.clients.rescan.back": "Found {clients} again",
+  "settings.clients.rescan.none": "No new clients found",
+  "settings.clients.rescan.failed": "The scan for clients didn't work",
+  "settings.clients.forget.running": "Forgetting {client}…",
   "settings.clients.add": "Add a client by its folder",
   "settings.clients.add.about": "For a client omaddons doesn't find by itself, such as a private server's.",
   // The GitHub section (omad-r0to).
   "settings.section.github": "GitHub",
-  "settings.github.state.none": "No token: GitHub allows 60 requests an hour",
-  "settings.github.state.none.about": "Enough for a few dozen addons from GitHub. A token raises it to 5,000; most addons never need one.",
-  "settings.github.state.file": "A token omaddons stored",
-  "settings.github.state.file.about": "Stored from the gh login or set in a terminal; only api.github.com ever sees it.",
-  "settings.github.state.env": "From OMADDONS_GITHUB_TOKEN",
+  // The token's state as a row's value (omad-8c50i.54), never the token.
+  "settings.github.state": "GitHub token",
+  "settings.github.state.none": "none",
+  "settings.github.state.none.about": "Without one, GitHub allows 60 requests an hour, enough for a few dozen addons from GitHub. A token raises it to 5,000. Most players never need one.",
+  "settings.github.state.file": "saved",
+  "settings.github.state.file.about": "omaddons saved it and sends it only to api.github.com. With it, GitHub allows 5,000 requests an hour.",
+  "settings.github.state.env": "from OMADDONS_GITHUB_TOKEN",
   "settings.github.state.env.about": "The environment's token comes first: change it where it is set.",
-  "settings.github.state.config": "From config.toml's credential",
+  "settings.github.state.config": "from config.toml",
   "settings.github.state.config.about": "config.toml names where the token comes from: change it there.",
-  "settings.github.state.config_unreadable": "config.toml names a token omaddons can't read",
+  "settings.github.state.config_unreadable": "can't be read",
   "settings.github.state.config_unreadable.about": "Its credential isn't there: GitHub is asked without a token until it is.",
   "settings.github.from_gh": "Use the gh login",
-  "settings.github.from_gh.about": "Stores the token gh auth token prints, the only time omaddons asks gh.",
+  "settings.github.from_gh.about": "If you use GitHub's gh tool, saves the token it's logged in with. omaddons asks gh only when you choose this.",
   "settings.github.from_gh.label": "Use the gh login for GitHub",
+  "settings.github.from_gh.running": "Asking gh for its token…",
   "settings.github.set": "Set a token in a terminal",
   "settings.github.set.about": "Copies the command: the token goes on standard input, never through the panel.",
   "settings.github.set.copied": "Copied: run it in a terminal",
   "settings.github.clear": "Forget the token",
   "settings.github.clear.about": "Deletes the stored token; GitHub is then asked without one.",
   "settings.github.clear.label": "Forget the GitHub token",
+  "settings.github.clear.running": "Forgetting the token…",
   "settings.github.result.stored": "GitHub token stored from the gh login",
   "settings.github.result.cleared": "GitHub token forgotten",
   // The sheet's last line (omad-r0to): everything else lives in config.toml.
@@ -459,6 +478,8 @@ var COPY = {
   "result.backup.none_made": "No backup was made",
   "result.backup.not_needed": "No backup was needed",
   "result.backup.failed": "{clients} failed: {why}",
+  // A client forgotten (`targets rm`, omad-8c50i.54), by its player name.
+  "result.forgot": "Forgot {client}",
   // A change's result line (Model.resultLine, omad-8c50i.24): `verb` is RESULT_VERBS',
   // `addons` and `clients` counted ("3 addons").
   "result.done": "Done",
@@ -1317,6 +1338,8 @@ var COPY = {
   "service.changed_meanwhile": "omaddons changed since this was asked; nothing ran",
   // What the service says when it runs nothing (omad-8c50i.23).
   "service.not_ready": "omaddons isn't ready yet",
+  // A change or a scan whose answer came after the omaddons binary changed (omad-8c50i.54).
+  "service.answered_late": "omaddons changed while this ran, so its answer isn't shown",
   "service.nothing_to_restore": "Nothing to restore",
   "service.choose_two": "Choose two clients or more",
   "service.nothing_to_confirm": "Nothing to confirm",
@@ -1460,9 +1483,11 @@ var COPY = {
 // possessive), `git` (whether the ref is a git repository's), `sources` (the sources an
 // ambiguous name is on, joined), `host`,
 // `command` (the request's command: "undo", "backup"…) and `measured` and `limit` (a
-// byte limit's sizes). A slot can be empty, and the words never show it blank. Its buttons are the card's own
+// byte limit's sizes); and (omad-8c50i.54) `fromGh`, whether the request was Use the gh
+// login (`auth github --from-gh`). A slot can be empty, and the words never show it blank. Its buttons are the card's own
 // (`retry` runs the failed change again, `rescan` scans for clients, `settings` opens the
-// settings sheet); a fix with an argv stays the failure's fix button.
+// settings sheet, on the row its `key` names when it has one); a fix with an argv stays
+// the failure's fix button.
 var ERROR_WORDS = {
   "game_running": function (details, s) {
     var client = s.client || "the game"
@@ -1492,7 +1517,7 @@ var ERROR_WORDS = {
     return {
       "title": (s.source || "A source") + " asked to wait",
       "sentence": (s.time ? "Try again after " + s.time + "." : "Try again later.") + (github ? " A GitHub token raises GitHub's limit." : ""),
-      "buttons": github ? [{ "name": "settings", "text": "Add a GitHub token…" }] : []
+      "buttons": github ? [{ "name": "settings", "text": "Add a GitHub token", "key": "github:state" }] : []
     }
   },
   "plan_stale": function (details, s) {
@@ -1568,6 +1593,9 @@ var ERROR_WORDS = {
   // The panel checks what it sends, so a refusal of its command line is the panel's own
   // bug (a settings value it let through, a flag this omaddons lacks).
   "usage": function (details, s) {
+    // gh printing something that is no token (omad-8c50i.54): the panel asked right, and
+    // it reads as gh giving none.
+    if (s.fromGh) return ERROR_WORDS["auth_required"](details, s)
     return { "title": "The panel asked for something omaddons doesn't accept", "sentence": "That's a bug in the panel.", "buttons": [] }
   },
   "ref_invalid": function (details, s) {
@@ -1792,12 +1820,18 @@ var ERROR_WORDS = {
     }
   },
   "auth_required": function (details, s) {
+    // Use the gh login with no gh, or gh logged out (omad-8c50i.54): the sheet's row says
+    // it, and nothing in Settings would fix it, so no button.
+    if (s.fromGh) {
+      return { "title": "Couldn't get a token from gh", "sentence": "gh isn't installed here, or isn't logged in to GitHub.",
+        "buttons": [] }
+    }
     return { "title": "The GitHub token can't be used", "sentence": "Check it in Settings.",
-      "buttons": [{ "name": "settings", "text": "Open Settings" }] }
+      "buttons": [{ "name": "settings", "text": "Open Settings", "key": "github:state" }] }
   },
   "auth_rejected": function (details, s) {
     return { "title": "GitHub rejected the token", "sentence": "It may have expired.",
-      "buttons": [{ "name": "settings", "text": "Open Settings" }] }
+      "buttons": [{ "name": "settings", "text": "Open Settings", "key": "github:state" }] }
   },
   "state_corrupt": function (details, s) {
     var config = typeof details.toml_key === "string" || /config\.toml$/.test(s.path)

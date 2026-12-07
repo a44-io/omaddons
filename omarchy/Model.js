@@ -626,6 +626,48 @@ function clientSettingRows(statusTargets) {
   return rows
 }
 
+// The omaddons binary's check in its row's words (omad-8c50i.54), from the service's
+// `binaryCheck` (`{binary, ok, version, phase, text}`, `binary` the setting's value, ""
+// for the one on PATH): "Found omaddons 0.3.0 there", "… on your PATH", "Nothing starts
+// at {path}. …", and for one too old or not answering, the panel card's own words.
+function binaryCheckLine(check) {
+  var c = check && typeof check === "object" ? check : {}
+  var path = str(c.binary)
+  if (c.ok === true) return copy(path ? "settings.panel.binary.ok" : "settings.panel.binary.ok_path", { "version": str(c.version) })
+  if (c.phase === "missing") return path ? copy("settings.panel.binary.missing", { "path": path }) : copy("settings.panel.binary.missing_path")
+  return str(c.text) || copy("failure.missing")
+}
+
+// What a scan for clients found (omad-8c50i.54): `before`, the clients' ids and whether
+// each was missing when the scan was asked; `after`, `status`'s clients once it answered.
+// `{found, back}`, the player names of the clients new since, and of those missing then
+// and found now. A client gone since is Issues' to say, never the scan's.
+function scanOutcome(before, after) {
+  var was = {}
+  var asked = Array.isArray(before) ? before : []
+  asked.forEach(function(t) { if (t && t.id) was[str(t.id)] = t.missing === true })
+  var found = []
+  var back = []
+  var now = Array.isArray(after) ? after : []
+  now.forEach(function(t) {
+    if (!t || !t.id || t.missing === true) return
+    var name = str(t.displayName) || str(t.id)
+    if (!was.hasOwnProperty(str(t.id))) found.push(name)
+    else if (was[str(t.id)] === true) back.push(name)
+  })
+  return { "found": found, "back": back }
+}
+
+// A scan's outcome in the sheet's words: "Found Mists Classic", "Found Anniversary
+// again", both, or "No new clients found".
+function scanLine(outcome) {
+  var o = outcome && typeof outcome === "object" ? outcome : {}
+  var parts = []
+  if (Array.isArray(o.found) && o.found.length) parts.push(copy("settings.clients.rescan.found", { "clients": joinNames(o.found) }))
+  if (Array.isArray(o.back) && o.back.length) parts.push(copy("settings.clients.rescan.back", { "clients": joinNames(o.back) }))
+  return parts.length ? parts.join(". ") : copy("settings.clients.rescan.none")
+}
+
 // What a client's typed name runs: `config set targets.<key>.name`; the label names the
 // client as it was, never the new text (a label is one short line).
 function clientNameRequest(row, text) {
@@ -639,7 +681,8 @@ function clientNameRequest(row, text) {
 // reduced; null until read), {configFailed} (the read's failure, or "") and {targets}
 // (`status`'s clients).
 // The GitHub section (omad-r0to, design doc §2.7), from `status`'s `github` (null until a
-// status says): the token's state in words, never the token; "Use the gh login" (`auth
+// status says): the token's state as a row's value ("GitHub token", "saved"; omad-8c50i.54),
+// never the token; "Use the gh login" (`auth
 // github --from-gh`) and "Forget the token" (`auth github clear`) where a stored token is
 // what counts (the environment and config.toml outrank it); setting one by hand is a
 // command to copy and run in a terminal, since the token goes only on standard input.
@@ -648,7 +691,8 @@ function githubSettingRows(github) {
   var source = str(github.source)
   var state = source === "config" && github.configured !== true ? "config_unreadable" : (source || "none")
   var rows = [{ "section": "github", "key": "github:state", "kind": "action", "action": "",
-    "label": copy("settings.github.state." + state), "text": "", "about": copy("settings.github.state." + state + ".about") }]
+    "label": copy("settings.github.state"), "text": copy("settings.github.state." + state),
+    "about": copy("settings.github.state." + state + ".about") }]
   if (source === "none" || source === "file") {
     rows.push({ "section": "github", "key": "github:from_gh", "kind": "action", "action": "from_gh",
       "label": copy("settings.github.from_gh"), "text": "", "about": copy("settings.github.from_gh.about") })
@@ -1578,11 +1622,19 @@ function enqueue(queues, request) {
     var replaced = list[at].id
     var next = request
     // A newer cached status never downgrades a queued full one (the panel asked for
-    // the rescan).
-    if (list[at].template === "status_full" && request.template === "status") {
+    // the rescan). The scan the settings sheet asked for keeps its ask (omad-8c50i.54),
+    // the larger when both carry one, so the sheet can tell its scan answered; and it
+    // stays the player's when either was, so its failure is theirs to see.
+    if (list[at].template === "status_full" && request.resource === "status") {
       next = {}
       for (var field in request) if (request.hasOwnProperty(field)) next[field] = request[field]
       next.template = "status_full"
+      var ask = Math.max(Number(list[at].scanAsk) || 0, Number(request.scanAsk) || 0)
+      if (ask > 0) next.scanAsk = ask
+      if (list[at].priority === "user" && request.priority !== "user") {
+        next.priority = "user"
+        next.label = list[at].label
+      }
     }
     // Two checks are one check that serves both who asked (omad-8lss5). It is the
     // player's when either is: Check now's label, and its failure theirs to see, never a
@@ -3526,6 +3578,11 @@ function commandResultLine(command, data, ctx) {
   }
   // Every line below names clients by player name (omad-8c50i.22): `ctx.targets`.
   var known = ctx && ctx.targets
+  // A client forgotten (omad-8c50i.54), wherever the forget ran from: Settings, or the
+  // missing client's card. The status read before it still names it.
+  if (command === "targets rm" && data.dry_run !== true && str(data.id) !== "") {
+    return copy("result.forgot", { "client": clientNames(known, [str(data.id)]) })
+  }
   if (command === "undo" && data.kind === "repair") {
     var undone = data.reverted && typeof data.reverted === "object" ? data.reverted : {}
     var ids = revertedIds(undone)
@@ -3962,6 +4019,14 @@ function argvCommand(argv) {
   return ""
 }
 
+// Whether `argv` is Use the gh login, `auth github --from-gh` (omad-8c50i.54), whatever
+// flags come before it: the request, never the CLI's message (§6.1).
+function argvFromGh(argv) {
+  var a = Array.isArray(argv) ? argv.map(str) : []
+  var at = a.indexOf("auth")
+  return at !== -1 && a[at + 1] === "github" && a.indexOf("--from-gh", at + 2) !== -1
+}
+
 // What request `r` acted on, for its failure's words (errorWords): its argv, and the
 // slots its spec named. A planned change runs `omaddons apply <id>`, which names
 // nothing, so its words take what its preview named: the spec's argv, else its slots.
@@ -4048,9 +4113,25 @@ function errorWords(error, ctx) {
     "command": command,
     "measured": bytes && typeof d.measured === "number" ? bytesText(d.measured) : "",
     "limit": bytes && typeof d.limit === "number" ? bytesText(d.limit) : "",
-    "retryable": e.retryable === true
+    "retryable": e.retryable === true,
+    "fromGh": argvFromGh(c.argv)
   })
   return { "title": str(said.title), "sentence": str(said.sentence), "buttons": Array.isArray(said.buttons) ? said.buttons : [] }
+}
+
+// The words a settings row says of a change, or a scan, that did not work (omad-8c50i.54),
+// from the failure card's `error` (Service.errorOf, failureOf): its code's title and
+// sentence when its code has words; the panel's own words when the panel made the
+// failure (no envelope: a timeout, a binary that went missing); else `fallback`, or
+// "{label} didn't work". Never the CLI's message (design doc §6.1).
+function changeFailedLine(error, label, fallback) {
+  var e = error && typeof error === "object" ? error : {}
+  var otherwise = str(fallback) || copy("failure.failed", { "label": str(label) })
+  if (!e.hasOwnProperty("title")) return str(e.message) || otherwise
+  var title = str(e.title)
+  if (!title) return otherwise
+  var sentence = str(e.sentence)
+  return sentence ? title + (/[.?!…]$/.test(title) ? " " : ". ") + sentence : title
 }
 
 // A failure's one line: its title when its code has words, else its message.
@@ -6369,6 +6450,9 @@ if (typeof module !== "undefined") {
     configRequest: configRequest,
     CLIENT_FAMILIES: CLIENT_FAMILIES,
     clientSettingRows: clientSettingRows,
+    scanOutcome: scanOutcome,
+    scanLine: scanLine,
+    binaryCheckLine: binaryCheckLine,
     clientNameRequest: clientNameRequest,
     WIDGET_LOCAL_DEADLINE_SEC: WIDGET_LOCAL_DEADLINE_SEC,
     WIDGET_NETWORK_DEADLINE_SEC: WIDGET_NETWORK_DEADLINE_SEC,
@@ -6503,8 +6587,10 @@ if (typeof module !== "undefined") {
     fixText: fixText,
     argvSubject: argvSubject,
     askedOf: askedOf,
+    argvFromGh: argvFromGh,
     failurePath: failurePath,
     errorWords: errorWords,
+    changeFailedLine: changeFailedLine,
     failureTitle: failureTitle,
     VIEWS: VIEWS,
     VIEW_TITLES: VIEW_TITLES,

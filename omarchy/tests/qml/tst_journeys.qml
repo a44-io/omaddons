@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Nine player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Ten player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -40,12 +40,17 @@ import "JourneyLog.js" as JourneyLog
 //      Then (omad-8c50i.51) Skada's page: Web page at the back row's right end opens the
 //      browser; `y` copies its source, which pasted in Search opens Skada's page again;
 //      BugGrabber's `w` before its read says there is no web page yet.
+//   J10 change settings and see what happened (omad-8c50i.54): each change from the settings
+//      sheet says in its own row what it is doing and how it ended (a scan, the gh login with
+//      no gh and then with it, Forget the token, a client forgotten through the plan sheet,
+//      the binary checked), refused while another change runs; a GitHub token's failure card
+//      opens the sheet on the token's row.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J4, J8 and J9 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J4, J8, J9 and J10 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -122,7 +127,7 @@ TestCase {
       function() { journeyFindAndInstall(400, false) }, function() { journeyUndoYesterday(400, false) },
       function() { journeyFirstRun(400, false) }, function() { journeyUndoneUpdateStaysAway(400, false) },
       function() { journeyUpdateBrokeSomething(400, false) }, function() { journeyEditConfigThenBrowse(400, false) },
-      function() { journeyPageHeader(400, false) }]
+      function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -979,8 +984,9 @@ TestCase {
     ProcessRegistry.missingPrograms = ["omarchy-launch-editor"]
     ignoreWarning(/^omaddons: the editor launcher didn't start: omarchy-launch-editor /)
     var settings = openConfigToml(mouse, answers)
-    var value = child("settingValue", child("setting_other:config", settings))
-    waitFor(function() { return value.text === "Couldn't open config.toml (omarchy-launch-editor is missing)" }, 2000,
+    // In the row's outcome line, until the sheet closes (omad-8c50i.54).
+    var said = child("settingOutcome", child("setting_other:config", settings))
+    waitFor(function() { return said.visible && said.text === "Couldn't open config.toml (omarchy-launch-editor is missing)" }, 2000,
       "the row says the launcher is missing")
     log.sees("the settings sheet, the launcher missing")
     log.compare([closed, frame.opened, frame.settingsOpen], [1, true, true], "the panel and the sheet stay open")
@@ -1294,4 +1300,267 @@ TestCase {
   function test_j9_page_header_by_keys_400() { journeyPageHeader(400, false) }
   function test_j9_page_header_by_mouse_540() { journeyPageHeader(540, true) }
   function test_j9_page_header_by_mouse_400() { journeyPageHeader(400, true) }
+
+  // ---- J10 change settings and see what happened (omad-8c50i.54)
+
+  // Row `rowKey`'s index in the settings sheet, or -1.
+  function settingAt(settings, rowKey) {
+    for (var i = 0; i < settings.rows.length; i++) if (settings.rows[i].key === rowKey) return i
+    return -1
+  }
+
+  // The line under row `rowKey` that says how the sheet's last change went.
+  function settingLine(settings, rowKey) {
+    return child("settingOutcome", child("setting_" + rowKey, settings))
+  }
+
+  // Whether `item` shows whole in the settings sheet's scrolling body.
+  function inSettingsView(settings, item) {
+    laidOut()
+    var body = child("sheetBody", settings)
+    var top = item.mapToItem(body, 0, 0).y
+    return top >= -1 && top + item.height <= body.height + 1
+  }
+
+  // Settings opened by `,` or its button, with the keys.
+  function openSettings(mouse, answers) {
+    if (mouse) click(child("settingsButton"))
+    else key(",")
+    settle(answers)
+    var settings = child("settings")
+    waitFor(function() { return settings.opened }, 2000, "the settings sheet opens")
+    waitFor(function() { return child("sheetKeys", settings).activeFocus }, 2000, "the sheet has the keys")
+    return settings
+  }
+
+  // Row `rowKey` pressed: the cursor brought to it and Enter, or the wheel and a click.
+  function pressSetting(settings, rowKey, mouse) {
+    var at = settingAt(settings, rowKey)
+    log.verify(at >= 0, "the sheet has " + rowKey)
+    if (mouse) {
+      var row = child("setting_" + rowKey, settings)
+      wheelTo(row, child("sheetBody", settings))
+      click(row)
+    } else {
+      var step = settings.choice < at ? "j" : "k"
+      for (var presses = 0; settings.choice !== at && presses < settings.rows.length; presses++) key(step)
+      log.compare(settings.choice, at, "the cursor on " + rowKey)
+      key(Qt.Key_Return)
+    }
+  }
+
+  // The omaddons binary typed into its row and saved: Enter, or Save.
+  function saveBinary(settings, path, mouse) {
+    pressSetting(settings, "binary", mouse)
+    var field = null
+    waitFor(function() { field = findChild(settings, "settingEdit"); return field !== null && field.activeFocus }, 2000,
+      "the binary's box has the keys")
+    log.input("type", "settingEdit", path)
+    field.text = path
+    if (mouse) click(child("settingSave", child("setting_binary", settings)))
+    else key(Qt.Key_Return)
+  }
+
+  // Status fixture `name` with the GitHub token as `status-github-<source>` reports it.
+  function withToken(name, source) {
+    var envelope = JSON.parse(Fixtures.text(name))
+    envelope.data.github = JSON.parse(Fixtures.text("status-github-" + source)).data.github
+    return { "text": JSON.stringify(envelope), "name": name + ", its token as in status-github-" + source }
+  }
+
+  function journeyChangeSettings(width, mouse) {
+    journal("J10 change settings and see what happened", width, mouse)
+    log.secret("ghp_fixture0123456789")
+    log.step("the settings sheet opens over six clients")
+    var answers = quiet("status-clients")
+    answers.list = the("list-clients")
+    answers.config = the("config")
+    begin(width, answers)
+    // As BarWidget does: a setting the panel saves is applied to the service.
+    frame.settingRequested.connect(function(name, value) {
+      var next = Object.assign({}, service.settings)
+      next[name] = value
+      service.applySettings(next)
+    })
+    var settings = openSettings(mouse, answers)
+    var titles = settings.sections.map(function(s) { return s.title })
+    log.compare(["Panel", "omaddons", "Clients", "GitHub"].filter(function(t) { return titles.indexOf(t) !== -1 }),
+      ["Panel", "omaddons", "Clients", "GitHub"], "its sections: " + titles.join(", "))
+    log.compare([settings.rows[settingAt(settings, "github:state")].label, settings.rows[settingAt(settings, "github:state")].text],
+      ["GitHub token", "none"], "the token's state, a value")
+    log.sees("the settings sheet")
+
+    log.step("Scan for clients: nothing new")
+    pressSetting(settings, "rescan", mouse)
+    log.compare([settingLine(settings, "rescan").visible, settingLine(settings, "rescan").text], [true, "Looking for clients…"],
+      "the row says what it is doing")
+    log.sees("the scan, running")
+    answers.status = answers.status_full = the("status-clients-full")
+    settle(answers)
+    waitFor(function() { return settingLine(settings, "rescan").text === "No new clients found" }, 2000, "the row says what it found")
+    log.compare(child("alertGlyph", settingLine(settings, "rescan")).text.codePointAt(0), 0xF05E0, "beside the done glyph")
+    log.sees("the scan, done")
+
+    log.step("Scan for clients again: a client found")
+    pressSetting(settings, "rescan", mouse)
+    answers.status = answers.status_full = the("status-clients-found")
+    settle(answers)
+    waitFor(function() { return settingLine(settings, "rescan").text === "Found Retail PTR" }, 2000, "the row names the client found")
+    log.verify(settingAt(settings, "name:ptr") >= 0, "its rows in Clients")
+    log.compare(settings.rows[settings.choice].key, "rescan", "the cursor stays on Scan for clients")
+    log.sees("the client found")
+
+    log.step("Use the gh login with no gh: the row says why, and so does the card")
+    pressSetting(settings, "github:from_gh", mouse)
+    answerChange("auth", "auth-from-gh-missing", 1)
+    settle(answers)
+    var fromGh = "Couldn't get a token from gh. gh isn't installed here, or isn't logged in to GitHub."
+    waitFor(function() { return settingLine(settings, "github:from_gh").text === fromGh }, 2000, "the row says gh gave no token")
+    log.compare(child("alertGlyph", settingLine(settings, "github:from_gh")).text.codePointAt(0), 0xF0028, "beside the alert glyph")
+    log.sees("the sheet, gh missing")
+    if (mouse) {
+      laidOut()
+      log.input("click", "backdrop")
+      mouseClick(child("backdrop", settings), 4, 4)
+    } else {
+      key(Qt.Key_Escape)
+    }
+    waitFor(function() { return !frame.settingsOpen }, 2000, "the sheet closes")
+    log.compare([child("errorCard").visible, child("errorTitle").text], [true, "Couldn't get a token from gh"], "the card says it too")
+    log.compare(child("copyFixCommand").visible, false, "with no command line")
+    noCommandLine(child("errorSentence").text)
+    log.sees("the failure card")
+    settings = openSettings(mouse, answers)
+    log.compare(settingLine(settings, "github:from_gh").visible, false, "reopened, the sheet says nothing")
+
+    log.step("Use the gh login: the token stored")
+    pressSetting(settings, "github:from_gh", mouse)
+    log.compare(settingLine(settings, "github:from_gh").text, "Asking gh for its token…", "the row says what it is doing")
+    log.sees("the gh login, asked")
+    answerChange("auth", "auth-from-gh")
+    answers.status = answers.status_full = withToken("status-clients-found", "file")
+    settle(answers)
+    waitFor(function() { return settingLine(settings, "github:from_gh").text === "GitHub token stored from the gh login" }, 2000,
+      "the row says it was stored")
+    log.compare(settings.rows[settingAt(settings, "github:state")].text, "saved", "the state row: saved")
+    log.compare(child("toastLine").text, "GitHub token stored from the gh login", "the toast under the sheet says the same")
+    log.sees("the token stored")
+
+    log.step("Forget the token")
+    pressSetting(settings, "github:clear", mouse)
+    answerChange("auth", "auth-clear")
+    answers.status = answers.status_full = withToken("status-clients-found", "none")
+    settle(answers)
+    waitFor(function() { return settingAt(settings, "github:clear") === -1 }, 2000, "Forget the token goes")
+    var state = settingAt(settings, "github:state")
+    log.compare([settingLine(settings, "github:state").text, settings.rows[state].text, settings.choice],
+      ["GitHub token forgotten", "none", state], "said on the state row, the cursor there")
+    log.sees("the token forgotten")
+
+    log.step("while an update runs, a change from the sheet waits")
+    if (mouse) {
+      laidOut()
+      log.input("click", "backdrop")
+      mouseClick(child("backdrop", settings), 4, 4)
+    } else {
+      key(Qt.Key_Escape)
+    }
+    waitFor(function() { return !frame.settingsOpen }, 2000, "the sheet closes")
+    if (mouse) click(child("tab_updates"))
+    else key("1")
+    settle(answers)
+    if (mouse) click(child("updateAll", frame.currentView))
+    else key("U")
+    var update = null
+    waitFor(function() { update = runningOf("update"); return update !== null }, 2000, "Update all's preview runs")
+    log.verify(frame.busy, "a change runs")
+    settings = openSettings(mouse, answers)
+    var auths = ran("auth").length
+    pressSetting(settings, "github:from_gh", mouse)
+    log.compare([settingLine(settings, "github:from_gh").text, ran("auth").length],
+      ["Another change is running. Try this again when it ends.", auths], "the row says why, and nothing runs")
+    log.sees("the sheet, a change running")
+    answerChange("update", "plan-update-noop")
+    settle(answers)
+
+    log.step("Forget a client no longer installed: No, then Yes")
+    answers.status = answers.status_full = the("status-clients-missing")
+    log.note("the doorbell rings: status, with Burning Crusade Anniversary uninstalled")
+    service.refresh()
+    settle(answers)
+    waitFor(function() { return settingAt(settings, "forget:anniversary") >= 0 }, 2000, "Anniversary's Forget row")
+    pressSetting(settings, "forget:anniversary", mouse)
+    answerChange("targets", "targets-rm-preview")
+    var planSheet = child("planSheet")
+    waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks")
+    log.sees("the plan sheet")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 2000, "the plan sheet has the keys")
+      key("n")
+    }
+    waitFor(function() { return !planSheet.opened }, 2000, "No closes it")
+    log.compare(settingLine(settings, "forget:anniversary").visible, false, "No says nothing")
+    waitFor(function() { return child("sheetKeys", settings).activeFocus }, 2000, "the settings sheet has the keys again")
+    pressSetting(settings, "forget:anniversary", mouse)
+    answerChange("targets", "targets-rm-preview")
+    waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks again")
+    confirmSheet(mouse)
+    var forgot = answerChange("targets", "targets-rm")
+    log.verify(forgot.command.indexOf("--if-match") !== -1, "the run bound to its preview")
+    answers.status = answers.status_full = the("status-clients-full")
+    settle(answers)
+    waitFor(function() { return settingAt(settings, "forget:anniversary") === -1 }, 2000, "Anniversary goes")
+    var first = -1
+    for (var i = 0; i < settings.rows.length && first === -1; i++) if (settings.rows[i].section === "clients") first = i
+    log.compare([settingLine(settings, settings.rows[first].key).text, settings.choice],
+      ["Forgot Burning Crusade Anniversary", first], "said on Clients' first row, the cursor there")
+    log.sees("the client forgotten")
+
+    log.step("the omaddons binary: one that isn't there, then the one on PATH")
+    ProcessRegistry.missingPrograms = ["/nonexistent/omaddons"]
+    // A binary that never starts is answered at once: no "Checking…" to see first.
+    saveBinary(settings, "/nonexistent/omaddons", mouse)
+    settle(answers)
+    waitFor(function() { return settingLine(settings, "binary").text
+      === "Nothing starts at /nonexistent/omaddons. Check the path, or empty it to use the omaddons on your PATH." }, 2000,
+      "the row says nothing starts there")
+    log.sees("the binary missing")
+    ProcessRegistry.missingPrograms = []
+    saveBinary(settings, "", mouse)
+    settle(answers)
+    waitFor(function() { return settingLine(settings, "binary").text === "Found omaddons " + Versions.TOOL_VERSION + " on your PATH" },
+      2000, "the row says the one on PATH starts")
+    log.sees("the binary found")
+
+    log.step("out of the sheet: the toast and the card as they were")
+    key(Qt.Key_Escape)
+    waitFor(function() { return !frame.settingsOpen }, 2000, "the sheet closes")
+    log.compare(child("errorCard").visible, !!service.lastError, "the card shows when the service holds a failure")
+    if (service.lastError) log.compare(child("errorTitle").text, String(service.lastError.title || ""), "in its words")
+    log.sees("the panel")
+
+    log.step("a GitHub rate limit's card: Add a GitHub token opens its row")
+    var limited = { "code": "rate_limited", "message": "GitHub rate limit", "fix": "", "fix_argv": null,
+      "details": { "reset_at": "2100-01-01T18:02:00Z" } }
+    log.note("planted: an install from GitHub that GitHub asked to wait")
+    service.lastError = Object.assign({ "message": limited.message, "code": limited.code, "retry": null, "fixes": [], "fixText": "" },
+      Model.errorWords(limited, { "targets": service.targets, "argv": ["omaddons", "install", "-t", "retail", "--", "gh:o/foo"] }))
+    var button = child("errorButton_settings")
+    waitFor(function() { return button.visible }, 2000, "the card offers Add a GitHub token")
+    log.compare(button.text, "Add a GitHub token", "its words")
+    log.sees("the rate limit's card")
+    if (mouse) click(button)
+    else key(",")
+    settings = child("settings")
+    waitFor(function() { return settings.opened && settings.rows[settings.choice] && settings.rows[settings.choice].key === "github:state" },
+      2000, "the sheet opens on the token's row")
+    waitFor(function() { return inSettingsView(settings, child("setting_github:state", settings)) }, 2000, "that row in view")
+    log.sees("the sheet, on the token's row")
+  }
+
+  function test_j10_change_settings_by_keys_540() { journeyChangeSettings(540, false) }
+  function test_j10_change_settings_by_keys_400() { journeyChangeSettings(400, false) }
+  function test_j10_change_settings_by_mouse_540() { journeyChangeSettings(540, true) }
+  function test_j10_change_settings_by_mouse_400() { journeyChangeSettings(400, true) }
 }

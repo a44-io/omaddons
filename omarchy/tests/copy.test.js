@@ -279,6 +279,16 @@ describe("each rule catches a planted violation", () => {
     // The model's runtime truncation is no label.
     const cut = plant(REAL, "Model.js", "\n", 'var PLANTED_CUT = function(s) { return s.slice(0, 9) + "…" }\n')
     expect(added(cut)).toEqual([])
+    // A failure card's button (omad-8c50i.54): the `text` of each `buttons` entry of
+    // ERROR_WORDS, reported with its line; a title or sentence there is no button.
+    const button = '"text": "Add a GitHub token"'
+    expect(REAL["Words.js"].split(button).length).toBe(2)
+    const dotted = Object.assign({}, REAL, { "Words.js": REAL["Words.js"].replace(button, '"text": "Add a GitHub token…"') })
+    const line = REAL["Words.js"].slice(0, REAL["Words.js"].indexOf(button)).split("\n").length
+    expect(G.ellipsisFindings(dotted).filter((f) => !before.has(G.key(f))).map((f) => [f.file, f.line, f.value]))
+      .toEqual([["Words.js", line, "Add a GitHub token…"]])
+    const title = Object.assign({}, REAL, { "Words.js": REAL["Words.js"].replace('"title": "GitHub rejected the token"', '"title": "Rejected…"') })
+    expect(added(title).filter((k) => k.startsWith("ellipsis"))).toEqual([])
   })
 
   test("code-without-words: a code of the catalog with no words", () => {

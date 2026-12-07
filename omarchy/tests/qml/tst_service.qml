@@ -5,6 +5,7 @@ import Quickshell.Io
 import "../.."
 import "../../Model.js" as Model
 import "Versions.js" as Versions
+import "Fixtures.js" as Fixtures
 import "../../Store.js" as Store
 
 // Service.qml against the mock Process (pipeline step 4): what runs, under which
@@ -2459,5 +2460,185 @@ TestCase {
     service = null
     wait(0)
     compare(Store.get(), null)
+  }
+
+  // ---- how a change ended, for the view that asked (omad-8c50i.54)
+
+  // A `done` that records each answer, `[ok, line, how]`.
+  function hearer() {
+    var heard = []
+    var done = function(ok, line, how) { heard.push([ok, line, how]) }
+    return { "heard": heard, "done": done }
+  }
+
+  readonly property string fromGhFailed: "Couldn't get a token from gh. gh isn't installed here, or isn't logged in to GitHub."
+
+  // Use the gh login over the binary's own answers: stored, and each way gh gives no token.
+  function test_use_the_gh_login_answers_its_done_once() {
+    ready(0)
+    var h = hearer()
+    compare(service.run("auth_from_gh", {}, "Use the gh login for GitHub", undefined, undefined, h.done), "")
+    var launch = lastRun("auth")
+    compare(words(launch.command), ["auth", "github", "--from-gh"])
+    answer(launch, Fixtures.text("auth-from-gh"))
+    compare(JSON.stringify(h.heard), JSON.stringify([[true, "GitHub token stored from the gh login", "ok"]]))
+    compare(service.lastResult.line, "GitHub token stored from the gh login")
+    var FAILED = [["auth-from-gh-missing", 1], ["auth-from-gh-logged-out", 1], ["auth-from-gh-not-a-token", 2]]
+    for (var i = 0; i < FAILED.length; i++) {
+      answer(lastRun("status"), statusEnvelope(0))
+      var each = hearer()
+      compare(service.run("auth_from_gh", {}, "Use the gh login for GitHub", undefined, undefined, each.done), "")
+      lastRun("auth").process.finish(FAILED[i][1], Fixtures.text(FAILED[i][0]))
+      compare(JSON.stringify(each.heard), JSON.stringify([[false, fromGhFailed, "failed"]]), FAILED[i][0])
+      compare([service.lastError.title, service.lastError.fixText, service.lastError.buttons.length],
+        ["Couldn't get a token from gh", "", 0], FAILED[i][0] + ": no command line, no button")
+      // Try again keeps the change, never the view's answer.
+      verify(service.lastError.retry !== null && !service.lastError.retry.hasOwnProperty("done"), FAILED[i][0])
+    }
+  }
+
+  // A change the binary never ran: missing, too old a contract, refused before it ran, or
+  // answered after the binary changed. Each hears it once.
+  function test_a_change_that_never_ran_answers_its_done() {
+    ready(0)
+    // The binary missing.
+    var h = hearer()
+    ProcessRegistry.missingPrograms = ["omaddons"]
+    service.run("auth_clear", {}, "Forget the GitHub token", undefined, undefined, h.done)
+    tryVerify(function() { return h.heard.length === 1 }, 1000, "a missing binary is answered")
+    compare([h.heard[0][0], h.heard[0][1], h.heard[0][2]], [false, service.lastError.message, "failed"])
+    verify(h.heard[0][1] !== "")
+    ProcessRegistry.missingPrograms = []
+    make()
+    ready(0)
+    // Too old a contract.
+    h = hearer()
+    service.run("auth_clear", {}, "Forget the GitHub token", undefined, undefined, h.done)
+    answer(lastRun("auth"), envelope("auth github", { "configured": false, "source": "none", "dry_run": false }, { "schema_version": "1.1" }))
+    compare(JSON.stringify(h.heard), JSON.stringify([[false, "omaddons is older than this panel needs", "failed"]]))
+    make()
+    ready(0)
+    // Queued behind a running change, then the binary changed: refused before it ran.
+    service.templates = Object.assign({}, Model.COMMANDS, fixtureTemplates)
+    compare(service.run("update_all", {}, "Update all"), "")
+    var running = lastRun("update")
+    h = hearer()
+    service.run("auth_clear", {}, "Forget the GitHub token", undefined, undefined, h.done)
+    compare(h.heard.length, 0, "queued")
+    service.applySettings({ "binary": "/opt/other/omaddons" })
+    running.process.finish(0, envelope("update", { "targets": [], "summary": {} }))
+    tryVerify(function() { return h.heard.length === 1 }, 1000, "refused before it ran")
+    compare([h.heard[0][0], h.heard[0][2]], [false, "failed"])
+    compare(runs("auth").length, 0)
+    make()
+    ready(0)
+    // Answered after the binary changed: too late to show.
+    h = hearer()
+    service.run("auth_clear", {}, "Forget the GitHub token", undefined, undefined, h.done)
+    var late = lastRun("auth")
+    service.applySettings({ "binary": "/opt/other/omaddons" })
+    answer(late, Fixtures.text("auth-clear"))
+    compare(JSON.stringify(h.heard), JSON.stringify([[false, "omaddons changed while this ran, so its answer isn't shown", "failed"]]))
+  }
+
+  // A `done` that throws is logged once, and the service carries on.
+  function test_a_done_that_throws_is_logged_and_changes_nothing_else() {
+    ready(0)
+    ignoreWarning(/^omaddons: a change's answer reached no view/)
+    service.run("auth_clear", {}, "Forget the GitHub token", undefined, undefined, function() { throw new Error("no view") })
+    answer(lastRun("auth"), Fixtures.text("auth-clear"))
+    compare(service.lastResult.line, "GitHub token forgotten")
+    answer(lastRun("status"), statusEnvelope(0))
+    compare(service.phase, "ok")
+  }
+
+  // Forget a client: its preview, No, then Yes, as the settings sheet runs it.
+  function test_forget_a_client_answers_its_done_through_the_plan_sheet() {
+    ready(0)
+    service.refresh()
+    answer(lastRun("status"), Fixtures.text("status-clients-missing"))
+    var argv = ["omaddons", "targets", "rm", "anniversary"]
+    var h = hearer()
+    compare(service.runCliArgv(argv, "Forget Burning Crusade Anniversary", h.done), "")
+    var preview = lastRun("targets")
+    verify(preview.command.indexOf("--dry-run") !== -1, launchLog())
+    answer(preview, Fixtures.text("targets-rm-preview"))
+    verify(service.confirm !== null)
+    compare(h.heard.length, 0, "the sheet is open")
+    service.confirmNo()
+    compare(JSON.stringify(h.heard), JSON.stringify([[false, "", "cancelled"]]))
+    h = hearer()
+    compare(service.runCliArgv(argv, "Forget Burning Crusade Anniversary", h.done), "")
+    answer(lastRun("targets"), Fixtures.text("targets-rm-preview"))
+    compare(service.confirmYes(), "")
+    var bound = lastRun("targets")
+    verify(bound.command.indexOf("--if-match") !== -1, launchLog())
+    answer(bound, Fixtures.text("targets-rm"))
+    compare(JSON.stringify(h.heard), JSON.stringify([[true, "Forgot Burning Crusade Anniversary", "ok"]]))
+    compare(service.lastResult.line, "Forgot Burning Crusade Anniversary")
+    // A preview that fails says its words.
+    answer(lastRun("status"), Fixtures.text("status-clients-missing"))
+    h = hearer()
+    service.runCliArgv(argv, "Forget Burning Crusade Anniversary", h.done)
+    answer(lastRun("targets"), failure("targets rm", "locked", "lock held", {}))
+    compare(JSON.stringify(h.heard), JSON.stringify([[false, "omaddons is busy. Another change is running. Try again in a moment.", "failed"]]))
+    // The binary turning too old while the sheet is open: the sheet goes, and says why.
+    h = hearer()
+    service.runCliArgv(argv, "Forget Burning Crusade Anniversary", h.done)
+    answer(lastRun("targets"), Fixtures.text("targets-rm-preview"))
+    verify(service.confirm !== null)
+    service.refresh()
+    answer(lastRun("status"), statusEnvelope(0, { "schema_version": "1.1" }))
+    compare(service.confirm, null)
+    compare(JSON.stringify(h.heard), JSON.stringify([[false, "omaddons is older than this panel needs", "failed"]]))
+  }
+
+  // The settings sheet's scan: its ask kept through a refresh queued after it, and its
+  // answer named by it.
+  function test_a_scan_from_settings_is_answered_by_its_ask() {
+    ready(0)
+    // A refresh holds the local lane, so the scan and a refresh after it queue.
+    service.refresh()
+    var held = lastRun("status")
+    var ask = service.rescan()
+    verify(ask > 0)
+    service.refresh()
+    var queued = service.queues.local.filter(function(q) { return q.resource === "status" })
+    compare(queued.length, 1)
+    compare([queued[0].template, queued[0].scanAsk, queued[0].priority], ["status_full", ask, "user"])
+    answer(held, statusEnvelope(0))
+    var scan = lastRun("status")
+    verify(scan !== held)
+    verify(scan.command.indexOf("--cached") === -1, "a full status: " + launchLog())
+    answer(scan, Fixtures.text("status-clients-full"))
+    compare(JSON.stringify(service.lastScan), JSON.stringify({ "ask": ask, "ok": true, "line": "" }))
+    // A scan that fails says so, by its ask.
+    var next = service.rescan()
+    compare(next, ask + 1)
+    lastRun("status").process.finish(1, failure("status", "io", "can't read", {}))
+    compare([service.lastScan.ask, service.lastScan.ok], [next, false])
+    verify(service.lastScan.line !== "")
+    // A background refresh queued over the player's scan keeps it the player's.
+    service.refresh()
+    held = lastRun("status")
+    var third = service.rescan()
+    service.request({ "resource": "status", "template": "status", "priority": "background", "label": "Refreshing" })
+    queued = service.queues.local.filter(function(q) { return q.resource === "status" })
+    compare([queued.length, queued[0].template, queued[0].scanAsk, queued[0].priority], [1, "status_full", third, "user"])
+    answer(held, statusEnvelope(0))
+  }
+
+  // The omaddons binary saved: whether it starts, from the first answer through it.
+  function test_a_binary_saved_is_checked_by_its_first_answer() {
+    ready(0)
+    ProcessRegistry.missingPrograms = ["/nonexistent/omaddons"]
+    service.applySettings({ "binary": "/nonexistent/omaddons" })
+    tryVerify(function() { return service.binaryCheck !== null }, 1000, "the missing binary is answered")
+    compare([service.binaryCheck.binary, service.binaryCheck.ok, service.binaryCheck.phase], ["/nonexistent/omaddons", false, "missing"])
+    ProcessRegistry.missingPrograms = []
+    service.applySettings({ "binary": "/opt/omaddons/omaddons" })
+    answer(lastRun("status"), statusEnvelope(0))
+    compare(JSON.stringify(service.binaryCheck), JSON.stringify({ "binary": "/opt/omaddons/omaddons", "ok": true,
+      "version": Versions.TOOL_VERSION, "phase": "ok", "text": "" }))
   }
 }

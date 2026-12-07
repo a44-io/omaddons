@@ -2991,9 +2991,13 @@ fn share_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
 /// (`config`), one changed through its template, read again, and a value the key refuses.
 #[cfg(test)]
 fn settings_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    // ubs:ignore — a canary to find leaks, not a credential
+    const TOKEN: &str = "ghp_fixture0123456789";
+    let log = tlog!();
+    // The canary never reaches the step log or its transcript.
+    log.secret(TOKEN);
     let home = Home::new(&["wow", "wow_classic_era"]);
-    let config = write_fixture(dir, "config", &home.exec(&fill(t, "config", &[])), 0);
-    let named = |env: &Value, key: &str| {
+    let setting = |env: &Value, key: &str| {
         env["data"]["settings"]
             .as_array()
             .unwrap()
@@ -3002,45 +3006,60 @@ fn settings_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
             .cloned()
             .unwrap_or(Value::Null)
     };
-    assert_eq!(
-        named(&config, "auto_backup")["source"],
-        "default",
-        "{config}"
+
+    log.step("omaddons' settings");
+    let config = plan_fixture(&log, &home, dir, "config", &fill(t, "config", &[]), 0);
+    log.assert_eq(
+        "auto_backup's source before",
+        &setting(&config, "auto_backup")["source"],
+        &Value::from("default"),
     );
-    let set = write_fixture(
+    let set = plan_fixture(
+        &log,
+        &home,
         dir,
         "config-set",
-        &home.exec(&fill(t, "config_backups", &[("value", "daily-copy")])),
+        &fill(t, "config_backups", &[("value", "daily-copy")]),
         0,
     );
-    assert_eq!(
-        (&set["data"]["name"], &set["data"]["value"]),
-        (&Value::from("auto_backup"), &Value::from("daily-copy")),
-        "{set}"
+    log.assert_eq(
+        "config set's name and value",
+        &(&set["data"]["name"], &set["data"]["value"]),
+        &(&Value::from("auto_backup"), &Value::from("daily-copy")),
     );
-    let after = write_fixture(dir, "config-after", &home.exec(&fill(t, "config", &[])), 0);
-    assert_eq!(
-        (
-            &named(&after, "auto_backup")["value"],
-            &named(&after, "auto_backup")["source"]
+    let after = plan_fixture(&log, &home, dir, "config-after", &fill(t, "config", &[]), 0);
+    log.assert_eq(
+        "auto_backup after",
+        &(
+            &setting(&after, "auto_backup")["value"],
+            &setting(&after, "auto_backup")["source"],
         ),
-        (&Value::from("daily-copy"), &Value::from("file")),
-        "{after}"
+        &(&Value::from("daily-copy"), &Value::from("file")),
     );
     // A value the key refuses is the CLI's to judge: a usage error, nothing written.
-    let refused = write_fixture(
+    let refused = plan_fixture(
+        &log,
+        &home,
         dir,
         "config-set-refused",
-        &home.exec(&fill(t, "config_interval", &[("value", "99")])),
+        &fill(t, "config_interval", &[("value", "99")]),
         2,
     );
-    assert_eq!(refused["error"]["code"], "usage", "{refused}");
+    log.assert_eq(
+        "a refused value's code",
+        &refused["error"]["code"],
+        &Value::from("usage"),
+    );
+
     // The Clients section: a client renamed by its key, its built-in name back, and the
     // default client chosen.
-    let status = write_fixture(
+    log.step("a client's name");
+    let status = plan_fixture(
+        &log,
+        &home,
         dir,
         "status-settings",
-        &home.exec(&fill(t, "status_full", &[])),
+        &fill(t, "status_full", &[]),
         0,
     );
     let retail = status["data"]["targets"]
@@ -3052,21 +3071,29 @@ fn settings_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         .unwrap();
     // Its key once registered, else its id: `targets.<id or key>` both name it.
     let key = retail["key"].as_str().unwrap_or("retail").to_owned();
-    let named = write_fixture(
+    let renamed = plan_fixture(
+        &log,
+        &home,
         dir,
         "config-client-name",
-        &home.exec(&fill(
+        &fill(
             t,
             "config_client_name",
             &[("target", &key), ("name", "My main")],
-        )),
+        ),
         0,
     );
-    assert_eq!(named["data"]["value"], "My main", "{named}");
-    let status = write_fixture(
+    log.assert_eq(
+        "the name set",
+        &renamed["data"]["value"],
+        &Value::from("My main"),
+    );
+    let status = plan_fixture(
+        &log,
+        &home,
         dir,
         "status-renamed",
-        &home.exec(&fill(t, "status", &[])),
+        &fill(t, "status", &[]),
         0,
     );
     let shown: Vec<&str> = status["data"]["targets"]
@@ -3075,74 +3102,148 @@ fn settings_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         .iter()
         .map(|c| c["display_name"].as_str().unwrap())
         .collect();
-    assert!(shown.contains(&"My main"), "{status}");
-    let builtin = write_fixture(
+    log.assert_eq(
+        "status shows the new name",
+        &shown.contains(&"My main"),
+        &true,
+    );
+    let builtin = plan_fixture(
+        &log,
+        &home,
         dir,
         "config-client-name-builtin",
-        &home.exec(&fill(
-            t,
-            "config_client_name",
-            &[("target", &key), ("name", "")],
-        )),
+        &fill(t, "config_client_name", &[("target", &key), ("name", "")]),
         0,
     );
-    assert_eq!(builtin["data"]["value"], "", "{builtin}");
-    let chosen = write_fixture(
+    log.assert_eq(
+        "the built-in name back",
+        &builtin["data"]["value"],
+        &Value::from(""),
+    );
+    let chosen = plan_fixture(
+        &log,
+        &home,
         dir,
         "targets-default",
-        &home.exec(&fill(t, "targets_default", &[("target", "era")])),
+        &fill(t, "targets_default", &[("target", "era")]),
         0,
     );
-    assert!(chosen["ok"] == true, "{chosen}");
+    log.assert_eq("the default chosen", &chosen["ok"], &Value::Bool(true));
 
-    // The GitHub section (omad-r0to): the gh login's token stored through a fake `gh`,
-    // the state `status` then reports, the token forgotten, and the state after. The
-    // token itself is in none of them.
-    // ubs:ignore — a canary to find leaks, not a credential
-    const TOKEN: &str = "ghp_fixture0123456789";
-    let bin = home.env.root().join("fake-bin");
-    fs::create_dir_all(&bin).unwrap();
-    common::exec::write_executable(
-        &bin.join("gh"),
+    // The GitHub section (omad-r0to, omad-8c50i.54): Use the gh login with no gh on
+    // PATH, with a gh logged out, and with one that prints no token; then the gh login's
+    // token stored through a fake `gh`, the state `status` then reports, the token
+    // forgotten, and the state after. The token itself is in none of them.
+    log.step("GitHub through gh");
+    let fake = |name: &str, script: &str| {
+        let bin = home.env.root().join(name);
+        fs::create_dir_all(&bin).unwrap();
+        if !script.is_empty() {
+            common::exec::write_executable(&bin.join("gh"), script);
+        }
+        bin.display().to_string()
+    };
+    let from_gh = |name: &str, path: &str, code: i32| {
+        let ran = log
+            .cmd(&home, &fill(t, "auth_from_gh", &[]))
+            .env("PATH", path)
+            .run();
+        let envelope = write_fixture(dir, name, &ran.run, code);
+        log.json(name, &envelope);
+        envelope
+    };
+    let refusals = [
+        (
+            "auth-from-gh-missing",
+            fake("no-gh", ""),
+            1,
+            "auth_required",
+        ),
+        (
+            "auth-from-gh-logged-out",
+            fake("gh-logged-out", "#!/bin/sh\nexit 1\n"),
+            1,
+            "auth_required",
+        ),
+        (
+            "auth-from-gh-not-a-token",
+            fake("gh-not-a-token", "#!/bin/sh\nprintf 'two words\\n'\n"),
+            2,
+            "usage",
+        ),
+    ];
+    for (name, path, code, error) in &refusals {
+        let refused = from_gh(name, path, *code);
+        log.assert_eq(
+            &format!("{name}: its code"),
+            &refused["error"]["code"],
+            &Value::from(*error),
+        );
+    }
+    let path = fake(
+        "fake-bin",
         &format!("#!/bin/sh\nprintf '%s\\n' '{TOKEN}'\n"),
     );
-    let path = bin.display().to_string();
-    let stored = home.exec_with(&fill(t, "auth_from_gh", &[]), &[("PATH", &path)]);
-    let stored = write_fixture(dir, "auth-from-gh", &stored, 0);
-    assert_eq!(
-        (&stored["data"]["configured"], &stored["data"]["source"]),
-        (&Value::Bool(true), &Value::from("file")),
-        "{stored}"
+    let stored = from_gh("auth-from-gh", &path, 0);
+    log.assert_eq(
+        "the gh login's token stored",
+        &(&stored["data"]["configured"], &stored["data"]["source"]),
+        &(&Value::Bool(true), &Value::from("file")),
     );
-    let status = write_fixture(
+    let status = plan_fixture(
+        &log,
+        &home,
         dir,
         "status-github-file",
-        &home.exec(&fill(t, "status", &[])),
+        &fill(t, "status", &[]),
         0,
     );
-    assert_eq!(status["data"]["github"]["source"], "file", "{status}");
-    let cleared = write_fixture(
+    log.assert_eq(
+        "status's token source once stored",
+        &status["data"]["github"]["source"],
+        &Value::from("file"),
+    );
+    let cleared = plan_fixture(
+        &log,
+        &home,
         dir,
         "auth-clear",
-        &home.exec(&fill(t, "auth_clear", &[])),
+        &fill(t, "auth_clear", &[]),
         0,
     );
-    assert_eq!(cleared["data"]["configured"], false, "{cleared}");
-    let status = write_fixture(
+    log.assert_eq(
+        "configured once cleared",
+        &cleared["data"]["configured"],
+        &Value::Bool(false),
+    );
+    let status = plan_fixture(
+        &log,
+        &home,
         dir,
         "status-github-none",
-        &home.exec(&fill(t, "status", &[])),
+        &fill(t, "status", &[]),
         0,
     );
-    assert_eq!(status["data"]["github"]["source"], "none", "{status}");
+    log.assert_eq(
+        "status's token source once cleared",
+        &status["data"]["github"]["source"],
+        &Value::from("none"),
+    );
     for name in [
+        "auth-from-gh-missing",
+        "auth-from-gh-logged-out",
+        "auth-from-gh-not-a-token",
         "auth-from-gh",
         "status-github-file",
         "auth-clear",
         "status-github-none",
     ] {
         let text = fs::read_to_string(dir.join(format!("{name}.json"))).unwrap();
-        assert!(!text.contains(TOKEN), "{name} holds the token");
+        log.assert_eq(
+            &format!("{name} holds the token"),
+            &text.contains(TOKEN),
+            &false,
+        );
     }
 }
 
@@ -3298,6 +3399,136 @@ fn clients_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         );
     }
     write_fixture(dir, "list-clients", &home.exec(&fill(t, "list", &[])), 0);
+
+    // The settings sheet's Clients rows (omad-8c50i.54): the missing client forgotten
+    // through its own problem's `targets rm` (Model.forgetAction), as the panel runs it,
+    // its dry run then the run bound to it; a scan that finds nothing new; and one that
+    // finds a client put in place since.
+    use common::trees::BattlenetRoot;
+    use support::{preview_of, standard};
+    let log = tlog!();
+    log.step("forget a missing client and scan");
+    let ids = |env: &Value| -> Vec<String> {
+        let mut ids: Vec<String> = env["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let missing = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "status-clients-missing",
+        &fill(t, "status", &[]),
+        0,
+    );
+    let gone = missing["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["missing"] == true)
+        .cloned()
+        .unwrap();
+    let forget: Vec<String> = gone["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["remediation"]["argv"].as_array())
+        .map(|argv| {
+            argv.iter()
+                .map(|a| a.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .find(|argv| argv.len() == 4 && argv[1] == "targets" && argv[2] == "rm")
+        .unwrap_or_default();
+    log.assert_eq(
+        "the missing client's forget",
+        &forget,
+        &vec![
+            "omaddons".to_owned(),
+            "targets".to_owned(),
+            "rm".to_owned(),
+            gone["id"].as_str().unwrap().to_owned(),
+        ],
+    );
+    // As Model.cliArgv builds them: the standard flags with progress, then the dry run's
+    // flag, or the preview's token.
+    let mut cli = standard(true);
+    cli.extend(forget[1..].iter().cloned());
+    let preview = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "targets-rm-preview",
+        &preview_of(cli.clone()),
+        0,
+    );
+    let token = preview["data"]["precondition"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    log.assert_eq(
+        "the preview is a dry run with a precondition",
+        &(&preview["data"]["dry_run"], token.starts_with("pc1:")),
+        &(&Value::Bool(true), true),
+    );
+    let at = standard(true).len();
+    let mut bound = cli;
+    bound.splice(at..at, ["--if-match".to_owned(), token]);
+    let forgot = plan_fixture(&log, &home, dir, "targets-rm", &bound, 0);
+    log.assert_eq(
+        "targets rm forgot it",
+        &(&forgot["data"]["id"], &forgot["data"]["dry_run"]),
+        &(&gone["id"], &Value::Bool(false)),
+    );
+    let full = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "status-clients-full",
+        &fill(t, "status_full", &[]),
+        0,
+    );
+    let known: Vec<String> = ids(&missing)
+        .into_iter()
+        .filter(|id| gone["id"] != id.as_str())
+        .collect();
+    log.assert_eq("a scan finds nothing new", &ids(&full), &known);
+    // A PTR installed through Battle.net since: its `.build.info` row and its folder.
+    BattlenetRoot::at(home.root.clone())
+        .product("wow")
+        .product("wow_classic")
+        .product("wow_classic_era")
+        .product("wowf")
+        .product("wowt")
+        .build();
+    let found = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "status-clients-found",
+        &fill(t, "status_full", &[]),
+        0,
+    );
+    let new: Vec<(String, bool)> = found["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| !known.iter().any(|id| c["id"] == id.as_str()))
+        .map(|c| (c["id"].as_str().unwrap().to_owned(), c["missing"] == true))
+        .collect();
+    log.assert_eq(
+        "a scan finds the PTR",
+        &new.iter().map(|c| c.1).collect::<Vec<_>>(),
+        &vec![false],
+    );
+    log.note(format!(
+        "status-clients-found lists {new:?} beside {known:?}"
+    ));
 }
 
 /// Retail, Mists Classic and Classic Era, Foo one release behind on Retail and Era, and
