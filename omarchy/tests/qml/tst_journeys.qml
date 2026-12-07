@@ -3035,8 +3035,8 @@ TestCase {
     log.compare(child("versionsHeader", page).title, "Versions on Classic Era", "Versions open on Classic Era")
     log.compare(page.page.versions.lines.map(function(l) {
       return [l.title, l.meta.split(" · ").slice(-1)[0], l.actions.map(function(a) { return a.text })]
-    }), [["v2", "not made for this client", ["Install this version"]], ["v1", "probably works here", ["Install this version"]]],
-      "v2, its newest, not made for it; v1, judged by its own files, probably works here")
+    }), [["v2", "not made for this client", ["Install this version"]], ["v1", "works here", ["Install this version"]]],
+      "v2, its newest, not made for it; v1, judged by its own release.json (omad-8c50i.79), works here")
     log.sees("Classic Era's Versions")
 
     log.step("v1 on Classic Era, previewed in the plan sheet, then No")

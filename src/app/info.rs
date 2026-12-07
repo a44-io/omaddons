@@ -155,9 +155,11 @@ pub struct ListedRelease {
     /// packs).
     pub assets: Vec<String>,
     /// For each selected client, how likely it is to load: `latest.compat`'s judgment
-    /// (the newest stable release's own, when it is listed), from what plans proved,
-    /// the archives' names and the catalog's families. No release metadata is read, so
-    /// an older release is never `declared`. A hint only: `install` verifies every TOC.
+    /// (the newest stable release's own, when it is listed), from what plans proved, the
+    /// release's own metadata, the archives' names and the catalog's families. Another
+    /// GitHub release's `release.json` is read where the memo does not hold it, at most
+    /// `INFO_RELEASES_METADATA_MAX` a listing, newest first, so it may be `declared`; a
+    /// release past that is judged without it. A hint only: `install` verifies every TOC.
     pub compat: std::collections::BTreeMap<String, LoadHint>,
 }
 
@@ -1152,6 +1154,33 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
         }
         Err(_) => BTreeMap::new(),
     };
+    // `--releases`: one listing request, then the `release.json` of the listed releases
+    // but the newest stable one, which `latest` judges (omad-8c50i.79), read before the
+    // cache is spent so what is read is remembered.
+    let listing = args
+        .releases
+        .then(|| listed_releases(&registry, &r, http.as_ref()));
+    let mut metadata_notes = Vec::new();
+    let metadata = match (&listing, &fetched) {
+        (Some(Ok(list)), fetched) => {
+            let newest_id = fetched
+                .as_ref()
+                .ok()
+                .and_then(|set| newest(set, Channel::Stable))
+                .map(|n| n.release_id.clone());
+            let others: Vec<&Release> = list
+                .iter()
+                .take(limit)
+                .filter(|l| {
+                    newest_id
+                        .as_deref()
+                        .is_none_or(|id| !same_release(id, &l.release_id))
+                })
+                .collect();
+            cache.release_metadata(&r, &others, &mut metadata_notes)
+        }
+        _ => BTreeMap::new(),
+    };
     // Before any error return: a remembered failure is worth keeping too.
     let remembered = cache.remember(&[]);
     warnings.extend(remembered.warnings);
@@ -1193,17 +1222,18 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
         }
         read.builds(own, &targets)
     });
-    // `--releases`: one listing request, judged client by client as `latest` is.
-    let (listed, listed_unavailable) = if args.releases {
-        let judged = Judged {
-            r: &r,
-            targets: &targets,
-            facts: &facts,
-            families,
-            latest: latest.as_ref(),
-        };
-        match listed_releases(&registry, &r, http.as_ref()) {
-            Ok(list) => (
+    // `--releases`: the listing, judged client by client as `latest` is.
+    let (listed, listed_unavailable) = match listing {
+        Some(Ok(list)) => {
+            let judged = Judged {
+                r: &r,
+                targets: &targets,
+                facts: &facts,
+                families,
+                latest: latest.as_ref(),
+                metadata: &metadata,
+            };
+            (
                 Some(Some(
                     list.into_iter()
                         .take(limit)
@@ -1211,15 +1241,15 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
                         .collect(),
                 )),
                 None,
-            ),
-            Err((reason, error)) => {
-                notes.extend(error.map(|e| format!("releases: {}", e.message)));
-                (Some(None), Some(ReleasesUnavailable { reason }))
-            }
+            )
         }
-    } else {
-        (None, None)
+        Some(Err((reason, error))) => {
+            notes.extend(error.map(|e| format!("releases: {}", e.message)));
+            (Some(None), Some(ReleasesUnavailable { reason }))
+        }
+        None => (None, None),
     };
+    notes.extend(metadata_notes);
     // `--changelog`: the releases newer than the oldest installed one, and the installed
     // release's own notes when that is the newest (so the first lists none).
     let (changelog, changelog_unavailable, installed_changelog) = if args.changelog {
@@ -1439,21 +1469,26 @@ struct Judged<'a> {
     families: &'a [Family],
     /// The newest stable release, judged from its own metadata.
     latest: Option<&'a Latest>,
+    /// Other listed releases as their own metadata describes them, by release id
+    /// ([`ReleaseCache::release_metadata`]).
+    metadata: &'a BTreeMap<String, Release>,
 }
 
 impl Judged<'_> {
     /// `release` as `--releases` lists it. The newest stable release keeps `latest`'s
     /// judgment, which read its metadata; any other is judged alone, as a stable release,
-    /// since how likely it is to load does not depend on its channel.
+    /// since how likely it is to load does not depend on its channel: by its own metadata
+    /// where it is known (omad-8c50i.79), else by what the listing names.
     fn listed(&self, release: Release) -> ListedRelease {
         let newest = self
             .latest
             .filter(|l| same_release(&l.release_id, &release.release_id));
+        let described = self.metadata.get(&release.release_id).unwrap_or(&release);
         let alone = ReleaseSet {
             r#ref: self.r.clone(),
             releases: vec![Release {
                 channel: Channel::Stable,
-                ..release.clone()
+                ..described.clone()
             }],
         };
         let compat = self
@@ -2213,12 +2248,14 @@ mod tests {
             asset_urls: None,
         };
         let r: Ref = "gh:o/r".parse().unwrap();
+        let metadata = BTreeMap::new();
         let judged = Judged {
             r: &r,
             targets: &targets,
             facts: &facts,
             families: &[],
             latest: Some(&latest),
+            metadata: &metadata,
         };
         let release = |tag: &str| Release {
             release_id: format!("gh:o/r@{tag}"),
@@ -2245,6 +2282,133 @@ mod tests {
                 (listed.release_id.as_str(), listed.compat[&id]),
                 (format!("gh:o/r@{tag}").as_str(), want),
                 "{tag}"
+            );
+        }
+    }
+
+    /// omad-8c50i.79: an older listed release is judged by its own `release.json` where
+    /// it is known, `declared` where it names the client and `unlikely` elsewhere; without
+    /// it, as the listing names it; and the newest keeps `latest`'s judgment either way.
+    #[test]
+    fn an_older_listed_release_is_judged_by_its_own_metadata_where_it_is_known() {
+        use crate::model::{Asset, AssetFlavor, AssetLocation, FlavorSource};
+
+        let client = |id: &str, family: Family, version: &str, interface: u32| {
+            let mut target = crate::engine::testing::target(&PathBuf::from(format!("/c/{id}")));
+            target.id = id.to_owned();
+            target.family = family;
+            target.version = version.parse().unwrap();
+            target.interface = interface;
+            target.refresh_rules(&RulesTable::builtin());
+            DiscoveredTarget {
+                target,
+                default_id: id.into(),
+                qualifier: "test".into(),
+                source: crate::discover::DiscoverySource::Scan,
+                not_launched_since: None,
+            }
+        };
+        let retail = client("retail", Family::Mainline, "12.1.5.70391", 120_105);
+        let era = client("era", Family::Vanilla, "1.15.9.70003", 11_509);
+        let cata = client("cata", Family::CataLegacy, "4.3.4.15595", 40_300);
+        let targets = [&cata, &era, &retail];
+        let facts = FactIndex::default();
+        let r: Ref = "gh:o/vuh".parse().unwrap();
+        // Release `tag` with one archive, Vuh.zip, declaring `flavors` (none: as listed).
+        let release = |tag: &str, flavors: &[(&str, u32)]| Release {
+            release_id: format!("gh:o/vuh@{tag}"),
+            version: tag.into(),
+            channel: Channel::Stable,
+            published_at: None,
+            assets: vec![Asset {
+                filename: "Vuh.zip".into(),
+                location: AssetLocation::Url("https://example.invalid/Vuh.zip".into()),
+                size: None,
+                expected_hash: None,
+                flavors: flavors
+                    .iter()
+                    .map(|(flavor, interface)| AssetFlavor {
+                        flavor: (*flavor).to_owned(),
+                        interface: Some(*interface),
+                        source: FlavorSource::ReleaseJson,
+                    })
+                    .collect(),
+                name_flavors: Vec::new(),
+                nolib: false,
+            }],
+            changelog_url: None,
+            notes: None,
+            name_hint: None,
+            revision: None,
+        };
+        let latest = Latest {
+            version: "v3".into(),
+            release_id: "gh:o/vuh@v3".into(),
+            channel: Channel::Stable,
+            flavors: Vec::new(),
+            targets: vec!["retail".into()],
+            // A plan proved it does not load on cata: no metadata says so.
+            compat: [
+                ("cata".to_owned(), LoadHint::Blocked),
+                ("era".to_owned(), LoadHint::Unlikely),
+                ("retail".to_owned(), LoadHint::Declared),
+            ]
+            .into(),
+            older_releases: BTreeMap::new(),
+            asset_urls: None,
+        };
+        let metadata: BTreeMap<String, Release> = [
+            (
+                "gh:o/vuh@v2".to_owned(),
+                release("v2", &[("classic", 11_509)]),
+            ),
+            (
+                "gh:o/vuh@v1".to_owned(),
+                release("v1", &[("mainline", 110_002)]),
+            ),
+        ]
+        .into();
+        let judged = Judged {
+            r: &r,
+            targets: &targets,
+            facts: &facts,
+            families: &[],
+            latest: Some(&latest),
+            metadata: &metadata,
+        };
+        let verdicts = |tag: &str| {
+            let listed = judged.listed(release(tag, &[]));
+            (
+                listed.assets,
+                ["cata", "era", "retail"].map(|id| listed.compat.get(id).copied()),
+            )
+        };
+        let hint = |h: LoadHint| Some(h);
+        let (u, d, l) = (LoadHint::Unlikely, LoadHint::Declared, LoadHint::Likely);
+        // [tag, what it is, its verdicts on cata, era and retail]
+        let cases = [
+            (
+                "v3",
+                "the newest: latest's judgment",
+                [hint(LoadHint::Blocked), hint(u), hint(d)],
+            ),
+            (
+                "v2",
+                "its release.json names Classic Era alone",
+                [hint(u), hint(d), hint(u)],
+            ),
+            (
+                "v1",
+                "its release.json names retail alone",
+                [hint(u), hint(u), hint(d)],
+            ),
+            ("v0", "none known: as listed", [hint(l), hint(l), hint(l)]),
+        ];
+        for (tag, what, want) in cases {
+            assert_eq!(
+                verdicts(tag),
+                (vec!["Vuh.zip".to_owned()], want),
+                "{tag}: {what}"
             );
         }
     }

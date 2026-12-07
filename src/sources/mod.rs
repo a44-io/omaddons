@@ -334,6 +334,20 @@ pub trait Source: Send + Sync {
         None
     }
 
+    /// The release tagged `tag` of `r` as its own metadata describes it, each archive with
+    /// the clients it declares: GitHub's `release.json`, one download and no REST
+    /// request. `Ok(None)` when it publishes none that can be read; `None` when the
+    /// source keeps no such metadata apart from what it lists (omad-8c50i.79).
+    fn release_metadata(
+        &self,
+        r: &Ref,
+        tag: &str,
+        http: &dyn Http,
+    ) -> Option<Result<Option<Release>>> {
+        let _ = (r, tag, http);
+        None
+    }
+
     /// [`Source::fetch`], calling `answered` as each wish is answered (fetch progress).
     /// By default every wish is reported once the batch is back; a source that answers
     /// wishes one at a time reports each as it comes.
@@ -417,6 +431,15 @@ impl<S: Source> Source for std::sync::Arc<S> {
 
     fn releases(&self, r: &Ref, http: &dyn Http) -> Option<Result<Vec<Release>>> {
         S::releases(self, r, http)
+    }
+
+    fn release_metadata(
+        &self,
+        r: &Ref,
+        tag: &str,
+        http: &dyn Http,
+    ) -> Option<Result<Option<Release>>> {
+        S::release_metadata(self, r, tag, http)
     }
 }
 

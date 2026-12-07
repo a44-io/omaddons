@@ -16,7 +16,7 @@ use std::path::Path;
 
 use common::addons::toc;
 use common::home::Home;
-use common::http::{Asset, fixture, gh_latest, gh_release_v};
+use common::http::{Asset, fixture, gh_feed, gh_latest, gh_release_v};
 use common::netlog::net_log;
 use common::tlog::{Ran, TestLog, tlog};
 use serde_json::{Value, json};
@@ -127,6 +127,18 @@ fn previewed_release_id(log: &TestLog, home: &Home, client: &str, version: &str,
     ran.data()["approval"]["selection"][0]["release_id"].clone()
 }
 
+/// The tags whose `release.json` the home has downloaded so far, in order.
+fn release_jsons(home: &Home) -> Value {
+    json!(
+        net_log(home)
+            .entries
+            .iter()
+            .filter(|e| e.path.ends_with("/release.json"))
+            .filter_map(|e| e.path.rsplit('/').nth(1).map(str::to_owned))
+            .collect::<Vec<_>>()
+    )
+}
+
 /// What `releases` lists, as `(version, channel, release id, assets, compat)`.
 fn listed(data: &Value) -> Vec<Value> {
     data["releases"]
@@ -162,13 +174,14 @@ fn github_releases_are_listed_from_one_request_judged_per_client_and_installable
         &data["latest"]["compat"],
         &json!({"classic": "declared", "retail": "declared"}),
     );
+    // The beta and the older build are judged by their own release.json (omad-8c50i.79).
     log.assert_eq(
-        "newest first: the beta, the latest with latest's judgment, the older mists build",
+        "newest first: the beta for retail, the latest with latest's judgment, the older mists build",
         &json!(listed(data)),
         &json!([
-            ["v3", "beta", "gh:o/foo@v3", ["Foo-v3.zip"], {"classic": "likely", "retail": "likely"}],
+            ["v3", "beta", "gh:o/foo@v3", ["Foo-v3.zip"], {"classic": "unlikely", "retail": "declared"}],
             ["v2", "stable", "gh:o/foo@v2", ["Foo-v2.zip"], {"classic": "declared", "retail": "declared"}],
-            ["v1", "stable", "gh:o/foo@v1", ["Foo-v1-mists.zip"], {"classic": "likely", "retail": "unlikely"}],
+            ["v1", "stable", "gh:o/foo@v1", ["Foo-v1-mists.zip"], {"classic": "declared", "retail": "unlikely"}],
         ]),
     );
     log.assert_eq(
@@ -190,9 +203,26 @@ fn github_releases_are_listed_from_one_request_judged_per_client_and_installable
     assert!(data.get("releases_unavailable").is_none(), "{data}");
     let requests = net_log(&home);
     log.assert_eq(
-        "one listing request",
-        &requests.count("api.github.com", "rest-releases"),
-        &1,
+        "one listing request; the latest's release.json, then v3's and v1's",
+        &json!([
+            requests.count("api.github.com", "rest-releases"),
+            release_jsons(&home),
+        ]),
+        &json!([1, ["v2", "v3", "v1"]]),
+    );
+
+    log.step("listed again: what each release.json said is remembered");
+    let again = json(&log, &home, &["info", REF, "--releases"]);
+    again.ok();
+    log.assert_eq(
+        "the same verdicts",
+        &json!(listed(again.data())),
+        &json!(listed(data)),
+    );
+    log.assert_eq(
+        "no release.json read again",
+        &release_jsons(&home),
+        &json!(["v2", "v3", "v1"]),
     );
 
     log.step("info without --releases leaves both keys out");
@@ -415,5 +445,258 @@ fn wowace_lists_its_stable_tags_newest_first_each_installable_as_listed() {
         "latest only",
         &pegged.data()["releases_unavailable"],
         &json!({"reason": "source_lists_latest_only"}),
+    );
+}
+
+const VUH: &str = "https://github.com/o/vuh";
+
+/// Serves `gh:o/vuh`'s `releases`, newest first, as `(tag, flavor, interface)`: each
+/// release's zip and `release.json` (none, a 404, for a flavor of `""`), the first as
+/// the latest, and GitHub's REST listing of them all.
+fn publish_vuh(scenario: &Path, releases: &[(&str, &str, u32)]) {
+    let mut listed = Vec::new();
+    for (i, (tag, flavor, interface)) in releases.iter().enumerate() {
+        let download = format!("{VUH}/releases/download/{tag}");
+        if flavor.is_empty() {
+            fixture(
+                scenario,
+                &format!("no-release-json-{tag}"),
+                &format!("{download}/release.json"),
+                404,
+                &[],
+                None,
+            );
+        } else {
+            let text = toc(&interface.to_string(), &[&format!("## Version: {tag}")]);
+            let flavors = [(*flavor, *interface)];
+            let assets: [Asset<'_>; 1] =
+                [("Vuh.zip", &flavors, vec![("Vuh/Vuh.toc", text.as_str())])];
+            gh_release_v(scenario, VUH, tag, &assets);
+        }
+        listed.push(json!({
+            "tag_name": tag,
+            "prerelease": false,
+            "draft": false,
+            "published_at": format!("2026-11-{:02}T00:00:00Z", 20 - i),
+            "assets": [
+                {"name": "release.json", "browser_download_url": format!("{download}/release.json")},
+                {"name": "Vuh.zip", "browser_download_url": format!("{download}/Vuh.zip")},
+            ],
+        }));
+    }
+    gh_latest(scenario, VUH, releases[0].0);
+    fixture(
+        scenario,
+        "rest-listing-o-vuh",
+        "https://api.github.com/repos/o/vuh/releases?per_page=20",
+        200,
+        &[("x-ratelimit-remaining", "59")],
+        Some(&Value::from(listed).to_string()),
+    );
+}
+
+/// Each listed release's verdict on every client, as `(version, compat)`.
+fn verdicts(data: &Value) -> Value {
+    json!(
+        data["releases"]
+            .as_array()
+            .unwrap_or_else(|| panic!("releases is a list: {data}")) // ubs:ignore — the test's own failure
+            .iter()
+            .map(|r| json!([r["version"], r["compat"]]))
+            .collect::<Vec<_>>()
+    )
+}
+
+/// omad-8c50i.79: on Retail, Classic Era and a 4.3.4 server, `gh:o/vuh`'s v2 (its newest,
+/// for retail) keeps latest's judgment and v1 is judged by its own release.json, which
+/// declares Classic Era alone; the look-back `info` makes for Classic Era read it, so
+/// listing reads it no more, and a second listing reads nothing. `--offline` lists
+/// nothing, as before, with no warning and no request.
+#[test]
+fn an_older_github_release_is_judged_on_each_client_by_its_own_release_json() {
+    let log = tlog!();
+    log.step("home: Retail, Classic Era and a 4.3.4 server; v2 for retail, v1 for Classic Era");
+    let mut home = Home::new(&["wow", "wow_classic_era"]);
+    let cata = common::home::legacy(&mut home, "wow-434", (4, 3, 4, 15_595));
+    log.assert_eq("the 4.3.4 client", &cata.as_str(), &"cata");
+    publish_vuh(
+        &home.http,
+        &[("v2", "mainline", 120_105), ("v1", "classic", 11_509)],
+    );
+    // The look-back info makes on Classic Era: the feed, then v1's prerelease check.
+    gh_feed(
+        &home.http,
+        VUH,
+        &[
+            ("v2", "<p>For retail.</p>"),
+            ("v1", "<p>For Classic Era.</p>"),
+        ],
+        None,
+    );
+    fixture(
+        &home.http,
+        "rest-o-vuh-v1",
+        "https://api.github.com/repos/o/vuh/releases/tags/v1",
+        200,
+        &[("x-ratelimit-remaining", "58")],
+        Some(
+            &json!({"tag_name": "v1", "prerelease": false, "draft": false, "assets": []})
+                .to_string(),
+        ),
+    );
+
+    log.step("info --releases");
+    let ran = json(&log, &home, &["info", "gh:o/vuh", "--releases"]);
+    ran.ok();
+    log.json("releases", &ran.data()["releases"]);
+    log.assert_eq(
+        "v2 as latest judges it; v1 declared on Classic Era alone",
+        &verdicts(ran.data()),
+        &json!([
+            ["v2", {"cata": "unlikely", "era": "unlikely", "retail": "declared"}],
+            ["v1", {"cata": "unlikely", "era": "declared", "retail": "unlikely"}],
+        ]),
+    );
+    log.assert_eq("no warning", &ran.warnings(), &Vec::<String>::new());
+    log.assert_eq(
+        "v2's release.json for latest, v1's once, by the look-back",
+        &release_jsons(&home),
+        &json!(["v2", "v1"]),
+    );
+
+    log.step("listed again: nothing read");
+    let before = net_log(&home).len();
+    let again = json(&log, &home, &["info", "gh:o/vuh", "--releases"]);
+    again.ok();
+    log.assert_eq(
+        "the same verdicts",
+        &verdicts(again.data()),
+        &verdicts(ran.data()),
+    );
+    let looked: Vec<String> = net_log(&home).entries[before..]
+        .iter()
+        .map(|e| e.path.clone())
+        .filter(|p| {
+            p.ends_with("/release.json")
+                || p.ends_with("releases.atom")
+                || p.contains("/releases/tags/")
+        })
+        .collect();
+    log.assert_eq(
+        "no release.json, feed or tag check: the listing's verdicts from the memo",
+        &looked,
+        &Vec::<String>::new(),
+    );
+
+    log.step("--offline lists nothing, as before");
+    let before = net_log(&home).len();
+    let offline = json(
+        &log,
+        &home,
+        &["info", "gh:o/vuh", "--releases", "--offline"],
+    );
+    offline.ok();
+    // The one warning is any offline info's: `latest` answered from the memo.
+    log.assert_eq(
+        "releases, why, warnings",
+        &json!([
+            &offline.data()["releases"],
+            &offline.data()["releases_unavailable"],
+            offline.warnings()
+        ]),
+        &json!([null, {"reason": "offline"}, ["stale_check"]]),
+    );
+    log.assert_eq("no request", &net_log(&home).len(), &before);
+}
+
+/// omad-8c50i.79: a listing reads at most `INFO_RELEASES_METADATA_MAX` (5) release.json
+/// files, newest first among those not remembered; the rest are judged as listed, and the
+/// next listing reads them. A release that publishes none (a 404) is judged as listed,
+/// remembered, and not asked again; `--refresh` reads again, as many.
+#[test]
+fn a_listing_reads_at_most_five_release_jsons_newest_first_and_the_next_reads_on() {
+    let log = tlog!();
+    log.step("home: Retail; v8 newest, v7 to v1 older, all for retail, v5 with no release.json");
+    let home = Home::new(&["wow"]);
+    let mut releases = vec![];
+    for n in (1..=8).rev() {
+        let tag: &'static str = Box::leak(format!("v{n}").into_boxed_str());
+        releases.push((tag, if n == 5 { "" } else { "mainline" }, 120_105_u32));
+    }
+    publish_vuh(&home.http, &releases);
+    let compat = |hint: &str| json!({"retail": hint});
+
+    log.step("the first listing reads v7 to v3");
+    let first = json(&log, &home, &["info", "gh:o/vuh", "--releases"]);
+    first.ok();
+    log.assert_eq(
+        "v8 as latest judges it; v7, v6, v4 and v3 by their own; v5, v2 and v1 as listed",
+        &verdicts(first.data()),
+        &json!([
+            ["v8", compat("declared")],
+            ["v7", compat("declared")],
+            ["v6", compat("declared")],
+            ["v5", compat("likely")],
+            ["v4", compat("declared")],
+            ["v3", compat("declared")],
+            ["v2", compat("likely")],
+            ["v1", compat("likely")],
+        ]),
+    );
+    log.assert_eq("no warning", &first.warnings(), &Vec::<String>::new());
+    log.assert_eq(
+        "the latest's, then five, newest first",
+        &release_jsons(&home),
+        &json!(["v8", "v7", "v6", "v5", "v4", "v3"]),
+    );
+
+    log.step("the next listing reads v2 and v1, nothing it read before");
+    let second = json(&log, &home, &["info", "gh:o/vuh", "--releases"]);
+    second.ok();
+    let all = json!([
+        ["v8", compat("declared")],
+        ["v7", compat("declared")],
+        ["v6", compat("declared")],
+        ["v5", compat("likely")],
+        ["v4", compat("declared")],
+        ["v3", compat("declared")],
+        ["v2", compat("declared")],
+        ["v1", compat("declared")],
+    ]);
+    log.assert_eq("every one judged but v5", &verdicts(second.data()), &all);
+    log.assert_eq(
+        "v2 and v1 only",
+        &release_jsons(&home),
+        &json!(["v8", "v7", "v6", "v5", "v4", "v3", "v2", "v1"]),
+    );
+
+    log.step("a third listing reads nothing");
+    let third = json(&log, &home, &["info", "gh:o/vuh", "--releases"]);
+    third.ok();
+    log.assert_eq("the same", &verdicts(third.data()), &all);
+    log.assert_eq(
+        "no release.json",
+        &release_jsons(&home),
+        &json!(["v8", "v7", "v6", "v5", "v4", "v3", "v2", "v1"]),
+    );
+
+    log.step("--refresh reads again, five at most");
+    let refreshed = json(
+        &log,
+        &home,
+        &["info", "gh:o/vuh", "--releases", "--refresh"],
+    );
+    refreshed.ok();
+    log.assert_eq(
+        "the latest's again, then v7 to v3",
+        &release_jsons(&home),
+        &json!([
+            "v8", "v7", "v6", "v5", "v4", "v3", "v2", "v1", "v8", "v7", "v6", "v5", "v4", "v3"
+        ]),
+    );
+    log.assert_eq(
+        "v2 and v1 as remembered: --refresh reads what it may and keeps the rest",
+        &verdicts(refreshed.data()),
+        &all,
     );
 }

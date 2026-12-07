@@ -223,6 +223,15 @@ expression: "(politeness, REGISTRY)"
       "unit": "count",
       "config_key": null,
       "notes": "Consecutive releases declaring the same other clients after which a look-back stops (one track)"
+    },
+    {
+      "name": "INFO_RELEASES_METADATA_MAX",
+      "value": {
+        "count": 5
+      },
+      "unit": "count",
+      "config_key": null,
+      "notes": "Listed GitHub releases whose release.json one info --releases reads to judge them, among those not remembered (one download each)"
     }
   ],
   [

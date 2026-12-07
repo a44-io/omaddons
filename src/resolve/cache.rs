@@ -18,10 +18,12 @@ use serde::Serialize;
 use super::select::{declares_client, newest};
 use crate::error::{Result, Suggestion, Warning, WarningCode};
 use crate::limits::RELEASE_MEMO_MAX_ENTRIES;
-use crate::model::{Actor, Channel, Ref, ReleaseSet};
+use crate::model::{Actor, Channel, Ref, Release, ReleaseSet};
 use crate::net::{Http, run_bounded};
 use crate::output::{Phase, ProgressSink, Subject, count, trace};
-use crate::politeness::{MAX_CONCURRENT_REQUESTS, SOURCE_RECHECK_MIN_INTERVAL};
+use crate::politeness::{
+    INFO_RELEASES_METADATA_MAX, MAX_CONCURRENT_REQUESTS, SOURCE_RECHECK_MIN_INTERVAL,
+};
 use crate::sources::{SourceId, SourceRegistry, Wanted, fetch_once_reporting};
 use crate::state::memo::{self, CandidateFact, FactIndex, MemoEntry, ReleaseMemo, TukuiList};
 use crate::state::paths::Paths;
@@ -687,6 +689,108 @@ impl<'a> ReleaseCache<'a> {
         lock(&self.learned)
             .look_back_seen(r, channel, family, newest)
             .or_else(|| self.memo.look_back_seen(r, channel, family, newest))
+    }
+
+    /// What `listed` releases of `r` (newest first, as a listing gives them) declare in
+    /// their own metadata, GitHub's `release.json` (omad-8c50i.79), by release id. What
+    /// this run read, else the memo's whatever its age, or the release a remembered
+    /// look-back found (`--refresh` reads first), else read from the source in order, at
+    /// most [`INFO_RELEASES_METADATA_MAX`] reads, each remembered, a release that
+    /// publishes none too. Offline nothing is read, and a failed read stops the reads with
+    /// a note: what is not read is what is remembered, or nothing. A release with none is
+    /// left out.
+    pub fn release_metadata(
+        &self,
+        r: &Ref,
+        listed: &[&Release],
+        notes: &mut Vec<String>,
+    ) -> BTreeMap<String, Release> {
+        let mut found = BTreeMap::new();
+        let Some(source) = self.registry.get(SourceId::of(r)) else {
+            return found;
+        };
+        let mut reads = 0;
+        // No more reads: the source keeps no such metadata, or a read failed.
+        let mut stopped = false;
+        for release in listed {
+            let key = memo::metadata_key(r, &release.version);
+            let remembered = || {
+                self.memo
+                    .release_metadata
+                    .get(&key)
+                    .map(|m| m.release.clone())
+                    .or_else(|| self.looked_back(r, &release.version).map(Some))
+            };
+            // Its own statement: the guard is dropped before `looked_back` locks again.
+            let read_now = lock(&self.learned)
+                .release_metadata
+                .get(&key)
+                .map(|m| m.release.clone());
+            let known = read_now.or_else(|| {
+                (self.policy != Freshness::Refresh)
+                    .then(remembered)
+                    .flatten()
+            });
+            let mut keep = |known: Option<Release>| {
+                found.extend(known.map(|m| (release.release_id.clone(), m)));
+            };
+            if let Some(known) = known {
+                keep(known);
+                continue;
+            }
+            // Not read now: what is remembered, as `--refresh` keeps past its reads.
+            if stopped
+                || self.policy == Freshness::OfflineOnly
+                || reads >= INFO_RELEASES_METADATA_MAX
+            {
+                keep(remembered().flatten());
+                continue;
+            }
+            reads += 1;
+            match source.release_metadata(r, &release.version, self.http) {
+                None => {
+                    stopped = true;
+                    keep(remembered().flatten());
+                }
+                Some(Ok(read)) => {
+                    keep(read.clone());
+                    lock(&self.learned).release_metadata.insert(
+                        key,
+                        memo::ReleaseMetadataMemo {
+                            release: read,
+                            at: self.now,
+                        },
+                    );
+                }
+                Some(Err(error)) => {
+                    notes.push(format!(
+                        "release metadata of {}: {}",
+                        release.release_id, error.message
+                    ));
+                    stopped = true;
+                    keep(remembered().flatten());
+                }
+            }
+        }
+        found
+    }
+
+    /// The release of `r` tagged `tag` that a look-back of this run or the memo found:
+    /// its `release.json`, read then.
+    fn looked_back(&self, r: &Ref, tag: &str) -> Option<Release> {
+        let identity = r.identity();
+        let learned = lock(&self.learned);
+        learned
+            .look_backs
+            .values()
+            .chain(self.memo.look_backs.values())
+            .filter_map(|m| m.look_back.found.as_ref())
+            .filter(|set| set.r#ref.identity() == identity)
+            .flat_map(|set| &set.releases)
+            .find(|found| {
+                crate::model::split_release_id(&found.release_id).is_some_and(|(_, t)| t == tag)
+            })
+            .cloned()
     }
 
     /// The memo entry of `r` on `channel` as this run knows it: fetched in this run,

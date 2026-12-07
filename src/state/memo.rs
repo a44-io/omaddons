@@ -40,6 +40,21 @@ pub struct ReleaseMemo {
     /// release is the one they were made against.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub look_backs: BTreeMap<String, LookBackMemo>,
+    /// What listed releases' own metadata declares, by [`metadata_key`] (`gh:o/vuh@v1`):
+    /// the `release.json` `info --releases` read to judge them (omad-8c50i.79). Believed
+    /// whatever its age, as a published release's files are; `--refresh` reads again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub release_metadata: BTreeMap<String, ReleaseMetadataMemo>,
+}
+
+/// One listed release's own metadata, as its source publishes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReleaseMetadataMemo {
+    /// The release as its metadata describes it, each archive with the clients it
+    /// declares; `None` when it publishes none that can be read.
+    pub release: Option<Release>,
+    #[schemars(schema_with = "crate::contract::schema::timestamp")]
+    pub at: Timestamp,
 }
 
 /// One look-back's answer for a ref, channel and client family.
@@ -51,6 +66,12 @@ pub struct LookBackMemo {
     pub look_back: crate::sources::LookBack,
     #[schemars(schema_with = "crate::contract::schema::timestamp")]
     pub at: Timestamp,
+}
+
+/// The memo key of the metadata of `r`'s release tagged `tag`: the ref's identity (as
+/// refs compare, whatever case it was typed in), `@`, the tag.
+pub fn metadata_key(r: &Ref, tag: &str) -> String {
+    format!("{}@{tag}", r.identity())
 }
 
 /// The memo key of a look-back for `family`'s clients.
@@ -93,7 +114,8 @@ impl Versioned for ReleaseMemo {
     /// 1.1: each verdict records the judge it was made under (`judge`), and GitHub
     /// look-backs are remembered (`look_backs`). A 1.0 reader ignores both.
     /// 1.2: each entry remembers when this machine first saw its newest releases
-    /// (`seen_releases`). A 1.1 reader ignores it.
+    /// (`seen_releases`), and listed releases' own metadata is remembered
+    /// (`release_metadata`). A 1.1 reader ignores both.
     const CURRENT: SchemaVersion = SchemaVersion::new(1, 2);
 }
 
@@ -642,6 +664,14 @@ impl ReleaseMemo {
                 }
             }
         }
+        for (key, read) in newer.release_metadata {
+            match self.release_metadata.get(&key) {
+                Some(kept) if kept.at > read.at => {}
+                _ => {
+                    self.release_metadata.insert(key, read);
+                }
+            }
+        }
     }
 
     /// Keeps at most `max` entries and `max` candidate facts, dropping the oldest.
@@ -673,6 +703,18 @@ impl ReleaseMemo {
             let excess = self.look_backs.len() - max;
             for (_, key) in by_age.into_iter().take(excess) {
                 self.look_backs.remove(&key);
+            }
+        }
+        if self.release_metadata.len() > max {
+            let mut by_age: Vec<(Timestamp, String)> = self
+                .release_metadata
+                .iter()
+                .map(|(key, m)| (m.at, key.clone()))
+                .collect();
+            by_age.sort();
+            let excess = self.release_metadata.len() - max;
+            for (_, key) in by_age.into_iter().take(excess) {
+                self.release_metadata.remove(&key);
             }
         }
     }

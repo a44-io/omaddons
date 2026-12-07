@@ -261,6 +261,31 @@ impl Source for GithubSource {
                 }),
         )
     }
+
+    /// `tag`'s `release.json` (github.com, no REST): the release it lists, or `None` for
+    /// a tag that publishes none, or one that cannot be read or named in a download path.
+    fn release_metadata(
+        &self,
+        r: &Ref,
+        tag: &str,
+        http: &dyn Http,
+    ) -> Option<Result<Option<Release>>> {
+        let Ref::GitHub { owner, repo } = r else {
+            return None;
+        };
+        if !valid_tag(tag) {
+            return Some(Ok(None));
+        }
+        let base = format!("https://github.com/{owner}/{repo}");
+        Some(release_json(&base, tag, http).map(|read| {
+            read.ok().and_then(|manifest| {
+                release_set(&Wanted::stable(r.clone()), &base, tag, &manifest)
+                    .releases
+                    .into_iter()
+                    .next()
+            })
+        }))
+    }
 }
 
 impl GithubSource {

@@ -6808,8 +6808,10 @@ describe("an addon page's Versions", () => {
 
   test("the releases reduce newest first, each with its channel and a hint per client", () => {
     const info = M.reduceInfo(fixture("versions-releases"))
-    expect(info.releases.map((r) => [r.version, r.channel, r.compat.retail])).toEqual([["v3", "beta", "likely"],
-      ["v2", "stable", "verified"], ["v1", "stable", "likely"]])
+    // The newest stable release keeps latest's verdict; the others are judged by their own
+    // release.json, which declares Retail (omad-8c50i.79).
+    expect(info.releases.map((r) => [r.version, r.channel, r.compat.retail])).toEqual([["v3", "beta", "declared"],
+      ["v2", "stable", "verified"], ["v1", "stable", "declared"]])
     expect(info.releasesWhy).toBe("")
     // A read without --releases has none.
     expect(M.reduceInfo(fixture("changelog")).releases).toBeNull()
@@ -6831,9 +6833,9 @@ describe("an addon page's Versions", () => {
       ["channel", "Follow stable releases", "newest listed: v2", [], "update_channel"],
       ["channel", "Follow betas", "newest listed: v3", ["following"], ""],
       ["channel", "Follow alphas", "none listed", [], "update_channel"],
-      ["release", "v3", "1 Nov 2026 · beta releases · probably works here", ["installed"], ""],
+      ["release", "v3", "1 Nov 2026 · beta releases · works here", ["installed"], ""],
       ["release", "v2", "1 Nov 2026 · works here", [], "install_version"],
-      ["release", "v1", "1 Nov 2026 · probably works here", [], "install_version"],
+      ["release", "v1", "1 Nov 2026 · works here", [], "install_version"],
     ])
     // The cursor walks them after the client line.
     expect(p.lines.map((l) => l.index === undefined ? "client" : l.index)).toEqual(["client", 1, 2, 3, 4, 5, 6])

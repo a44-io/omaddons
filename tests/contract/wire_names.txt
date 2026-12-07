@@ -1099,6 +1099,10 @@ enum file:release_memo look_backs{}.found.releases[].assets[].flavors[].source r
 enum file:release_memo look_backs{}.found.releases[].assets[].location<untagged=deferred>.deferred.source curseforge,git,github,local,tukui,url,wago,wowace,wowi
 enum file:release_memo look_backs{}.found.releases[].assets[].name_flavors[] bcc,cata,cata_legacy,classic,classic_any,forever,mainline,mists,mists_legacy,tbc_legacy,titan,vanilla_legacy,wrath,wrath_legacy
 enum file:release_memo look_backs{}.found.releases[].channel alpha,beta,stable
+enum file:release_memo release_metadata{}.release.assets[].flavors[].source release_json,source_list
+enum file:release_memo release_metadata{}.release.assets[].location<untagged=deferred>.deferred.source curseforge,git,github,local,tukui,url,wago,wowace,wowi
+enum file:release_memo release_metadata{}.release.assets[].name_flavors[] bcc,cata,cata_legacy,classic,classic_any,forever,mainline,mists,mists_legacy,tbc_legacy,titan,vanilla_legacy,wrath,wrath_legacy
+enum file:release_memo release_metadata{}.release.channel alpha,beta,stable
 enum file:repair_journal <type=prepared>.actor agent,human,widget
 enum file:repair_journal <type=prepared>.fixes[].kind chmod,delegate,flatten,quarantine,suspend,write
 enum file:repair_journal <type=prepared>.kind repair,undo
@@ -3570,6 +3574,55 @@ file release_memo look_backs{}.ruled_out array!
 file release_memo look_backs{}.ruled_out[] array min_items=2 max_items=2
 file release_memo look_backs{}.ruled_out[][0] string
 file release_memo look_backs{}.ruled_out[][1] string
+file release_memo release_metadata object
+file release_memo release_metadata{} object
+file release_memo release_metadata{}.at string!
+file release_memo release_metadata{}.release object?!
+file release_memo release_metadata{}.release.assets array!
+file release_memo release_metadata{}.release.assets[] object
+file release_memo release_metadata{}.release.assets[].expected_hash object?!
+file release_memo release_metadata{}.release.assets[].expected_hash<untagged=md5> variant
+file release_memo release_metadata{}.release.assets[].expected_hash<untagged=md5>.md5 string!
+file release_memo release_metadata{}.release.assets[].expected_hash<untagged=sha256> variant
+file release_memo release_metadata{}.release.assets[].expected_hash<untagged=sha256>.sha256 string!
+file release_memo release_metadata{}.release.assets[].filename string!
+file release_memo release_metadata{}.release.assets[].flavors array!
+file release_memo release_metadata{}.release.assets[].flavors[] object
+file release_memo release_metadata{}.release.assets[].flavors[].flavor string!
+file release_memo release_metadata{}.release.assets[].flavors[].interface integer?! minimum=0
+file release_memo release_metadata{}.release.assets[].flavors[].source string
+file release_memo release_metadata{}.release.assets[].location object!
+file release_memo release_metadata{}.release.assets[].location<untagged=deferred> variant
+file release_memo release_metadata{}.release.assets[].location<untagged=deferred>.deferred object!
+file release_memo release_metadata{}.release.assets[].location<untagged=deferred>.deferred.key string!
+file release_memo release_metadata{}.release.assets[].location<untagged=deferred>.deferred.source string!
+file release_memo release_metadata{}.release.assets[].location<untagged=git_checkout> variant
+file release_memo release_metadata{}.release.assets[].location<untagged=git_checkout>.git_checkout object!
+file release_memo release_metadata{}.release.assets[].location<untagged=git_checkout>.git_checkout.rev string!
+file release_memo release_metadata{}.release.assets[].location<untagged=git_checkout>.git_checkout.sha string!
+file release_memo release_metadata{}.release.assets[].location<untagged=git_checkout>.git_checkout.url string!
+file release_memo release_metadata{}.release.assets[].location<untagged=local_dir> variant
+file release_memo release_metadata{}.release.assets[].location<untagged=local_dir>.local_dir string!
+file release_memo release_metadata{}.release.assets[].location<untagged=local_zip> variant
+file release_memo release_metadata{}.release.assets[].location<untagged=local_zip>.local_zip string!
+file release_memo release_metadata{}.release.assets[].location<untagged=url> variant
+file release_memo release_metadata{}.release.assets[].location<untagged=url>.url string!
+file release_memo release_metadata{}.release.assets[].location<untagged=wowace_tree> variant
+file release_memo release_metadata{}.release.assets[].location<untagged=wowace_tree>.wowace_tree object!
+file release_memo release_metadata{}.release.assets[].location<untagged=wowace_tree>.wowace_tree.base string!
+file release_memo release_metadata{}.release.assets[].location<untagged=wowace_tree>.wowace_tree.revision integer! minimum=0
+file release_memo release_metadata{}.release.assets[].name_flavors array!
+file release_memo release_metadata{}.release.assets[].name_flavors[] string
+file release_memo release_metadata{}.release.assets[].nolib boolean!
+file release_memo release_metadata{}.release.assets[].size integer?! minimum=0
+file release_memo release_metadata{}.release.changelog_url string?!
+file release_memo release_metadata{}.release.channel string!
+file release_memo release_metadata{}.release.name_hint string?
+file release_memo release_metadata{}.release.notes string?
+file release_memo release_metadata{}.release.published_at string?!
+file release_memo release_metadata{}.release.release_id string!
+file release_memo release_metadata{}.release.revision integer? minimum=0
+file release_memo release_metadata{}.release.version string!
 file release_memo schema_version string!
 file release_memo tukui_list object?
 file release_memo tukui_list.entries array!

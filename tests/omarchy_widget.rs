@@ -6231,9 +6231,10 @@ fn per_client_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         &json!({"era": {"version": "v1", "release_id": "gh:o/vuh@v1", "compat": "declared"}}),
     );
 
-    // A listed release other than the newest is judged without its release.json, which
-    // the listing never reads: v1 probably works on Classic Era.
-    log.step("its releases: v1, judged alone, probably works on Classic Era");
+    // A listed release other than the newest is judged by its own release.json
+    // (omad-8c50i.79): v1's, which info's look-back read and remembered, so the listing
+    // asks for nothing more and v1 is made for Classic Era.
+    log.step("its releases: v1, judged by its own release.json, made for Classic Era");
     let releases = plan_fixture(
         &log,
         &home,
@@ -6251,7 +6252,7 @@ fn per_client_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     log.assert_eq(
         "each release's verdict on Classic Era",
         &json!(judged),
-        &json!([["v2", "unlikely"], ["v1", "likely"]]),
+        &json!([["v2", "unlikely"], ["v1", "declared"]]),
     );
 
     log.step("v1 on Classic Era, previewed");

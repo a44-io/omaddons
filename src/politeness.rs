@@ -69,6 +69,11 @@ pub const LOOK_BACK_MAX_RELEASES: usize = 10;
 /// Consecutive older releases whose `release.json` declares the same clients, none of
 /// them this one, after which a look-back stops: the repository publishes one track.
 pub const LOOK_BACK_SAME_TRACK: usize = 3;
+/// Listed GitHub releases whose `release.json` one `info --releases` reads to judge them
+/// (omad-8c50i.79), newest first, among those the release memo does not hold: one
+/// github.com download each, no REST request. The rest are judged without, and a later
+/// listing reads the next ones.
+pub const INFO_RELEASES_METADATA_MAX: usize = 5;
 
 /// Every politeness constant, in table order.
 pub const REGISTRY: &[LimitInfo] = &[
@@ -239,6 +244,13 @@ pub const REGISTRY: &[LimitInfo] = &[
         LimitUnit::Count,
         None,
         "Consecutive releases declaring the same other clients after which a look-back stops (one track)",
+    ),
+    limit(
+        "INFO_RELEASES_METADATA_MAX",
+        LimitValue::Count(INFO_RELEASES_METADATA_MAX as u64),
+        LimitUnit::Count,
+        None,
+        "Listed GitHub releases whose release.json one info --releases reads to judge them, among those not remembered (one download each)",
     ),
 ];
 
