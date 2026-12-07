@@ -9,6 +9,10 @@
 //! needs that the source cannot do without the packager is reported by name, so it is
 //! refused, never installed half-built.
 
+// WowAce's listings and `.pkgmeta` are outside input: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -236,9 +240,9 @@ pub(super) fn unescape_percent(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    while i < bytes.len() {
+    while let Some(&byte) = bytes.get(i) {
         let hex = |b: u8| char::from(b).to_digit(16);
-        match (bytes[i], bytes.get(i + 1), bytes.get(i + 2)) {
+        match (byte, bytes.get(i + 1), bytes.get(i + 2)) {
             (b'%', Some(&h), Some(&l)) if hex(h).is_some() && hex(l).is_some() => {
                 let value = hex(h).unwrap_or(0) * 16 + hex(l).unwrap_or(0);
                 out.push(u8::try_from(value).unwrap_or(b'%'));
@@ -588,8 +592,8 @@ fn keywords(line: &str) -> Vec<&str> {
     let bytes = line.as_bytes();
     let mut found = Vec::new();
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'@' {
+    while let Some(&byte) = bytes.get(i) {
+        if byte != b'@' {
             i += 1;
             continue;
         }
@@ -606,7 +610,12 @@ fn keywords(line: &str) -> Vec<&str> {
             j += 1;
         }
         if bytes.get(j) == Some(&b'(') {
-            match bytes[j..].iter().position(|b| *b == b')') {
+            match bytes
+                .get(j..)
+                .unwrap_or_default()
+                .iter()
+                .position(|b| *b == b')')
+            {
                 Some(close) => j += close + 1,
                 None => {
                     i += 1;
