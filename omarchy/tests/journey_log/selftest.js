@@ -38,8 +38,16 @@ const FIRST = [FAILING, SECRET, PASSING, BUDGET]
 // The kinds JourneyLog.js writes, as against the demultiplexer's own.
 const DEMUX_KINDS = ["header", "qt", "result", "capped", "end"]
 // The suite's converted journeys: their steps, in order.
-const J1 = ["the panel opens on two clients behind", "Updates", "Update all, previewed", "applied as the rows showed it"]
-const J4 = ["the panel opens", "History", "the change's page", "its undo, previewed in the plan sheet", "Yes: the undo applied"]
+// J1's undo, J4's Details and J6 are omad-8c50i.65's.
+const J1_UPDATE = ["the panel opens on two clients behind", "Updates", "Update all, previewed", "applied as the rows showed it",
+  "its Undo, previewed"]
+const J1 = J1_UPDATE.concat(["History answers: the sheet names the addons", "Cancel"])
+const J1F = J1_UPDATE.concat(["History fails: the sheet says what it can", "Cancel"])
+const J4 = ["the panel opens", "History", "the change's page", "its undo, previewed in the plan sheet", "Details, then back",
+  "Yes: the undo applied"]
+const J6 = ["the panel opens: automatic updates took Foo v2", "History: the update's page", "its undo, previewed in the plan sheet",
+  "Yes: the undo applied", "the next automatic check: no update starts", "Updates: Foo v2, passed over",
+  "Offer again, previewed in the plan sheet", "Yes: Foo v2 offered again"]
 // omad-8c50i.59.
 const J3C = ["open Search", "find BugGrabber: a build of its own for each client", "its page: each client's line judged by its own build",
   "nothing to choose on the 3.3.5a line", "Versions on Retail's line: the modern build's tags",
@@ -333,16 +341,18 @@ describe("the suite's own journey logs, from this run", () => {
   const since = fs.statSync(path.join(PLUGIN, "tests", "qml", "Fixtures.js")).mtimeMs - 2000
   const logs = fs.existsSync(SUITE) ? fs.readdirSync(SUITE) : []
   const cases = [
-    [/^Journeys\.test_j1_/, 4, [J1]],
+    [/^Journeys\.test_j1_before_a_raid_/, 4, [J1]],
+    [/^Journeys\.test_j1_undo_when_history_fails_/, 4, [J1F]],
     [/^Journeys\.test_j3c_/, 4, [J3C]],
     [/^Journeys\.test_j4_/, 4, [J4]],
     [/^Journeys\.test_j4b_/, 4, [J4B]],
+    [/^Journeys\.test_j6_/, 4, [J6]],
     [/^Journeys\.test_j8_/, 4, [J8]],
     [/^Journeys\.test_j9_/, 4, [J9]],
     [/^Journeys\.test_j10_/, 4, [J10]],
     [/^Journeys\.test_j11_/, 4, [J11]],
     [/^Journeys\.test_j12_/, 4, [J12]],
-    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J3C, J4, J4B, J8, J9, J10, J11, J12]],
+    [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1, [J1, J1F, J3C, J4, J4B, J6, J8, J9, J10, J11, J12]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

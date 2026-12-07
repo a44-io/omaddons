@@ -979,12 +979,121 @@ TestCase {
       "from_version": null, "to_version": null })], { "routine": false, "reasons": ["destructive"] },
       { "reverted": { "kind": "update" }, "transactions": [{ "target": { "id": "retail" } }], "folders": { "restored": ["Foo"], "removed": [] } },
       { "destructive": true }))
-    compare(sheetLines(), ["Undo the update on retail from an earlier time?", "Foo back as it was"])
-    compare([service.confirm.sheet.confirmLabel, service.confirm.sheet.destructive], ["Undo", true])
+    // No transaction id: no History read, straight to the fallback words (omad-8c50i.65).
+    compare(sheetLines(), ["Undo the update on retail?", "This puts retail back as it was before the update.",
+      "Puts back the folder Foo as it was.", "Details:", "Undoes the change. Redo, in History, makes it again.", "Puts back the folder Foo as it was."])
+    compare([service.confirm.sheet.confirmLabel, service.confirm.sheet.destructive], ["Undo the update", true])
     compare(runs("apply").length, 0)
     compare(service.confirmYes(), "")
     compare(words(lastRun("apply").command), ["apply", planId], "Yes applies the undo's plan: " + launchLog())
     compare(runs("undo").length, 1, "the undo runs only through its plan")
+  }
+
+  // ---- an undo's sheet waits for History (omad-8c50i.65): the undo of the real binary's
+  // install of Foo (undo_sheet_fixtures) names Foo once History is read.
+
+  // The History reads launched so far: `history` names no actor, so runs() lists none.
+  function historyReads() {
+    return ProcessRegistry.launches.filter(function(l) { return l.command.indexOf("history") !== -1 })
+  }
+
+  // Undo of the install of Foo, previewed and answered.
+  function previewUndoInstall() {
+    var run = JSON.parse(Fixtures.text("undo-install-history")).data.entries[0].run
+    compare(service.runCliArgv(["omaddons", "undo", "--run", run], "Undo: Installed Foo"), "")
+    var preview = lastRun("undo")
+    verify(preview.command.indexOf("--dry-run") !== -1)
+    answer(preview, Fixtures.text("undo-install-preview"))
+  }
+
+  function retail() {
+    return Model.sheetClient(service.targets, "retail", "")
+  }
+
+  function test_an_undo_waits_for_history_and_then_names_the_addon() {
+    ready(0)
+    previewUndoInstall()
+    var reads = historyReads()
+    compare(reads.length, 1, "one History read: " + launchLog())
+    compare(reads[0].command.slice(reads[0].command.indexOf("history")), ["history", "-v", "--limit", "100"])
+    compare(service.confirm, null, "no sheet before History answers")
+    verify(service.activities.mutation !== null && service.activities.mutation.label === "Undo: Installed Foo",
+      "the activity bar keeps the undo's words: " + JSON.stringify(service.activities))
+    answer(reads[0], Fixtures.text("undo-install-history"))
+    compare([service.confirm.sheet.title, service.confirm.sheet.lead, service.confirm.sheet.confirmLabel],
+      ["Undo installing Foo?", "This removes Foo v1 from " + retail() + ".", "Remove Foo"])
+    compare(service.activities.mutation, null, "the activity ends as the sheet opens")
+    compare(service.confirmYes(), "")
+    compare(words(lastRun("apply").command)[0], "apply", "Yes applies the undo's plan: " + launchLog())
+  }
+
+  function test_an_undo_whose_history_read_fails_opens_with_the_fallback_words() {
+    ready(0)
+    var before = service.lastError
+    previewUndoInstall()
+    ignoreWarning(/omaddons: Reading history: failed/)
+    ignoreWarning(/omaddons: the undo sheet has no History lines for \S+ \(read_failed\)/)
+    historyReads()[0].process.finish(1, failure("history", "io", "x"))
+    compare([service.confirm.sheet.title, service.confirm.sheet.lead, service.confirm.sheet.items.map(function(i) { return i.text }),
+      service.confirm.sheet.confirmLabel], ["Undo the install on " + retail() + "?", "This puts " + retail() + " back as it was before the install.",
+      ["Removes the folder Foo."], "Undo the install"])
+    compare(service.lastError, before, "no failure card")
+    compare(service.activities.mutation, null)
+  }
+
+  function test_an_undo_whose_history_read_times_out_opens_with_the_fallback_words() {
+    ready(0)
+    previewUndoInstall()
+    ignoreWarning(/omaddons: Reading history: /)
+    ignoreWarning(/omaddons: the undo sheet has no History lines for \S+ \(read_failed\)/)
+    tryVerify(function() { return service.confirm !== null }, 5000, "the local lane's deadline releases it")
+    compare(service.confirm.sheet.title, "Undo the install on " + retail() + "?")
+  }
+
+  function test_history_opened_while_the_read_is_queued_releases_the_undo() {
+    ready(0)
+    // A read holds the local lane, so the undo's History read waits behind it.
+    verify(service.refresh())
+    var status = lastRun("status")
+    previewUndoInstall()
+    compare(historyReads().length, 0, "queued, not started")
+    // The player opens History: the view's read takes the queued one's place.
+    verify(service.readHistory())
+    answer(status, statusEnvelope(0))
+    tryVerify(function() { return historyReads().length === 1 }, 2000)
+    compare(service.confirm, null)
+    answer(historyReads()[0], Fixtures.text("undo-install-history"))
+    compare(service.confirm.sheet.title, "Undo installing Foo?")
+    compare(historyReads().length, 1, "one read for both")
+  }
+
+  function test_a_newer_preview_drops_the_undo_waiting_for_history() {
+    ready(0)
+    previewUndoInstall()
+    service.run("remove", { "target": "retail", "addon": "Baz" }, "Remove")
+    answer(lastRun("remove"), removePreview("v1"))
+    verify(service.confirm !== null && service.confirm.sheet.title.indexOf("Remove Baz") === 0, JSON.stringify(service.confirm))
+    answer(historyReads()[0], Fixtures.text("undo-install-history"))
+    verify(service.confirm.sheet.title.indexOf("Remove Baz") === 0, "only the newer sheet: " + service.confirm.sheet.title)
+    compare(service.undoHeld, null)
+  }
+
+  function test_a_new_binary_drops_the_undo_waiting_for_history() {
+    ready(0)
+    previewUndoInstall()
+    service.applySettings({ "binary": "/opt/other/omaddons" })
+    compare([service.contextGeneration, service.undoHeld], [1, null])
+    compare(service.activities.mutation, null)
+    answer(historyReads()[0], Fixtures.text("undo-install-history"))
+    compare(service.confirm, null, "no sheet opens")
+  }
+
+  function test_an_undo_history_already_holds_reads_nothing_more() {
+    ready(0)
+    service.history = Model.reduceHistory(JSON.parse(Fixtures.text("undo-install-history")))
+    previewUndoInstall()
+    compare(historyReads().length, 0, "no History read")
+    compare([service.confirm.sheet.title, service.confirm.sheet.confirmLabel], ["Undo installing Foo?", "Remove Foo"])
   }
 
   // ---- the doctor's repairs (G2, M4-D44): a bound preview of `doctor fix --only`, Yes
@@ -1259,10 +1368,11 @@ TestCase {
       "repairs": [{ "seq": 0, "fix": 0, "fm": credentialFm, "op": "chmod", "path": credentialPath, "to_rel": null, "octal_mode": "0644", "activation": false }] }
     answer(preview, planPreview("undo", [planItem({ "op": "undo", "addon": null, "source": null, "release_id": null, "asset": null,
       "from_version": null, "to_version": null })], { "routine": false, "reasons": ["destructive"] }, undone, { "destructive": true }))
+    // A repair's undo never waits for History (omad-8c50i.65).
     var lines = sheetLines()
-    compare(lines[0], "Undo the repair from an earlier time?")
-    compare(lines[1], "chmod 0644 <config>/credentials/github (readable by other users again)", "the paths are shortened")
-    compare([service.confirm.sheet.confirmLabel, service.confirm.sheet.destructive], ["Undo", true])
+    compare(lines.slice(0, 2), ["Undo the repair?", "This reverses what the repair changed."])
+    compare(lines[2], "chmod 0644 <config>/credentials/github (readable by other users again)", "the paths are shortened")
+    compare([service.confirm.sheet.confirmLabel, service.confirm.sheet.destructive], ["Undo the repair", true])
     compare(runs("apply").length, 0)
     compare(service.confirmYes(), "")
     var apply = lastRun("apply")

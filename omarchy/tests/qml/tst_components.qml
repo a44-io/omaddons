@@ -3,6 +3,7 @@ import QtTest
 import qs.Commons as Commons
 import "../../ui"
 import "../../Model.js" as Model
+import "Fixtures.js" as Fixtures
 
 // The shared components of omarchy/ui/ (design doc §5): each renders what it is handed,
 // fires its signals, elides as §5.3 says at 400 wide, and decides nothing. The Sheet's
@@ -608,6 +609,168 @@ TestCase {
     verify(detail.y >= name.height, "on a line of its own")
     verify(!detail.truncated, "the versions in full")
     verify(rightIn(row, detail) <= row.width, "the versions end at " + rightIn(row, detail) + " in " + row.width)
+  }
+
+  // ---- An undo's sheet: its lead and Details (omad-8c50i.65)
+
+  // The sheet of the real binary's undo of an install, with History read after it.
+  function undoInstallSheet() {
+    var decision = Model.previewDecision({ "mode": "confirm", "shown": [], "again": false, "path": "undo",
+      "targets": [{ "id": "retail", "key": "", "displayName": "Retail" }],
+      "history": Model.reduceHistory(JSON.parse(Fixtures.text("undo-install-history"))) }, JSON.parse(Fixtures.text("undo-install-preview")))
+    compare(decision.kind, "dialog")
+    return decision.sheet
+  }
+
+  // The body's items, top to bottom, by objectName, of those shown.
+  function shownOrder(sheet, names) {
+    var body = child(sheet, "sheetBody")
+    return names.map(function(n) { return child(sheet, n) }).filter(function(i) { return i.visible })
+      .sort(function(a, b) { return a.mapToItem(body, 0, 0).y - b.mapToItem(body, 0, 0).y })
+      .map(function(i) { return i.objectName })
+  }
+
+  function test_an_undo_sheet_leads_with_what_the_click_does() {
+    var sheet = makePlan(undoInstallSheet())
+    sheet.opened = true
+    waitForRendering(sheet)
+    var lead = child(sheet, "planLead")
+    compare([child(sheet, "sheetTitle").text, lead.text, child(sheet, "sheetConfirm").text],
+      ["Undo installing Foo?", "This removes Foo v1 from Retail.", String.fromCodePoint(0xF054C) + " Remove Foo"])
+    verify(lead.visible)
+    compare(lead.font.pixelSize, Commons.Style.font.body, "the body's size, never a caption")
+    verify(Qt.colorEqual(lead.color, sheet.foreground), "in the foreground, never dim")
+    compare(lead.wrapMode, Text.WordWrap)
+    compare(sheet.Accessible.description, "This removes Foo v1 from Retail.", "a screen reader says it after the title")
+    // First in the body, after a stale banner, and before the toggle.
+    sheet.plan = Model.withStale(undoInstallSheet(), "Changed since you looked: the change is different now")
+    waitForRendering(sheet)
+    compare(shownOrder(sheet, ["planStale", "planLead", "planDetailsToggle"]), ["planStale", "planLead", "planDetailsToggle"])
+    // No folder line among the effects: the lead and Details say it.
+    compare(child(sheet, "planEffects").count, 0)
+    // A sheet with no lead shows no empty line.
+    sheet.plan = plan(2)
+    waitForRendering(sheet)
+    verify(!child(sheet, "planLead").visible)
+  }
+
+  function test_an_undo_sheets_lead_wraps_inside_it_at_400_and_zoomed() {
+    var long = "This takes AnAddonWithAVeryLongNameIndeed, AnotherAddonWithALongName and ThirdAddonName on Retail and Classic Era "
+      + "back to the versions they had before the update."
+    for (var width of [400, 267]) {
+      var sheet = makePlan(Object.assign(undoInstallSheet(), { "lead": long }), { "width": width })
+      sheet.opened = true
+      waitForRendering(sheet)
+      var lead = child(sheet, "planLead")
+      verify(lead.height > lead.font.pixelSize * 2, "it wraps at " + width + ": " + lead.height)
+      verify(!lead.truncated, "never cut at " + width)
+      verify(rightIn(child(sheet, "sheetBody"), lead) <= child(sheet, "sheetBody").width + 1, "inside the sheet at " + width)
+    }
+  }
+
+  function test_details_open_and_close_on_d_or_a_click_and_never_confirm() {
+    var sheet = makePlan(undoInstallSheet())
+    var confirmed = 0
+    var canceled = 0
+    sheet.confirmed.connect(function() { confirmed++ })
+    sheet.canceled.connect(function() { canceled++ })
+    sheet.opened = true
+    waitForRendering(sheet)
+    var toggle = child(sheet, "planDetailsToggle")
+    var details = child(sheet, "planDetails")
+    compare([toggle.visible, toggle.text, toggle.tooltipText, toggle.Accessible.name, details.visible],
+      [true, "Details", "Details (d)", "Details", false], "closed when the sheet opens")
+    verify(sheet.handleKey(Qt.Key_D, "d", false))
+    waitForRendering(sheet)
+    compare([toggle.text, details.visible, sheet.selectedIndex, confirmed, canceled], ["Hide details", true, 0, 0, 0])
+    var lines = []
+    for (var i = 0; i < details.children.length; i++) {
+      var text = findChild(details.children[i], "planDetailText")
+      if (text) lines.push(text.text)
+    }
+    compare(lines, ["Removes the folder Foo. Redo, in History, puts it back.", "Undoes the change. Redo, in History, makes it again."])
+    // The folder line keeps its urgent glyph's colour there.
+    var urgent = details.children.filter(function(c) { return c.objectName === "planDetail" && c.urgent })
+    compare(urgent.length, 1)
+    // A held d never flickers it; the cursor stays where it was.
+    verify(sheet.handleKey(Qt.Key_L, "l", false))
+    compare(sheet.selectedIndex, 1)
+    verify(sheet.handleKey(Qt.Key_D, "d", true))
+    compare([details.visible, sheet.selectedIndex], [true, 1])
+    // A click closes it, and the confirm button is unchanged.
+    mouseClick(toggle)
+    compare([toggle.text, details.visible, sheet.selectedIndex, child(sheet, "sheetConfirm").text],
+      ["Details", false, 1, String.fromCodePoint(0xF054C) + " Remove Foo"])
+    // y still confirms, and Esc cancels, with Details open.
+    mouseClick(toggle)
+    verify(details.visible)
+    verify(sheet.handleKey(Qt.Key_Y, "y", false))
+    verify(sheet.handleKey(Qt.Key_Escape, "", false))
+    compare([confirmed, canceled], [1, 1])
+    // A new sheet opens with Details closed.
+    sheet.reset()
+    compare([details.visible, toggle.text], [false, "Details"])
+  }
+
+  // An undo's verbs are longer than "Undo": one too long for the card elides inside it,
+  // at 400 and zoomed (a 267 px canvas), and is whole for a screen reader and in its
+  // tooltip; a short one keeps its width.
+  function test_a_long_verb_elides_inside_the_sheet_and_a_short_one_never_does() {
+    var verb = "Take AnAddonWithAVeryLongNameThatCannotFit back to 12.1.14-alpha"
+    for (var width of [400, 267]) {
+      var sheet = makePlan(plan(1, { "confirmLabel": verb, "destructive": true, "glyph": 0xF054C }), { "width": width })
+      sheet.opened = true
+      waitForRendering(sheet)
+      var card = child(sheet, "sheetCard")
+      for (var name of ["sheetCancel", "sheetConfirm"]) {
+        var button = child(sheet, name)
+        var left = button.mapToItem(card, 0, 0).x
+        verify(left >= 0 && left + button.width <= card.width, name + " inside the card at " + width + ": " + left + ".."
+          + (left + button.width) + " in " + card.width)
+      }
+      var confirm = child(sheet, "sheetConfirm")
+      verify(confirm.width < confirm.implicitWidth, "the verb elides at " + width)
+      compare(confirm.Accessible.name, verb)
+      compare(confirm.tooltipText.indexOf(verb), 0)
+    }
+    var short = makePlan(plan(2), { "width": 400 })
+    short.opened = true
+    waitForRendering(short)
+    compare(child(short, "sheetConfirm").width, child(short, "sheetConfirm").implicitWidth, "a short verb whole")
+  }
+
+  function test_a_sheet_without_details_has_no_toggle_and_d_does_nothing() {
+    var sheet = makePlan(plan(2))
+    sheet.opened = true
+    waitForRendering(sheet)
+    verify(!child(sheet, "planDetailsToggle").visible)
+    verify(sheet.handleKey(Qt.Key_D, "d", false))
+    compare([sheet.detailsOpen, child(sheet, "planDetails").visible, sheet.selectedIndex], [false, false, 0])
+  }
+
+  function test_a_long_details_list_scrolls_while_the_buttons_stay_in_view() {
+    var lines = []
+    for (var i = 0; i < 30; i++) lines.push({ "kind": "note", "severity": i % 5 === 0 ? "urgent" : "normal", "glyph": 0xF02FD,
+      "text": "Puts back the folder Addon" + (i < 10 ? "0" : "") + i + "_WithAQuiteLongFolderName as it was." })
+    for (var width of [400, 267]) {
+      var sheet = makePlan(Object.assign(undoInstallSheet(), { "details": lines }), { "width": width, "height": 500 })
+      sheet.opened = true
+      verify(sheet.handleKey(Qt.Key_D, "d", false))
+      waitForRendering(sheet)
+      var body = child(sheet, "sheetBody")
+      verify(body.contentHeight > body.height, "the open list overflows at " + width)
+      var top = body.contentY
+      for (var j = 0; j < 400; j++) sheet.handleKey(Qt.Key_J, "j", false)
+      verify(body.contentY > top, "j scrolls it at " + width)
+      compare(body.contentY, body.contentHeight - body.height, "to its end")
+      for (var k = 0; k < 400; k++) sheet.handleKey(Qt.Key_K, "k", false)
+      compare(body.contentY, 0, "k scrolls back")
+      for (var name of ["sheetCancel", "sheetConfirm"]) {
+        var button = child(sheet, name)
+        var bottom = button.mapToItem(sheet, 0, button.height).y
+        verify(button.visible && bottom <= sheet.height, name + " stays in view at " + width + ": " + bottom)
+      }
+    }
   }
 
   // ---- ProgressBar, Badge

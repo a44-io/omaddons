@@ -195,6 +195,8 @@ const COLOUR_STATES = {
     "each mark has its own glyph (Model.BAR_MARK_GLYPHS: broken, stale, attention, running)",
   "ui/PlanSheet.qml\tcolor: effect.urgent ? root.urgent : root.dim":
     "each effect line has its own glyph and its sentence (\"Also installs LibFoo\")",
+  "ui/PlanSheet.qml\tcolor: detail.urgent ? root.urgent : root.dim":
+    "each Details line has its own glyph and its sentence (\"Removes the folder Foo. Redo, in History, puts it back.\")",
   "ui/NoticeCard.qml\tcolor: kind === \"failure\" ? alpha(urgent, 0.10) : kind === \"success\" ? alpha(accent, 0.08) : \"transparent\"":
     "each kind has its own glyph (noticeGlyph: alert, check, information) and a title in words",
   "ui/NoticeCard.qml\tborderSpec: Border.flat(kind === \"failure\" ? alpha(urgent, 0.35) : kind === \"success\" ? alpha(accent, 0.35) : muted, 1)":

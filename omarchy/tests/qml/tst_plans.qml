@@ -77,6 +77,12 @@ TestCase {
     return all.length ? all[all.length - 1] : null
   }
 
+  // The History reads launched so far (omad-8c50i.65): `history` names no actor, so
+  // runs() does not list them.
+  function historyReads() {
+    return ProcessRegistry.launches.filter(function(l) { return l.command.indexOf("history") !== -1 })
+  }
+
   // Every launch so far, by its words, for a failure's log.
   function launchLog() {
     return JSON.stringify(ProcessRegistry.launches.map(function(l) { return words(l.command) }))
@@ -455,9 +461,19 @@ TestCase {
     var preview = lastRun("undo")
     verify(preview.command.indexOf("--dry-run") !== -1, "Undo last previews: " + launchLog())
     answer(preview, "plan-undo")
-    verify(sheet().title.indexOf("Undo the update on ") === 0, sheet().title)
-    compare([sheet().items.map(function(i) { return i.text }), sheet().confirmLabel, sheet().destructive],
-      [["Bar back as it was", "Foo back as it was"], "Undo", true])
+    // History is read before the sheet opens (omad-8c50i.65): nothing shows until it
+    // answers, and the activity bar keeps saying the undo runs.
+    var reads = historyReads()
+    compare(reads.length, 1, launchLog())
+    compare(reads[0].command.slice(reads[0].command.indexOf("history")), ["history", "-v", "--limit", "100"])
+    compare(service.confirm, null, "no sheet before History answers")
+    verify(service.activities.mutation !== null && service.activities.mutation.label === "Undo", JSON.stringify(service.activities))
+    answer(reads[0], "plan-history")
+    compare([sheet().title, sheet().lead, sheet().items.map(function(i) { return [i.header, i.text] }), sheet().confirmLabel,
+      sheet().destructive], ["Undo updating 2 addons?",
+      "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.",
+      [["Classic Era", "Bar v2 → v1"], ["", "Foo v2 → v1"], ["Retail", "Bar v2 → v1"]], "Take 2 addons back", true])
+    compare(service.activities.mutation, null, "the activity ends as the sheet opens")
     compare(service.confirmYes(), "")
     var apply = lastRun("apply")
     compare(words(apply.command), ["apply", planIdOf("plan-undo")], launchLog())

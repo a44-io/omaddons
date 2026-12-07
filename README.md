@@ -1329,7 +1329,7 @@ mise upgrade github:a44-io/omaddons            # upgrade omaddons; the widget ke
 #### How the widget works
 
 - **Seven views.** They are Updates, Addons, Search, Errors, Issues, Backups and History, each scoped to one client or All, with a page per addon, error, problem, backup and change.
-- **The plan sheet.** Every update, install, reinstall, pasted addon list and destructive action first runs its command's dry run, storing a plan. Anything that is not a routine update exactly as its row showed opens a plan sheet listing every item and each effect the CLI's [approval summary](#the-approval-summary) names. Only a fresh key press confirms, running `omaddons apply <plan_id>` of exactly that plan. A stale plan runs nothing and the sheet returns with a new preview.
+- **The plan sheet.** Every update, install, reinstall, pasted addon list and destructive action first runs its command's dry run, storing a plan. Anything that is not a routine update exactly as its row showed opens a plan sheet listing every item and each effect the CLI's [approval summary](#the-approval-summary) names. An undo's sheet leads with what the undo does, addon by addon, from History's record of the change (what it removes, puts back or takes back to which version, which addon settings go back with it, and which releases updates then pass over), and lists each effect the approval summary names under Details (`d`). Only a fresh key press confirms, running `omaddons apply <plan_id>` of exactly that plan. A stale plan runs nothing and the sheet returns with a new preview.
 - **Refreshes.** It watches the [doorbell](#architecture) instead of polling, and reads `status --cached` when it rings. Hyprland's window events show a game's start and exit within a second. Opening the panel makes no network request.
 - **After play**, a stopped client gets its post-session checkpoint (`backup create --auto`) and its Lua errors read.
 - **Automatic updates** (`autoUpdate`, off by default). After a background check finds updates, while no client runs and no plan sheet is open, the widget previews [`update --auto`](#update-addon) and runs the plan only when it is exactly the Updates rows that have settled and needs nothing of you. A failure says so once and turns `autoUpdate` off.
@@ -1420,6 +1420,7 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `h` `l` `Left` `Right` `Tab` `Shift+Tab` | Dialog | move between Cancel and the confirm button, or change the setting under the cursor |
 | `y` `Y` | Dialog | confirm a plan sheet |
 | `Enter` `Space` | Dialog | the button, choice or setting under the cursor (a plan sheet starts on Cancel) |
+| `d` | Dialog | show or hide every change a plan sheet's change makes |
 | `?` `Esc` | Key reference | close the reference |
 | `j` `k` `Down` `Up` | Key reference | scroll |
 <!-- END KEYMAP -->

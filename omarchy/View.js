@@ -109,6 +109,7 @@ function reduceHistory(env) {
       "targets": refs.filter(function(t) { return !!t && t.id !== "" }),
       "items": (Array.isArray(l.items) ? l.items : []).filter(function(item) { return item && typeof item === "object" }).map(function(item) {
         return { "addon": strOrNull(item.addon), "change": str(item.change), "folders": num(item.folders),
+          "moved": historyMoved(ops, item.addon),
           "from": strOrNull(item.from_version), "to": strOrNull(item.to_version),
           "skipsMarked": skipVersions(item.skips_marked), "skipsCleared": skipVersions(item.skips_cleared) }
       }),
@@ -118,6 +119,18 @@ function reduceHistory(env) {
   var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
   return { "failed": false, "entries": entries, "truncated": env.data.truncated === true,
     "skipped": codes.indexOf("history_lines_skipped") !== -1 }
+}
+
+// How many of a line's ops on `addon` moved a folder (added, replaced or removed it), as
+// against recording it alone (omad-8c50i.65). An item's `folders` counts the folders its
+// ops name, a record op's too, so a take-over's undo, which moves none, counts 1 there.
+var FOLDER_MOVES = ["add", "replace", "remove"]
+function historyMoved(ops, addon) {
+  var name = asciiLower(str(addon))
+  if (name === "") return 0
+  return ops.filter(function(op) {
+    return !!op && typeof op === "object" && asciiLower(str(op.addon)) === name && FOLDER_MOVES.indexOf(str(op.op)) !== -1
+  }).length
 }
 
 // Whether each transaction's change stands, by its id: no undo reverts it, or every undo
@@ -187,6 +200,120 @@ function historyTitle(kind, items, revertedKind) {
     return addons.length ? copy("history.title." + kind, slots) : copy("history.title." + kind + ".none")
   }
   return COPY.hasOwnProperty("history.title." + kind) ? copy("history.title." + kind) : copy("history.title.other")
+}
+
+// ---- What an undo reverses (omad-8c50i.65), from History's record of the change: the
+// undo's sheet, and History's own undo words (omad-8c50i.66).
+
+// The line of `history` (reduceHistory's) whose transaction is `tx`, or null.
+function historyLine(history, tx) {
+  var entries = history && Array.isArray(history.entries) ? history.entries : []
+  var id = str(tx)
+  if (id === "") return null
+  for (var i = 0; i < entries.length; i++) if (entries[i].tx === id) return entries[i]
+  return null
+}
+
+// The change a line of kind `kind` made, as a gerund phrase: "installing BugSack",
+// "updating 2 addons", "matching your addon list", "the repair". Its addons are counted
+// as historyTitle counts them.
+function undoWhat(kind, items) {
+  var list = Array.isArray(items) ? items : []
+  var addons = []
+  for (var i = 0; i < list.length; i++) if (list[i] && list[i].addon && addons.indexOf(list[i].addon) === -1) addons.push(list[i].addon)
+  var slots = { "n": addons.length, "addon": addons.length === 1 ? addons[0] : "", "owner": addons.length === 1 ? possessive(addons[0]) : "" }
+  var every = function(change) { return list.length > 0 && list.every(function(item) { return item && item.change === change }) }
+  var some = function(change) { return list.some(function(item) { return item && item.change === change }) }
+  if (kind === "repair") return copy("undo.what.repair")
+  if (kind === "sync") return copy("undo.what.sync")
+  if (kind === "restore") return addons.length ? copy("undo.what.restore", slots) : copy("undo.what.restore.whole")
+  if (kind === "skip") {
+    return addons.length && every("skip_marked") ? copy("undo.what.skip", slots)
+      : addons.length && every("skip_cleared") ? copy("undo.what.unskip", slots) : copy("undo.what.skip.mixed")
+  }
+  if (!addons.length) return copy("undo.what.none", { "change": changeWord(kind) })
+  if (kind === "pin") return copy(some("unpinned") && !some("pinned") ? "undo.what.unpin" : "undo.what.pin", slots)
+  if (kind === "update" && every("reinstalled")) return copy("undo.what.reinstall", slots)
+  if (["install", "update", "remove", "adopt"].indexOf(kind) !== -1) return copy("undo.what." + kind, slots)
+  return copy("undo.what.none", { "change": changeWord(kind) })
+}
+
+// One addon's effect: what an undo (or a redo) does to it. `effect` is remove, put_back,
+// back, unmanage, manage, unpin, pin, unskip, skip, files, settings or as_was; `version`
+// the one it removes, puts back or pins; `now` and `then` the versions it takes it from
+// and back to; `versions` a skip's releases.
+function undoEffectOf(effect, fields) {
+  var f = fields && typeof fields === "object" ? fields : {}
+  return { "effect": effect, "version": str(f.version), "now": str(f.now), "then": str(f.then),
+    "versions": Array.isArray(f.versions) ? f.versions.slice() : [] }
+}
+
+// What undoing `item`'s change does to its addon (`redo` false: `item` is the reverted
+// line's), or what redoing it does (`redo` true: `item` is the original line's, the change
+// the undone undo had reverted, which the redo makes again). An install or a removal that
+// moved no folder (its record alone changed: `moved` 0, historyMoved) puts it back as it
+// was.
+function undoEffect(item, redo) {
+  var it = item && typeof item === "object" ? item : {}
+  var change = str(it.change)
+  var from = str(it.from)
+  var to = str(it.to)
+  var moved = num(it.moved) > 0
+  var marked = Array.isArray(it.skipsMarked) ? it.skipsMarked : []
+  var cleared = Array.isArray(it.skipsCleared) ? it.skipsCleared : []
+  var two = from !== "" && to !== "" && from !== to
+  if (!redo) {
+    if (change === "installed") return moved ? undoEffectOf("remove", { "version": to }) : undoEffectOf("as_was")
+    if (change === "removed") return moved ? undoEffectOf("put_back", { "version": from }) : undoEffectOf("as_was")
+    if (change === "updated") return two ? undoEffectOf("back", { "now": to, "then": from }) : undoEffectOf("as_was")
+    if (change === "adopted") return undoEffectOf("unmanage")
+    if (change === "pinned") return undoEffectOf("unpin")
+    if (change === "unpinned") return undoEffectOf("pin", { "version": to || from })
+    if (change === "skip_marked") return undoEffectOf("unskip", { "versions": marked })
+    if (change === "skip_cleared") return undoEffectOf("skip", { "versions": cleared })
+    if (change === "reinstalled") return undoEffectOf("files")
+    if (change === "settings_restored") return undoEffectOf("settings")
+    return undoEffectOf("as_was")
+  }
+  if (change === "installed") return moved ? undoEffectOf("put_back", { "version": to }) : undoEffectOf("as_was")
+  if (change === "removed") return moved ? undoEffectOf("remove", { "version": from }) : undoEffectOf("as_was")
+  if (change === "updated") return two ? undoEffectOf("back", { "now": from, "then": to }) : undoEffectOf("as_was")
+  if (change === "adopted") return undoEffectOf("manage")
+  if (change === "pinned") return undoEffectOf("pin", { "version": to || from })
+  if (change === "unpinned") return undoEffectOf("unpin")
+  if (change === "skip_marked") return undoEffectOf("skip", { "versions": marked })
+  if (change === "skip_cleared") return undoEffectOf("unskip", { "versions": cleared })
+  if (change === "settings_restored") return undoEffectOf("settings")
+  return undoEffectOf("as_was")
+}
+
+// What an undo's line did to an addon (`item`'s own change is `reverted`), from its own
+// versions, when the line it reverted is not read: a version then none removed it, none
+// then a version put it back, two took it from one to the other. Only where it moved a
+// folder (`moved`, historyMoved): an undone take-over records a version, then none, and
+// removed nothing, by a record op alone (tests/history_items.rs pins it).
+function undoDirection(item) {
+  var it = item && typeof item === "object" ? item : {}
+  var from = str(it.from)
+  var to = str(it.to)
+  if (num(it.moved) <= 0) return undoEffectOf("as_was")
+  if (from !== "" && to === "") return undoEffectOf("remove", { "version": from })
+  if (from === "" && to !== "") return undoEffectOf("put_back", { "version": to })
+  if (from !== "" && to !== "" && from !== to) return undoEffectOf("back", { "now": from, "then": to })
+  return undoEffectOf("as_was")
+}
+
+// The "before …" phrase an undo's lead ends with: "before the update", "before you
+// matched your addon list", "before the repair" (a repair, or an update that only
+// reinstalled), "before the undo" (a redo).
+function undoBefore(kind, items, redo) {
+  if (redo) return copy("sheet.undo.before.redo")
+  if (kind === "sync") return copy("sheet.undo.before.sync")
+  var list = Array.isArray(items) ? items : []
+  if (kind === "repair" || (kind === "update" && list.length > 0 && list.every(function(item) { return item && item.change === "reinstalled" }))) {
+    return copy("sheet.undo.before.repair")
+  }
+  return copy("sheet.undo.before", { "change": changeWord(kind) })
 }
 
 // Why a change was made, quoted, when someone said: an agent's reason is often the only
@@ -560,6 +687,7 @@ var KEYMAP = [
   { "keys": ["h", "l", "Left", "Right", "Tab", "Shift+Tab"], "context": "sheet", "action": "switch", "label": "move between Cancel and the confirm button, or change the setting under the cursor", "hint": "h l" },
   { "keys": ["y", "Y"], "context": "sheet", "action": "confirm", "label": "confirm a plan sheet", "hint": "y", "confirms": true },
   { "keys": ["Enter", "Space"], "context": "sheet", "action": "press", "label": "the button, choice or setting under the cursor (a plan sheet starts on Cancel)", "hint": "Enter", "confirms": true },
+  { "keys": ["d"], "context": "sheet", "action": "details", "label": "show or hide every change a plan sheet's change makes", "hint": "d" },
   { "keys": ["?", "Esc"], "context": "help", "action": "close", "label": "close the reference", "hint": "? Esc" },
   { "keys": ["j", "k", "Down", "Up"], "context": "help", "action": "scroll", "label": "scroll", "hint": "j k" }
 ]
@@ -658,13 +786,15 @@ function keyNothing(action, context) {
 }
 
 // What a dialog does with the key `name` (KEYMAP's sheet rows): "cancel", "line",
-// "switch", "confirm", "press", or "inert" (every other key is the dialog's too, and
+// "switch", "confirm", "press", "details" (a plan sheet's Details, omad-8c50i.65), or
+// "inert" (every other key is the dialog's too, and
 // does nothing). A confirming key that is auto-repeat is inert: Yes needs a fresh press,
 // so a key held from before the dialog opened never confirms it (M3-D46).
 function dialogKey(name, autoRepeat) {
   var row = keyRow(name, "sheet")
   if (!row) return "inert"
-  if (row.confirms && autoRepeat) return "inert"
+  // A held key never confirms, and never flickers Details open and shut.
+  if ((row.confirms || row.action === "details") && autoRepeat) return "inert"
   return row.action
 }
 

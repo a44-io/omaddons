@@ -2221,6 +2221,92 @@ TestCase {
   function test_confirm_update_on_two_clients() { updateOnTwoClients(540, "confirm-update-two-clients") }
   function test_confirm_update_on_two_clients_at_400() { updateOnTwoClients(400, "confirm-update-two-clients-400") }
 
+  // An undo's plan sheet (omad-8c50i.65): its undo previewed with `preview`, then History
+  // read and answered with `history`, at `width` and the text zoom `zoom`; Details open
+  // when `details`. Returns the sheet.
+  function undoSheet(width, preview, history, zoom, details) {
+    panelWidth = width
+    var scene = everyday()
+    scene.undo = preview
+    scene.history = history
+    open(scene, "updates")
+    if (zoom) frame.uiScale = zoom
+    compare(service.runCliArgv(["omaddons", "undo", "--run", "01M98PANZWFNR7SS2PGKF8T7BG"], "Undo"), "")
+    settle(scene)
+    verify(service.confirm !== null && !!service.confirm.sheet, "the undo's plan sheet")
+    var sheet = findChild(frame, "planSheet")
+    verify(sheet !== null && sheet.opened)
+    verify(findChild(sheet, "planLead").visible, "it leads with what the click does")
+    verify(findChild(sheet, "planDetailsToggle").visible, "its Details toggle")
+    if (details) {
+      sheet.toggleDetails()
+      wait(30)
+      verify(findChild(sheet, "planDetails").visible, "Details open")
+    }
+    return sheet
+  }
+
+  // The real binary's undo of its install of Foo.
+  function test_confirm_undo_install() {
+    var sheet = undoSheet(540, the("undo-install-preview"), the("undo-install-history"))
+    compare(sheet.plan.title, "Undo installing Foo?")
+    shoot("confirm-undo-install")
+  }
+
+  function test_confirm_undo_install_at_400() {
+    undoSheet(400, the("undo-install-preview"), the("undo-install-history"))
+    shoot("confirm-undo-install-400")
+  }
+
+  function test_confirm_undo_install_details() {
+    undoSheet(540, the("undo-install-preview"), the("undo-install-history"), 0, true)
+    shoot("confirm-undo-install-details")
+  }
+
+  // An update of two addons on two clients, each client's under its name.
+  function test_confirm_undo_update_on_two_clients() {
+    var sheet = undoSheet(540, the("history-undo-preview"), the("history"))
+    compare(sheet.plan.title, "Undo updating 2 addons?")
+    shoot("confirm-undo-update-two-clients")
+  }
+
+  // A matched addon list that installed Foo and updated Bar, whose undo also puts back 2
+  // settings files the game wrote since: the real install undo's envelope and History,
+  // made a sync's.
+  function mixedUndo() {
+    var preview = fixture("undo-install-preview")
+    preview.data.reverted.kind = "sync"
+    preview.data.folders.restored = ["Bar"]
+    preview.data.saved_variables.restored = 2
+    var history = fixture("undo-install-history")
+    var entry = history.data.entries[0]
+    entry.kind = "sync"
+    entry.items = entry.items.concat([{ "addon": "Bar", "change": "updated", "folders": 1, "from_version": "v1", "to_version": "v2",
+      "skips_marked": [], "skips_cleared": [] }])
+    history.data.entries = [entry]
+    return { "preview": { "text": text(preview) }, "history": { "text": text(history) } }
+  }
+
+  function test_confirm_undo_mixed() {
+    var mixed = mixedUndo()
+    var sheet = undoSheet(540, mixed.preview, mixed.history)
+    compare([sheet.plan.title, sheet.plan.confirmLabel], ["Undo matching your addon list?", "Undo the addon list"])
+    shoot("confirm-undo-mixed")
+  }
+
+  function test_confirm_undo_mixed_details() {
+    var mixed = mixedUndo()
+    undoSheet(540, mixed.preview, mixed.history, 0, true)
+    shoot("confirm-undo-mixed-details")
+  }
+
+  // At the panel's narrowest with the text zoomed: nothing past its edge, Details open.
+  function test_confirm_undo_mixed_details_at_400_zoomed() {
+    var mixed = mixedUndo()
+    undoSheet(400, mixed.preview, mixed.history, 1.5, true)
+    shoot("confirm-undo-mixed-details-400-x15")
+  }
+
   // A pasted addon list (1n2p.37) on every client, from Addons: its plan sheet groups
   // each client's Conflicts, New and Unchanged under the client's name, at 540 and 400.
   function pastedList(width, name) {

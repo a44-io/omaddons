@@ -101,10 +101,152 @@ var COPY = {
   "sheet.confirm.rollback.many": "Go back",
   "sheet.item.unskip": "{versions} (offered again)",
 
-  "sheet.title.undo": "Undo the {change} on {clients} from {date}?",
-  "sheet.title.undo.nowhere": "Undo the {change} from {date}?",
-  "sheet.confirm.undo": "Undo",
-  "sheet.confirm.redo": "Redo",
+  // An undo's sheet (omad-8c50i.65): the question names what is undone, from History's
+  // record of the change ({what}, `undo.what.*`), and no date. Without History's line it
+  // names the change and its clients (the fallback).
+  "sheet.title.undo": "Undo {what}?",
+  "sheet.title.redo": "Redo {what}?",
+  "sheet.title.undo.fallback": "Undo the {change} on {clients}?",
+  "sheet.title.undo.nowhere": "Undo the {change}?",
+  "sheet.title.redo.fallback": "Redo the change on {clients}?",
+  "sheet.title.redo.fallback.nowhere": "Redo the change?",
+  // What a change did, as the undo's question and History's undo name it.
+  "undo.what.install": { "one": "installing {addon}", "other": "installing {n} addons" },
+  "undo.what.update": { "one": "updating {addon}", "other": "updating {n} addons" },
+  "undo.what.reinstall": { "one": "repairing {owner} files", "other": "repairing the files of {n} addons" },
+  "undo.what.remove": { "one": "removing {addon}", "other": "removing {n} addons" },
+  "undo.what.adopt": { "one": "taking over {addon}", "other": "taking over {n} addons" },
+  "undo.what.pin": { "one": "pinning {addon}", "other": "pinning {n} addons" },
+  "undo.what.unpin": { "one": "unpinning {addon}", "other": "unpinning {n} addons" },
+  "undo.what.skip": { "one": "skipping a release of {addon}", "other": "skipping releases of {n} addons" },
+  "undo.what.unskip": { "one": "offering a release of {addon} again", "other": "offering releases of {n} addons again" },
+  "undo.what.skip.mixed": "changing the skipped releases",
+  "undo.what.sync": "matching your addon list",
+  "undo.what.restore": { "one": "restoring {owner} settings", "other": "restoring the settings of {n} addons" },
+  "undo.what.restore.whole": "restoring the settings",
+  "undo.what.repair": "the repair",
+  "undo.what.none": "the {change}",
+  // The "before …" the leads end with.
+  "sheet.undo.before": "before the {change}",
+  "sheet.undo.before.sync": "before you matched your addon list",
+  "sheet.undo.before.repair": "before the repair",
+  "sheet.undo.before.redo": "before the undo",
+  // The lead: what clicking does, in plain words. One item names its addon (with its
+  // version, when known), its client; several name up to three of each, or count them.
+  "sheet.undo.lead.remove": "This removes {addon} from {client}.",
+  "sheet.undo.lead.remove.several": "This removes {addons} from {clients}.",
+  "sheet.undo.lead.put_back": "This puts {addon} back on {client}.",
+  "sheet.undo.lead.put_back.several": "This puts {addons} back on {clients}.",
+  "sheet.undo.lead.back": "This takes {addon} on {client} from {now} back to {then}.",
+  "sheet.undo.lead.back.several": {
+    "one": "This takes {addons} on {clients} back to the version it had {before}.",
+    "other": "This takes {addons} on {clients} back to the versions they had {before}."
+  },
+  "sheet.undo.lead.unmanage": "omaddons stops managing {addon} on {client}. Its folders stay as they are.",
+  "sheet.undo.lead.unmanage.several": {
+    "one": "omaddons stops managing {addons} on {clients}. Its folders stay as they are.",
+    "other": "omaddons stops managing {addons} on {clients}. Their folders stay as they are."
+  },
+  "sheet.undo.lead.manage": "omaddons manages {addon} on {client} again. Its folders stay as they are.",
+  "sheet.undo.lead.manage.several": {
+    "one": "omaddons manages {addons} on {clients} again. Its folders stay as they are.",
+    "other": "omaddons manages {addons} on {clients} again. Their folders stay as they are."
+  },
+  "sheet.undo.lead.unpin": "This unpins {addon} on {client}, so updates reach it again.",
+  "sheet.undo.lead.unpin.several": {
+    "one": "This unpins {addons} on {clients}, so updates reach it again.",
+    "other": "This unpins {addons} on {clients}, so updates reach them again."
+  },
+  "sheet.undo.lead.pin": "This pins {addon} on {client} at {version} again.",
+  "sheet.undo.lead.pin.unversioned": "This pins {addon} on {client} again.",
+  "sheet.undo.lead.pin.several": "This pins {addons} on {clients} again.",
+  "sheet.undo.lead.unskip": "This offers {addon} on {client} again.",
+  "sheet.undo.lead.unskip.several": "This offers the skipped releases of {addons} on {clients} again.",
+  "sheet.undo.lead.skip": "This skips {addon} on {client} again.",
+  "sheet.undo.lead.skip.several": "This skips those releases of {addons} on {clients} again.",
+  "sheet.undo.lead.files": "This puts {owner} files on {client} back as they were {before}.",
+  "sheet.undo.lead.files.several": "This puts the files of {addons} on {clients} back as they were {before}.",
+  "sheet.undo.lead.settings": "This puts {owner} settings on {client} back as they were {before}.",
+  "sheet.undo.lead.settings.whole": "This puts every setting on {client} back as it was {before}.",
+  "sheet.undo.lead.settings.several": "This puts the settings of {addons} on {clients} back as they were {before}.",
+  "sheet.undo.lead.as_was": "This puts {addon} on {client} back as it was {before}.",
+  "sheet.undo.lead.as_was.several": {
+    "one": "This puts {addons} on {clients} back as it was {before}.",
+    "other": "This puts {addons} on {clients} back as they were {before}."
+  },
+  "sheet.undo.lead.mixed": {
+    "one": "This puts {addons} on {clients} back as it was {before}:",
+    "other": "This puts {addons} on {clients} back as they were {before}:"
+  },
+  "sheet.undo.lead.fallback": {
+    "one": "This puts {clients} back as it was {before}.",
+    "other": "This puts {clients} back as they were {before}."
+  },
+  "sheet.undo.lead.repair": "This reverses what the repair changed.",
+  "sheet.undo.lead.repair.redo": "This makes the repair's changes again.",
+  // A mixed undo's addons, under what happens to each.
+  "sheet.undo.group.remove": "Removes",
+  "sheet.undo.group.put_back": "Puts back",
+  "sheet.undo.group.back": "Takes back",
+  "sheet.undo.group.unmanage": "Stops managing",
+  "sheet.undo.group.manage": "Manages again",
+  "sheet.undo.group.unpin": "Unpins",
+  "sheet.undo.group.pin": "Pins again",
+  "sheet.undo.group.unskip": "Offers again",
+  "sheet.undo.group.skip": "Skips again",
+  "sheet.undo.group.files": "Puts back files",
+  "sheet.undo.group.settings": "Puts back settings",
+  "sheet.undo.group.as_was": "Puts back as it was",
+  // The fallback's lines: one sentence per folder.
+  "sheet.undo.item.folder_removed": "Removes the folder {folder}.",
+  "sheet.undo.item.folder_restored": "Puts back the folder {folder} as it was.",
+  // The button: what happens, when every addon has one effect.
+  "sheet.undo.confirm.remove": { "one": "Remove {addon}", "other": "Remove {n} addons" },
+  "sheet.undo.confirm.put_back": { "one": "Put back {addon}", "other": "Put back {n} addons" },
+  "sheet.undo.confirm.back": { "one": "Take {addon} back to {then}", "other": "Take {n} addons back" },
+  "sheet.undo.confirm.unmanage": { "one": "Stop managing {addon}", "other": "Stop managing {n} addons" },
+  "sheet.undo.confirm.files": "Undo the repair",
+  "sheet.undo.confirm.change": "Undo the {change}",
+  "sheet.undo.confirm.redo": "Redo the {change}",
+  // What else the undo does that could change the player's mind.
+  "sheet.undo.played": {
+    "one": "Also puts {owner} settings back as they were {before}: {n} file the game changed since (undo data keeps it).",
+    "other": "Also puts {owner} settings back as they were {before}: {n} files the game changed since (undo data keeps them)."
+  },
+  "sheet.undo.played.uncounted": "Also puts these addons' settings back as they were {before}, where the game changed them since (undo data keeps them).",
+  "sheet.undo.owner.several": "these addons'",
+  "sheet.undo.deferred": "Addon settings stay as they are, because the game is running. Quit it first to put them back too.",
+  "sheet.undo.out_of_scope": "Settings in a synced folder omaddons doesn't touch stay as they are.",
+  "sheet.undo.skips": {
+    "one": "Updates, automatic ones too, then pass over {releases} until a newer release comes out, or until you choose Offer again on its row in Updates.",
+    "other": "Updates, automatic ones too, then pass over {releases} until a newer release comes out, or until you choose Offer again on their rows in Updates."
+  },
+  "sheet.undo.unskips": "Updates offer {releases} again.",
+  "sheet.undo.unmanaged_back": {
+    "one": "Also puts back the folder {folders}, which was there before the install.",
+    "other": "Also puts back the folders {folders}, which were there before the install."
+  },
+  // Details: every effect the CLI's approval names, and what the preview says it moves,
+  // each as what the click will do.
+  "sheet.effect.folders_removed.undo": "Removes the folder {folder}. Redo, in History, puts it back.",
+  "sheet.effect.folders_removed.redo": "Removes the folder {folder}. Undo, in History, puts it back.",
+  // The approval's `destructive`, which on an undo means it undoes a change (README's
+  // approval summary).
+  "sheet.effect.destructive.undo": "Undoes the change. Redo, in History, makes it again.",
+  "sheet.effect.destructive.redo": "Makes the change again. Undo, in History, undoes it again.",
+  "sheet.detail.folder_restored": "Puts back the folder {folder} as it was.",
+  "sheet.detail.sv_restored": {
+    "one": "Puts back {n} addon settings file the game changed since (undo data keeps the current one).",
+    "other": "Puts back {n} addon settings files the game changed since (undo data keeps the current ones)."
+  },
+  "sheet.detail.sv_deferred": {
+    "one": "Leaves {n} addon settings file as it is, because the game is running.",
+    "other": "Leaves {n} addon settings files as they are, because the game is running."
+  },
+  "sheet.detail.sv_out_of_scope": "Leaves settings in a synced folder as they are.",
+  "sheet.detail.skip_marked": "Updates then pass over {release}.",
+  "sheet.detail.skip_cleared": "Updates offer {release} again.",
+  "sheet.detail.on_client": "On {client}: its part of the change.",
   "sheet.change.install": "install",
   "sheet.change.update": "update",
   "sheet.change.remove": "removal",
@@ -119,8 +261,6 @@ var COPY = {
   "sheet.change.pin": "pin",
   "sheet.change.skip": "skip",
   "sheet.change.other": "change",
-  "sheet.item.undo.restored": "{folder} back as it was",
-  "sheet.item.undo.removed": "{folder} removed",
 
   "sheet.title.restore": "Restore all of {owner} settings from {date}?",
   "sheet.confirm.restore": "Restore all settings",
@@ -437,6 +577,11 @@ var COPY = {
     "other": "Also undoes every play session since the restore: {n} files the game changed (undo data keeps them)."
   },
   "sheet.effect.changed_since.uncounted": "Also undoes every play session since the restore (the files it changed can't be counted).",
+  // A redo's (omad-8c50i.65): the play since the undo it undoes.
+  "sheet.effect.changed_since.redo": {
+    "one": "Also undoes every play session since the undo: 1 file the game changed (undo data keeps it).",
+    "other": "Also undoes every play session since the undo: {n} files the game changed (undo data keeps them)."
+  },
   "sheet.effect.restore_scope": "Also restores your game options, keybindings, macros, chat and every other addon's settings.",
   "sheet.effect.kept_backup": "Your current settings are kept as a backup first.",
   "sheet.effect.before_restore_skipped": "Today's settings won't be backed up first (this drive can't share files); undo still brings them back.",
@@ -465,6 +610,9 @@ var COPY = {
   // Result lines (Model.commandResultLine, backupResultLine; omad-8c50i.22).
   "result.undo": "Undid the {change} on {clients}",
   "result.undo.nowhere": "Undid the {change}",
+  // An undo of an undo (omad-8c50i.65).
+  "result.redo": "Redid the change on {clients}",
+  "result.redo.nowhere": "Redid the change",
   "result.undo.last_change": "last change",
   "result.undo.none": "Undid nothing",
   "result.undo.not_on": "not on {clients}: {why}",

@@ -13,7 +13,9 @@ import "../Model.js" as Model
 // n cancel; j, k, ↓ and ↑ scroll the body; h, l, ←, →, Tab and Shift+Tab move between
 // the buttons; y confirms, and Enter or Space press the focused button. A key held from
 // before the sheet opened reaches it only as auto-repeat, which never confirms (M3-D46).
-// Every other key is the sheet's: nothing beneath it acts.
+// Every other key is the sheet's: nothing beneath it acts. A sheet with `hasDetails` (a
+// plan sheet's Details, omad-8c50i.65) opens and closes them on d (`detailsOpen`), which
+// never confirms nor moves the cursor; each new sheet starts with them closed.
 //
 // With `reference`, it is the key reference (`?`, design doc §2.4's help overlay): no
 // buttons, a line saying how it closes, and KEYMAP's help rows (`?` and Esc close it,
@@ -53,6 +55,9 @@ Item {
   property string confirmGlyph: ""
   // 0 is Cancel, 1 the confirm button.
   property int selectedIndex: 0
+  // Whether the sheet has Details, and whether they are open.
+  property bool hasDetails: false
+  property bool detailsOpen: false
 
   default property alias content: body.data
 
@@ -97,10 +102,11 @@ Item {
     if (opened) Qt.callLater(function() { if (root.opened) keys.forceActiveFocus() })
   }
 
-  // Back to Cancel and the top of the body: a sheet that opens, or whose content is
-  // replaced while it is open (a new preview), starts there.
+  // Back to Cancel, the top of the body and Details closed: a sheet that opens, or whose
+  // content is replaced while it is open (a new preview), starts there.
   function reset() {
     selectedIndex = 0
+    detailsOpen = false
     scroller.contentY = 0
     holdChoice = false
     gate.reset()
@@ -136,11 +142,31 @@ Item {
     else if (action === "line") scroll(Model.keyStep(name))
     else if (action === "switch") selectedIndex = selectedIndex === 0 ? 1 : 0
     else if (action === "confirm") confirm()
+    else if (action === "details") toggleDetails()
     else if (action === "press") {
       if (selectedIndex === 1) confirm()
       else cancel()
     }
     return true
+  }
+
+  // Details open or closed (d, or a click on the sheet's toggle); opened, the body
+  // scrolls the least that shows `detailsItem`'s first lines.
+  property Item detailsItem: null
+  function toggleDetails() {
+    if (!opened || !hasDetails) return
+    detailsOpen = !detailsOpen
+    if (detailsOpen) Qt.callLater(function() { if (root.detailsOpen) root.showTop(root.detailsItem) })
+  }
+
+  // The body scrolled the least that shows `item` from its top, as much as fits.
+  function showTop(item) {
+    if (!item) return
+    var top = item.mapToItem(body, 0, 0).y
+    var bottom = Math.max(0, scroller.contentHeight - scroller.height)
+    var end = top + Math.min(item.height, scroller.height)
+    if (end > scroller.contentY + scroller.height) scroller.contentY = Math.min(bottom, end - scroller.height)
+    else if (top < scroller.contentY) scroller.contentY = Math.max(0, top)
   }
 
   // The body a line of caption text further down (`step` 1) or up (-1), within bounds.
@@ -301,6 +327,7 @@ Item {
         // Both buttons at least the kit's control height (§4: 28 px), easy to hit with
         // a coarse pointer while the game runs.
         Button {
+          id: cancelButton
           objectName: "sheetCancel"
           height: Math.max(implicitHeight, Style.spacing.controlHeight)
           text: root.cancelText
@@ -318,6 +345,10 @@ Item {
         Button {
           id: confirmButton
           objectName: "sheetConfirm"
+          // A long verb ("Take 2 addons back", a long addon's name: omad-8c50i.65) elides
+          // inside the card at 400 px or zoomed, never past its edge; its tooltip and its
+          // screen reader's name keep it whole.
+          width: Math.max(0, Math.min(implicitWidth, column.width - cancelButton.width - footer.spacing))
           height: Math.max(implicitHeight, Style.spacing.controlHeight)
           text: (root.destructive && root.confirmGlyph !== "" ? root.confirmGlyph + " " : "") + root.confirmText
           tooltipText: Model.withKey(root.confirmText, "confirm", "sheet")

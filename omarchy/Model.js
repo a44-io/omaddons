@@ -82,9 +82,17 @@ var AGENT_GLYPH = View.AGENT_GLYPH
 var historyRef = View.historyRef
 var skipVersions = View.skipVersions
 var reduceHistory = View.reduceHistory
+var FOLDER_MOVES = View.FOLDER_MOVES
+var historyMoved = View.historyMoved
 var historyStanding = View.historyStanding
 var historyItemText = View.historyItemText
 var historyTitle = View.historyTitle
+var historyLine = View.historyLine
+var undoWhat = View.undoWhat
+var undoEffectOf = View.undoEffectOf
+var undoEffect = View.undoEffect
+var undoDirection = View.undoDirection
+var undoBefore = View.undoBefore
 var historyReason = View.historyReason
 var historyActor = View.historyActor
 var historyRuns = View.historyRuns
@@ -3674,8 +3682,11 @@ function commandResultLine(command, data, ctx) {
     if (txs.length === 0 && reverted.target) where.push(str(reverted.target.id))
     // The kind in the undo sheet's words; "the last change" when the CLI named none.
     var change = str(reverted.kind) !== "" ? changeWord(reverted.kind) : copy("result.undo.last_change")
+    // An undo of an undo is a redo (omad-8c50i.65): "Redid the change on Retail".
+    var redid = str(reverted.kind) === "undo"
     var line = (where.length || failedAt.length === 0)
-      ? copy(where.length ? "result.undo" : "result.undo.nowhere", { "change": change, "clients": clientNames(known, where) })
+      ? copy(redid ? (where.length ? "result.redo" : "result.redo.nowhere") : (where.length ? "result.undo" : "result.undo.nowhere"),
+        { "change": change, "clients": clientNames(known, where) })
       : copy("result.undo.none")
     if (failedAt.length === 0) return line
     return line + "; " + copy(why ? "result.undo.not_on" : "result.undo.not_on.bare", { "clients": clientNames(known, failedAt), "why": why })
@@ -5344,9 +5355,10 @@ var SHEET_GLYPHS = {
   "source_changed": 0xF059F, "channel_changed": 0xF0093, "while_running": 0xF040A, "reinstall": 0xF006F,
   "force": 0xF0026, "downgrade": 0xF02DA, "still_required": 0xF0026, "changed_since": 0xF02DA,
   "restore_scope": 0xF006F, "kept_backup": 0xF003C, "verified": 0xF05E0, "undo_last": 0xF054C,
-  "delegated": 0xF04E6, "pins": 0xF0403, "note": 0xF02FD
+  "delegated": 0xF04E6, "pins": 0xF0403, "note": 0xF02FD, "played": 0xF02DA
 }
-var SHEET_URGENT = ["folders_removed", "local_changes_replaced", "force", "still_required", "changed_since", "restore_scope"]
+// `played`: an undo puts back addon settings the game changed since (omad-8c50i.65).
+var SHEET_URGENT = ["folders_removed", "local_changes_replaced", "force", "still_required", "changed_since", "restore_scope", "played"]
 // The destructive verb's glyph, by what the sheet changes (design doc §5.4).
 var SHEET_VERB_GLYPHS = { "remove": 0xF01B4, "prune": 0xF01B4, "forget": 0xF01B4, "undo": 0xF054C, "restore": 0xF006F }
 
@@ -5792,44 +5804,359 @@ function syncSheet(env, approval, targets) {
   }
 }
 
-// An undo's sheet (or a repair's undo, E7): what it reverts, where and from when, and
-// each folder or operation it puts back.
-function undoSheet(env, context, targets) {
+// ---- An undo's sheet (omad-8c50i.65): a question that names what is undone, one lead
+// sentence saying what the click does, the addons when there are several, what else
+// could change the player's mind, Details (every effect the CLI's approval names, closed
+// until opened), and a button named for the action. Every line says what the click will
+// do, in the present tense, and agrees with the lead and the button. The addons come from
+// History's record of the transactions the undo reverts; without it, the fallback names
+// the change, its clients and the folders.
+
+// The effects of an undo's addons, in the order a mixed undo lists them.
+var UNDO_EFFECTS = ["remove", "put_back", "back", "unmanage", "manage", "unpin", "pin", "unskip", "skip", "files", "settings", "as_was"]
+// The one-addon and several-addon buttons of the effects that name the action; the rest
+// read "Undo the {change}" (or "Redo the {change}").
+var UNDO_CONFIRMS = {
+  "remove": "sheet.undo.confirm.remove", "put_back": "sheet.undo.confirm.put_back", "back": "sheet.undo.confirm.back",
+  "unmanage": "sheet.undo.confirm.unmanage"
+}
+var UNDO_COUNTED_CONFIRMS = { "manage": "sheet.confirm.adopt", "unpin": "sheet.confirm.unpin", "pin": "sheet.confirm.pin",
+  "unskip": "sheet.confirm.unskip", "skip": "sheet.confirm.skip" }
+
+// The transactions an undo reverts, by id: `data.transactions[].reverted`, else the
+// reverted line's own `tx`; none from an envelope that names none.
+function undoTxIds(data) {
+  var d = data && typeof data === "object" ? data : {}
+  var txs = Array.isArray(d.transactions) ? d.transactions : []
+  var ids = []
+  txs.forEach(function(t) {
+    var id = t && typeof t === "object" ? str(t.reverted) : ""
+    if (id !== "" && ids.indexOf(id) === -1) ids.push(id)
+  })
+  var reverted = d.reverted && typeof d.reverted === "object" ? d.reverted : {}
+  if (!ids.length && str(reverted.tx) !== "") ids.push(str(reverted.tx))
+  return ids
+}
+
+// Whether an undo's preview waits for History before its sheet opens: a folder undo
+// naming a reverted transaction `history` does not hold. Never a repair's, nor one that
+// names no transaction; a redo whose reverted undo is held does not wait for its
+// original, which a fresh read would not hold either.
+function undoNeedsHistory(env, history) {
+  if (!envelopeOk(env) || !env.ok || env.command !== "undo") return false
+  var data = env.data && typeof env.data === "object" ? env.data : {}
+  if (data.kind !== "folders") return false
+  var ids = undoTxIds(data)
+  return ids.length > 0 && ids.some(function(id) { return historyLine(history, id) === null })
+}
+
+// Why an undo's sheet reads the fallback words, as the code the shell's log says: ""
+// when History holds every line it reverts, else "no_transaction_id" (the envelope names
+// none), "read_failed" (History's read failed, timed out, or never answered) or
+// "beyond_history" (older than the HISTORY_LIMIT lines History reads).
+function undoFallbackWhy(env, history) {
+  var data = env && env.data && typeof env.data === "object" ? env.data : {}
+  if (data.kind === "repair") return ""
+  var ids = undoTxIds(data)
+  if (!ids.length) return "no_transaction_id"
+  if (ids.every(function(id) { return historyLine(history, id) !== null })) return ""
+  return !history || history.failed === true ? "read_failed" : "beyond_history"
+}
+
+// Names up to three, else counted: "Bar and Foo", "4 addons".
+function namedOrCounted(names, word) {
+  return names.length <= 3 ? joinNames(names) : plural(names.length, word)
+}
+
+// The undo's addons from History's lines of the transactions it reverts, each
+// `{addon, client, clientKey, effect}`, sorted by client, effect, then addon; `whatKind`
+// and `whatItems` name the change it undoes (for a redo, the original's, when read);
+// `read` false when History lacks a line, or the lines name nothing.
+function undoAddons(ids, history, targets, redo) {
+  var out = { "read": false, "items": [], "whatKind": "", "whatItems": [], "lineItems": [], "original": !redo }
+  var lines = ids.map(function(id) { return historyLine(history, id) })
+  if (!ids.length || lines.some(function(l) { return l === null })) return out
+  var originals = 0
+  lines.forEach(function(line) {
+    var t = line.targets[0] || { "id": "", "key": "" }
+    var client = sheetClient(targets, t.id, t.key)
+    var original = redo ? historyLine(history, line.reverts) : null
+    if (original) {
+      originals++
+      if (!out.whatKind) out.whatKind = original.kind
+      out.whatItems = out.whatItems.concat(original.items)
+    }
+    out.lineItems = out.lineItems.concat(line.items)
+    line.items.forEach(function(item) {
+      var effect = null
+      if (!redo) effect = undoEffect(item, false)
+      else {
+        var match = original ? original.items.filter(function(o) { return asciiLower(str(o.addon)) === asciiLower(str(item.addon)) })[0] : null
+        // The original not read: the opposite of what the undone undo did.
+        effect = match ? undoEffect(match, true) : undoInverse(undoDirection(item))
+      }
+      out.items.push({ "addon": str(item.addon), "client": client, "clientKey": str(t.key) || str(t.id), "effect": effect })
+    })
+  })
+  if (!redo) {
+    out.whatKind = lines[0].kind
+    out.whatItems = out.lineItems
+  }
+  out.original = !redo || originals === lines.length
+  out.read = out.items.length > 0
+  out.items.sort(function(a, b) {
+    if (a.client !== b.client) return a.client < b.client ? -1 : 1
+    var ea = UNDO_EFFECTS.indexOf(a.effect.effect)
+    var eb = UNDO_EFFECTS.indexOf(b.effect.effect)
+    if (ea !== eb) return ea - eb
+    return asciiLower(a.addon) < asciiLower(b.addon) ? -1 : asciiLower(a.addon) > asciiLower(b.addon) ? 1 : 0
+  })
+  return out
+}
+
+// What redoing an undo does, from what the undo did: a removal puts back, a putting back
+// removes, a version taken back goes forward again; anything else as it was.
+function undoInverse(effect) {
+  var e = effect && typeof effect === "object" ? effect : { "effect": "as_was" }
+  var of = function(name, fields) {
+    var f = fields || {}
+    return { "effect": name, "version": str(f.version), "now": str(f.now), "then": str(f.then), "versions": [] }
+  }
+  if (e.effect === "remove") return of("put_back", { "version": e.version })
+  if (e.effect === "put_back") return of("remove", { "version": e.version })
+  if (e.effect === "back") return of("back", { "now": e.then, "then": e.now })
+  return of("as_was")
+}
+
+// One addon's lead: "This removes BugSack v12.1.10 from WoW: Forever."
+function undoLeadOne(item, before) {
+  var e = item.effect
+  var withVersion = function(version) { return item.addon + (version ? " " + version : "") }
+  var slots = { "addon": item.addon, "client": item.client, "before": before, "owner": possessive(item.addon),
+    "now": e.now, "then": e.then, "version": e.version }
+  if (e.effect === "remove" || e.effect === "put_back") slots.addon = withVersion(e.version)
+  if (e.effect === "skip" || e.effect === "unskip") slots.addon = withVersion(joinNames(e.versions))
+  if (e.effect === "pin" && !e.version) return copy("sheet.undo.lead.pin.unversioned", slots)
+  if (e.effect === "settings" && !item.addon) return copy("sheet.undo.lead.settings.whole", slots)
+  return copy("sheet.undo.lead." + e.effect, slots)
+}
+
+// One addon's detail beside its name: its version, "12.1.15 → 12.1.14", a skip's releases.
+function undoDetail(effect) {
+  var e = effect
+  if (e.effect === "remove" || e.effect === "put_back" || e.effect === "pin") return e.version
+  if (e.effect === "back") return e.now + " → " + e.then
+  if (e.effect === "skip" || e.effect === "unskip") return joinNames(e.versions)
+  return ""
+}
+
+// The releases of `key` ("skips_marked" or "skips_cleared") of every transaction, as
+// "DBM 12.1.15", each once, but an addon's whose own effect says it (`except`).
+function undoReleases(txs, key, items, except) {
+  var said = {}
+  items.forEach(function(it) { if (it.effect.effect === except) said[asciiLower(it.addon)] = true })
+  var out = []
+  txs.forEach(function(t) {
+    var notes = t && typeof t === "object" && Array.isArray(t[key]) ? t[key] : []
+    notes.forEach(function(n) {
+      if (!n || typeof n !== "object" || !str(n.addon) || said[asciiLower(str(n.addon))]) return
+      var text = str(n.addon) + (str(n.version) ? " " + str(n.version) : "")
+      if (out.indexOf(text) === -1) out.push(text)
+    })
+  })
+  return out
+}
+
+// Details (§4b): every reason the CLI's approval names, in its order, and every fact the
+// preview carries of what the undo moves, each worded as what the click will do; a
+// client's own facts under its name when the undo spans several.
+function undoDetails(env, approval, items, targets, redo) {
+  var data = env.data && typeof env.data === "object" ? env.data : {}
+  var a = approval || { "reasons": [], "selection": [], "scope": {} }
+  var scope = a.scope && typeof a.scope === "object" ? a.scope : {}
+  var removed = undoRemovedFolders(data, a)
+  var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
+  var out = []
+  var folderLines = function() {
+    removed.forEach(function(f) { out.push(sheetEffect("folders_removed", copy(redo ? "sheet.effect.folders_removed.redo" : "sheet.effect.folders_removed.undo", { "folder": f }))) })
+  }
+  var saidFolders = false
+  a.reasons.forEach(function(reason) {
+    if (reason === "destructive") {
+      out.push(sheetEffect("destructive", copy(redo ? "sheet.effect.destructive.redo" : "sheet.effect.destructive.undo")))
+      return
+    }
+    if (reason === "folders_removed") {
+      folderLines()
+      saidFolders = true
+      return
+    }
+    reasonEffects({ "reasons": [reason], "selection": a.selection, "scope": scope }, items, targets, data).forEach(function(e) { out.push(e) })
+  })
+  if (!saidFolders) folderLines()
+  // `data.folders` and `data.saved_variables` describe the first transaction: its facts,
+  // under its client's name when there are several.
+  var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
+  var sv = data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {}
+  var first = []
+  stringList(folders.restored).forEach(function(f) { first.push(sheetEffect("note", copy("sheet.detail.folder_restored", { "folder": f }))) })
+  if (num(sv.restored) > 0) first.push(sheetEffect("note", copy("sheet.detail.sv_restored", { "n": num(sv.restored) })))
+  if (num(sv.deferred) > 0) first.push(sheetEffect("note", copy("sheet.detail.sv_deferred", { "n": num(sv.deferred) })))
+  if (codes.indexOf("saved_variables_out_of_scope") !== -1) out.push(sheetEffect("note", copy("sheet.detail.sv_out_of_scope")))
+  var txs = (Array.isArray(data.transactions) ? data.transactions : []).filter(function(t) { return t && typeof t === "object" })
+  if (!txs.length) first.forEach(function(l) { out.push(l) })
+  txs.forEach(function(t, at) {
+    var lines = at === 0 ? first.slice() : []
+    var note = function(key, id) {
+      ;(Array.isArray(t[key]) ? t[key] : []).forEach(function(n) {
+        if (!n || typeof n !== "object" || !str(n.addon)) return
+        lines.push(sheetEffect("note", copy(id, { "release": str(n.addon) + (str(n.version) ? " " + str(n.version) : "") })))
+      })
+    }
+    note("skips_marked", "sheet.detail.skip_marked")
+    note("skips_cleared", "sheet.detail.skip_cleared")
+    if (!lines.length) return
+    if (txs.length > 1) {
+      var target = t.target && typeof t.target === "object" ? t.target : {}
+      var heading = sheetEffect("note", copy("sheet.detail.on_client", { "client": sheetClient(targets, str(target.id), str(target.key)) }))
+      heading.heading = true
+      out.push(heading)
+    }
+    lines.forEach(function(l) { out.push(l) })
+  })
+  return out
+}
+
+// The folders an undo removes: the approval's (every transaction), else, for an undo of
+// one transaction, its data's (`data.folders` describes the first only).
+function undoRemovedFolders(data, approval) {
+  var scope = approval && approval.scope && typeof approval.scope === "object" ? approval.scope : {}
+  var named = Array.isArray(scope.folders_removed)
+    ? scope.folders_removed.map(function(f) { return typeof f === "string" ? f : f && typeof f === "object" ? str(f.folder) : "" }).filter(function(f) { return f !== "" })
+    : []
+  if (named.length) return named
+  var txs = Array.isArray(data.transactions) ? data.transactions : []
+  var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
+  return txs.length <= 1 ? stringList(folders.removed) : []
+}
+
+// An undo's sheet (or a repair's undo, E7), from its preview and History (`history`,
+// reduceHistory's, or null).
+function undoSheet(env, context, targets, history) {
   var data = env.data && typeof env.data === "object" ? env.data : {}
   var reverted = data.reverted && typeof data.reverted === "object" ? data.reverted : {}
+  var approval = approvalOf(data.approval)
   var repair = data.kind === "repair"
+  var kind = str(reverted.kind)
+  var redo = kind === "undo"
   var ids = []
   var txs = Array.isArray(data.transactions) ? data.transactions : []
   for (var t = 0; !repair && t < txs.length; t++) if (txs[t] && txs[t].target && txs[t].target.id) ids.push(txs[t].target.id)
   if (!ids.length) ids = revertedIds(reverted)
   var names = []
   ids.forEach(function(id) { var n = sheetClient(targets, id, ""); if (names.indexOf(n) === -1) names.push(n) })
-  var kind = str(reverted.kind)
-  var change = changeWord(kind)
-  var date = dateText(reverted.at) || copy("sheet.date.unknown")
-  var items = []
-  if (repair) {
-    var ops = Array.isArray(data.repairs) ? data.repairs : []
-    for (var o = 0; o < ops.length; o++) items.push(sheetItem({ "op": "undo", "name": repairActionLine(ops[o], context, targets) }))
-  } else {
-    var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
-    stringList(folders.restored).forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.item.undo.restored", { "folder": f }) })) })
-    stringList(folders.removed).forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.item.undo.removed", { "folder": f }) })) })
-  }
   var effects = []
   // The undo of a whole restore reverts every play since it too: `changed_since` counts
-  // the files the game changed (kept in the undo's snapshot), `null` when it cannot.
+  // the files the game changed (kept in the undo's snapshot), `null` when it cannot. A
+  // redo's is the play since the undo.
   if (typeof data.changed_since === "number" && data.changed_since > 0) {
-    effects.push(sheetEffect("changed_since", copy("sheet.effect.changed_since", { "n": data.changed_since })))
+    effects.push(sheetEffect("changed_since", copy(redo ? "sheet.effect.changed_since.redo" : "sheet.effect.changed_since", { "n": data.changed_since })))
   } else if (data.changed_since === null && kind === "restore") {
     effects.push(sheetEffect("changed_since", copy("sheet.effect.changed_since.uncounted")))
   }
-  return {
-    "title": names.length ? copy("sheet.title.undo", { "change": change, "clients": joinNames(names), "date": date })
-      : copy("sheet.title.undo.nowhere", { "change": change, "date": date }),
-    "items": items, "effects": effects,
-    "confirmLabel": copy(kind === "undo" ? "sheet.confirm.redo" : "sheet.confirm.undo"), "glyph": SHEET_VERB_GLYPHS.undo
+  var sheet = { "effects": effects, "glyph": SHEET_VERB_GLYPHS.undo }
+  if (repair) {
+    var ops = Array.isArray(data.repairs) ? data.repairs : []
+    sheet.items = ops.map(function(op) { return sheetItem({ "op": "undo", "name": repairActionLine(op, context, targets) }) })
+    sheet.title = copy(redo ? "sheet.title.redo" : "sheet.title.undo", { "what": copy("undo.what.repair") })
+    sheet.lead = copy(redo ? "sheet.undo.lead.repair.redo" : "sheet.undo.lead.repair")
+    sheet.confirmLabel = copy(redo ? "sheet.undo.confirm.redo" : "sheet.undo.confirm.change", { "change": changeWord("repair") })
+    sheet.details = undoDetails(env, approval, sheet.items, targets, redo).concat(effects)
+    return sheet
   }
+  var txIds = undoTxIds(data)
+  var found = undoAddons(txIds, history, targets, redo)
+  var addons = []
+  var clients = []
+  found.items.forEach(function(it) {
+    if (it.addon && addons.indexOf(it.addon) === -1) addons.push(it.addon)
+    if (clients.indexOf(it.client) === -1) clients.push(it.client)
+  })
+  var used = []
+  found.items.forEach(function(it) { if (used.indexOf(it.effect.effect) === -1) used.push(it.effect.effect) })
+  var mixed = used.length > 1
+  var before = undoBefore(redo ? "undo" : kind, found.lineItems, redo)
+  var sv = data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {}
+  var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
+  var originalKind = redo ? (found.original ? found.whatKind : "") : kind
+  // Every addon as a sheet item, with what happens to it: listed when there are several,
+  // and read by the still-needed and running lines (`named`) in every case.
+  var named = found.items.map(function(it) {
+    return sheetItem({ "op": it.effect.effect === "remove" ? "remove" : "undo", "addon": it.addon, "client": it.client,
+      "clientKey": it.clientKey, "name": it.addon || copy("history.item.settings"), "detail": undoDetail(it.effect),
+      "group": mixed ? copy("sheet.undo.group." + it.effect.effect) : "" })
+  })
+  if (found.read) {
+    sheet.title = redo && !found.original
+      ? copy(names.length ? "sheet.title.redo.fallback" : "sheet.title.redo.fallback.nowhere", { "clients": joinNames(names) })
+      : copy(redo ? "sheet.title.redo" : "sheet.title.undo", { "what": undoWhat(found.whatKind, found.whatItems) })
+    var slots = { "n": addons.length, "addons": namedOrCounted(addons, "addon"), "clients": namedOrCounted(clients, "client"), "before": before }
+    sheet.lead = found.items.length === 1 ? undoLeadOne(found.items[0], before)
+      : mixed ? copy("sheet.undo.lead.mixed", slots) : copy("sheet.undo.lead." + used[0] + ".several", slots)
+    sheet.items = found.items.length > 1 ? named : []
+  } else {
+    // The fallback: the change and its clients, and one sentence per folder it moves.
+    sheet.title = redo ? copy(names.length ? "sheet.title.redo.fallback" : "sheet.title.redo.fallback.nowhere", { "clients": joinNames(names) })
+      : copy(names.length ? "sheet.title.undo.fallback" : "sheet.title.undo.nowhere", { "change": changeWord(kind), "clients": joinNames(names) })
+    sheet.lead = names.length ? copy("sheet.undo.lead.fallback", { "n": names.length, "clients": namedOrCounted(names, "client"), "before": before }) : ""
+    var items = []
+    undoRemovedFolders(data, approval).forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.undo.item.folder_removed", { "folder": f }) })) })
+    var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
+    if (txs.length <= 1) {
+      stringList(folders.restored).forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.undo.item.folder_restored", { "folder": f }) })) })
+    }
+    sheet.items = items
+  }
+  // The addon settings the game changed since, which go back too (urgent): counted for
+  // one transaction (`data.saved_variables` describes the first only). A restore's
+  // and a repair's undo say it in their changed-since line.
+  var whatKind = redo ? originalKind : kind
+  if (num(sv.restored) > 0 && whatKind !== "restore" && whatKind !== "repair") {
+    if (txs.length <= 1) {
+      var owner =addons.length === 1 ? possessive(addons[0]) : copy("sheet.undo.owner.several")
+      effects.push(sheetEffect("played", copy("sheet.undo.played", { "n": num(sv.restored), "owner": owner, "before": before })))
+    } else {
+      effects.push(sheetEffect("played", copy("sheet.undo.played.uncounted", { "before": before })))
+    }
+  }
+  if (codes.indexOf("saved_variables_deferred") !== -1 || num(sv.deferred) > 0) effects.push(sheetEffect("note", copy("sheet.undo.deferred")))
+  if (codes.indexOf("saved_variables_out_of_scope") !== -1) effects.push(sheetEffect("note", copy("sheet.undo.out_of_scope")))
+  // The releases updates then pass over, or offer again, where the lead does not say so.
+  var marked = undoReleases(txs, "skips_marked", found.items, "skip")
+  if (marked.length) effects.push(sheetEffect("note", copy("sheet.undo.skips", { "n": marked.length, "releases": namedOrCounted(marked, "release") })))
+  var cleared = undoReleases(txs, "skips_cleared", found.items, "unskip")
+  if (cleared.length) effects.push(sheetEffect("note", copy("sheet.undo.unskips", { "releases": namedOrCounted(cleared, "release") })))
+  // An install made over a folder omaddons did not manage puts that folder back.
+  var restoredFolders = stringList((data.folders && typeof data.folders === "object" ? data.folders : {}).restored)
+  if (found.read && txs.length <= 1 && used.length === 1 && used[0] === "remove" && restoredFolders.length) {
+    effects.push(sheetEffect("note", copy("sheet.undo.unmanaged_back", { "n": restoredFolders.length, "folders": joinNames(restoredFolders) })))
+  }
+  // The button: what happens, when every addon has one effect.
+  var one = found.items[0] || null
+  var counted = { "n": addons.length, "addon": addons.length === 1 ? addons[0] : "", "then": one ? one.effect.then : "" }
+  var change = { "change": changeWord(redo ? originalKind : kind) }
+  if (found.read && !mixed && UNDO_CONFIRMS.hasOwnProperty(used[0]) && addons.length) sheet.confirmLabel = copy(UNDO_CONFIRMS[used[0]], counted)
+  else if (found.read && !mixed && UNDO_COUNTED_CONFIRMS.hasOwnProperty(used[0]) && addons.length) {
+    sheet.confirmLabel = copy(UNDO_COUNTED_CONFIRMS[used[0]] + (addons.length === 1 ? ".one" : ".many"), counted)
+  } else if (found.read && !mixed && used[0] === "files" && !redo) sheet.confirmLabel = copy("sheet.undo.confirm.files")
+  else sheet.confirmLabel = copy(redo ? "sheet.undo.confirm.redo" : "sheet.undo.confirm.change", change)
+  sheet.named = named
+  // Details: the CLI's reasons and the preview's facts, then the changed-since line in
+  // the summary's words (the still-needed and reload lines join it in confirmSheet and
+  // previewSheet, which add them to the summary).
+  sheet.details = undoDetails(env, approval, named, targets, redo)
+    .concat(effects.filter(function(e) { return e.kind === "changed_since" }))
+  return sheet
 }
 
 // A restore's sheet (D7, D8): what it puts back, from when; a whole one says what else
@@ -5926,7 +6253,10 @@ function forgetSheet(env, targets) {
 // The sheet as PlanSheet.qml reads it: every key present, the items grouped by client
 // when they span several (`header` on each group's first item), each client's items by
 // their own `group` when they have one ("Retail · New", or "New" on one client), and the
-// effects that cost something first, in their order otherwise.
+// effects that cost something first, in their order otherwise. `lead` is the sentence
+// under the title that says what the click does, and `details` every effect the CLI
+// names, listed under Details in its own order (an undo's, omad-8c50i.65); "" and [] for
+// a sheet that has none.
 function finishSheet(sheet) {
   var s = sheet && typeof sheet === "object" ? sheet : {}
   var items = Array.isArray(s.items) ? s.items : []
@@ -5943,8 +6273,9 @@ function finishSheet(sheet) {
   var effects = Array.isArray(s.effects) ? s.effects : []
   var urgent = effects.filter(function(e) { return e.severity === "urgent" })
   return {
-    "title": str(s.title) || copy("sheet.title.generic"), "stale": str(s.stale), "items": items,
+    "title": str(s.title) || copy("sheet.title.generic"), "stale": str(s.stale), "lead": str(s.lead), "items": items,
     "effects": urgent.concat(effects.filter(function(e) { return e.severity !== "urgent" })),
+    "details": Array.isArray(s.details) ? s.details : [],
     "confirmLabel": str(s.confirmLabel) || copy("sheet.confirm.generic"), "cancelLabel": copy("sheet.cancel"),
     "destructive": s.destructive === true, "glyph": typeof s.glyph === "number" ? s.glyph : 0
   }
@@ -6002,29 +6333,38 @@ function eachInstallLine(addon, committed, failure, notRun) {
 
 // The sheet of a preview that is no stored plan's (`targets rm`), or of a command's own
 // data (undo, restore, prune). `context` and `targets` shorten a repair undo's paths and
-// name the clients.
-function confirmSheet(name, env, context, targets) {
+// name the clients; `history` (reduceHistory's, or null) names what an undo reverts.
+function confirmSheet(name, env, context, targets, history) {
   if (!envelopeOk(env) || !env.ok) return finishSheet({ "title": copy("sheet.title.failed") })
   var sheet = null
-  if (env.command === "undo") sheet = undoSheet(env, context, targets)
+  if (env.command === "undo") sheet = undoSheet(env, context, targets, history)
   else if (env.command === "backup restore") sheet = restoreSheet(env, targets)
   else if (env.command === "backup prune") sheet = pruneSheet(env, targets)
   else if (env.command === "targets rm") sheet = forgetSheet(env, targets)
   else sheet = { "items": [sheetItem({ "name": resultLine(env, context, targets) })], "effects": [] }
-  sheet.effects = sheet.effects.concat(commonEffects(env, sheet.items, sheet.effects))
+  var common = commonEffects(env, sheet.named || sheet.items, sheet.effects)
+  sheet.effects = sheet.effects.concat(common)
+  if (Array.isArray(sheet.details)) sheet.details = sheet.details.concat(common)
   return finishSheet(sheet)
 }
 
 // A stored plan's sheet: the command's own items, the effects its approval names, and
 // the urgent verb when the offer says the plan is destructive (never the path table).
-function previewSheet(path, env, approval, plan, context, targets) {
+// An undo's sheet says the folders it removes in its lead and items, by addon, and lists
+// the CLI's folder line under Details (omad-8c50i.65); its other effects show as before.
+function previewSheet(path, env, approval, plan, context, targets, history) {
   var sheet = null
   if (path === "undo" || path === "backup restore" || path === "backup prune") {
-    sheet = path === "undo" ? undoSheet(env, context, targets)
+    sheet = path === "undo" ? undoSheet(env, context, targets, history)
       : path === "backup restore" ? restoreSheet(env, targets) : pruneSheet(env, targets)
     var data = env.data && typeof env.data === "object" ? env.data : {}
-    var effects = reasonEffects(approval, sheet.items, targets, data).concat(sheet.effects)
-    sheet.effects = effects.concat(commonEffects(env, sheet.items, effects))
+    var named = sheet.named || sheet.items
+    var reasons = reasonEffects(approval, named, targets, data)
+    if (path === "undo") reasons = reasons.filter(function(e) { return e.kind !== "folders_removed" })
+    var effects = reasons.concat(sheet.effects)
+    var common = commonEffects(env, named, effects)
+    sheet.effects = effects.concat(common)
+    if (Array.isArray(sheet.details)) sheet.details = sheet.details.concat(common)
   } else if (path === "sync") {
     // The panel previews `sync` only for a pasted list (1n2p.37).
     sheet = syncSheet(env, approval, targets)
@@ -6139,7 +6479,8 @@ function warningFix(env, code) {
 // view `shown`, `again` marks a preview run after a refused plan, `path` is the previewed
 // command's, `context` and `targets` name clients and shorten paths, and `pins` says the
 // change pins what it installs (`install --version`, 1n2p.24), which the plan does not
-// name: the sheet says so. The decision
+// name: the sheet says so. `history` (reduceHistory's, or null) names what an undo
+// reverts (omad-8c50i.65). The decision
 // is `{kind, plan, heading, sheet, line, fixText}`, its kind one of "failed", "refuse"
 // (nothing ran, `line` says why), "refresh" (nothing to do: no line), "dialog" (ask, with the
 // plan `sheet`) and "direct" (apply `plan` with no sheet: a routine plan that is exactly
@@ -6175,7 +6516,7 @@ function previewDecision(spec, env) {
   decision.plan = plan
   // Anything but a match is confirmed in the sheet: never applied directly.
   if (s.mode !== "match") {
-    decision.sheet = previewSheet(s.path, env, approval, plan, s.context, s.targets)
+    decision.sheet = previewSheet(s.path, env, approval, plan, s.context, s.targets, s.history)
     if (s.pins === true) decision.sheet.effects.push(sheetEffect("pins", copy("sheet.effect.pins")))
     return decision
   }
@@ -6186,7 +6527,7 @@ function previewDecision(spec, env) {
     decision.kind = "direct"
     return decision
   }
-  decision.sheet = previewSheet(s.path, env, approval, plan, s.context, s.targets)
+  decision.sheet = previewSheet(s.path, env, approval, plan, s.context, s.targets, s.history)
   if (!equal && shown.length > 0) {
     decision.heading = changeHeading(changeLines(shown, compared))
     decision.sheet.stale = decision.heading
@@ -6202,6 +6543,8 @@ function dialogText(value) {
   if (!sheet || typeof sheet !== "object" || typeof sheet.title !== "string") return ""
   var lines = [sheet.title]
   if (sheet.stale) lines.push(sheet.stale)
+  // What the click does (omad-8c50i.65), then the items.
+  if (str(sheet.lead)) lines.push(str(sheet.lead))
   var items = Array.isArray(sheet.items) ? sheet.items : []
   for (var i = 0; i < items.length; i++) {
     if (items[i].header) lines.push(items[i].header)
@@ -6209,6 +6552,10 @@ function dialogText(value) {
   }
   var effects = Array.isArray(sheet.effects) ? sheet.effects : []
   for (var j = 0; j < effects.length; j++) lines.push(str(effects[j].text))
+  // Details, whether the sheet shows them open or not: the text is the whole sheet.
+  var details = Array.isArray(sheet.details) ? sheet.details : []
+  if (details.length) lines.push(copy("card.action.details") + ":")
+  for (var k = 0; k < details.length; k++) lines.push(str(details[k].text))
   return lines.join("\n")
 }
 
@@ -6840,6 +7187,9 @@ if (typeof module !== "undefined") {
     selectionItem: selectionItem,
     reasonEffects: reasonEffects,
     confirmSheet: confirmSheet,
+    undoTxIds: undoTxIds,
+    undoNeedsHistory: undoNeedsHistory,
+    undoFallbackWhy: undoFallbackWhy,
     eachSheet: eachSheet,
     eachInstallLine: eachInstallLine,
     previewSheet: previewSheet,
@@ -6874,6 +7224,11 @@ if (typeof module !== "undefined") {
     historyStanding: historyStanding,
     historyItemText: historyItemText,
     historyTitle: historyTitle,
+    historyLine: historyLine,
+    undoWhat: undoWhat,
+    undoEffect: undoEffect,
+    undoDirection: undoDirection,
+    undoBefore: undoBefore,
     historyReason: historyReason,
     historyActor: historyActor,
     historyRuns: historyRuns,

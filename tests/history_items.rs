@@ -20,7 +20,7 @@ use std::os::unix::fs::PermissionsExt;
 use common::addons::toc;
 use common::binding::publish;
 use common::home::Home;
-use common::http::paths;
+use common::http::{gh_release, paths};
 use common::tlog::{Ran, TestLog, tlog};
 use common::wtf::Wtf;
 use serde_json::{Value, json};
@@ -492,6 +492,175 @@ fn a_line_whose_snapshot_is_gone_keeps_the_versions_it_recorded() {
         "apply: its own record of the install",
         &items[&c.apply],
         &json!([item(Some("Bar"), "installed", 1, None, Some("v1"))]),
+    );
+}
+
+/// The line of `history -v --json` whose transaction is `tx`.
+fn line_of(log: &TestLog, home: &Home, label: &str, tx: &str) -> Value {
+    log.step(label);
+    let ran = json(log, home, &["history", "-v", "--limit", "100"]);
+    ran.ok();
+    let line = ran.data()["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["tx"] == tx)
+        .cloned()
+        .unwrap_or_else(|| panic!("{label}: {tx} is not listed")); // ubs:ignore — the test's own failure
+    log.json(label, &line);
+    line
+}
+
+/// What a line's items say of each addon: its name, the change, its folders and both
+/// versions, without the skip marks.
+fn moves(line: &Value) -> Value {
+    line["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            json!([
+                i["addon"],
+                i["change"],
+                i["folders"],
+                i["from_version"],
+                i["to_version"]
+            ])
+        })
+        .collect()
+}
+
+/// The kinds of the ops a line ran for `addon`, in order.
+fn op_kinds(line: &Value, addon: &str) -> Vec<String> {
+    line["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["addon"] == addon)
+        .map(|o| o["op"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// What the panel's undo sheet reads of a line (omad-8c50i.65): an update that installs a
+/// library its new release needs lists both addons, and its undo lists both reverted, the
+/// library from its version to none by a `remove` op; the undo of a take-over lists the
+/// addon reverted from its version to none too, and only its record op tells that no
+/// folder moved (its `folders` counts the folder a record op names), which the panel's
+/// `moved` reads (omarchy/View.js `reduceHistory`).
+#[test]
+fn an_update_that_adds_a_dependency_and_the_undo_of_a_take_over() {
+    let log = tlog!();
+    log.step("home: DBM 12.1.14, and LibDBIcon in a catalog");
+    let home = Home::new(&["wow"]);
+    let catalog = home.env.config().join("omaddons/catalog.d");
+    fs::create_dir_all(&catalog).unwrap();
+    fs::write(
+        catalog.join("libs.toml"),
+        "schema_version = \"1.0\"\n\n[[addon]]\nname = \"LibDBIcon\"\nref = \"gh:o/libdbicon\"\nfolders = [\"LibDBIcon-1.0\"]\n",
+    )
+    .unwrap();
+    publish(&home, "dbm", "DBM", "12.1.14", RETAIL);
+    change(
+        &log,
+        &home,
+        "install DBM",
+        &["install", "gh:o/dbm", "-t", "retail"],
+        "install",
+    );
+    let needs = "## Interface: 120105\n## Version: 12.1.15\n## Dependencies: LibDBIcon-1.0\n";
+    gh_release(
+        &home.http,
+        "https://github.com/o/dbm",
+        "12.1.15",
+        &[("DBM.zip", RETAIL, vec![("DBM/DBM.toc", needs)])],
+    );
+    let lib = "## Interface: 120105\n## Version: 1.0\n";
+    gh_release(
+        &home.http,
+        "https://github.com/o/libdbicon",
+        "1.0",
+        &[(
+            "LibDBIcon-1.0.zip",
+            RETAIL,
+            vec![("LibDBIcon-1.0/LibDBIcon-1.0.toc", lib)],
+        )],
+    );
+
+    let update = change(
+        &log,
+        &home,
+        "update DBM to a release that needs LibDBIcon",
+        &["update", "DBM", "-t", "retail", "--refresh"],
+        "update",
+    );
+    let line = line_of(&log, &home, "the update's line", &update);
+    log.assert_eq(
+        "the update lists DBM updated and LibDBIcon installed",
+        &moves(&line),
+        &json!([
+            ["DBM", "updated", 1, "12.1.14", "12.1.15"],
+            ["LibDBIcon", "installed", 1, null, "1.0"]
+        ]),
+    );
+    log.assert_eq(
+        "LibDBIcon's folder added",
+        &op_kinds(&line, "LibDBIcon"),
+        &vec!["add".to_owned()],
+    );
+
+    let undo = change(&log, &home, "its undo", &["undo", &update], "undo");
+    let line = line_of(&log, &home, "the undo's line", &undo);
+    log.assert_eq(
+        "the undo lists both reverted, LibDBIcon from 1.0 to none",
+        &moves(&line),
+        &json!([
+            ["DBM", "reverted", 1, "12.1.15", "12.1.14"],
+            ["LibDBIcon", "reverted", 1, "1.0", null]
+        ]),
+    );
+    log.assert_eq(
+        "LibDBIcon's folder removed",
+        &op_kinds(&line, "LibDBIcon"),
+        &vec!["remove".to_owned()],
+    );
+
+    log.step("an unmanaged folder");
+    let unmanaged = home.addons("_retail_").join("Baz");
+    fs::create_dir_all(&unmanaged).unwrap();
+    fs::write(unmanaged.join("Baz.toc"), toc("120105", &["## Version: 3"])).unwrap();
+    let adopt = change(
+        &log,
+        &home,
+        "take over an addon",
+        &[
+            "adopt",
+            "Baz",
+            "--ref",
+            "gh:o/baz",
+            "-t",
+            "retail",
+            "--no-verify",
+        ],
+        "adopt",
+    );
+    let undo = change(&log, &home, "then undo it", &["undo", &adopt], "undo");
+    let line = line_of(&log, &home, "the take-over's undo", &undo);
+    // A version, then none, as a removal's undo reads: its `folders` counts the folder its
+    // record op names, so only the op's kind says that no folder moved.
+    log.assert_eq(
+        "Baz reverted from 3 to none",
+        &moves(&line),
+        &json!([["Baz", "reverted", 1, "3", null]]),
+    );
+    log.assert_eq(
+        "its record alone changed",
+        &op_kinds(&line, "Baz"),
+        &vec!["record".to_owned()],
+    );
+    log.assert_eq(
+        "its folder stays",
+        &unmanaged.join("Baz.toc").is_file(),
+        &true,
     );
 }
 

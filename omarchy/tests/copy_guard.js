@@ -58,7 +58,7 @@ const SEQUENCE_PROPERTIES = ["sequence", "sequences"]
 const DIAGNOSTIC_CALLS = ["refuse", "Error"]
 // The calls whose arguments no player reads: the diagnostics, the console, and
 // Service.cantRun, which logs its detail and says service.cant_run.
-const QUIET_CALLS = DIAGNOSTIC_CALLS.concat(["warn", "log", "cantRun"])
+const QUIET_CALLS = DIAGNOSTIC_CALLS.concat(["warn", "log", "info", "cantRun"])
 const WORD_TABLES = ["COPY", "ERROR_WORDS", "WARNING_WORDS", "KEYMAP", "KEY_CONTEXTS"]
 // The model's files, lowest first (Model.js's header), and the one that holds COPY.
 const MODEL_FILES = ["Words.js", "Shared.js", "View.js", "Model.js"]

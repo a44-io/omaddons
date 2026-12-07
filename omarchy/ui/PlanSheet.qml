@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import ".."
 import "../Model.js" as Model
 
@@ -15,6 +16,12 @@ import "../Model.js" as Model
 // ("Update 3", "Remove DBM"), urgent for a destructive plan. It opens on Cancel, and the
 // verb takes only a fresh press (the Sheet's keys, M3-D46). Every string is the model's,
 // shown through PlainLabel.
+//
+// An undo's sheet (omad-8c50i.65) also has a lead under the title, the one sentence that
+// says what the click does (the sheet's accessible description too), and Details: every
+// effect the CLI's approval names, under a borderless toggle ("Details", "Hide details";
+// d or a click) below the effects, closed for each new sheet. A sheet without them shows
+// neither.
 Sheet {
   id: root
 
@@ -23,13 +30,19 @@ Sheet {
 
   readonly property var items: plan && Array.isArray(plan.items) ? plan.items : []
   readonly property var effects: plan && Array.isArray(plan.effects) ? plan.effects : []
+  readonly property var detailLines: plan && Array.isArray(plan.details) ? plan.details : []
   readonly property string stale: plan && typeof plan.stale === "string" ? plan.stale : ""
+  readonly property string lead: plan && typeof plan.lead === "string" ? plan.lead : ""
 
   title: plan ? String(plan.title || "") : ""
   cancelText: plan && plan.cancelLabel ? String(plan.cancelLabel) : Model.copy("sheet.cancel")
   confirmText: plan ? String(plan.confirmLabel || "") : ""
   destructive: !!plan && plan.destructive === true
   confirmGlyph: plan && plan.glyph ? String.fromCodePoint(plan.glyph) : ""
+  hasDetails: detailLines.length > 0
+  detailsItem: planDetails
+  // A screen reader says the question, then what the click does.
+  Accessible.description: lead
 
   // The banner over a preview made again after its plan was refused, or one that differs
   // from what the view showed.
@@ -41,6 +54,19 @@ Sheet {
     title: root.stale
     foreground: root.foreground
     fontFamily: root.fontFamily
+  }
+
+  // What the click does, at the body's size in the foreground (§5.2's sheet lines).
+  PlainLabel {
+    objectName: "planLead"
+    visible: root.lead !== ""
+    width: root.bodyWidth
+    wrapMode: Text.WordWrap
+    elide: Text.ElideNone
+    color: root.foreground
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.body
+    text: root.lead
   }
 
   Repeater {
@@ -146,6 +172,70 @@ Sheet {
         font.pixelSize: Style.font.bodySmall
         font.bold: effect.urgent
         text: effect.modelData.text
+      }
+    }
+  }
+
+  // Details: the failure card's words and look (its errorDetails toggle).
+  Button {
+    objectName: "planDetailsToggle"
+    visible: root.hasDetails
+    text: Model.copy(root.detailsOpen ? "card.action.hide_details" : "card.action.details")
+    tooltipText: Model.withKey(Model.copy("card.action.details"), "details", "sheet")
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    bordered: false
+    foreground: root.foreground
+    fontFamily: root.fontFamily
+    fontSize: Style.font.caption
+    onClicked: root.toggleDetails()
+  }
+
+  // Every effect the CLI names, in its order: each urgent one keeps its glyph's colour.
+  Column {
+    id: planDetails
+    objectName: "planDetails"
+    visible: root.hasDetails && root.detailsOpen
+    width: root.bodyWidth
+    spacing: Style.spacing.xs
+
+    Repeater {
+      model: root.detailLines
+
+      Item {
+        id: detail
+        objectName: "planDetail"
+        required property var modelData
+        readonly property bool urgent: modelData.severity === "urgent"
+        width: planDetails.width
+        height: Math.max(detailGlyph.implicitHeight, detailText.implicitHeight)
+
+        PlainLabel {
+          id: detailGlyph
+          width: Style.space(20)
+          elide: Text.ElideNone
+          color: detail.urgent ? root.urgent : root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          text: String.fromCodePoint(detail.modelData.glyph)
+          Accessible.ignored: true
+        }
+
+        PlainLabel {
+          id: detailText
+          objectName: "planDetailText"
+          x: detailGlyph.width + Style.spacing.sm
+          width: parent.width - x
+          wrapMode: Text.WordWrap
+          elide: Text.ElideNone
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          font.bold: detail.modelData.heading === true
+          text: detail.modelData.text
+          Accessible.role: Accessible.StaticText
+          Accessible.name: text
+        }
       }
     }
   }

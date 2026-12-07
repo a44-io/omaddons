@@ -68,7 +68,7 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J8, J9, J10, J11 and J12 so far) opens its journey log first
+// A journey that logs (omad-8c50i.68: J1, J3c, J4, J4b, J6, J8, J9, J10, J11 and J12 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -141,7 +141,8 @@ TestCase {
 
   // Each journey at 400 px with the text zoomed to 1.5 (design doc §5.6).
   function test_every_journey_at_400_with_the_text_zoomed() {
-    var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyAfterSession(400, false) },
+    var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyBeforeRaid(400, false, true) },
+      function() { journeyAfterSession(400, false) },
       function() { journeyFindAndInstall(400, false) }, function() { journeyBuildsPerClient(400, false) },
       function() { journeyUndoYesterday(400, false) },
       function() { journeyRestoreThenUndo(400, false) },
@@ -374,8 +375,9 @@ TestCase {
 
   // ---- J1 before a raid: Update all
 
-  function journeyBeforeRaid(width, mouse) {
-    journal("J1 before a raid", width, mouse)
+  // `historyFails`: the History read the undo's sheet waits for exits 1 (omad-8c50i.65).
+  function journeyBeforeRaid(width, mouse, historyFails) {
+    journal(historyFails ? "J1 before a raid, History unread" : "J1 before a raid", width, mouse)
     log.step("the panel opens on two clients behind")
     var answers = quiet("status-updates")
     answers.list = the("plan-list-after")
@@ -407,12 +409,73 @@ TestCase {
     log.sees("the result")
     // Its Undo: the change it just made, previewed when pressed.
     log.verify(child("toastUndo").visible, "the result offers its Undo")
+    // omad-8c50i.65: the undo's sheet waits for History, which says what the change did.
+    log.step("its Undo, previewed")
+    var applied = ran("apply").length
+    var reads = ran("history").length
+    if (mouse) click(child("toastUndo"))
+    else keys("Ctrl+Z")
+    answerChange("undo", "plan-undo")
+    log.compare(ran("history").length, reads + 1, "History is read before the sheet opens")
+    var read = ran("history")[reads]
+    log.compare(words(read.command), ["history", "-v", "--limit", String(Model.HISTORY_LIMIT)], "the History read")
+    log.compare(service.confirm, null, "no sheet while History is read")
+    log.verify(child("activityLine").visible && child("progressLine").text !== "", "the activity line still shows the undo")
+    log.note("the activity line: " + child("progressLine").text)
+    log.sees("the undo, waiting for History")
+    var card = service.lastError
+    if (historyFails) {
+      log.step("History fails: the sheet says what it can")
+      ignoreWarning(/omaddons: Reading history: failed/)
+      ignoreWarning(/omaddons: the undo sheet has no History lines for 01\w+, 01\w+ \(read_failed\)/)
+      var failed = { "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "history", "exit_code": 1,
+        "error": { "code": "io", "message": "the history file could not be read", "fix": null, "fix_argv": null, "alternatives": [],
+          "retryable": false, "details": {} }, "warnings": [], "commands": [] }
+      read.process.finish(1, JSON.stringify(failed), "streamFirst")
+      log.answered(words(read.command), "inline history failure", 1)
+    } else {
+      log.step("History answers: the sheet names the addons")
+      answerChange("history", "plan-history")
+    }
+    var s = sheet()
+    var planSheet = child("planSheet")
+    log.sees("the undo's plan sheet")
+    noCommandLine(Model.dialogText(s))
+    var skips = "Updates, automatic ones too, then pass over Bar v2 and Foo v2 until a newer release comes out, or until you choose Offer again on their rows in Updates."
+    if (historyFails) {
+      log.compare([s.title, child("planLead", planSheet).text, s.items.length, s.effects.map(function(e) { return e.text })],
+        ["Undo the update on Classic Era and Retail?", "This puts Classic Era and Retail back as they were before the update.", 0, [skips]],
+        "the fallback words: no folder line in the summary")
+      log.compare(child("sheetConfirm", planSheet).text, String.fromCodePoint(0xF054C) + " Undo the update", "its button")
+      log.compare(service.lastError, card, "no failure card")
+    } else {
+      log.compare([s.title, child("planLead", planSheet).text], ["Undo updating 2 addons?",
+        "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update."], "the title and its lead")
+      log.compare(s.items.map(function(i) { return [i.header, i.text] }), [["Classic Era", "Bar v2 → v1"], ["", "Foo v2 → v1"],
+        ["Retail", "Bar v2 → v1"]], "each client's addons and versions")
+      log.compare(s.effects.map(function(e) { return e.text }), [skips], "the skip note")
+      log.compare(child("sheetConfirm", planSheet).text, String.fromCodePoint(0xF054C) + " Take 2 addons back", "its button")
+    }
+    log.compare(ran("apply").length, applied, "nothing runs before Yes")
+    log.step("Cancel")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 5000, "the plan sheet has the keys")
+      key("n")
+    }
+    waitFor(function() { return !frame.confirming }, 2000, "the sheet closes")
+    log.compare(ran("apply").length, applied, "nothing applied")
+    log.sees("the panel, the sheet closed")
   }
 
   function test_j1_before_a_raid_by_keys_540() { journeyBeforeRaid(540, false) }
   function test_j1_before_a_raid_by_keys_400() { journeyBeforeRaid(400, false) }
   function test_j1_before_a_raid_by_mouse_540() { journeyBeforeRaid(540, true) }
   function test_j1_before_a_raid_by_mouse_400() { journeyBeforeRaid(400, true) }
+  function test_j1_undo_when_history_fails_by_keys_540() { journeyBeforeRaid(540, false, true) }
+  function test_j1_undo_when_history_fails_by_keys_400() { journeyBeforeRaid(400, false, true) }
+  function test_j1_undo_when_history_fails_by_mouse_540() { journeyBeforeRaid(540, true, true) }
+  function test_j1_undo_when_history_fails_by_mouse_400() { journeyBeforeRaid(400, true, true) }
 
   // ---- J2 after a session: the errors
 
@@ -797,15 +860,56 @@ TestCase {
     log.sees("the change's page")
     log.step("its undo, previewed in the plan sheet")
     // Ctrl+Z or the page's Undo: the undo, previewed in the plan sheet.
+    var reads = ran("history").length
     if (mouse) click(child("pageUndo_0", frame.current))
     else keys("Ctrl+Z")
     var preview = answerChange("undo", "history-undo-preview")
     log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
     log.compare(words(preview.command).slice(0, 1), ["undo"], "the preview is an undo")
     var s = sheet()
+    var planSheet = child("planSheet")
     log.sees("the plan sheet")
-    noCommandLine(s.title)
+    noCommandLine(Model.dialogText(s))
+    // What the change did, from the History the view read (omad-8c50i.65): no read more.
+    log.compare(ran("history").length, reads, "the undo reads no History: the view had")
+    log.compare([s.title, child("planLead", planSheet).text], ["Undo updating 2 addons?",
+      "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update."], "the title and its lead")
+    log.compare(s.items.map(function(i) { return [i.header, i.text] }), [["Classic Era", "Bar v2 → v1"], ["", "Foo v2 → v1"],
+      ["Retail", "Bar v2 → v1"], ["", "Foo v2 → v1"]], "each client's addons and versions")
+    var summary = ["Updates, automatic ones too, then pass over Bar v2 and Foo v2 until a newer release comes out, or until you choose Offer again on their rows in Updates."]
+    log.compare(s.effects.map(function(e) { return e.text }), summary, "the skip note, and no folder line")
+    var verb = String.fromCodePoint(0xF054C) + " Take 2 addons back"
+    log.compare(child("sheetConfirm", planSheet).text, verb, "its button")
     log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.step("Details, then back")
+    var launches = ProcessRegistry.launches.length
+    var toggle = child("planDetailsToggle", planSheet)
+    log.compare([toggle.visible, toggle.text, child("planDetails", planSheet).visible], [true, "Details", false], "Details, closed")
+    if (mouse) click(toggle)
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 5000, "the plan sheet has the keys")
+      key("d")
+    }
+    waitFor(function() { return child("planDetails", planSheet).visible }, 2000, "Details opens")
+    var details = child("planDetails", planSheet)
+    var lines = []
+    for (var d = 0; d < details.children.length; d++) {
+      var text = findChild(details.children[d], "planDetailText")
+      if (text) lines.push(text.text)
+    }
+    log.compare(lines, ["Undoes the change. Redo, in History, makes it again.", "On Classic Era: its part of the change.",
+      "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.", "Updates then pass over Bar v2.",
+      "Updates then pass over Foo v2.", "On Retail: its part of the change.", "Updates then pass over Bar v2.",
+      "Updates then pass over Foo v2."], "every effect the CLI names, as what the click does")
+    log.compare([toggle.text, child("planLead", planSheet).text, s.effects.map(function(e) { return e.text }),
+      child("sheetConfirm", planSheet).text, planSheet.selectedIndex], ["Hide details",
+      "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.", summary, verb, 0],
+      "the summary and the button unchanged, the cursor on Cancel")
+    log.sees("the plan sheet, Details open")
+    if (mouse) click(toggle)
+    else key("d")
+    waitFor(function() { return !child("planDetails", planSheet).visible }, 2000, "Details closes")
+    log.compare([toggle.text, frame.confirming, ProcessRegistry.launches.length], ["Details", true, launches], "closed again; nothing ran")
     log.step("Yes: the undo applied")
     confirmSheet(mouse)
     answerChange("apply", "history-undo-apply")
@@ -901,11 +1005,15 @@ TestCase {
     log.verify(undo.command.indexOf("--dry-run") !== -1, "a preview first")
     log.compare(words(undo.command), mouse ? ["undo", JSON.parse(Fixtures.text("restore-apply")).data.result.tx]
       : ["undo", "--run", JSON.parse(Fixtures.text("restore-applied-status")).data.last_change.run], "the preview is the restore's undo")
+    // The sheet waits for History, which says what the restore was (omad-8c50i.65).
+    log.compare(service.confirm, null, "no sheet while History is read")
+    answerChange("history", "restore-history")
     waitFor(function() { return !!service.confirm && !!service.confirm.sheet && service.confirm.sheet !== s }, 2000, "the undo's plan sheet opens")
     var u = sheet()
     log.sees("the undo's plan sheet")
-    noCommandLine(u.title)
-    log.verify(u.title.indexOf("Undo the restore on Retail from ") === 0, "the sheet asks to undo the restore: " + u.title)
+    noCommandLine(Model.dialogText(u))
+    log.compare([u.title, u.lead, u.confirmLabel], ["Undo restoring the settings?",
+      "This puts every setting on Retail back as it was before the restore.", "Undo the restore"], "the sheet asks to undo the restore")
     log.verify(Model.dialogText(u).indexOf("restart") === -1, "no line says to restart the game")
     log.compare(ran("apply").length, 1, "the undo runs only after Yes")
     log.step("Yes: the undo applied")
@@ -925,79 +1033,104 @@ TestCase {
   // ---- J6 an undone update stays away (RG-36)
 
   function journeyUndoneUpdateStaysAway(width, mouse) {
-    // Automatic updates are on, and the automatic update took Foo v2.
+    journal("J6 an undone update stays away", width, mouse)
+    log.step("the panel opens: automatic updates took Foo v2")
     var updated = quiet("skip-updated-status")
     updated.list = the("skip-updated-list")
     updated.history = the("skip-history")
     begin(width, updated)
     service.applySettings({ "autoUpdate": "On" })
-    // History: the change, its page, and its undo, previewed in the plan sheet.
+    log.compare(Model.setting(service.settings, "autoUpdate"), Model.SWITCH_ON, "automatic updates are on")
+    log.sees("the panel, opened")
+    log.step("History: the update's page")
     if (mouse) click(child("tab_history"))
-    else keyClick("7")
+    else key("7")
     settle(updated)
     var history = frame.currentView
     var at = -1
     for (var i = 0; i < history.rows.length; i++) if (history.rows[i].undo) { at = i; break }
-    verify(at >= 0, "the update can be undone")
+    log.verify(at >= 0, "the update can be undone")
     if (mouse) click(rowTarget(at))
     else {
+      log.note("the cursor put on row " + at)
       frame.cursor = at
       frame.cursorActive = true
-      keyClick(Qt.Key_Return)
+      key(Qt.Key_Return)
     }
+    log.verify(frame.topPage !== null, "the change's page opens")
+    log.sees("the change's page")
+    // omad-8c50i.65: the sheet says what the undo does, the skip it marks included, which
+    // the rest of the journey proves true.
+    log.step("its undo, previewed in the plan sheet")
     if (mouse) click(child("pageUndo_0", frame.current))
-    else keySequence("Ctrl+Z")
+    else keys("Ctrl+Z")
     answerChange("undo", "skip-undo-preview")
-    noCommandLine(sheet().title)
+    var u = sheet()
+    var planSheet = child("planSheet")
+    log.sees("the undo's plan sheet")
+    noCommandLine(Model.dialogText(u))
+    log.compare([u.title, child("planLead", planSheet).text, u.effects.map(function(e) { return e.text }),
+      child("sheetConfirm", planSheet).text], ["Undo updating Foo?", "This takes Foo on Retail from v2 back to v1.",
+      ["Updates, automatic ones too, then pass over Foo v2 until a newer release comes out, or until you choose Offer again on its row in Updates."],
+      String.fromCodePoint(0xF054C) + " Take Foo back to v1"], "what the undo does, and what updates then pass over")
+    log.step("Yes: the undo applied")
     confirmSheet(mouse)
     answerChange("apply", "skip-undo-apply")
-    resultLine()
+    log.verify(resultLine() !== "", "the undo's result")
     var undone = quiet("skip-undone-status")
     undone.list = the("skip-undone-list")
     undone.history = the("skip-history")
     settle(undone)
+    log.sees("the undo's result")
     // The next background check: no update is waiting, so the automatic update starts
     // nothing (gap 2 fixed on the widget's own path).
+    log.step("the next automatic check: no update starts")
     var updatesBefore = ran("update").length
     service.request({ "resource": "check", "template": "check", "lane": "network", "priority": "background",
       "label": "Automatic update check" })
     answerChange("outdated", "skip-undone-check")
     settle(undone)
-    compare(ran("update").length, updatesBefore, "no automatic update: " + launchLog())
-    compare([service.autoUpdateStage, service.confirm], ["", null])
-    // The Updates view: Foo's v2, skipped, with Offer again.
+    log.compare(ran("update").length, updatesBefore, "no automatic update")
+    log.compare([service.autoUpdateStage, service.confirm], ["", null], "nothing staged, no sheet")
+    log.step("Updates: Foo v2, passed over")
     if (mouse) click(child("tab_updates"))
-    else keyClick("1")
+    else key("1")
     settle(undone)
     var updates = frame.currentView
-    compare(updates.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "skipped"]])
-    compare(updates.rows[0].meta, Model.copy("updates.meta.skipped", { "latest": "v2", "version": "v1" }))
+    log.compare(updates.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "skipped"]], "Foo's row, skipped")
+    log.compare(updates.rows[0].meta, Model.copy("updates.meta.skipped", { "latest": "v2", "version": "v1" }), "its words")
     noCommandLine(updates.rows[0].meta)
-    // Offer again: previewed, confirmed in the plan sheet, applied.
+    log.sees("the Updates view")
+    log.step("Offer again, previewed in the plan sheet")
     var appliedBefore = ran("apply").length
     if (mouse) {
       var target = rowTarget(0)
       pointAt(target)
       click(child("action_skip", target))
     } else {
+      log.note("the cursor put on row 0")
       frame.cursor = 0
       frame.cursorActive = true
-      keyClick("S")
+      key("S")
     }
     var preview = answerChange("unskip", "skip-unskip-preview")
-    verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
-    compare(words(preview.command).slice(0, 2), ["unskip", "--release=gh:o/foo@v2"])
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command).slice(0, 2), ["unskip", "--release=gh:o/foo@v2"], "the preview offers v2 again")
     var s = sheet()
-    compare(s.title, Model.copy("sheet.title.unskip.one", { "addon": "Foo", "client": Model.sheetClient(service.targets, "retail", "") }))
-    compare(ran("apply").length, appliedBefore, "nothing runs before Yes")
+    log.compare(s.title, Model.copy("sheet.title.unskip.one", { "addon": "Foo", "client": Model.sheetClient(service.targets, "retail", "") }),
+      "the sheet asks to offer it again")
+    log.compare(ran("apply").length, appliedBefore, "nothing runs before Yes")
+    log.sees("the plan sheet")
+    log.step("Yes: Foo v2 offered again")
     confirmSheet(mouse)
     answerChange("apply", "skip-unskip-apply")
-    resultLine()
+    log.verify(resultLine() !== "", "a result")
     var offered = quiet("skip-offered-status")
     offered.list = the("skip-offered-list")
     settle(offered)
     // An update row again, with its Update.
-    compare(frame.currentView.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "update"]])
+    log.compare(frame.currentView.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "update"]], "an update row again")
+    log.sees("the Updates view, Foo's update back")
   }
 
   function test_j6_an_undone_update_stays_away_by_keys_540() { journeyUndoneUpdateStaysAway(540, false) }

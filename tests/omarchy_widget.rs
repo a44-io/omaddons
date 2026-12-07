@@ -1648,6 +1648,7 @@ mod support {
         "plan-list-after",
         "plan-update-all",
         "plan-update-all-apply",
+        "plan-history",
         "plan-undo",
         "plan-undo-apply",
         "plan-remove",
@@ -1974,6 +1975,29 @@ fn plans_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
             .into_iter()
             .skip(1),
     );
+    // What the undo's sheet names (omad-8c50i.65): History, read as the panel reads it
+    // right after the change.
+    log.step("History after Update all");
+    let run = undo.last().cloned().unwrap_or_default();
+    let history = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "plan-history",
+        &fill(t, "history", &[]),
+        0,
+    );
+    let lines = history["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["run"] == run.as_str() && e["kind"] == "update")
+        .count();
+    assert_eq!(
+        lines, 2,
+        "both lines of the Update all run {run}: {history}"
+    );
+    log.note("plan-history holds both lines of the Update all run, one per client");
     let preview = plan_fixture(&log, &home, dir, "plan-undo", &undo, 0);
     let id = planned(&preview);
     assert_eq!(preview["commands"][0]["destructive"], true, "{preview}");
@@ -3386,6 +3410,60 @@ fn addon_info_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// An undo's sheet (omad-8c50i.65): History right after an install of Foo v1 on a fresh
+/// home with one client, as the panel reads it, and the preview of that install's undo,
+/// which removes Foo's folder.
+#[cfg(test)]
+fn undo_sheet_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    let log = tlog!();
+    log.step("install Foo v1 on a fresh home with one client");
+    let home = Home::new(&["wow"]);
+    gh_release(
+        &home.http,
+        support::FOO,
+        "v1",
+        &Rel::new("Foo", "v1").assets(),
+    );
+    gh_latest(&home.http, support::FOO, "v1");
+    log.run(&home, &["install", "gh:o/foo", "-t", "retail"])
+        .ok();
+
+    log.step("History right after the install");
+    let history = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "undo-install-history",
+        &fill(t, "history", &[]),
+        0,
+    );
+    let install = history["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "install")
+        .unwrap_or_else(|| panic!("no install line: {history}"));
+    let run = install["run"].as_str().unwrap().to_owned();
+    log.note(format!(
+        "undo-install-history: the install's line, run {run}"
+    ));
+
+    log.step("the install's undo, previewed");
+    let undo = support::preview_of(fill(t, "undo_run", &[("run", &run)]));
+    let preview = plan_fixture(&log, &home, dir, "undo-install-preview", &undo, 0);
+    let reasons = preview["data"]["approval"]["reasons"].as_array().unwrap();
+    assert!(
+        reasons.iter().any(|r| r == "folders_removed"),
+        "the approval names the folder it removes: {preview}"
+    );
+    assert_eq!(
+        preview["data"]["folders"]["removed"],
+        serde_json::json!(["Foo"]),
+        "{preview}"
+    );
+    log.note("undo-install-preview: folders_removed, and data.folders.removed is [\"Foo\"]");
+}
+
 /// A catalog name with a build per client family (omad-8c50i.58), on a retail client and
 /// a 3.3.5a one with the recorded WowAce answers: the catalog and the addon page say
 /// which build each client gets (`builds`), and the modern build's install on the 3.3.5a
@@ -4219,6 +4297,22 @@ fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     let last = &status["data"]["last_change"];
     assert_eq!(last["kind"], "restore", "{status}");
     let run = last["run"].as_str().unwrap().to_owned();
+    // History then, which the restore's undo reads before its sheet opens
+    // (omad-8c50i.65): it holds the restore's line.
+    let history = write_fixture(
+        dir,
+        "restore-history",
+        &home.exec(&fill(t, "history", &[])),
+        0,
+    );
+    assert!(
+        history["data"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["run"] == run.as_str() && e["kind"] == "restore"),
+        "{history}"
+    );
     let undo = write_fixture(
         dir,
         "restore-undo-preview",
@@ -5792,6 +5886,7 @@ fn write_widget_fixtures() {
     backups_fixtures(&dir, &t);
     history_fixtures(&dir, &t);
     plans_fixtures(&dir, &t);
+    undo_sheet_fixtures(&dir, &t);
     repair_fixtures(&dir, &t);
     clients_fixtures(&dir, &t);
     unreadable_fixtures(&dir, &t);

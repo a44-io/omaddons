@@ -2258,6 +2258,9 @@ describe("the key map", () => {
       ["tab_switches", ["Tab", false], "switch"],
       ["h_switches", ["h", false], "switch"],
       ["j_moves_a_line", ["j", false], "line"],
+      // A plan sheet's Details (omad-8c50i.65): never a confirm, held or not.
+      ["d_shows_details", ["d", false], "details"],
+      ["held_d_is_inert", ["d", true], "inert"],
       ["a_letter_is_inert", ["u", false], "inert"],
       ["nothing_is_inert", ["", false], "inert"],
     ], ([key, held]) => M.dialogKey(key, held))
@@ -4269,14 +4272,20 @@ describe("the Backups view and the restore chooser", () => {
     for (const name of ["restore-undo", "history-undo-restore"]) {
       const preview = fixture(name + "-preview")
       expect([name, preview.data.reverted.kind, preview.data.reload_required]).toEqual([name, "restore", "none"])
+      // Without History's line, the fallback names the change and its client (omad-8c50i.65).
       const sheet = M.confirmSheet("undo", preview, CONTEXT, targets)
-      expect([name, sheet.title]).toEqual([name, expect.stringMatching(/^Undo the restore on Retail from \d{4}-\d\d-\d\d \d\d:\d\d\?$/)])
+      expect([name, sheet.title, sheet.lead]).toEqual([name, "Undo the restore on Retail?", "This puts Retail back as it was before the restore."])
       expect([name, sheet.effects.filter((e) => e.text.includes("restart") || e.text.includes("/reload"))]).toEqual([name, []])
       expect([name, M.dialogText(sheet).includes("restart")]).toEqual([name, false])
       const applied = M.applyResult(fixture(name + "-apply"))
       expect([name, applied.data.reload_required]).toEqual([name, "none"])
       expect([name, M.resultLine(applied, null, targets)]).toEqual([name, "Undid the restore on Retail"])
     }
+    // With History's line: the restore it undoes, and no restart either.
+    const sheet = M.confirmSheet("undo", fixture("history-undo-restore-preview"), CONTEXT, targets, M.reduceHistory(fixture("history")))
+    expect([sheet.title, sheet.lead, sheet.confirmLabel]).toEqual(["Undo restoring the settings?",
+      "This puts every setting on Retail back as it was before the restore.", "Undo the restore"])
+    expect(M.dialogText(sheet).includes("restart")).toBe(false)
   })
 
   test("an ambiguous addon offers its folders; refusals keep their prose fix and folder", () => {
@@ -4967,10 +4976,20 @@ describe("the other reducers", () => {
     const targets = [{ id: "era", key: "", displayName: "Classic Era" }, { id: "retail", key: "", displayName: "Retail" }]
     // A plan path previews through its approval (previewDecision); confirmSheet reads
     // the command's own data.
-    expect(M.dialogText(M.confirmSheet("undo", fixture("undo-preview"), CONTEXT, targets)))
-      .toMatch(/^Undo the update on Classic Era and Retail from \d{4}-\d\d-\d\d \d\d:\d\d\?\nBar back as it was\nFoo back as it was$/)
+    // An undo without History's line names the change, its clients and each folder it
+    // moves (omad-8c50i.65's fallback).
+    expect(M.dialogText(M.confirmSheet("undo", fixture("undo-preview"), CONTEXT, targets))).toBe([
+      "Undo the update on Classic Era and Retail?",
+      "This puts Classic Era and Retail back as they were before the update.",
+      "Updates, automatic ones too, then pass over Bar v2 and Foo v2 until a newer release comes out, or until you choose Offer again on their rows in Updates.",
+      "Details:",
+      "Undoes the change. Redo, in History, makes it again.",
+      // `data.folders` is the first transaction's: under its client.
+      "On Classic Era: its part of the change.", "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.",
+      "Updates then pass over Bar v2.", "Updates then pass over Foo v2.",
+      "On Retail: its part of the change.", "Updates then pass over Bar v2.", "Updates then pass over Foo v2."].join("\n"))
     // An id no client has is shown as it is.
-    expect(M.confirmSheet("undo", fixture("undo-preview")).title).toMatch(/^Undo the update on era and retail from /)
+    expect(M.confirmSheet("undo", fixture("undo-preview")).title).toBe("Undo the update on era and retail?")
     expect(M.staleText(fixture("remove-stale"))).toBe("Changed since you looked: the command is different; another change landed on a client; "
       + "a newer version came out, or the change is different now; files it would change were changed. Nothing ran; here is what would happen now.")
     // The undo of a whole restore says it reverts the play since, and that comes first.
@@ -4978,16 +4997,18 @@ describe("the other reducers", () => {
     const undoRestore = { ...shape, command: "undo", data: { reverted: { kind: "restore", at: "2026-10-22T20:46:00Z" },
       transactions: [{ target: { id: "retail" } }], folders: { restored: [], removed: [] }, changed_since: 3 } }
     const reverts = M.confirmSheet("undo", undoRestore, CONTEXT, targets)
-    expect(reverts.title).toMatch(/^Undo the restore on Retail from /)
+    expect(reverts.title).toBe("Undo the restore on Retail?")
     expect(reverts.effects.map((e) => [e.severity, e.text])).toEqual([
       ["urgent", "Also undoes every play session since the restore: 3 files the game changed (undo data keeps them)."]])
+    // Details says it too, in the same words (omad-8c50i.65).
+    expect(reverts.details.map((e) => e.text)).toEqual(["Also undoes every play session since the restore: 3 files the game changed (undo data keeps them)."])
     const uncounted = { ...undoRestore, data: { ...undoRestore.data, changed_since: null } }
     expect(M.confirmSheet("undo", uncounted).effects.map((e) => e.text))
       .toEqual(["Also undoes every play session since the restore (the files it changed can't be counted)."])
-    // An undo of an undo is a redo.
+    // An undo of an undo is a redo: without History's lines, the change on its client.
     const redo = { ...undoRestore, data: { ...undoRestore.data, reverted: { kind: "undo", at: "" }, changed_since: 0 } }
-    expect([M.confirmSheet("undo", redo).title, M.confirmSheet("undo", redo).confirmLabel])
-      .toEqual(["Undo the undo on retail from an earlier time?", "Redo"])
+    expect([M.confirmSheet("undo", redo).title, M.confirmSheet("undo", redo).lead, M.confirmSheet("undo", redo).confirmLabel])
+      .toEqual(["Redo the change on retail?", "This puts retail back as it was before the undo.", "Redo the change"])
     // Forgetting a client says what it does, never "0 addons", and is destructive.
     const rm = { ...shape, command: "targets rm", data: { id: "wotlk", managed_addons: 2, was_default: false, dry_run: true } }
     const forget = M.confirmSheet("targets_rm", rm, CONTEXT, [{ id: "wotlk", key: "", displayName: "Wrath 3.3.5a private server" }])
@@ -5316,7 +5337,9 @@ describe("reasonEffects", () => {
 
   test("every effect kind has a glyph, and the urgent ones are the costly ones", () => {
     for (const kind of M.SHEET_URGENT) expect([kind, typeof M.SHEET_GLYPHS[kind]]).toEqual([kind, "number"])
-    expect(M.SHEET_URGENT.slice().sort()).toEqual(["changed_since", "folders_removed", "force", "local_changes_replaced", "restore_scope", "still_required"])
+    // `played`: an undo puts back addon settings the game changed since (omad-8c50i.65).
+    expect(M.SHEET_URGENT.slice().sort()).toEqual(["changed_since", "folders_removed", "force", "local_changes_replaced", "played", "restore_scope",
+      "still_required"])
   })
 })
 
@@ -5926,9 +5949,17 @@ describe("plans from the binary", () => {
       .toEqual(["plan-remove", "dialog", "Remove Bar from retail?\nBar v1 (1 folder)\nRemoves the folder Bar. Undo brings it back.",
         "Remove Bar", true, true])
     const undo = decide({ mode: "confirm", shown: [], path: "undo" }, "plan-undo")
-    expect(["plan-undo", undo.kind, undo.sheet.title.indexOf("Undo the update on era and retail from ") === 0, undo.sheet.confirmLabel,
+    // Without History, the fallback: the change and its clients; two transactions move
+    // folders `data.folders` does not list (omad-8c50i.65).
+    expect(["plan-undo", undo.kind, undo.sheet.title, undo.sheet.lead, undo.sheet.confirmLabel,
       undo.sheet.items.map((i) => i.text), undo.sheet.destructive, undo.plan.destructive])
-      .toEqual(["plan-undo", "dialog", true, "Undo", ["Bar back as it was", "Foo back as it was"], true, true])
+      .toEqual(["plan-undo", "dialog", "Undo the update on era and retail?", "This puts era and retail back as they were before the update.",
+        "Undo the update", [], true, true])
+    // With History read right after the change, the addons it takes back, by client.
+    const named = decide({ mode: "confirm", shown: [], path: "undo", history: M.reduceHistory(fixture("plan-history")) }, "plan-undo")
+    expect([named.sheet.title, named.sheet.lead, named.sheet.items.map((i) => [i.header, i.text]), named.sheet.confirmLabel]).toEqual([
+      "Undo updating 2 addons?", "This takes Bar and Foo on era and retail back to the versions they had before the update.",
+      [["era", "Bar v2 → v1"], ["", "Foo v2 → v1"], ["retail", "Bar v2 → v1"]], "Take 2 addons back"])
     expect(["plan-remove-apply", M.resultLine(M.applyResult(fixture("plan-remove-apply")))]).toEqual(["plan-remove-apply", "Removed 1 addon"])
     expect(["plan-undo-apply", M.resultLine(M.applyResult(fixture("plan-undo-apply"))).indexOf("Undid the update on") === 0])
       .toEqual(["plan-undo-apply", true])
@@ -6161,8 +6192,11 @@ describe("repairs from the binary", () => {
     const env = fixture("repair-undo-preview")
     const decision = M.previewDecision({ mode: "confirm", shown: [], again: false, path: "undo", context, targets }, env)
     expect([decision.kind, decision.plan.planId]).toEqual(["dialog", env.data.plan_id])
-    expect([decision.sheet.title.indexOf("Undo the repair from ") === 0, decision.sheet.items.map((i) => i.text), decision.sheet.confirmLabel,
-      decision.sheet.destructive]).toEqual([true, ["chmod 0644 <config>/credentials/github (readable by other users again)"], "Undo", true])
+    // omad-8c50i.65: what the repair's undo does, and its approval's reason under Details.
+    expect([decision.sheet.title, decision.sheet.lead, decision.sheet.items.map((i) => i.text), decision.sheet.confirmLabel,
+      decision.sheet.destructive, decision.sheet.details.map((d) => d.text)]).toEqual(["Undo the repair?", "This reverses what the repair changed.",
+      ["chmod 0644 <config>/credentials/github (readable by other users again)"], "Undo the repair", true,
+      ["Undoes the change. Redo, in History, makes it again."]])
   })
 
   test("the undo's apply reads as an undo", () => {
@@ -6952,8 +6986,12 @@ describe("History", () => {
     expect(preview.slice(preview.indexOf("--dry-run"))).toEqual(["--dry-run", "undo", "--run=" + update.run])
     // The CLI's preview, in the plan sheet: the update it reverts, on both clients.
     const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
-    expect(M.confirmSheet("undo", fixture("history-undo-preview"), CONTEXT, targets).title).toMatch(/^Undo the update on Classic Era and Retail from /)
-    expect(M.confirmSheet("undo", fixture("history-undo-target-preview"), CONTEXT, targets).title).toMatch(/^Undo the update on Classic Era from /)
+    // With History's lines it names the addons (omad-8c50i.65); without, the change.
+    const sheets = ["history-undo-preview", "history-undo-target-preview"].map((name) => M.confirmSheet("undo", fixture(name), CONTEXT, targets, history()))
+    expect(sheets.map((s) => [s.title, s.lead, s.confirmLabel])).toEqual([
+      ["Undo updating 2 addons?", "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.", "Take 2 addons back"],
+      ["Undo updating 2 addons?", "This takes Bar and Foo on Classic Era back to the versions they had before the update.", "Take 2 addons back"]])
+    expect(M.confirmSheet("undo", fixture("history-undo-target-preview"), CONTEXT, targets).title).toBe("Undo the update on Classic Era?")
   })
 
   test("a change's page: each client's addons, and an undo for all of it and per client", () => {
@@ -7745,19 +7783,566 @@ describe("repair undo texts", () => {
       ["label_home_side", M.lastChangeOf({ kind: "repair", targets: [], undo: null }).label, "Undo repair"],
       ["label_on_a_client", M.lastChangeOf({ kind: "repair", targets: ["retail"], undo: null }, "ok", [{ id: "retail", displayName: "Retail" }]).label,
         "Undo repair on Retail"],
+      // omad-8c50i.65: what the click does (no approval here, so no Details).
       ["undo_sheet", M.dialogText(M.confirmSheet("undo", undoEnv("repair", []), CONTEXT, [])),
-        "Undo the repair from an earlier time?\nchmod 0644 <config>/credentials/github (readable by other users again)"],
+        "Undo the repair?\nThis reverses what the repair changed.\nchmod 0644 <config>/credentials/github (readable by other users again)"],
       ["redo_sheet", (() => {
         const sheet = M.confirmSheet("undo", undoEnv("undo", [{ id: "retail", key: "k" }]), CONTEXT, [{ id: "retail", key: "k", displayName: "Retail" }])
-        return [sheet.title, sheet.confirmLabel]
-      })(), ["Undo the undo on Retail from an earlier time?", "Redo"]],
+        return [sheet.title, sheet.lead, sheet.confirmLabel]
+      })(), ["Redo the repair?", "This makes the repair's changes again.", "Redo the repair"]],
       ["result", M.resultLine(Object.assign(undoEnv("repair", []), { data: Object.assign(undoEnv("repair", []).data, { dry_run: false }) })), "Undid the repair (1 change)"],
       ["redo_result", M.resultLine(Object.assign(undoEnv("undo", [{ id: "retail" }]), { data: Object.assign(undoEnv("undo", [{ id: "retail" }]).data, { dry_run: false }) }),
         null, [{ id: "retail", displayName: "Retail" }]), "Redid the repair on Retail (1 change)"],
       ["a_folder_undo", M.dialogText(M.confirmSheet("undo", { ok: true, schema_version: "1.1", tool_version: "0.1.0", command: "undo", exit_code: 0,
         data: { kind: "folders", reverted: { kind: "update" }, transactions: [{ target: { id: "retail" } }], folders: { restored: ["A"], removed: ["B"] } } })),
-        "Undo the update on retail from an earlier time?\nA back as it was\nB removed"],
+        // No transaction id: the fallback's sentence per folder, and Details.
+        "Undo the update on retail?\nThis puts retail back as it was before the update.\nRemoves the folder B.\nPuts back the folder A as it was."
+        + "\nDetails:\nRemoves the folder B. Redo, in History, puts it back.\nPuts back the folder A as it was."],
     ], (value) => value)
+  })
+})
+
+// ------------------------------------------------- the undo sheet (omad-8c50i.65)
+
+describe("the undo sheet (omad-8c50i.65)", () => {
+  const AT = "2026-11-01T00:00:00Z"
+  const FOREVER = [{ id: "forever", key: "_forever_", displayName: "WoW: Forever" }]
+  const RETAIL = [{ id: "retail", key: "_retail_", displayName: "Retail" }]
+  const BOTH = [{ id: "era", key: "_classic_era_", displayName: "Classic Era" }, { id: "retail", key: "_retail_", displayName: "Retail" }]
+  // History's line of a transaction on one client, as reduceHistory gives it. An item's
+  // `folders` is never 0 from the CLI (a record op names its folder); `moved` 0 is a
+  // change of its record alone.
+  const line = (tx, kind, target, items, reverts) => ({ tx, run: tx + "R", kind, at: AT, actor: "human", reason: null, reverts: reverts || null,
+    plan: null, targets: [{ id: target, key: "_" + target + "_" }], backup: null, restoredFrom: "",
+    items: items.map((i) => Object.assign({ addon: null, change: "", folders: 1, moved: 1, from: null, to: null, skipsMarked: [], skipsCleared: [] }, i)) })
+  const historyOf = (...entries) => ({ failed: false, truncated: false, skipped: false, entries })
+  // One transaction of an undo's preview, and a release it marks or clears.
+  const tx = (reverted, target, extra) => Object.assign({ target: { id: target, key: "_" + target + "_" }, reverted, status: "planned", error: null,
+    skips_marked: [], skips_cleared: [] }, extra || {})
+  const skip = (addon, version) => ({ addon, version, release: { source: "gh:o/" + addon.toLowerCase(), tag: version } })
+  // A folder undo's preview (src/app/undo.rs UndoData) that stored a plan, its approval's
+  // reasons in the CLI's order (src/app/approval.rs).
+  const folderUndo = (f) => {
+    const removed = f.removed || []
+    const reasons = [removed.length ? "folders_removed" : "", f.running ? "while_running" : "", "destructive"].filter((r) => r)
+    return envOf({ dry_run: true, plan_id: PLAN_ID, plan_expires_at: "2100-01-02T00:00:00Z", kind: "folders",
+      reverted: Object.assign({ tx: "T1", kind: "install", at: AT, target: null, targets: [] }, f.reverted || {}),
+      folders: Object.assign({ restored: [], removed: [] }, f.folders || {}),
+      saved_variables: Object.assign({ policy: "auto", restored: 0, unchanged: 0, deferred: 0, kept: 0 }, f.saved_variables || {}),
+      // Omitted unless the undo reverts a whole restore or the undo of one.
+      ...(f.changed_since === undefined ? {} : { changed_since: f.changed_since }), reload_required: f.reload_required || "none",
+      transactions: f.transactions || [tx("T1", "forever")],
+      approval: { routine: false, reasons, selection: [], scope: scopeOf({ folders_removed: removed, while_running: !!f.running }) } },
+    [offer(PLAN_ID, { destructive: true })],
+    { command: "undo", warnings: (f.warnings || []).map((code) => ({ code, message: "m", fix: null, fix_argv: null, targets: [] })) })
+  }
+  // The sheet the panel opens, through the stored plan as the Service does.
+  const sheetOf = ({ env, history, targets }) =>
+    M.previewDecision({ mode: "confirm", shown: [], again: false, path: "undo", context: CONTEXT, targets, history }, env).sheet
+  const read = (s) => ({ title: s.title, lead: s.lead, items: s.items.map((i) => [i.header, i.name, i.detail]),
+    effects: s.effects.map((e) => [e.severity, e.text]), confirm: s.confirmLabel, details: s.details.map((e) => [e.severity, e.text]) })
+  const UNDOES = ["normal", "Undoes the change. Redo, in History, makes it again."]
+  const REDOES = ["normal", "Makes the change again. Undo, in History, undoes it again."]
+  const gone = (folder) => ["urgent", "Removes the folder " + folder + ". Redo, in History, puts it back."]
+  const back = (folder) => ["normal", "Puts back the folder " + folder + " as it was."]
+  const skipNote = (releases, n) => ["normal", "Updates, automatic ones too, then pass over " + releases + " until a newer release comes out, or until you choose "
+    + "Offer again on " + (n === 1 ? "its row" : "their rows") + " in Updates."]
+  // The History read with each real undo preview, where it is not the `history` scene's.
+  const REAL_HISTORY = { "skip-undo-preview": "skip-history", "plan-undo": "plan-history", "undo-install-preview": "undo-install-history",
+    "restore-undo-preview": "restore-history" }
+
+  // Every row of the bead's "Before and after" table, by its kind column.
+  const BEFORE_AND_AFTER = [
+    ["install, one addon", {
+      env: folderUndo({ removed: ["BugSack"], folders: { removed: ["BugSack"] } }), targets: FOREVER,
+      history: historyOf(line("T1", "install", "forever", [{ addon: "BugSack", change: "installed", to: "v12.1.10" }])) },
+    { title: "Undo installing BugSack?", lead: "This removes BugSack v12.1.10 from WoW: Forever.", items: [], effects: [], confirm: "Remove BugSack",
+      details: [gone("BugSack"), UNDOES] }],
+    // Items sort by client, then effect, then addon: BugGrabber first.
+    ["install with a dependency", {
+      env: folderUndo({ removed: ["BugGrabber", "BugSack"], folders: { removed: ["BugGrabber", "BugSack"] } }), targets: FOREVER,
+      history: historyOf(line("T1", "install", "forever", [{ addon: "BugSack", change: "installed", to: "v12.1.10" },
+        { addon: "BugGrabber", change: "installed", to: "v12.1.3" }])) },
+    { title: "Undo installing 2 addons?", lead: "This removes BugGrabber and BugSack from WoW: Forever.",
+      items: [["", "BugGrabber", "v12.1.3"], ["", "BugSack", "v12.1.10"]], effects: [], confirm: "Remove 2 addons",
+      details: [gone("BugGrabber"), gone("BugSack"), UNDOES] }],
+    ["update, one addon", {
+      env: folderUndo({ reverted: { kind: "update" }, folders: { restored: ["DBM-Core", "DBM-StatusBarTimers"] },
+        transactions: [tx("T1", "retail", { skips_marked: [skip("DBM", "12.1.15")] })] }), targets: RETAIL,
+      history: historyOf(line("T1", "update", "retail", [{ addon: "DBM", change: "updated", from: "12.1.14", to: "12.1.15", folders: 2 }])) },
+    { title: "Undo updating DBM?", lead: "This takes DBM on Retail from 12.1.15 back to 12.1.14.", items: [], effects: [skipNote("DBM 12.1.15", 1)],
+      confirm: "Take DBM back to 12.1.14",
+      details: [UNDOES, back("DBM-Core"), back("DBM-StatusBarTimers"), ["normal", "Updates then pass over DBM 12.1.15."]] }],
+    // decided: a mixed undo's groups follow UNDO_EFFECTS' order, Removes before Takes back.
+    ["update with a new dependency (mixed)", {
+      env: folderUndo({ reverted: { kind: "update" }, removed: ["LibDBIcon-1.0"], folders: { restored: ["DBM-Core"], removed: ["LibDBIcon-1.0"] },
+        transactions: [tx("T1", "retail", { skips_marked: [skip("DBM", "12.1.15")] })] }), targets: RETAIL,
+      history: historyOf(line("T1", "update", "retail", [{ addon: "DBM", change: "updated", from: "12.1.14", to: "12.1.15", folders: 2 },
+        { addon: "LibDBIcon", change: "installed", to: "1.0" }])) },
+    { title: "Undo updating 2 addons?", lead: "This puts LibDBIcon and DBM on Retail back as they were before the update:",
+      items: [["Removes", "LibDBIcon", "1.0"], ["Takes back", "DBM", "12.1.15 → 12.1.14"]], effects: [skipNote("DBM 12.1.15", 1)],
+      confirm: "Undo the update",
+      details: [gone("LibDBIcon-1.0"), UNDOES, back("DBM-Core"), ["normal", "Updates then pass over DBM 12.1.15."]] }],
+    ["take-over", {
+      env: folderUndo({ reverted: { kind: "adopt" } }), targets: FOREVER,
+      history: historyOf(line("T1", "adopt", "forever", [{ addon: "DBM", change: "adopted", to: "12.1.15", folders: 3 }])) },
+    { title: "Undo taking over DBM?", lead: "omaddons stops managing DBM on WoW: Forever. Its folders stay as they are.", items: [], effects: [],
+      confirm: "Stop managing DBM", details: [UNDOES] }],
+    ["pin", {
+      env: folderUndo({ reverted: { kind: "pin" } }), targets: FOREVER,
+      history: historyOf(line("T1", "pin", "forever", [{ addon: "BugGrabber", change: "pinned", from: "v12.1.3", to: "v12.1.3", moved: 0 }])) },
+    { title: "Undo pinning BugGrabber?", lead: "This unpins BugGrabber on WoW: Forever, so updates reach it again.", items: [], effects: [],
+      confirm: "Unpin BugGrabber", details: [UNDOES] }],
+    ["unpin", {
+      env: folderUndo({ reverted: { kind: "pin" } }), targets: FOREVER,
+      history: historyOf(line("T1", "pin", "forever", [{ addon: "BugGrabber", change: "unpinned", from: "v12.1.3", to: "v12.1.3", moved: 0 }])) },
+    { title: "Undo unpinning BugGrabber?", lead: "This pins BugGrabber on WoW: Forever at v12.1.3 again.", items: [], effects: [],
+      confirm: "Pin BugGrabber", details: [UNDOES] }],
+    // The lead says the release once: no skip line under it.
+    ["skip a release", {
+      env: folderUndo({ reverted: { kind: "skip" }, transactions: [tx("T1", "retail", { skips_cleared: [skip("DBM", "12.1.15")] })] }), targets: RETAIL,
+      history: historyOf(line("T1", "skip", "retail", [{ addon: "DBM", change: "skip_marked", moved: 0, skipsMarked: ["12.1.15"] }])) },
+    { title: "Undo skipping a release of DBM?", lead: "This offers DBM 12.1.15 on Retail again.", items: [], effects: [], confirm: "Offer again",
+      details: [UNDOES, ["normal", "Updates offer DBM 12.1.15 again."]] }],
+    ["offer again", {
+      env: folderUndo({ reverted: { kind: "skip" }, transactions: [tx("T1", "retail", { skips_marked: [skip("DBM", "12.1.15")] })] }), targets: RETAIL,
+      history: historyOf(line("T1", "skip", "retail", [{ addon: "DBM", change: "skip_cleared", moved: 0, skipsCleared: ["12.1.15"] }])) },
+    { title: "Undo offering a release of DBM again?", lead: "This skips DBM 12.1.15 on Retail again.", items: [], effects: [], confirm: "Skip it",
+      details: [UNDOES, ["normal", "Updates then pass over DBM 12.1.15."]] }],
+    ["pasted addon list (sync)", {
+      env: folderUndo({ reverted: { kind: "sync" }, removed: ["Foo"], folders: { restored: ["Bar"], removed: ["Foo"] },
+        transactions: [tx("T1", "retail")] }), targets: RETAIL,
+      history: historyOf(line("T1", "sync", "retail", [{ addon: "Foo", change: "installed", to: "v1" },
+        { addon: "Bar", change: "updated", from: "v1", to: "v2" }])) },
+    { title: "Undo matching your addon list?", lead: "This puts Foo and Bar on Retail back as they were before you matched your addon list:",
+      items: [["Removes", "Foo", "v1"], ["Takes back", "Bar", "v2 → v1"]], effects: [], confirm: "Undo the addon list",
+      details: [gone("Foo"), UNDOES, back("Bar")] }],
+    ["one addon's settings restored", {
+      env: folderUndo({ reverted: { kind: "restore" }, transactions: [tx("T1", "retail")] }), targets: RETAIL,
+      history: historyOf(line("T1", "restore", "retail", [{ addon: "WeakAuras", change: "settings_restored", moved: 0 }])) },
+    { title: "Undo restoring WeakAuras' settings?", lead: "This puts WeakAuras' settings on Retail back as they were before the restore.",
+      items: [], effects: [], confirm: "Undo the restore", details: [UNDOES] }],
+    ["all settings restored", {
+      env: folderUndo({ reverted: { kind: "restore" }, changed_since: 3, transactions: [tx("T1", "retail")] }), targets: RETAIL,
+      history: historyOf(line("T1", "restore", "retail", [{ change: "settings_restored", moved: 0 }])) },
+    { title: "Undo restoring the settings?", lead: "This puts every setting on Retail back as it was before the restore.", items: [],
+      effects: [["urgent", "Also undoes every play session since the restore: 3 files the game changed (undo data keeps them)."]],
+      confirm: "Undo the restore",
+      details: [UNDOES, ["urgent", "Also undoes every play session since the restore: 3 files the game changed (undo data keeps them)."]] }],
+    ["repair of files (install --reinstall)", {
+      env: folderUndo({ reverted: { kind: "update" }, folders: { restored: ["DBM-Core"] }, transactions: [tx("T1", "retail")] }), targets: RETAIL,
+      history: historyOf(line("T1", "update", "retail", [{ addon: "DBM", change: "reinstalled", from: "12.1.15", to: "12.1.15", folders: 2 }])) },
+    { title: "Undo repairing DBM's files?", lead: "This puts DBM's files on Retail back as they were before the repair.", items: [], effects: [],
+      confirm: "Undo the repair", details: [UNDOES, back("DBM-Core")] }],
+    ["update, played since", {
+      env: folderUndo({ reverted: { kind: "update" }, saved_variables: { restored: 2 },
+        transactions: [tx("T1", "retail", { skips_marked: [skip("WeakAuras", "5.19.2")] })] }), targets: RETAIL,
+      history: historyOf(line("T1", "update", "retail", [{ addon: "WeakAuras", change: "updated", from: "5.19.1", to: "5.19.2" }])) },
+    { title: "Undo updating WeakAuras?", lead: "This takes WeakAuras on Retail from 5.19.2 back to 5.19.1.", items: [],
+      effects: [["urgent", "Also puts WeakAuras' settings back as they were before the update: 2 files the game changed since (undo data keeps them)."],
+        skipNote("WeakAuras 5.19.2", 1)],
+      confirm: "Take WeakAuras back to 5.19.1",
+      details: [UNDOES, ["normal", "Puts back 2 addon settings files the game changed since (undo data keeps the current ones)."],
+        ["normal", "Updates then pass over WeakAuras 5.19.2."]] }],
+    ["update, game running", {
+      env: folderUndo({ reverted: { kind: "update" }, running: true, reload_required: "reload", saved_variables: { deferred: 2 },
+        warnings: ["saved_variables_deferred"], transactions: [tx("T1", "retail", { skips_marked: [skip("WeakAuras", "5.19.2")] })] }),
+      targets: [Object.assign({ running: true }, RETAIL[0])],
+      history: historyOf(line("T1", "update", "retail", [{ addon: "WeakAuras", change: "updated", from: "5.19.1", to: "5.19.2" }])) },
+    { title: "Undo updating WeakAuras?", lead: "This takes WeakAuras on Retail from 5.19.2 back to 5.19.1.", items: [],
+      effects: [["normal", "Retail is running: then /reload in game."],
+        ["normal", "Addon settings stay as they are, because the game is running. Quit it first to put them back too."], skipNote("WeakAuras 5.19.2", 1)],
+      confirm: "Take WeakAuras back to 5.19.1",
+      details: [["normal", "Retail is running: then /reload in game."], UNDOES,
+        ["normal", "Leaves 2 addon settings files as they are, because the game is running."], ["normal", "Updates then pass over WeakAuras 5.19.2."]] }],
+    ["install over the player's own folder (--force)", {
+      env: folderUndo({ folders: { restored: ["Foo"] }, transactions: [tx("T1", "retail")] }), targets: RETAIL,
+      history: historyOf(line("T1", "install", "retail", [{ addon: "Foo", change: "installed", to: "v1" }])) },
+    { title: "Undo installing Foo?", lead: "This removes Foo v1 from Retail.", items: [],
+      effects: [["normal", "Also puts back the folder Foo, which was there before the install."]], confirm: "Remove Foo", details: [UNDOES, back("Foo")] }],
+    ["redo (undo of an undone install)", {
+      env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, folders: { restored: ["BugSack"] }, transactions: [tx("T2", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10" }], "T1"),
+        line("T1", "install", "forever", [{ addon: "BugSack", change: "installed", to: "v12.1.10" }])) },
+    { title: "Redo installing BugSack?", lead: "This puts BugSack v12.1.10 back on WoW: Forever.", items: [], effects: [], confirm: "Put back BugSack",
+      details: [REDOES, back("BugSack")] }],
+    ["redo of an undone update", {
+      env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, folders: { restored: ["DBM-Core"] },
+        transactions: [tx("T2", "retail", { skips_cleared: [skip("DBM", "12.1.15")] })] }), targets: RETAIL,
+      history: historyOf(line("T2", "undo", "retail", [{ addon: "DBM", change: "reverted", from: "12.1.15", to: "12.1.14", folders: 2 }], "T1"),
+        line("T1", "update", "retail", [{ addon: "DBM", change: "updated", from: "12.1.14", to: "12.1.15", folders: 2 }])) },
+    { title: "Redo updating DBM?", lead: "This takes DBM on Retail from 12.1.14 back to 12.1.15.", items: [],
+      effects: [["normal", "Updates offer DBM 12.1.15 again."]], confirm: "Take DBM back to 12.1.15",
+      details: [REDOES, back("DBM-Core"), ["normal", "Updates offer DBM 12.1.15 again."]] }],
+    ["redo of an undone take-over", {
+      env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, transactions: [tx("T2", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T2", "undo", "forever", [{ addon: "DBM", change: "reverted", from: "12.1.15", moved: 0 }], "T1"),
+        line("T1", "adopt", "forever", [{ addon: "DBM", change: "adopted", to: "12.1.15", folders: 3, moved: 0 }])) },
+    { title: "Redo taking over DBM?", lead: "omaddons manages DBM on WoW: Forever again. Its folders stay as they are.", items: [], effects: [],
+      confirm: "Take over DBM", details: [REDOES] }],
+    ["redo of an undone pin", {
+      env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, transactions: [tx("T2", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T2", "undo", "forever", [{ addon: "BugGrabber", change: "reverted", from: "v12.1.3", to: "v12.1.3", moved: 0 }], "T1"),
+        line("T1", "pin", "forever", [{ addon: "BugGrabber", change: "pinned", from: "v12.1.3", to: "v12.1.3", moved: 0 }])) },
+    { title: "Redo pinning BugGrabber?", lead: "This pins BugGrabber on WoW: Forever at v12.1.3 again.", items: [], effects: [], confirm: "Pin BugGrabber",
+      details: [REDOES] }],
+    ["redo of an undone whole restore", {
+      env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, changed_since: 2, transactions: [tx("T2", "retail")] }), targets: RETAIL,
+      history: historyOf(line("T2", "undo", "retail", [{ change: "reverted", moved: 0 }], "T1"),
+        line("T1", "restore", "retail", [{ change: "settings_restored", moved: 0 }])) },
+    { title: "Redo restoring the settings?", lead: "This puts every setting on Retail back as it was before the undo.", items: [],
+      effects: [["urgent", "Also undoes every play session since the undo: 2 files the game changed (undo data keeps them)."]], confirm: "Redo the restore",
+      details: [REDOES, ["urgent", "Also undoes every play session since the undo: 2 files the game changed (undo data keeps them)."]] }],
+    ["redo whose original is past History's read", {
+      env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, folders: { restored: ["BugSack"] }, transactions: [tx("T2", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10" }], "T1")) },
+    { title: "Redo the change on WoW: Forever?", lead: "This puts BugSack v12.1.10 back on WoW: Forever.", items: [], effects: [],
+      confirm: "Put back BugSack", details: [REDOES, back("BugSack")] }],
+    ["redo whose original is past History's read, no folder moved", {
+      env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, transactions: [tx("T2", "forever")] }), targets: FOREVER,
+      history: historyOf(line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10", moved: 0 }], "T1")) },
+    { title: "Redo the change on WoW: Forever?", lead: "This puts BugSack on WoW: Forever back as it was before the undo.", items: [], effects: [],
+      confirm: "Redo the change", details: [REDOES] }],
+    ["History unreadable (fallback), install", {
+      env: folderUndo({ removed: ["BugSack"], folders: { removed: ["BugSack"] } }), targets: FOREVER, history: null },
+    { title: "Undo the install on WoW: Forever?", lead: "This puts WoW: Forever back as it was before the install.",
+      items: [["", "Removes the folder BugSack.", ""]], effects: [], confirm: "Undo the install", details: [gone("BugSack"), UNDOES] }],
+    ["History unreadable, update run on 2 clients", {
+      env: folderUndo({ reverted: { kind: "update" }, folders: { restored: ["Bar", "Foo"] },
+        transactions: [tx("T1", "era", { skips_marked: [skip("Foo", "v2")] }), tx("T2", "retail", { skips_marked: [skip("Foo", "v2")] })] }),
+      targets: BOTH, history: historyOf() },
+    { title: "Undo the update on Classic Era and Retail?", lead: "This puts Classic Era and Retail back as they were before the update.",
+      items: [], effects: [skipNote("Foo v2", 1)], confirm: "Undo the update",
+      details: [UNDOES, ["normal", "On Classic Era: its part of the change."], back("Bar"), back("Foo"), ["normal", "Updates then pass over Foo v2."],
+        ["normal", "On Retail: its part of the change."], ["normal", "Updates then pass over Foo v2."]] }],
+  ]
+
+  test("the undo sheet, kind by kind", () => {
+    table(BEFORE_AND_AFTER, (input) => read(sheetOf(input)))
+    // Every undo is destructive (src/app/undo.rs) and keeps the undo glyph.
+    for (const [name, input] of BEFORE_AND_AFTER) {
+      const s = sheetOf(input)
+      expect([name, s.destructive, s.glyph]).toEqual([name, true, 0xF054C])
+    }
+  })
+
+  test("the same over the real binary's envelopes, with History and without", () => {
+    const history = M.reduceHistory(fixture("history"))
+    table([
+      ["history-undo-preview", ["history-undo-preview", history, BOTH], {
+        title: "Undo updating 2 addons?", lead: "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.",
+        items: [["Classic Era", "Bar", "v2 → v1"], ["", "Foo", "v2 → v1"], ["Retail", "Bar", "v2 → v1"], ["", "Foo", "v2 → v1"]],
+        effects: [skipNote("Bar v2 and Foo v2", 2)], confirm: "Take 2 addons back" }],
+      ["history-undo-target-preview", ["history-undo-target-preview", history, BOTH], {
+        title: "Undo updating 2 addons?", lead: "This takes Bar and Foo on Classic Era back to the versions they had before the update.",
+        items: [["", "Bar", "v2 → v1"], ["", "Foo", "v2 → v1"]], effects: [skipNote("Bar v2 and Foo v2", 2)], confirm: "Take 2 addons back" }],
+      ["history-undo-remove-preview", ["history-undo-remove-preview", history, BOTH], {
+        title: "Undo removing Foo?", lead: "This puts Foo v2 back on Classic Era.", items: [], effects: [], confirm: "Put back Foo" }],
+      // After omad-8c50i.57: no restart line.
+      ["history-undo-restore-preview", ["history-undo-restore-preview", history, BOTH], {
+        title: "Undo restoring the settings?", lead: "This puts every setting on Retail back as it was before the restore.", items: [],
+        effects: fixture("history-undo-restore-preview").data.changed_since > 0
+          ? [["urgent", "Also undoes every play session since the restore: " + fixture("history-undo-restore-preview").data.changed_since
+            + " files the game changed (undo data keeps them)."]] : [],
+        confirm: "Undo the restore" }],
+      ["skip-undo-preview", ["skip-undo-preview", M.reduceHistory(fixture("skip-history")), RETAIL], {
+        title: "Undo updating Foo?", lead: "This takes Foo on Retail from v2 back to v1.", items: [], effects: [skipNote("Foo v2", 1)],
+        confirm: "Take Foo back to v1" }],
+      // A fresh home's install, and History read right after it (undo_sheet_fixtures).
+      ["undo-install-preview", ["undo-install-preview", M.reduceHistory(fixture("undo-install-history")), RETAIL], {
+        title: "Undo installing Foo?", lead: "This removes Foo v1 from Retail.", items: [], effects: [], confirm: "Remove Foo" }],
+      ["undo-install-preview without History", ["undo-install-preview", null, RETAIL], {
+        title: "Undo the install on Retail?", lead: "This puts Retail back as it was before the install.",
+        items: [["", "Removes the folder Foo.", ""]], effects: [], confirm: "Undo the install" }],
+      ["plan-undo", ["plan-undo", M.reduceHistory(fixture("plan-history")), BOTH], {
+        title: "Undo updating 2 addons?", lead: "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.",
+        items: [["Classic Era", "Bar", "v2 → v1"], ["", "Foo", "v2 → v1"], ["Retail", "Bar", "v2 → v1"]],
+        effects: [skipNote("Bar v2 and Foo v2", 2)], confirm: "Take 2 addons back" }],
+      ["history-undo-preview without History", ["history-undo-preview", null, BOTH], {
+        title: "Undo the update on Classic Era and Retail?", lead: "This puts Classic Era and Retail back as they were before the update.",
+        items: [], effects: [skipNote("Bar v2 and Foo v2", 2)], confirm: "Undo the update" }],
+      ["history-undo-remove-preview without History", ["history-undo-remove-preview", M.reduceHistory(fixture("history-empty")), BOTH], {
+        title: "Undo the removal on Classic Era?", lead: "This puts Classic Era back as it was before the removal.",
+        items: [["", "Puts back the folder Foo as it was.", ""]], effects: [], confirm: "Undo the removal" }],
+    ], ([name, history, targets]) => {
+      const s = read(sheetOf({ env: fixture(name), history, targets }))
+      delete s.details
+      return s
+    })
+  })
+
+  test("undoEffect, every change, undone and redone", () => {
+    const of = (effect, f) => Object.assign({ effect, version: "", now: "", then: "", versions: [] }, f || {})
+    const item = (change, extra) => Object.assign({ addon: "Foo", change, folders: 1, moved: 1, from: "v1", to: "v2", skipsMarked: ["v3"], skipsCleared: ["v4"] }, extra || {})
+    table([
+      ["installed", item("installed", { from: null }), [of("remove", { version: "v2" }), of("put_back", { version: "v2" })]],
+      ["installed_no_folder", item("installed", { from: null, moved: 0 }), [of("as_was"), of("as_was")]],
+      ["removed", item("removed", { to: null }), [of("put_back", { version: "v1" }), of("remove", { version: "v1" })]],
+      ["removed_no_folder", item("removed", { to: null, moved: 0 }), [of("as_was"), of("as_was")]],
+      ["updated", item("updated"), [of("back", { now: "v2", then: "v1" }), of("back", { now: "v1", then: "v2" })]],
+      ["updated_same_version", item("updated", { to: "v1" }), [of("as_was"), of("as_was")]],
+      ["adopted", item("adopted"), [of("unmanage"), of("manage")]],
+      ["pinned", item("pinned"), [of("unpin"), of("pin", { version: "v2" })]],
+      ["unpinned", item("unpinned"), [of("pin", { version: "v2" }), of("unpin")]],
+      ["unpinned_no_to", item("unpinned", { to: null }), [of("pin", { version: "v1" }), of("unpin")]],
+      ["skip_marked", item("skip_marked"), [of("unskip", { versions: ["v3"] }), of("skip", { versions: ["v3"] })]],
+      ["skip_cleared", item("skip_cleared"), [of("skip", { versions: ["v4"] }), of("unskip", { versions: ["v4"] })]],
+      ["reinstalled", item("reinstalled"), [of("files"), of("as_was")]],
+      ["settings_restored", item("settings_restored"), [of("settings"), of("settings")]],
+      ["edited", item("edited"), [of("as_was"), of("as_was")]],
+      ["skip_changed", item("skip_changed"), [of("as_was"), of("as_was")]],
+      ["nothing", null, [of("as_was"), of("as_was")]],
+    ], (it) => [M.undoEffect(it, false), M.undoEffect(it, true)])
+  })
+
+  test("undoDirection, from an undo's own versions, only where it moved a folder", () => {
+    const of = (effect, f) => Object.assign({ effect, version: "", now: "", then: "", versions: [] }, f || {})
+    // `moved`: the folders its ops added, replaced or removed (its `folders` is 1 either way).
+    const undone = (from, to, moved) => ({ addon: "Foo", change: "reverted", from, to, folders: 1, moved })
+    table([
+      ["a_version_then_none", undone("v1", null, 1), of("remove", { version: "v1" })],
+      ["a_version_then_none_no_folder", undone("v1", null, 0), of("as_was")],
+      ["none_then_a_version", undone(null, "v1", 1), of("put_back", { version: "v1" })],
+      ["none_then_a_version_no_folder", undone(null, "v1", 0), of("as_was")],
+      ["two_versions", undone("v2", "v1", 1), of("back", { now: "v2", then: "v1" })],
+      ["two_versions_no_folder", undone("v2", "v1", 0), of("as_was")],
+      ["equal_versions", undone("v1", "v1", 1), of("as_was")],
+      ["equal_versions_no_folder", undone("v1", "v1", 0), of("as_was")],
+    ], (it) => M.undoDirection(it))
+  })
+
+  // The ops tests/history_items.rs pins: an item's `folders` counts a record op's folder
+  // too, so whether a folder moved is its ops' kinds.
+  test("reduceHistory counts the folders each item's ops moved, never a record op's", () => {
+    const op = (kind, folder, addon) => ({ op: kind, folder, addon })
+    const raw = (ops, items) => envOf({ truncated: false, skipped: null, entries: [{ tx: "T1", run: "R1", kind: "undo", at: AT, target: { id: "retail", key: "k" },
+      actor: "human", reason: null, argv: [], ops, result: "committed", plan: null,
+      items: items.map(([addon, change]) => ({ addon, change, folders: 1, from_version: null, to_version: null, skips_marked: [], skips_cleared: [] })) }] },
+    [], { command: "history" })
+    const moved = (env) => M.reduceHistory(env).entries[0].items.map((i) => [i.addon, i.folders, i.moved])
+    table([
+      ["a_take_overs_undo", [[op("record", "Baz", "Baz")], [["Baz", "reverted"]]], [["Baz", 1, 0]]],
+      ["an_update_with_a_library_undone", [[op("replace", "DBM", "DBM"), op("remove", "LibDBIcon-1.0", "LibDBIcon")],
+        [["DBM", "reverted"], ["LibDBIcon", "reverted"]]], [["DBM", 1, 1], ["LibDBIcon", 1, 1]]],
+      ["a_removals_undo", [[op("add", "Bar", "Bar")], [["Bar", "reverted"]]], [["Bar", 1, 1]]],
+      ["names_without_case", [[op("add", "Bar", "bar"), op("add", "Bar_Options", "BAR")], [["Bar", "installed"]]], [["Bar", 1, 2]]],
+      ["a_take_over_by_install", [[op("replace", "Bar", "Bar"), op("record", "Bar", "Bar (old)")], [["Bar", "installed"], ["Bar (old)", "removed"]]],
+        [["Bar", 1, 1], ["Bar (old)", 1, 0]]],
+      ["a_whole_restore", [[op("wtf", "WTF", "")], [[null, "settings_restored"]]], [[null, 1, 0]]],
+      ["no_ops", [null, [["Foo", "installed"]]], [["Foo", 1, 0]]],
+    ], ([ops, items]) => moved(raw(ops, items)))
+    // The real binary's lines: its install of Foo added its folder.
+    expect(M.reduceHistory(fixture("undo-install-history")).entries.find((e) => e.kind === "install").items
+      .map((i) => [i.addon, i.change, i.moved])).toEqual([["Foo", "installed", 1]])
+  })
+
+  test("undoWhat and undoBefore, every kind", () => {
+    const items = (change, ...addons) => addons.map((addon) => ({ addon, change }))
+    table([
+      ["install_one", ["install", items("installed", "BugSack")], "installing BugSack"],
+      ["install_several", ["install", items("installed", "BugSack", "BugGrabber")], "installing 2 addons"],
+      ["update_one", ["update", items("updated", "DBM")], "updating DBM"],
+      ["update_several", ["update", items("updated", "Bar", "Foo", "Bar")], "updating 2 addons"],
+      ["reinstall_one", ["update", items("reinstalled", "DBM")], "repairing DBM's files"],
+      ["reinstall_several", ["update", items("reinstalled", "DBM", "Bar")], "repairing the files of 2 addons"],
+      ["remove_one", ["remove", items("removed", "Foo")], "removing Foo"],
+      ["remove_several", ["remove", items("removed", "Foo", "Bar")], "removing 2 addons"],
+      ["adopt_one", ["adopt", items("adopted", "DBM")], "taking over DBM"],
+      ["adopt_several", ["adopt", items("adopted", "DBM", "Foo")], "taking over 2 addons"],
+      ["pin_one", ["pin", items("pinned", "BugGrabber")], "pinning BugGrabber"],
+      ["pin_several", ["pin", items("pinned", "BugGrabber", "Foo")], "pinning 2 addons"],
+      ["unpin_one", ["pin", items("unpinned", "BugGrabber")], "unpinning BugGrabber"],
+      ["unpin_several", ["pin", items("unpinned", "BugGrabber", "Foo")], "unpinning 2 addons"],
+      ["skip_one", ["skip", items("skip_marked", "DBM")], "skipping a release of DBM"],
+      ["skip_several", ["skip", items("skip_marked", "DBM", "Foo")], "skipping releases of 2 addons"],
+      ["unskip_one", ["skip", items("skip_cleared", "DBM")], "offering a release of DBM again"],
+      ["unskip_several", ["skip", items("skip_cleared", "DBM", "Foo")], "offering releases of 2 addons again"],
+      ["skip_both_ways", ["skip", items("skip_marked", "DBM").concat(items("skip_cleared", "Foo"))], "changing the skipped releases"],
+      ["skip_neither", ["skip", items("skip_changed", "DBM")], "changing the skipped releases"],
+      ["sync", ["sync", items("installed", "Foo")], "matching your addon list"],
+      ["restore_one", ["restore", items("settings_restored", "WeakAuras")], "restoring WeakAuras' settings"],
+      ["restore_several", ["restore", items("settings_restored", "WeakAuras", "DBM")], "restoring the settings of 2 addons"],
+      ["restore_whole", ["restore", [{ addon: null, change: "settings_restored" }]], "restoring the settings"],
+      ["repair", ["repair", []], "the repair"],
+      ["no_addon", ["update", []], "the update"],
+      ["unknown_kind", ["config", items("edited", "Foo")], "the change"],
+    ], ([kind, list]) => M.undoWhat(kind, list))
+    table([
+      ["update", ["update", items("updated", "DBM"), false], "before the update"],
+      ["install", ["install", items("installed", "DBM"), false], "before the install"],
+      ["sync", ["sync", [], false], "before you matched your addon list"],
+      ["repair", ["repair", [], false], "before the repair"],
+      ["reinstall_only_update", ["update", items("reinstalled", "DBM", "Foo"), false], "before the repair"],
+      ["partly_reinstalled", ["update", items("reinstalled", "DBM").concat(items("updated", "Foo")), false], "before the update"],
+      ["redo", ["update", items("updated", "DBM"), true], "before the undo"],
+      ["unknown", ["config", [], false], "before the change"],
+    ], ([kind, list, redo]) => M.undoBefore(kind, list, redo))
+  })
+
+  test("undoNeedsHistory: only a folder undo whose reverted line History lacks", () => {
+    const install = line("T1", "install", "forever", [{ addon: "BugSack", change: "installed", to: "v12.1.10" }])
+    const undoLine = line("T2", "undo", "forever", [{ addon: "BugSack", change: "reverted", from: "v12.1.10" }], "T1")
+    const redo = folderUndo({ reverted: { tx: "T2", kind: "undo" }, transactions: [tx("T2", "forever")] })
+    const noId = folderUndo({ reverted: { tx: null }, transactions: [tx(null, "forever")] })
+    table([
+      ["no_history", [folderUndo({}), null], true],
+      ["history_without_it", [folderUndo({}), historyOf(line("T9", "install", "forever", []))], true],
+      ["history_with_it", [folderUndo({}), historyOf(install)], false],
+      ["history_with_one_of_two", [folderUndo({ transactions: [tx("T1", "era"), tx("T3", "retail")] }), historyOf(install)], true],
+      ["a_failed_read", [folderUndo({}), M.reduceHistory(fixture("failure"))], true],
+      ["a_repair", [fixture("repair-undo-preview"), null], false],
+      ["no_transaction_id", [noId, null], false],
+      ["a_redo_whose_original_is_missing", [redo, historyOf(undoLine)], false],
+      ["a_failed_preview", [{ ...folderUndo({}), ok: false, error: { code: "io", message: "m" } }, null], false],
+    ], ([env, history]) => M.undoNeedsHistory(env, history))
+    // Why the sheet reads its fallback, as the shell's log says it.
+    table([
+      ["read", [folderUndo({}), historyOf(install)], ""],
+      ["never_read", [folderUndo({}), null], "read_failed"],
+      ["failed", [folderUndo({}), M.reduceHistory(fixture("failure"))], "read_failed"],
+      ["older", [folderUndo({}), historyOf(undoLine)], "beyond_history"],
+      ["no_id", [noId, null], "no_transaction_id"],
+      ["a_repair", [fixture("repair-undo-preview"), null], ""],
+    ], ([env, history]) => M.undoFallbackWhy(env, history))
+  })
+
+  test("the folder line moves to Details on an undo's sheet, and stays on every other", () => {
+    const env = folderUndo({ removed: ["Foo", "Foo_Options"], folders: { removed: ["Foo", "Foo_Options"] } })
+    const history = historyOf(line("T1", "install", "forever", [{ addon: "Foo", change: "installed", to: "v1", folders: 2 }]))
+    const undo = sheetOf({ env, history, targets: FOREVER })
+    expect(undo.effects.filter((e) => e.kind === "folders_removed")).toEqual([])
+    expect(undo.details.filter((e) => e.kind === "folders_removed").map((e) => [e.severity, e.text])).toEqual([gone("Foo"), gone("Foo_Options")])
+    const redo = sheetOf({ env: folderUndo({ reverted: { tx: "T2", kind: "undo" }, removed: ["Foo"], transactions: [tx("T2", "forever")] }),
+      history: historyOf(line("T2", "undo", "forever", [{ addon: "Foo", change: "reverted", to: "v1" }], "T1")), targets: FOREVER })
+    expect(redo.details.filter((e) => e.kind === "folders_removed").map((e) => e.text))
+      .toEqual(["Removes the folder Foo. Undo, in History, puts it back."])
+    const removal = M.previewDecision({ mode: "confirm", shown: [], path: "remove" }, fixture("plan-remove")).sheet
+    expect([removal.effects.map((e) => e.text), removal.details]).toEqual([["Removes the folder Bar. Undo brings it back."], []])
+  })
+
+  test("the settings, skip and running lines", () => {
+    const update = (f) => folderUndo(Object.assign({ reverted: { kind: "update" }, transactions: [tx("T1", "retail")] }, f))
+    const one = historyOf(line("T1", "update", "retail", [{ addon: "WeakAuras", change: "updated", from: "5.19.1", to: "5.19.2" }]))
+    const two = historyOf(line("T1", "update", "retail", [{ addon: "WeakAuras", change: "updated", from: "5.19.1", to: "5.19.2" },
+      { addon: "DBM", change: "updated", from: "12.1.14", to: "12.1.15" }]))
+    const twoClients = historyOf(line("T1", "update", "era", [{ addon: "WeakAuras", change: "updated", from: "5.19.1", to: "5.19.2" }]),
+      line("T2", "update", "retail", [{ addon: "WeakAuras", change: "updated", from: "5.19.1", to: "5.19.2" }]))
+    const effects = ([env, history, targets]) => sheetOf({ env, history, targets: targets || RETAIL }).effects.map((e) => [e.severity, e.text])
+    table([
+      ["no_settings", [update({}), one], []],
+      ["one_file", [update({ saved_variables: { restored: 1 } }), one],
+        [["urgent", "Also puts WeakAuras' settings back as they were before the update: 1 file the game changed since (undo data keeps it)."]]],
+      ["two_files", [update({ saved_variables: { restored: 2 } }), one],
+        [["urgent", "Also puts WeakAuras' settings back as they were before the update: 2 files the game changed since (undo data keeps them)."]]],
+      ["two_addons", [update({ saved_variables: { restored: 2 } }), two],
+        [["urgent", "Also puts these addons' settings back as they were before the update: 2 files the game changed since (undo data keeps them)."]]],
+      ["two_transactions", [update({ saved_variables: { restored: 2 }, transactions: [tx("T1", "era"), tx("T2", "retail")] }), twoClients, BOTH],
+        [["urgent", "Also puts these addons' settings back as they were before the update, where the game changed them since (undo data keeps them)."]]],
+      ["deferred_with_the_warning", [update({ saved_variables: { deferred: 2 }, warnings: ["saved_variables_deferred"] }), one],
+        [["normal", "Addon settings stay as they are, because the game is running. Quit it first to put them back too."]]],
+      ["deferred_without_it", [update({ saved_variables: { deferred: 1 } }), one],
+        [["normal", "Addon settings stay as they are, because the game is running. Quit it first to put them back too."]]],
+      ["out_of_scope", [update({ warnings: ["saved_variables_out_of_scope"] }), one],
+        [["normal", "Settings in a synced folder omaddons doesn't touch stay as they are."]]],
+      ["four_releases", [update({ transactions: [tx("T1", "retail", { skips_marked: [skip("WeakAuras", "5.19.2"), skip("DBM", "12.1.15"),
+        skip("Bar", "v2"), skip("Foo", "v2")] })] }), two], [skipNote("4 releases", 4)]],
+      ["cleared_on_a_skip_undo", [update({ reverted: { kind: "skip" }, transactions: [tx("T1", "retail", { skips_cleared: [skip("DBM", "12.1.15")] })] }),
+        historyOf(line("T1", "skip", "retail", [{ addon: "DBM", change: "skip_marked", moved: 0, skipsMarked: ["12.1.15"] }]))], []],
+    ], effects)
+  })
+
+  test("Details holds every effect the CLI names", () => {
+    const history = M.reduceHistory(fixture("history"))
+    const envelopes = BEFORE_AND_AFTER.map(([name, input]) => [name, input])
+      .concat(BEFORE_AND_AFTER.map(([name, input]) => [name + " without History", Object.assign({}, input, { history: null })]))
+      .concat(["history-undo-preview", "history-undo-target-preview", "history-undo-remove-preview", "history-undo-restore-preview", "undo-preview",
+        "restore-undo-preview", "plan-undo", "repair-undo-preview", "skip-undo-preview", "undo-install-preview"].flatMap((name) => [
+        [name, { env: fixture(name), history: REAL_HISTORY[name] ? M.reduceHistory(fixture(REAL_HISTORY[name])) : history, targets: BOTH }],
+        [name + " without History", { env: fixture(name), history: null, targets: BOTH }]]))
+    // The words each reason kind's lines start with in Details: a kind with none fails.
+    const REASON_WORDS = { folders_removed: /^Removes the folder /, while_running: / running|^The game is running/,
+      destructive: /^(Undoes|Makes) the change/ }
+    for (const [name, input] of envelopes) {
+      const data = input.env.data
+      const texts = sheetOf(input).details.map((d) => d.text)
+      const missing = []
+      for (const reason of data.approval.reasons) {
+        if (!REASON_WORDS[reason] || !texts.some((t) => REASON_WORDS[reason].test(t))) missing.push("reason " + reason)
+      }
+      const removed = data.approval.scope.folders_removed || []
+      const restored = data.folders ? data.folders.restored : []
+      for (const folder of removed.concat(restored)) {
+        const naming = texts.filter((t) => t.includes("folder " + folder + "."  ) || t.includes("folder " + folder + " "))
+        if (naming.length !== 1) missing.push("folder " + folder + " in " + naming.length + " lines")
+      }
+      const sv = data.saved_variables || {}
+      if (sv.restored > 0 && !texts.some((t) => t.startsWith("Puts back " + sv.restored + " addon settings"))) missing.push("saved_variables.restored")
+      if (sv.deferred > 0 && !texts.some((t) => t.startsWith("Leaves " + sv.deferred + " addon settings"))) missing.push("saved_variables.deferred")
+      for (const t of data.transactions || []) {
+        for (const n of t.skips_marked || []) if (!texts.includes("Updates then pass over " + n.addon + " " + n.version + ".")) missing.push("skips_marked " + n.addon)
+        for (const n of t.skips_cleared || []) if (!texts.includes("Updates offer " + n.addon + " " + n.version + " again.")) missing.push("skips_cleared " + n.addon)
+      }
+      expect([name, missing]).toEqual([name, []])
+    }
+  })
+
+  // Every line an undo sheet shows: title, lead, each header, item, effect and Details
+  // line, and its button.
+  const undoSheetLines = (s) => [s.title, s.lead].concat(s.items.flatMap((i) => [i.header, i.text]), s.effects.map((e) => e.text),
+    s.details.map((e) => e.text), [s.confirmLabel]).filter((l) => l)
+
+  test("the tense guard: every line says what the click will do", () => {
+    const history = M.reduceHistory(fixture("history"))
+    const sheets = BEFORE_AND_AFTER.map(([name, input]) => [name, sheetOf(input)])
+      .concat(BEFORE_AND_AFTER.map(([name, input]) => [name + " without History", sheetOf(Object.assign({}, input, { history: null }))]))
+      .concat(["history-undo-preview", "history-undo-target-preview", "history-undo-remove-preview", "history-undo-restore-preview",
+        "undo-preview", "restore-undo-preview", "plan-undo", "repair-undo-preview", "skip-undo-preview", "undo-install-preview"].flatMap((name) => [
+        [name, sheetOf({ env: fixture(name), history: REAL_HISTORY[name] ? M.reduceHistory(fixture(REAL_HISTORY[name])) : history, targets: BOTH })],
+        [name + " without History", sheetOf({ env: fixture(name), history: null, targets: BOTH })]]))
+    for (const [name, s] of sheets) {
+      const broken = []
+      for (const l of undoSheetLines(s)) {
+        if (s.items.some((i) => i.text === l) && /\b(removed|restored|reverted)\.?$/i.test(l)) broken.push(["a bare past participle", l])
+        if (/back as it was$/.test(l)) broken.push(["a bare past participle", l])
+        if (/Undo brings it back/.test(l)) broken.push(["Undo as the remedy on an undo's sheet", l])
+      }
+      // A lead that removes an addon has no line that puts it back, and the other way.
+      const removes = (s.lead.match(/^This removes (.+?)(?: v[\d.]+)? from /) || [])[1]
+      const putsBack = (s.lead.match(/^This puts (.+?)(?: v[\d.]+)? back on /) || [])[1]
+      for (const l of undoSheetLines(s)) {
+        if (removes && new RegExp("puts " + removes + "\\b.* back|Put back " + removes).test(l)) broken.push(["contradicts the lead", l])
+        if (putsBack && new RegExp("^(This )?removes " + putsBack + "\\b|^Remove " + putsBack, "i").test(l)) broken.push(["contradicts the lead", l])
+      }
+      expect([name, broken]).toEqual([name, []])
+    }
+  })
+
+  test("dialogText: title, banner, lead, headers, items, effects, then Details", () => {
+    const [, input] = BEFORE_AND_AFTER.find(([name]) => name === "update with a new dependency (mixed)")
+    const sheet = Object.assign({}, sheetOf(input), { stale: "Changed since you looked." })
+    expect(M.dialogText(sheet).split("\n")).toEqual([
+      "Undo updating 2 addons?", "Changed since you looked.", "This puts LibDBIcon and DBM on Retail back as they were before the update:",
+      "Removes", "LibDBIcon 1.0", "Takes back", "DBM 12.1.15 → 12.1.14", skipNote("DBM 12.1.15", 1)[1],
+      "Details:", gone("LibDBIcon-1.0")[1], UNDOES[1], back("DBM-Core")[1], "Updates then pass over DBM 12.1.15."])
+    // A sheet with no lead and no Details reads as before.
+    expect(M.dialogText({ title: "T", stale: "", lead: "", items: [], effects: [], details: [] })).toBe("T")
+  })
+
+  test("the d key shows a plan sheet's Details", () => {
+    const rows = M.KEYMAP.filter((r) => r.context === "sheet" && r.keys.includes("d"))
+    expect(rows.map((r) => [r.action, r.label, r.hint, !!r.confirms])).toEqual([["details", "show or hide every change a plan sheet's change makes", "d", false]])
+    expect(M.panelKey("d", "sheet")).toEqual({ action: "details", step: 0 })
+  })
+
+  test("a redo's result line", () => {
+    const result = (transactions) => ({ ok: true, schema_version: "1.1", tool_version: "0.1.0", command: "undo", exit_code: 0, partial: false,
+      data: { dry_run: false, kind: "folders", reverted: { tx: "T2", kind: "undo", targets: [] }, transactions }, warnings: [], commands: [] })
+    table([
+      ["redid", result([{ target: { id: "retail" }, reverted: "T2", status: "undone", error: null }]), "Redid the change on Retail"],
+      ["partly", result([{ target: { id: "retail" }, reverted: "T2", status: "undone", error: null },
+        { target: { id: "era" }, reverted: "T3", status: "failed", error: { code: "locked", message: "m", details: {} } }]),
+        "Redid the change on Retail; not on Classic Era: omaddons is busy"],
+    ], (env) => M.resultLine(env, null, BOTH))
   })
 })
 

@@ -190,6 +190,10 @@ Item {
   // its specs too (`eachId`): an answer counts only for the install it was asked for,
   // never for one started since (omad-osmkt).
   property var eachInstall: null
+  // An undo's preview that waits for History before its sheet opens (omad-8c50i.65):
+  // `{r, outcome, env, cardBefore, afterId}`, `afterId` the id of the History read asked
+  // for it; null when none waits.
+  property var undoHeld: null
   property var pendingInstalls: []
   property var eachOutcome: null
   property int eachSerial: 0
@@ -361,6 +365,7 @@ Item {
       pendingInstalls = []
       eachOutcome = null
       pendingDismissals = []
+      dropHeldUndo("context_changed")
       // The first answer of the new binary says whether it starts (omad-8c50i.54).
       if (String(Model.setting(settings, "binary") || "") !== chosenBefore) binaryAsked = contextGeneration
       refresh()
@@ -1073,16 +1078,23 @@ Item {
     var path = r.cli ? Model.classifyCliArgv(r.cli).path : Model.templateShape(r.template, templates).path
     if (!Model.storesPlan(path)) {
       var token = env.data && typeof env.data.precondition === "string" ? env.data.precondition : ""
-      confirm = { "sheet": Model.withStale(Model.confirmSheet(r.template || path, env, root.context, targets), r.stale),
+      confirm = { "sheet": Model.withStale(Model.confirmSheet(r.template || path, env, root.context, targets, root.history), r.stale),
         "heading": "", "stale": r.stale }
       pendingConfirm = { "spec": r.spec, "token": token, "binds": Model.CLI_PATHS[path].binds, "plan": null, "contextGeneration": r.contextGeneration }
       return
     }
     // The session's directories and the clients shorten the paths a repair's undo lists
-    // (`<config>/…`).
+    // (`<config>/…`); History names what an undo reverts (omad-8c50i.65).
     var decision = Model.previewDecision({ "mode": r.mode, "shown": r.shown, "again": r.again === true, "path": path,
-      "context": root.context, "targets": targets, "pins": r.template === "install_version" }, env)
+      "context": root.context, "targets": targets, "pins": r.template === "install_version", "history": root.history }, env)
     lastPreview = { "resource": r.resource, "decision": decision.kind, "planId": decision.plan ? decision.plan.planId : null }
+    // An undo's sheet without History's lines names the change, not the addons: the log
+    // says why (a read that failed, a change older than History reads, no transaction id).
+    if (path === "undo" && decision.kind === "dialog") {
+      var why = Model.undoFallbackWhy(env, root.history)
+      if (why !== "" && r.historyOutcome !== undefined && r.historyOutcome !== "ok") why = "read_failed"
+      if (why !== "") console.warn("omaddons: the undo sheet has no History lines for", Model.undoTxIds(env.data).join(", "), "(" + why + ")")
+    }
     if (decision.kind === "direct") {
       runPlan(decision.plan, r.spec, r.contextGeneration)
     } else if (decision.kind === "dialog") {
@@ -1492,7 +1504,10 @@ Item {
       lastError = failureOf(r, outcome, tail)
       lastErrorResource = r.resource
     }
-    if (activityOf(r)) setActivity(Model.laneOf(r), null)
+    // An undo's preview that waits for History keeps saying it runs until its sheet opens
+    // (omad-8c50i.65); a local read shows no activity of its own.
+    var waits = r.purpose === "preview" && outcome === "ok" && !(r.spec && r.spec.auto === true) && Model.undoNeedsHistory(env, history)
+    if (activityOf(r) && !waits) setActivity(Model.laneOf(r), null)
     if (r.kind === "mutation") {
       action = null
       // The rows it changed say so a moment (Model.changedRows), then read as usual.
@@ -1553,7 +1568,54 @@ Item {
       answerDone(r, false, Model.copy("service.answered_late"), "failed")
       scanEnded(r, false, Model.copy("service.answered_late"))
     }
+    // A preview that would have waited and did not (a late answer) says it ended.
+    if (waits && !(undoHeld && undoHeld.r === r) && activityOf(r)) setActivity(Model.laneOf(r), null)
+    // History answered: the undo waiting for it opens its sheet once History holds every
+    // change it reverts, or this is the read asked for it (or one that took its place),
+    // ok or not; a read that failed or timed out gives the fallback words.
+    if (undoHeld && r.resource === "history" && (r.id >= undoHeld.afterId || !Model.undoNeedsHistory(undoHeld.env, history))) {
+      releaseHeldUndo(outcome)
+    }
     pump()
+  }
+
+  // An undo's preview whose reverted change History does not hold waits for a read of it
+  // before its sheet opens (omad-8c50i.65): true when it was held. A preview released
+  // from the hold never waits again.
+  function holdUndo(r, outcome, env, cardBefore) {
+    if (r.released === true || outcome !== "ok" || !Model.undoNeedsHistory(env, history)) return false
+    var afterId = lastRequestId + 1
+    undoHeld = { "r": r, "outcome": outcome, "env": env, "cardBefore": cardBefore, "afterId": afterId }
+    // Background: a read that fails is a line in the log, never a card.
+    var asked = request({ "resource": "history", "template": "history", "label": Model.copy("activity.read.history"), "priority": "background" })
+    if (!asked && undoHeld && undoHeld.r === r) releaseHeldUndo("refused")
+    return true
+  }
+
+  // The held undo's sheet, from whatever History holds now (`historyOutcome`, how the
+  // read ended).
+  function releaseHeldUndo(historyOutcome) {
+    var held = undoHeld
+    if (!held) return
+    undoHeld = null
+    if (activityOf(held.r)) setActivity(Model.laneOf(held.r), null)
+    held.r.released = true
+    held.r.historyOutcome = historyOutcome
+    applyPreview(held.r, held.outcome, held.env)
+    previewUnseen(held.r, held.cardBefore)
+    refreshBar()
+  }
+
+  // A newer preview answered, or the binary changed, while History was read: the held
+  // undo opens no sheet, and whoever asked hears it was let go.
+  function dropHeldUndo(why) {
+    var held = undoHeld
+    if (!held) return
+    undoHeld = null
+    if (activityOf(held.r)) setActivity(Model.laneOf(held.r), null)
+    console.info("omaddons: an undo preview was dropped while History was read:", why)
+    answerDone(held.r, false, "", "cancelled")
+    refreshBar()
   }
 
   function apply(r, outcome, env, tail) {
@@ -1768,7 +1830,10 @@ Item {
       return
     }
     if (r.purpose === "preview") {
+      // A newer preview's answer lets go of an undo still waiting for History.
+      if (undoHeld && undoHeld.r !== r) dropHeldUndo("newer_preview")
       var cardBefore = lastError
+      if (holdUndo(r, outcome, env, cardBefore)) return
       applyPreview(r, outcome, env)
       previewUnseen(r, cardBefore)
       return

@@ -162,12 +162,15 @@ TestCase {
   }
 
   // Ctrl+Z on the row titled `title`: its undo previewed (`undo --run=<run>`), the plan
-  // sheet, then Yes applies exactly that plan; the result says what was undone.
-  function undoesThrough(title, previewFixture, applyFixture) {
+  // sheet titled `sheetTitle` from History's lines (omad-8c50i.65: the view read them, so
+  // the undo reads nothing more), then Yes applies exactly that plan; the result says
+  // what was undone.
+  function undoesThrough(title, previewFixture, applyFixture, sheetTitle) {
     var history = openHistory()
     var at = rowIndex(history, title)
     history.select(at)
     var run = history.rows[at].run
+    var reads = launched("history").length
     keyClick(Qt.Key_Z, Qt.ControlModifier)
     var preview = last("undo")
     verify(preview !== null, title + ": Ctrl+Z previews its undo: " + launchLog())
@@ -176,7 +179,8 @@ TestCase {
     preview.process.finish(0, Fixtures.text(previewFixture), "streamFirst")
     tryVerify(function() { return frame.confirming }, 2000, title + ": the plan sheet opens")
     var sheet = findChild(frame, "planSheet")
-    verify(Model.dialogText(sheet.plan).indexOf("Undo the ") === 0, Model.dialogText(sheet.plan))
+    compare(sheet.plan.title, sheetTitle, Model.dialogText(sheet.plan))
+    compare(launched("history").length, reads, title + ": History was read already")
     compare(launched("apply").length, 0, title + ": nothing runs before Yes")
     tryVerify(function() { return sheet.keyItem.activeFocus })
     keyClick("y")
@@ -224,15 +228,15 @@ TestCase {
   }
 
   function test_ctrl_z_undoes_an_update_through_its_plan() {
-    undoesThrough("Updated 2 addons", "history-undo-preview", "history-undo-apply")
+    undoesThrough("Updated 2 addons", "history-undo-preview", "history-undo-apply", "Undo updating 2 addons?")
   }
 
   function test_ctrl_z_undoes_a_removal_through_its_plan() {
-    undoesThrough("Removed Foo", "history-undo-remove-preview", "history-undo-remove-apply")
+    undoesThrough("Removed Foo", "history-undo-remove-preview", "history-undo-remove-apply", "Undo removing Foo?")
   }
 
   function test_ctrl_z_undoes_a_restore_through_its_plan() {
-    undoesThrough("Restored the settings", "history-undo-restore-preview", "history-undo-restore-apply")
+    undoesThrough("Restored the settings", "history-undo-restore-preview", "history-undo-restore-apply", "Undo restoring the settings?")
   }
 
   // A change already undone, and one undo never reverts: why, in words; nothing runs.
@@ -270,7 +274,8 @@ TestCase {
     preview.process.finish(0, Fixtures.text("history-undo-target-preview"), "streamFirst")
     tryVerify(function() { return frame.confirming })
     var sheet = findChild(frame, "planSheet")
-    verify(Model.dialogText(sheet.plan).indexOf("Undo the update on Classic Era from ") === 0)
+    compare([sheet.plan.title, sheet.plan.lead], ["Undo updating 2 addons?",
+      "This takes Bar and Foo on Classic Era back to the versions they had before the update."])
     tryVerify(function() { return sheet.keyItem.activeFocus })
     keyClick(Qt.Key_Escape)
     tryVerify(function() { return !frame.confirming })
