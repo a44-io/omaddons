@@ -23,6 +23,12 @@
 # critical finding, 1 critical findings, 2 the scan did not finish, 3 nothing scanned,
 # also when every named path was left out).
 #
+# Only ubs's JSON findings and JSONL records honor the baseline: its text and toon output
+# also print each scanner's preview from before the filter, a thousand lines for the
+# widget's Model.js. So unless a --format is given, ubs writes JSON and this prints each
+# new critical or warning finding as `path:line:col – message (rule)` and a 💡 fix line,
+# then one summary line.
+#
 # --rebaseline rewrites .ubs/baseline.json from a complete whole-project scan: every
 # finding's fingerprint, sorted, one per line. It refuses a partial scan and any critical
 # finding. It accepts whatever the tree holds, so read the findings it would hide first.
@@ -78,4 +84,23 @@ done
 }
 
 cd "$root"
-exec ubs --exclude-tests --baseline="$baseline" --new-only ${options[@]+"${options[@]}"} "${paths[@]}"
+scan=(--exclude-tests --baseline="$baseline" --new-only ${options[@]+"${options[@]}"} "${paths[@]}")
+for option in ${options[@]+"${options[@]}"}; do
+    [[ $option != --format* ]] || exec ubs "${scan[@]}"
+done
+report=$(mktemp)
+trap 'rm -f -- "$report"' EXIT
+code=0
+ubs --format=json "${scan[@]}" >"$report" || code=$?
+# An environment error or a refusal prints its own message, not a report.
+if ! jq -e '.totals' "$report" >/dev/null 2>&1; then
+    cat -- "$report"
+    exit "$code"
+fi
+jq -r --arg root "$root/" '
+    (.findings // [])[] | select(.severity == "critical" or .severity == "warning")
+    | "\(.file | ltrimstr($root)):\(.line):\(.col) – [\(.severity)] \(.message) (\(.rule_id))"
+      + (if (.remediation // "") != "" then "\n    💡 \(.remediation)" else "" end)' "$report"
+jq -r '(.failed_modules // [])[] | "ubs: \(.language) \(.status): \(.message // .module_error // "")"' "$report"
+jq -r '"ubs: \(.status), new since the baseline: \(.totals.critical) critical, \(.totals.warning) warning(s), \(.totals.info) info (exit '"$code"')"' "$report"
+exit "$code"
