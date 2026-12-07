@@ -10,6 +10,10 @@
 //! at all. Links are only ever text. Output is at most `max_chars + 1` characters:
 //! longer text is cut on a character boundary and ends with `…`.
 
+// Release notes and a source's lines are outside input: no index or slice here may
+// panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 /// The BBCode tags WoWInterface's editor knows, matched ignoring case: these are
 /// dropped (their content kept); any other bracketed word (`[Fixed]`) is prose.
 pub const BBCODE_TAGS: &[&str] = &[
@@ -67,8 +71,7 @@ pub fn html_to_text(input: &str, max_chars: usize) -> String {
     let mut out = Out::default();
     let mut pre = 0usize;
     let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
+    while let Some(&c) = chars.get(i) {
         if c == '<' && chars.get(i + 1).is_some_and(|n| tag_start(*n)) {
             if starts_with_ci(&chars, i, "<!--") {
                 i = find(&chars, i + 4, "-->").map_or(chars.len(), |end| end + 3);
@@ -78,7 +81,7 @@ pub fn html_to_text(input: &str, max_chars: usize) -> String {
                 // Unterminated: the rest is the tag.
                 break;
             };
-            let (closing, name) = tag_name(&chars[i + 1..end]);
+            let (closing, name) = tag_name(chars.get(i + 1..end).unwrap_or_default());
             i = end + 1;
             match (closing, name.as_str()) {
                 (false, "script" | "style") => {
@@ -113,7 +116,7 @@ pub fn html_to_text(input: &str, max_chars: usize) -> String {
             continue;
         }
         if c == '&'
-            && let Some((decoded, len)) = entity(&chars[i..])
+            && let Some((decoded, len)) = entity(chars.get(i..).unwrap_or_default())
         {
             i += len;
             out.text(decoded, pre > 0);
@@ -143,9 +146,11 @@ pub fn source_line(input: &str, max_chars: usize, entities: Entities) -> String 
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
-    while i < chars.len() {
-        let (c, len) = match chars[i] {
-            '&' if entities == Entities::Decode => entity(&chars[i..]).unwrap_or(('&', 1)),
+    while let Some(&at) = chars.get(i) {
+        let (c, len) = match at {
+            '&' if entities == Entities::Decode => {
+                entity(chars.get(i..).unwrap_or_default()).unwrap_or(('&', 1))
+            }
             c => (c, 1),
         };
         i += len;
@@ -185,10 +190,9 @@ pub fn bbcode_to_text(input: &str, max_chars: usize) -> String {
     // Each open `[url]`'s target, and where its text starts.
     let mut urls: Vec<(Option<String>, usize)> = Vec::new();
     let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
+    while let Some(&c) = chars.get(i) {
         if c == '['
-            && let Some((tag, len)) = bbcode_tag(&chars[i..])
+            && let Some((tag, len)) = bbcode_tag(chars.get(i..).unwrap_or_default())
         {
             i += len;
             match (tag.closing, tag.name.as_str()) {
@@ -218,7 +222,7 @@ pub fn bbcode_to_text(input: &str, max_chars: usize) -> String {
         // WoWInterface's changelogs are HTML-escaped BBCode: an entity is its character,
         // as text (never read again as a tag).
         if c == '&'
-            && let Some((decoded, len)) = entity(&chars[i..])
+            && let Some((decoded, len)) = entity(chars.get(i..).unwrap_or_default())
         {
             i += len;
             if !decoded.is_control() || matches!(decoded, '\n' | '\t') {
@@ -347,10 +351,9 @@ fn defang_brackets(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
+    while let Some(&c) = chars.get(i) {
         if c == '['
-            && let Some((_, len)) = bbcode_tag(&chars[i..])
+            && let Some((_, len)) = bbcode_tag(chars.get(i..).unwrap_or_default())
         {
             out.push('(');
             for inner in chars.iter().skip(i + 1).take(len.saturating_sub(2)) {
@@ -392,11 +395,7 @@ pub fn strip_ui_escapes(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     // Where each closing pair last occurs: an opener past it never closes, so it is not
     // searched for, and every search that runs succeeds and is jumped over (linear).
-    let last = |close: char| {
-        chars
-            .windows(2)
-            .rposition(|pair| pair[0] == '|' && pair[1] == close)
-    };
+    let last = |close: char| chars.windows(2).rposition(|pair| *pair == ['|', close]);
     let (last_t, last_a, last_h) = (last('t'), last('a'), last('h'));
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
@@ -445,7 +444,7 @@ pub fn has_markup(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     chars.iter().enumerate().any(|(i, c)| {
         (*c == '<' && chars.get(i + 1).is_some_and(|n| tag_start(*n)))
-            || (*c == '[' && bbcode_tag(&chars[i..]).is_some())
+            || (*c == '[' && bbcode_tag(chars.get(i..).unwrap_or_default()).is_some())
     })
 }
 
@@ -550,19 +549,17 @@ fn bbcode_tag(chars: &[char]) -> Option<(BbTag, usize)> {
     let close = chars.iter().take(BBCODE_TAG_MAX).position(|c| *c == ']')?;
     let inner = chars.get(1..close)?;
     let closing = inner.first() == Some(&'/');
-    let body = &inner[usize::from(closing)..];
+    let body = inner.get(usize::from(closing)..)?;
     let name_len = body
         .iter()
         .take_while(|c| c.is_ascii_alphanumeric() || **c == '*')
         .count();
-    let name: String = body[..name_len]
-        .iter()
-        .map(char::to_ascii_lowercase)
-        .collect();
+    let (name, rest) = body.split_at_checked(name_len)?;
+    let name: String = name.iter().map(char::to_ascii_lowercase).collect();
     if !BBCODE_TAGS.contains(&name.as_str()) {
         return None;
     }
-    let rest: String = body[name_len..].iter().collect();
+    let rest: String = rest.iter().collect();
     let value = match rest.strip_prefix('=') {
         _ if closing && !rest.is_empty() => return None,
         Some(v) => Some(v.trim().trim_matches('"').to_owned()),

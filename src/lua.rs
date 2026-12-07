@@ -20,6 +20,11 @@
 //! Strings stay bytes ([`Value::Str`]): WoW strings are bytes, and they become text only
 //! where they are rendered (M3-D21). Issues carry offsets and kinds, never content.
 
+// A SavedVariables file is outside input: no index or slice here may panic (omad-36lxn).
+// The cursor never passes the input's end (`bump` clamps it), so every `get` below finds
+// its bytes.
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read as _};
@@ -678,7 +683,7 @@ impl<'a> Parser<'a> {
                 .position(|&c| c == quote || c == b'\\' || c == b'\n')
                 .unwrap_or(rest.len());
             if let Some(out) = out.as_mut() {
-                out.extend_from_slice(&rest[..run]);
+                out.extend_from_slice(rest.get(..run).unwrap_or_default());
             }
             self.bump(run);
             match self.peek() {
@@ -742,19 +747,23 @@ impl<'a> Parser<'a> {
                 push(b"\n");
             }
             b'0'..=b'9' => {
-                let digits = bytes[self.pos..]
+                let digits = bytes
+                    .get(self.pos..)
+                    .unwrap_or_default()
                     .iter()
                     .take(3)
                     .take_while(|d| d.is_ascii_digit())
                     .count();
-                let value = bytes[self.pos..self.pos + digits]
+                let value = bytes
+                    .get(self.pos..self.pos + digits)
+                    .unwrap_or_default()
                     .iter()
                     .fold(0_u32, |n, d| n * 10 + u32::from(d - b'0'));
                 match u8::try_from(value) {
                     Ok(byte) => push(&[byte]),
                     Err(_) => {
                         self.issue(LuaIssueKind::BadEscape, start);
-                        push(&bytes[start..self.pos + digits]);
+                        push(bytes.get(start..self.pos + digits).unwrap_or_default());
                     }
                 }
                 self.bump(digits);
@@ -805,7 +814,12 @@ impl<'a> Parser<'a> {
         if rest.first() != Some(&b'[') {
             return None;
         }
-        let level = rest[1..].iter().take_while(|&&b| b == b'=').count();
+        let level = rest
+            .get(1..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|&&b| b == b'=')
+            .count();
         (rest.get(1 + level) == Some(&b'[')).then_some(level)
     }
 
@@ -824,19 +838,22 @@ impl<'a> Parser<'a> {
             let rest = bytes.get(self.pos..).unwrap_or_default();
             let Some(at) = rest.iter().position(|&b| b == b']') else {
                 self.bump(rest.len());
-                let out = build.then(|| bytes[content..].to_vec());
+                let out = build.then(|| bytes.get(content..).unwrap_or_default().to_vec());
                 return (out, Flow::Eof);
             };
             self.bump(at);
             let close = self.pos;
-            let equals = bytes[close + 1..]
+            let equals = bytes
+                .get(close + 1..)
+                .unwrap_or_default()
                 .iter()
                 .take(level)
                 .take_while(|&&b| b == b'=')
                 .count();
             if equals == level && bytes.get(close + 1 + level) == Some(&b']') {
                 self.bump(level + 2);
-                return (build.then(|| bytes[content..close].to_vec()), Flow::Ok);
+                let out = build.then(|| bytes.get(content..close).unwrap_or_default().to_vec());
+                return (out, Flow::Ok);
             }
             self.bump(1);
         }
@@ -852,8 +869,9 @@ impl<'a> Parser<'a> {
         if negative {
             i += 1;
         }
+        let from = |at: usize| bytes.get(at..).unwrap_or_default();
         let digits_from = |at: usize, hex: bool| {
-            bytes[at..]
+            from(at)
                 .iter()
                 .take_while(|b| {
                     if hex {
@@ -865,16 +883,16 @@ impl<'a> Parser<'a> {
                 .count()
         };
         let sign = if negative { -1.0 } else { 1.0 };
-        let value = if bytes[i..].starts_with(b"inf") || bytes[i..].starts_with(b"nan") {
-            let inf = bytes[i] == b'i';
+        let value = if from(i).starts_with(b"inf") || from(i).starts_with(b"nan") {
+            let inf = bytes.get(i) == Some(&b'i');
             i += 3;
             Value::Num(if inf { sign * f64::INFINITY } else { f64::NAN })
-        } else if bytes[i..].starts_with(b"0x") || bytes[i..].starts_with(b"0X") {
+        } else if from(i).starts_with(b"0x") || from(i).starts_with(b"0X") {
             let n = digits_from(i + 2, true);
             if n == 0 {
                 return self.not_a_number(start);
             }
-            let hex = &bytes[i + 2..i + 2 + n];
+            let hex = bytes.get(i + 2..i + 2 + n).unwrap_or_default();
             i += 2 + n;
             let magnitude = hex.iter().fold(0.0_f64, |acc, d| {
                 acc * 16.0 + f64::from(char::from(*d).to_digit(16).unwrap_or(0))
@@ -899,11 +917,11 @@ impl<'a> Parser<'a> {
             }
             // `1.#INF` and `1.#IND`: how some C runtimes print infinity and NaN.
             if float && bytes.get(i) == Some(&b'#') {
-                let word = bytes[i + 1..]
+                let word = from(i + 1)
                     .iter()
                     .take_while(|b| b.is_ascii_alphanumeric())
                     .count();
-                let spelled = &bytes[i + 1..i + 1 + word];
+                let spelled = bytes.get(i + 1..i + 1 + word).unwrap_or_default();
                 i += 1 + word;
                 if spelled.starts_with(b"INF") {
                     Value::Num(sign * f64::INFINITY)
@@ -925,7 +943,8 @@ impl<'a> Parser<'a> {
                     float = true;
                     i = at + exponent;
                 }
-                let text = std::str::from_utf8(&bytes[start..i]).unwrap_or("x");
+                let text =
+                    std::str::from_utf8(bytes.get(start..i).unwrap_or_default()).unwrap_or("x");
                 match text.parse::<i64>() {
                     Ok(n) if !float => Value::Int(n),
                     _ => match text.parse::<f64>() {
@@ -967,7 +986,7 @@ impl<'a> Parser<'a> {
             .iter()
             .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
             .count();
-        &rest[..len]
+        rest.get(..len).unwrap_or_default()
     }
 
     /// Whitespace and comments, `-- [n]` among them.
@@ -1027,7 +1046,9 @@ impl<'a> Parser<'a> {
             .iter()
             .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
             .count();
-        let blank = rest[name..]
+        let blank = rest
+            .get(name..)
+            .unwrap_or_default()
             .iter()
             .take_while(|b| matches!(b, b' ' | b'\t'))
             .count();
