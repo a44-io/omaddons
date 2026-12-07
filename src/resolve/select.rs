@@ -20,9 +20,9 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::model::{
-    Asset, Candidate, Channel, FlavorHint, RankReason, Release, ReleaseSet, Target,
+    Asset, AssetFlavor, Candidate, Channel, FlavorHint, RankReason, Release, ReleaseSet, Target,
 };
-use crate::rules::Family;
+use crate::rules::{Family, NumRange};
 
 /// The candidates, or why there are none.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +116,17 @@ pub fn newest(set: &ReleaseSet, channel: Channel) -> Option<&Release> {
     } else {
         eligible.first().copied()
     }
+}
+
+/// Whether a release's flavor entry names a client of `family` (whose interfaces lie in
+/// `range`): a `release.json` entry whose interface is in the range, or, failing that,
+/// whose flavor names the family (Questie's `wrath:38002` names Titan). What a GitHub
+/// look-back looks for, and what keeps `install` and `info` from looking back.
+pub fn declares_client(f: &AssetFlavor, family: Family, range: Option<NumRange>) -> bool {
+    f.source.is_release_json()
+        && (Family::from_release_flavor(&f.flavor) == Some(family)
+            || f.interface
+                .is_some_and(|i| range.is_some_and(|r| r.contains(i))))
 }
 
 /// An asset's place: tier first, then how close its interface is.

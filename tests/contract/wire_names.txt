@@ -1147,6 +1147,7 @@ enum info data.installed[].version_confidence release,toc
 enum info data.installed_changelog.source curseforge,git,github,local,tukui,url,wago,wowace,wowi
 enum info data.latest.channel alpha,beta,stable
 enum info data.latest.compat{} blocked,declared,likely,unlikely,verified
+enum info data.latest.older_releases{}.compat blocked,declared,likely,unlikely,verified
 enum info data.releases[].channel alpha,beta,stable
 enum info data.releases[].compat{} blocked,declared,likely,unlikely,verified
 enum info data.releases_unavailable.reason fetch_failed,not_found,offline,rate_limited,source_disabled,source_lists_latest_only
@@ -9095,6 +9096,11 @@ output info data.latest.compat object!
 output info data.latest.compat{} string
 output info data.latest.flavors array!
 output info data.latest.flavors[] string
+output info data.latest.older_releases object!
+output info data.latest.older_releases{} object
+output info data.latest.older_releases{}.compat string!
+output info data.latest.older_releases{}.release_id string!
+output info data.latest.older_releases{}.version string!
 output info data.latest.release_id string!
 output info data.latest.targets array!
 output info data.latest.targets[] string

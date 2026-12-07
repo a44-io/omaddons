@@ -1369,6 +1369,7 @@ var COPY = {
   "page.compat.works": "works here",
   "page.compat.likely": "probably works here",
   "page.compat.not": "not made for this client",
+  "page.compat.older": "an older version, {version}, works here",
   "page.install_here": "Install here",
   "page.web": "Web page",
   // What `y` copied, in the corner toast (omad-8c50i.51): never the ref itself; Search

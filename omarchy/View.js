@@ -1694,7 +1694,7 @@ function reduceInfo(env) {
       "downloads": typeof popularity.downloads === "number" ? popularity.downloads : null
     } : null,
     "aboutWhy": d.about_unavailable && typeof d.about_unavailable === "object" ? str(d.about_unavailable.reason) : "",
-    "latest": latest ? { "version": str(latest.version), "compat": compat } : null,
+    "latest": latest ? { "version": str(latest.version), "compat": compat, "olderReleases": olderReleasesOf(latest.older_releases) } : null,
     "installed": (Array.isArray(d.installed) ? d.installed : []).map(function(rec) {
       var toc = rec.toc && typeof rec.toc === "object" ? rec.toc : null
       return {
@@ -1749,6 +1749,23 @@ function buildsOf(builds) {
     kept++
   }
   return kept ? out : null
+}
+
+// `info`'s `latest.older_releases` (omad-8c50i.78): by client id, the older version a
+// GitHub look-back found made for a client the newest is not made for, `{version,
+// compat}`, which an install there takes. An entry without a version, or with a compat
+// word COMPAT_WORDS does not know, is dropped; none (an older binary sends none) is {}.
+function olderReleasesOf(older) {
+  var out = {}
+  if (!older || typeof older !== "object" || Array.isArray(older)) return out
+  for (var id in older) {
+    if (!older.hasOwnProperty(id) || id === "__proto__") continue
+    var o = older[id]
+    if (!o || typeof o !== "object" || typeof o.version !== "string" || o.version === "") continue
+    if (typeof o.compat !== "string" || !COMPAT_WORDS.hasOwnProperty(o.compat)) continue
+    out[id] = { "version": o.version, "compat": o.compat }
+  }
+  return out
 }
 
 // How likely a release loads on a client, in words (design doc §6.3): `info`'s compat.
@@ -1866,14 +1883,21 @@ function addonPage(input) {
   // (omad-8c50i.59) is judged, installed and versioned by that build; one the CLI could
   // not read has no verdict there, unless it is the page's own ref.
   var compat = info && info.latest ? info.latest.compat : {}
+  var olderReleases = info && info.latest && info.latest.olderReleases ? info.latest.olderReleases : {}
+  var loads = function(word) { return word === "verified" || word === "declared" || word === "likely" }
   statusTargets.forEach(function(t) {
     if (seen[t.id] || t.missing === true) return
     var own = ownBuild(t.id)
     var lineRef = own !== null ? own.ref : ref
     var verdict = own !== null && own.compat ? own.compat
       : (own === null || own.ref === ref) && compat.hasOwnProperty(t.id) ? str(compat[t.id]) : ""
-    var works = verdict === "verified" || verdict === "declared" || verdict === "likely"
-    var installable = !!lineRef && works
+    var works = loads(verdict)
+    // Where the newest is not made for this client, the older version a GitHub look-back
+    // found that is (omad-8c50i.78): Install here installs it, as `install` picks it. Only
+    // on the page's own ref, which the read judged; another build has its own newest.
+    var older = !works && lineRef === ref && olderReleases.hasOwnProperty(t.id) && loads(olderReleases[t.id].compat)
+      ? olderReleases[t.id] : null
+    var installable = !!lineRef && (works || older !== null)
     var actions = installable ? [{ "name": "install", "text": copy("page.install_here"), "glyph": String.fromCodePoint(0xF0415),
       "tooltip": withKey(copy("page.install_here"), "install", "page") }] : []
     // A version of its own choosing (1n2p.24), only where there is one (omad-8c50i.49):
@@ -1885,9 +1909,11 @@ function addonPage(input) {
     else if (lineRef && name && (verdict === "unlikely" || verdict === "blocked") && sourceKind(lineRef) === "gh") versionsWord = "page.versions.older"
     if (versionsWord) actions.push({ "name": "versions", "text": copy(versionsWord), "glyph": String.fromCodePoint(0xF03D6),
       "tooltip": withKey(copy(versionsWord), "versions", "page") })
+    var said = older !== null ? copy("page.compat.older", { "version": older.version })
+      : (COMPAT_WORDS.hasOwnProperty(verdict) ? copy(COMPAT_WORDS[verdict]) : "")
     clients.push({
       "key": "c/" + t.id, "target": t.id, "ref": lineRef, "client": t.displayName || t.id, "installed": false, "row": null,
-      "meta": copy("page.not_installed") + (COMPAT_WORDS.hasOwnProperty(verdict) ? " · " + copy(COMPAT_WORDS[verdict]) : ""),
+      "meta": copy("page.not_installed") + (said ? " · " + said : ""),
       "chips": [], "band": "", "primary": installable ? "install" : "", "actions": actions
     })
   })

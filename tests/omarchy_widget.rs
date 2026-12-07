@@ -6046,6 +6046,19 @@ fn per_client_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         &[("x-ratelimit-remaining", "59")],
         Some(&Value::from(listed).to_string()),
     );
+    // The look-back's one API request: v1, the release it finds for Classic Era, is no
+    // prerelease (omad-8c50i.78).
+    fixture(
+        &home.http,
+        "rest-o-vuh-v1",
+        "https://api.github.com/repos/o/vuh/releases/tags/v1",
+        200,
+        &[("x-ratelimit-remaining", "58")],
+        Some(
+            &json!({"tag_name": "v1", "prerelease": false, "draft": false, "assets": []})
+                .to_string(),
+        ),
+    );
     gh_repo(
         &home.http,
         &RepoMeta {
@@ -6125,7 +6138,7 @@ fn per_client_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         &vec![json!("vuh")],
     );
 
-    log.step("its page: retail declared, Classic Era and 4.3.4 not made for");
+    log.step("its page: retail declared, Classic Era's own older release, 4.3.4 not made for");
     let info = plan_fixture(
         &log,
         &home,
@@ -6138,6 +6151,12 @@ fn per_client_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         "the newest release's verdict per client",
         &info["data"]["latest"]["compat"],
         &json!({"cata": "unlikely", "era": "unlikely", "retail": "declared"}),
+    );
+    // The look-back install makes on Classic Era finds v1; 4.3.4 has no look-back.
+    log.assert_eq(
+        "the older release made for each client the newest is not made for",
+        &info["data"]["latest"]["older_releases"],
+        &json!({"era": {"version": "v1", "release_id": "gh:o/vuh@v1", "compat": "declared"}}),
     );
 
     // A listed release other than the newest is judged without its release.json, which
@@ -6180,6 +6199,55 @@ fn per_client_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         "what it would install",
         &preview["data"]["approval"]["selection"][0]["to_version"],
         &json!("v1"),
+    );
+
+    // Install here on Classic Era, its line's button where the page names the older
+    // release made for it (omad-8c50i.78): no version named, and the look-back the page's
+    // read remembered picks v1.
+    log.step("Install here on Classic Era, previewed: v1, the older release made for it");
+    // A look-back's requests: the feed, an older release's release.json, the API's check.
+    let look_backs = || {
+        let requests = common::netlog::net_log(&home);
+        requests.count("github.com", "releases-atom")
+            + requests
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.path.contains("/download/v1/release.json")
+                        || e.path.contains("/releases/tags/")
+                })
+                .count()
+    };
+    let before = look_backs();
+    let here = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "per-client-install-here-preview",
+        &preview_of(fill(
+            t,
+            "install",
+            &[("target", "era"), ("ref", "gh:o/vuh")],
+        )),
+        0,
+    );
+    log.assert_eq(
+        "what it would install, and the warning that says why",
+        &json!([
+            &here["data"]["approval"]["selection"][0]["to_version"],
+            here["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| &w["code"])
+                .collect::<Vec<_>>(),
+        ]),
+        &json!(["v1", ["older_release_for_client"]]),
+    );
+    log.assert_eq(
+        "the look-back the page's read remembered, not made again",
+        &look_backs(),
+        &before,
     );
 
     log.step("BugGrabber's page: no build of it is made for 4.3.4");

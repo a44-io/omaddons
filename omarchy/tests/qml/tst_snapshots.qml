@@ -1510,9 +1510,10 @@ TestCase {
       "backups": { "text": ok("backup list", { "targets": [] }) }, "changelog": the(info), "history": the("history-empty") }
   }
 
-  // A GitHub release made for Retail alone: on Classic Era's cursored line, not made for
-  // it, the one button is Versions, to look for an older release that is; Retail's has
-  // Install here and Versions.
+  // A GitHub release made for Retail alone: on Classic Era's cursored line, whose newest
+  // is not made for it, the read's look-back found v1, an older release that is
+  // (omad-8c50i.78): Install here, then Versions; 4.3.4's line, which none is made for,
+  // has Versions alone; Retail's has Install here and Versions.
   function test_addon_page_not_made_for() {
     var scene = perClient("info-gh-per-client")
     open(scene, "installed")
@@ -1521,7 +1522,7 @@ TestCase {
     var page = findChild(frame, "page").item
     compare(page.page.state, "")
     compare(page.page.clients.map(function(l) { return [l.target, l.actions.map(function(a) { return a.name })] }),
-      [["cata", ["versions"]], ["era", ["versions"]], ["retail", ["install", "versions"]]])
+      [["cata", ["versions"]], ["era", ["install", "versions"]], ["retail", ["install", "versions"]]])
     frame.cursor = 1
     frame.cursorActive = true
     shoot("addon-page-not-made-for")
@@ -2256,13 +2257,22 @@ TestCase {
   }
 
   // Enter on a result under All: the client chooser, none chosen yet.
+  // The chooser opens only where two or more clients can take the result (omad-8c50i.60:
+  // one goes straight to its plan sheet): the catalog's answer, a row both clients can
+  // take, "Every client it works on (2)" first and no line under the cursor.
   function test_search_install_chooser() {
     var scene = everyday()
     open(scene, "search")
-    scene.search = the("search")
-    searchFor("weakauras", scene)
-    verify(frame.current.rows.length > 0, "results to choose from")
-    frame.current.install(frame.current.rows[0])
+    scene.search = the("search-catalog")
+    searchFor("advanced", scene)
+    var row = frame.current.rows.filter(function(r) {
+      return r.targets.filter(function(t) { return t.eligible }).length >= 2
+    })[0]
+    verify(!!row, "a result two clients can take")
+    frame.current.install(row)
+    verify(frame.current.chooserOpen, "the chooser")
+    compare(frame.current.chooserChoices[0].words, Model.copy("search.chooser.every", { "n": 2 }))
+    compare(frame.current.chooserCursor, -1, "no line under the cursor")
     shoot("search-install-chooser")
   }
 

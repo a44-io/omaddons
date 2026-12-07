@@ -15,7 +15,7 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::select::newest;
+use super::select::{declares_client, newest};
 use crate::error::{Result, Suggestion, Warning, WarningCode};
 use crate::limits::RELEASE_MEMO_MAX_ENTRIES;
 use crate::model::{Actor, Channel, Ref, ReleaseSet};
@@ -620,8 +620,6 @@ impl<'a> ReleaseCache<'a> {
         source.list(self.http).map(|decoded| decoded.memo())
     }
 
-    /// The memo entry of `r` on `channel` as this run knows it: fetched in this run,
-    /// else remembered.
     /// The release a look-back finds for `family`'s clients among `wanted`'s releases
     /// older than `newest` (a tag): the memo's answer while it was made against `newest`,
     /// whatever its age, else the source's, remembered. `None` when the source has no
@@ -656,6 +654,26 @@ impl<'a> ReleaseCache<'a> {
         Some(found)
     }
 
+    /// [`ReleaseCache::look_back`] for a client of `family` (whose interfaces lie in
+    /// `range`): the newest release older than `newest` (a tag) whose `release.json`
+    /// declares a build for it ([`declares_client`]), the memo's answer first. `None`
+    /// where no look-back applies: a ref that is not GitHub's, or a family no
+    /// `release.json` can name. What `install` looks back with, and `info` too.
+    pub fn client_look_back(
+        &self,
+        wanted: &Wanted,
+        newest: &str,
+        family: crate::rules::Family,
+        range: Option<crate::rules::NumRange>,
+    ) -> Option<Result<crate::sources::LookBack>> {
+        if !matches!(wanted.r#ref, Ref::GitHub { .. }) {
+            return None;
+        }
+        family.release_flavor()?;
+        let names = move |f: &crate::model::AssetFlavor| declares_client(f, family, range);
+        self.look_back(wanted, newest, family, &names)
+    }
+
     /// The look-back remembered for `family`'s clients, made against `newest`, with when
     /// it was made (its release's first sight): what update statuses read, with no
     /// request.
@@ -671,6 +689,8 @@ impl<'a> ReleaseCache<'a> {
             .or_else(|| self.memo.look_back_seen(r, channel, family, newest))
     }
 
+    /// The memo entry of `r` on `channel` as this run knows it: fetched in this run,
+    /// else remembered.
     pub fn entry(&self, r: &Ref, channel: Channel) -> Option<MemoEntry> {
         let key = memo::key(r, channel);
         lock(&self.learned)

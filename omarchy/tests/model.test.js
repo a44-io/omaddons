@@ -7017,6 +7017,68 @@ describe("the addon page", () => {
     expect(line.primary).toBe(names[0] === "install" ? "install" : "")
   })
 
+  // omad-8c50i.78: `info` names the older version a GitHub look-back found for each
+  // client the newest is not made for; an older binary sends none, and an entry the
+  // page could not say is dropped.
+  test.each([
+    ["the CLI's answer", { "era": { "version": "v1", "release_id": "gh:o/vuh@v1", "compat": "declared" } },
+      { "era": { "version": "v1", "compat": "declared" } }],
+    ["an older binary's: none", undefined, {}],
+    ["not a map", [{ "version": "v1", "compat": "declared" }], {}],
+    ["no version", { "era": { "version": "", "compat": "declared" } }, {}],
+    ["a compat word this panel does not know", { "era": { "version": "v1", "compat": "certain" } }, {}],
+    ["not an entry", { "era": "v1" }, {}],
+  ])("older_releases, %s", (_, older, expected) => {
+    const env = fixture("changelog")
+    env.data.latest.older_releases = older
+    expect(M.reduceInfo(env).latest.olderReleases).toEqual(expected)
+  })
+
+  test("the per-client fixture names v1 for Classic Era alone", () => {
+    expect(M.reduceInfo(fixture("info-gh-per-client")).latest.olderReleases).toEqual({ "era": { "version": "v1", "compat": "declared" } })
+  })
+
+  // omad-8c50i.78: where the newest is not made for a client and an older version is,
+  // the line says which and Install here installs it, as `install` picks it there;
+  // Versions stays beside it (omad-8c50i.49). An older version that does not load there,
+  // none at all, or a newest that works, leaves the line as it was.
+  test.each([
+    // [case, Classic Era's verdict, its older version (null for none), the line's meta, its actions]
+    ["declared for it", "unlikely", { "version": "v1", "compat": "declared" },
+      "not installed · an older version, v1, works here", ["install", "versions"]],
+    ["proved to load there", "blocked", { "version": "v1", "compat": "verified" },
+      "not installed · an older version, v1, works here", ["install", "versions"]],
+    ["proved not to load there", "blocked", { "version": "v1", "compat": "blocked" },
+      "not installed · not made for this client", ["versions"]],
+    ["none", "unlikely", null, "not installed · not made for this client", ["versions"]],
+    ["a newest that works", "likely", { "version": "v1", "compat": "declared" },
+      "not installed · probably works here", ["install", "versions"]],
+  ])("a line without the addon whose older version is %s", (_, verdict, older, meta, names) => {
+    const info = M.reduceInfo(fixture("changelog"))
+    info.installed = []
+    info.ref = "gh:o/vuh"
+    info.latest.compat = { "retail": "declared", "era": verdict }
+    info.latest.olderReleases = older ? { "era": older } : {}
+    const p = page({ name: "Vuh", ref: "gh:o/vuh", info: info, errors: null })
+    const line = p.clients.find((c) => c.target === "era")
+    expect([line.meta, line.actions.map((a) => a.name), line.primary])
+      .toEqual([meta, names, names[0] === "install" ? "install" : ""])
+    // Install here is the same button wherever it shows, and Retail's line is its own.
+    expect(line.actions.filter((a) => a.name === "install").map((a) => a.tooltip)).toEqual(names[0] === "install" ? ["Install here (i)"] : [])
+    expect(p.clients.find((c) => c.target === "retail").meta).toBe("not installed · works here")
+  })
+
+  test("an older version is the page's own ref's: a client with a build of its own is judged by that build", () => {
+    const info = M.reduceInfo(fixture("changelog"))
+    info.installed = []
+    info.ref = "gh:o/vuh"
+    info.latest.compat = { "retail": "declared", "era": "unlikely" }
+    info.latest.olderReleases = { "era": { "version": "v1", "compat": "declared" } }
+    info.builds = { "era": { "ref": "gh:o/vuh-classic", "compat": "unlikely" }, "retail": { "ref": "gh:o/vuh", "compat": "declared" } }
+    const line = page({ name: "Vuh", ref: "gh:o/vuh", info: info, errors: null }).clients.find((c) => c.target === "era")
+    expect([line.meta, line.primary]).toEqual(["not installed · not made for this client", ""])
+  })
+
   // omad-8c50i.49: History as the three cases of an installed line's undo see it: an
   // update of Foo on Retail that stands, the same update on Classic Era only, and that
   // update undone since.

@@ -81,8 +81,11 @@ import "JourneyLog.js" as JourneyLog
 //      its path; the server's folder is added, said in the row, its client listed above it.
 //   J12 Versions only where there is a version to choose (omad-8c50i.49): a GitHub addon
 //      found in Search, made for Retail alone, offers Versions on the clients it is not made
-//      for, to look for an older release; Classic Era's finds v1, previewed and declined,
-//      and closes again; BugGrabber's page on WowAce, which looks back for no client,
+//      for, to look for an older release; Classic Era's line names v1, the older release
+//      its read found made for it, and Install here previews v1 with no version named
+//      (omad-8c50i.78), declined; its Versions lists v1, previewed and declined, and
+//      closes again (by `v` at 400 px by mouse, where the line shows Install here alone);
+//      BugGrabber's page on WowAce, which looks back for no client,
 //      offers nothing on the 4.3.4 client, where `v` says there are no versions to choose.
 //   J13 What's new says what it has (omad-8c50i.52): Foo installed at its newest reads "No
 //      release is newer than the one installed.", then v2's own notes, then More on GitHub,
@@ -2811,25 +2814,50 @@ TestCase {
     log.compare(ran("info").map(function(l) { return words(l.command) }), [["info", "--changelog", "--", "gh:o/vuh"]],
       "the page's own read, and no releases read yet")
     var older = "Look for an older version made for this client (v)"
+    var here = "Install here (i)"
+    // Classic Era's newest is not made for it, but the read's look-back found v1, an older
+    // release that is (omad-8c50i.78): Install here, and Versions beside it.
     log.compare(page.page.clients.map(function(l) { return [l.client, l.meta, l.actions.map(function(a) { return a.tooltip })] }), [
       ["Cataclysm 4.3.4 private server", "not installed · not made for this client", [older]],
-      ["Classic Era", "not installed · not made for this client", [older]],
-      ["Retail", "not installed · works here", ["Install here (i)", "Choose a version to install (v)"]]],
-      "Versions where an older release may be made for the client, and beside Install here where it works")
+      ["Classic Era", "not installed · an older version, v1, works here", [here, older]],
+      ["Retail", "not installed · works here", [here, "Choose a version to install (v)"]]],
+      "Install here where a release is made for the client, the newest or an older one; Versions beside it, or alone where none is found")
     var retail = child("clientLine_retail", page)
     if (mouse) pointAt(retail)
     else walkTo(2)
-    log.compare(shownOn(retail), retail.narrow ? ["Install here (i)"] : ["Install here (i)", "Choose a version to install (v)"],
+    log.compare(shownOn(retail), retail.narrow ? [here] : [here, "Choose a version to install (v)"],
       "Retail's buttons, the first alone where the line is narrow")
     log.sees("vuh's page, Retail's line")
 
-    log.step("Classic Era: Versions, to look for an older release made for it")
+    log.step("Classic Era: Install here takes v1, the older release made for it; previewed, then No")
     var era = child("clientLine_era", page)
     if (mouse) pointAt(era)
     else walkTo(1)
-    log.compare(shownOn(era), [older], "its one button, Versions")
+    log.compare(shownOn(era), era.narrow ? [here] : [here, older], "Install here first, then Versions, the first alone where the line is narrow")
     log.sees("Classic Era's line")
-    if (mouse) click(child("action_versions", era))
+    if (mouse) click(child("action_install", era))
+    else key("i")
+    var installHere = answerChange("install", "per-client-install-here-preview")
+    log.verify(installHere.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(installHere.command), ["install", "-t", "era", "--", "gh:o/vuh"], "on Classic Era, no version named")
+    var planSheet = child("planSheet")
+    waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks")
+    var said = Model.dialogText(sheet())
+    log.verify(said.indexOf("v1") !== -1 && said.indexOf("v2") === -1, "the sheet installs v1, not the newest: " + said)
+    log.sees("the plan sheet, v1 on Classic Era")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 2000, "the plan sheet has the keys")
+      key("n")
+    }
+    waitFor(function() { return !planSheet.opened }, 2000, "No closes it")
+    log.compare([ran("apply").length, frame.cursor], [0, 1], "nothing installed; the cursor still on Classic Era")
+
+    log.step("Classic Era: Versions, its releases each judged on it")
+    if (mouse) pointAt(era)
+    // At 400 px a cursored line shows its first button alone (AddonRow's shownActions):
+    // Versions by mouse is clicked at 540, and opened by `v` at every width.
+    if (mouse && !era.narrow) click(child("action_versions", era))
     else key("v")
     var read = null
     waitFor(function() {
@@ -2859,7 +2887,6 @@ TestCase {
     var preview = answerChange("install", "per-client-install-preview")
     log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
     log.compare(words(preview.command), ["install", "-t", "era", "--version=v1", "--", "gh:o/vuh"], "v1, on Classic Era")
-    var planSheet = child("planSheet")
     waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks")
     log.sees("the plan sheet")
     if (mouse) click(child("sheetCancel", planSheet))
@@ -2871,10 +2898,9 @@ TestCase {
     log.compare(ran("apply").length, 0, "nothing installed")
 
     log.step("Versions closed again, the cursor back on Classic Era")
-    if (mouse) {
-      pointAt(era)
-      click(child("action_versions", era))
-    } else key("v")
+    if (mouse) pointAt(era)
+    if (mouse && !era.narrow) click(child("action_versions", era))
+    else key("v")
     waitFor(function() { return !page.page.versions.open }, 2000, "Versions close")
     log.compare([frame.cursor, ran("info").length], [1, 2], "the cursor on Classic Era; nothing read again")
     log.sees("vuh's page, Versions closed")

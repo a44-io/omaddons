@@ -193,6 +193,7 @@ var installedRow = View.installedRow
 var reduceChangelog = View.reduceChangelog
 var reduceInfo = View.reduceInfo
 var buildsOf = View.buildsOf
+var olderReleasesOf = View.olderReleasesOf
 var COMPAT_WORDS = View.COMPAT_WORDS
 var addonPage = View.addonPage
 var ADDON_PAGE_CHANGES = View.ADDON_PAGE_CHANGES
@@ -7163,6 +7164,7 @@ if (typeof module !== "undefined") {
     problemCount: problemCount,
     reduceInfo: reduceInfo,
     buildsOf: buildsOf,
+    olderReleasesOf: olderReleasesOf,
     addonPage: addonPage,
     refCopied: refCopied,
     dependencyInstall: dependencyInstall,

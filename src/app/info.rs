@@ -36,16 +36,16 @@ use crate::error::{Error, ErrorCode, Result, Suggestion, Warning};
 use crate::limits::{ABOUT_MEMO_MAX_ENTRIES, INFO_RELEASES_MAX, TOC_TEXT_MAX_CHARS};
 use crate::model::{
     AddonReason, AddonState, Channel, FolderName, LeftOutFolder, Ref, Release, ReleaseSet,
-    SkippedRelease, Target, TxId, VersionConfidence,
+    SkippedRelease, Target, TxId, VersionConfidence, split_release_id,
 };
 use crate::net::{Http, NetConfig, NetLog, stack};
 use crate::output::{Outcome, Style};
 use crate::politeness::{ABOUT_RECHECK_INTERVAL, SOURCE_RECHECK_MIN_INTERVAL};
 use crate::resolve::cache::{Freshness, ReleaseCache};
 use crate::resolve::search::Popularity;
-use crate::resolve::select::{newest, select};
+use crate::resolve::select::{declares_client, newest, select};
 use crate::resolve::updates::{Confidence, rank_confidence, same_release};
-use crate::rules::Family;
+use crate::rules::{Family, NumRange, RulesTable};
 use crate::sources::about::{self, Project};
 use crate::sources::changelog::{
     Changelog, ChangelogUnavailable, Installed, changelog_for, human_lines,
@@ -427,9 +427,30 @@ pub struct Latest {
     /// For each selected target, how likely it is to load ([`judge`]). A hint only:
     /// `install` verifies every TOC.
     pub compat: std::collections::BTreeMap<String, LoadHint>,
+    /// By target id, for each selected client this release is not made for, the older
+    /// release a GitHub look-back finds made for it: what `install` takes there (README,
+    /// "A release per client (GitHub look-back)"). Only where `install` would look back:
+    /// a `gh:` ref whose newest release declares no build for the client, and whose
+    /// metadata names other clients only (`compat` `unlikely`) or which a plan proved
+    /// does not load there (`blocked`). The look-back remembered against this release is
+    /// used with no request; else, online and only for `unlikely`, one look-back is made
+    /// and remembered, so `install` reuses it. `--offline` reports what is remembered. A
+    /// client with no such release is left out, so the map is empty off GitHub.
+    pub older_releases: BTreeMap<String, OlderRelease>,
     /// `-v` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset_urls: Option<Vec<String>>,
+}
+
+/// An older release made for one client the newest release is not made for
+/// ([`Latest::older_releases`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct OlderRelease {
+    pub version: String,
+    pub release_id: String,
+    /// How likely it is to load on that client ([`judge`]): `declared` by its own
+    /// `release.json`, `verified` once a plan proved it.
+    pub compat: LoadHint,
 }
 
 /// How likely the newest release is to load on one client: `outdated`'s words, plus
@@ -488,6 +509,142 @@ pub(crate) fn judge(
         }
         Confidence::Verified | Confidence::Likely => LoadHint::Unlikely,
     }
+}
+
+/// How `info` may find a client's older release ([`look_back_way`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LookBackWay {
+    /// The look-back remembered against the newest release, and no request: a plan
+    /// proved the newest does not load here, and the look-back that plan made says what
+    /// does. A verdict alone is no reason to ask.
+    Remembered,
+    /// The remembered look-back, else (online) one look-back, which is remembered: the
+    /// newest's metadata names other clients only, so `install` would look back.
+    Asked,
+}
+
+/// Whether `info` looks back for `target` from `set`'s newest stable release, and how:
+/// the tag a look-back is made against (the newest's), and the way. `None` where
+/// `install` would not look back either: a ref that is not GitHub's, a client no
+/// `release.json` can name, a newest release declaring a build for the client (that
+/// build is the answer, loading or not), or a verdict neither `unlikely` from the
+/// newest's metadata nor `blocked`.
+fn look_back_way(
+    set: &ReleaseSet,
+    target: &Target,
+    facts: &FactIndex,
+    families: &[Family],
+    range: Option<NumRange>,
+) -> Option<(String, LookBackWay)> {
+    if !matches!(set.r#ref, Ref::GitHub { .. }) {
+        return None;
+    }
+    target.family.release_flavor()?;
+    let best = select(set, target, Channel::Stable, None)
+        .candidates
+        .into_iter()
+        .next()?;
+    let release = set
+        .releases
+        .iter()
+        .find(|r| r.release_id == best.release_id)?;
+    let declared = release
+        .assets
+        .iter()
+        .flat_map(|a| &a.flavors)
+        .any(|f| declares_client(f, target.family, range));
+    if declared {
+        return None;
+    }
+    let way = match judge(set, target, facts, families) {
+        LoadHint::Blocked => LookBackWay::Remembered,
+        LoadHint::Unlikely if matches!(rank_confidence(best.rank), Confidence::Unlikely) => {
+            LookBackWay::Asked
+        }
+        LoadHint::Verified | LoadHint::Declared | LoadHint::Likely | LoadHint::Unlikely => {
+            return None;
+        }
+    };
+    let (_, tag) = split_release_id(&best.release_id)?;
+    Some((tag.to_owned(), way))
+}
+
+/// The release a look-back found (`found`, one release) as `older_releases` gives it on
+/// `target`: its best candidate's version and release id, judged as `latest` is. `None`
+/// when it found nothing, or nothing `target` could install.
+fn older_release(
+    found: Option<&ReleaseSet>,
+    target: &Target,
+    facts: &FactIndex,
+    families: &[Family],
+) -> Option<OlderRelease> {
+    let found = found?;
+    let best = select(found, target, Channel::Stable, None)
+        .candidates
+        .into_iter()
+        .next()?;
+    Some(OlderRelease {
+        version: best.version,
+        release_id: best.release_id,
+        compat: judge(found, target, facts, families),
+    })
+}
+
+/// What [`older_releases`] looks back from.
+struct OlderAsk<'a> {
+    /// The asked ref, on the stable channel.
+    wanted: &'a Wanted,
+    /// Its release set, the newest release first among its stable ones.
+    set: &'a ReleaseSet,
+    targets: &'a [&'a DiscoveredTarget],
+    facts: &'a FactIndex,
+    families: &'a [Family],
+    table: &'a RulesTable,
+    /// `--offline`: what is remembered, and no request.
+    offline: bool,
+}
+
+/// [`Latest::older_releases`]: for each selected client [`look_back_way`] admits, the
+/// look-back `install` makes there, through the same cache (the memo first, and what it
+/// finds remembered for the next `install`, `outdated` or `info`). Clients of one family
+/// share one look-back. A look-back that could not be made reports nothing for its
+/// client and leaves a `-v` note: it is no warning, as `about` is none.
+fn older_releases(
+    cache: &ReleaseCache,
+    ask: &OlderAsk<'_>,
+    notes: &mut Vec<String>,
+) -> BTreeMap<String, OlderRelease> {
+    let mut older = BTreeMap::new();
+    for d in ask.targets {
+        let family = d.target.family;
+        let range = ask.table.family_range(family);
+        let Some((newest, way)) = look_back_way(ask.set, &d.target, ask.facts, ask.families, range)
+        else {
+            continue;
+        };
+        let looked = match (way, ask.offline) {
+            (LookBackWay::Asked, false) => {
+                cache.client_look_back(ask.wanted, &newest, family, range)
+            }
+            (LookBackWay::Asked, true) | (LookBackWay::Remembered, _) => cache
+                .remembered_look_back(&ask.wanted.r#ref, ask.wanted.channel, family, &newest)
+                .map(|(look_back, _)| Ok(look_back)),
+        };
+        match looked {
+            Some(Ok(look_back)) => {
+                let found = look_back.found.as_ref();
+                if let Some(release) = older_release(found, &d.target, ask.facts, ask.families) {
+                    older.insert(d.target.id.clone(), release);
+                }
+            }
+            Some(Err(error)) => notes.push(format!(
+                "look-back for {} from {newest}: {}",
+                d.target.id, error.message
+            )),
+            None => {}
+        }
+    }
+    older
 }
 
 /// `info`'s outcome.
@@ -660,6 +817,17 @@ impl Outcome for InfoOutcome {
                         let hint = serde_json::to_value(hint).unwrap_or_default();
                         writeln!(w, "    {id}: {}", hint.as_str().unwrap_or_default())?;
                     }
+                }
+                // A client an older release is made for: `on era: v1, an older release
+                // made for it · declared`.
+                for (id, older) in &l.older_releases {
+                    let hint = serde_json::to_value(older.compat).unwrap_or_default();
+                    writeln!(
+                        w,
+                        "  on {id}: {}, an older release made for it · {}",
+                        older.version,
+                        hint.as_str().unwrap_or_default()
+                    )?;
                 }
             }
             (None, true) => writeln!(w, "  latest: not checked (offline)")?,
@@ -963,15 +1131,33 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
         .collect();
     // What plans learned, for judging each client (taken before the cache is spent).
     let facts = cache.facts().clone();
-    // Before any error return: a remembered failure is worth keeping too.
-    let remembered = cache.remember(&[]);
-    warnings.extend(remembered.warnings);
     let families = catalog_info
         .as_ref()
         .map_or(&[][..], |c| c.families.as_slice());
+    // The look-back `install` makes on each client the newest release is not made for
+    // (omad-8c50i.78), before the cache is spent, so what it finds is remembered.
+    let mut look_back_notes = Vec::new();
+    let older = match &fetched {
+        Ok(set) => {
+            let ask = OlderAsk {
+                wanted: &wanted,
+                set,
+                targets: &targets,
+                facts: &facts,
+                families,
+                table: &world.table,
+                offline: ctx.offline,
+            };
+            older_releases(&cache, &ask, &mut look_back_notes)
+        }
+        Err(_) => BTreeMap::new(),
+    };
+    // Before any error return: a remembered failure is worth keeping too.
+    let remembered = cache.remember(&[]);
+    warnings.extend(remembered.warnings);
     let (latest, partial, set) = match fetched {
         Ok(set) => {
-            let found = latest(&set, &targets, verbose, &facts, families);
+            let found = latest(&set, &targets, verbose, &facts, families, older);
             (Some(found), false, Some(set))
         }
         // Offline with nothing remembered: the local part only, as in M1.
@@ -984,6 +1170,7 @@ pub fn run(ctx: &Context, args: &InfoArgs) -> Result<InfoOutcome> {
     };
     let latest = latest.flatten();
     let mut notes = remembered.notes;
+    notes.extend(look_back_notes);
     // Another build's failure never fails the command: its clients' `compat` is `null`,
     // and (unless offline, where `latest` says nothing either) a warning says why.
     let mut builds_unread = false;
@@ -1400,14 +1587,16 @@ fn about_of(
     }
 }
 
-/// The newest stable release and the targets with a candidate for it; `None` when the
-/// source lists no stable release.
+/// The newest stable release and the targets with a candidate for it, with the older
+/// releases look-backs found for other clients (`older`, [`older_releases`]); `None`
+/// when the source lists no stable release.
 fn latest(
     set: &ReleaseSet,
     targets: &[&DiscoveredTarget],
     verbose: bool,
     facts: &FactIndex,
     families: &[Family],
+    older: BTreeMap<String, OlderRelease>,
 ) -> Option<Latest> {
     let release = newest(set, Channel::Stable)?;
     let mut flavors: Vec<String> = release
@@ -1448,6 +1637,7 @@ fn latest(
         flavors,
         targets: likely,
         compat,
+        older_releases: older,
         asset_urls: urls,
     })
 }
@@ -1624,6 +1814,7 @@ mod tests {
                 ("cata".to_owned(), LoadHint::Unlikely),
             ]
             .into(),
+            older_releases: BTreeMap::new(),
             asset_urls: None,
         };
         let build = |r: &str, compat: Option<LoadHint>| ClientBuild {
@@ -1743,6 +1934,230 @@ mod tests {
         assert!(!builds.contains_key("cata"), "no build covers 4.3.4");
     }
 
+    /// omad-8c50i.78: `info` looks back for a client only where `install` would: a
+    /// `gh:` ref whose newest release declares no build for a client a `release.json`
+    /// can name, and whose metadata names other clients only (asked: the memo, else one
+    /// look-back) or which a plan proved does not load there (the memo only). What the
+    /// look-back found is reported with its own verdict.
+    #[test]
+    fn info_looks_back_only_where_install_would() {
+        use crate::model::{Asset, AssetFlavor, AssetLocation, FlavorHint, FlavorSource};
+        use crate::state::memo::{CandidateFact, VerdictFact};
+
+        let client = |id: &str, family: Family, version: &str, interface: u32| {
+            let mut target = crate::engine::testing::target(&PathBuf::from(format!("/c/{id}")));
+            target.id = id.to_owned();
+            target.family = family;
+            target.version = version.parse().unwrap();
+            target.interface = interface;
+            target.refresh_rules(&RulesTable::builtin());
+            target
+        };
+        let retail = client("retail", Family::Mainline, "12.1.5.70391", 120_105);
+        let era = client("era", Family::Vanilla, "1.15.9.70003", 11_509);
+        let cata = client("cata", Family::CataLegacy, "4.3.4.15595", 40_300);
+        let declared = |flavors: &[(&str, u32)]| -> Vec<AssetFlavor> {
+            flavors
+                .iter()
+                .map(|(flavor, interface)| AssetFlavor {
+                    flavor: (*flavor).to_owned(),
+                    interface: Some(*interface),
+                    source: FlavorSource::ReleaseJson,
+                })
+                .collect()
+        };
+        // Release `tag` of `r` with one archive, `zip`, its metadata and name hints.
+        let set =
+            |r: &str, tag: &str, zip: &str, flavors: Vec<AssetFlavor>, hints: Vec<FlavorHint>| {
+                ReleaseSet {
+                    r#ref: r.parse().unwrap(),
+                    releases: vec![Release {
+                        release_id: format!("{r}@{tag}"),
+                        version: tag.into(),
+                        channel: Channel::Stable,
+                        published_at: None,
+                        assets: vec![Asset {
+                            filename: zip.into(),
+                            location: AssetLocation::Url(format!("https://example.invalid/{zip}")),
+                            size: None,
+                            expected_hash: None,
+                            flavors,
+                            name_flavors: hints,
+                            nolib: false,
+                        }],
+                        changelog_url: None,
+                        notes: None,
+                        name_hint: None,
+                        revision: None,
+                    }],
+                }
+            };
+        const VUH: &str = "gh:o/vuh";
+        let retail_only = set(
+            VUH,
+            "v2",
+            "Vuh.zip",
+            declared(&[("mainline", 120_105)]),
+            vec![],
+        );
+        let both = set(
+            VUH,
+            "v2",
+            "Vuh.zip",
+            declared(&[("mainline", 120_105), ("classic", 11_509)]),
+            vec![],
+        );
+        let silent = set(VUH, "v2", "Vuh.zip", Vec::new(), Vec::new());
+        let named = set(
+            VUH,
+            "v2",
+            "Vuh-retail.zip",
+            Vec::new(),
+            vec![FlavorHint::Mainline],
+        );
+        let wowi = set(
+            "wowi:25068",
+            "v2",
+            "Vuh.zip",
+            declared(&[("mainline", 120_105)]),
+            vec![],
+        );
+        // What a plan proved of `zip` of v2 on Classic Era.
+        let proved = |zip: &str, loads: bool| {
+            FactIndex::new(&[CandidateFact {
+                release_id: format!("{VUH}@v2"),
+                asset: zip.into(),
+                sha256: "aa".into(),
+                size: 1,
+                verdicts: vec![VerdictFact {
+                    rules: era.rules.name.clone(),
+                    interface: era.interface,
+                    loads,
+                    out_of_date: false,
+                    primary_interface: None,
+                    at: "2026-12-07T00:00:00Z".parse().unwrap(),
+                    judge: Some(era.judge.clone()),
+                }],
+                unverified: false,
+            }])
+        };
+        let none = FactIndex::default();
+        let mainline_only = [Family::Mainline];
+        let asked = Some(("v2".to_owned(), LookBackWay::Asked));
+        let remembered = Some(("v2".to_owned(), LookBackWay::Remembered));
+        // (case, the release set, the client, what plans proved, catalog families, the way)
+        type Case<'a> = (
+            &'a str,
+            &'a ReleaseSet,
+            &'a Target,
+            FactIndex,
+            &'a [Family],
+            Option<(String, LookBackWay)>,
+        );
+        let cases: Vec<Case<'_>> = vec![
+            (
+                "declared_for_the_client",
+                &retail_only,
+                &retail,
+                none.clone(),
+                &[],
+                None,
+            ),
+            (
+                "metadata_names_others_only",
+                &retail_only,
+                &era,
+                none.clone(),
+                &[],
+                asked.clone(),
+            ),
+            (
+                "a_file_name_names_others_only",
+                &named,
+                &era,
+                none.clone(),
+                &[],
+                asked.clone(),
+            ),
+            (
+                "proved_not_to_load",
+                &retail_only,
+                &era,
+                proved("Vuh.zip", false),
+                &[],
+                remembered.clone(),
+            ),
+            (
+                "silent_and_proved_not_to_load",
+                &silent,
+                &era,
+                proved("Vuh.zip", false),
+                &[],
+                remembered,
+            ),
+            (
+                "proved_to_load",
+                &retail_only,
+                &era,
+                proved("Vuh.zip", true),
+                &[],
+                None,
+            ),
+            (
+                "declared_but_proved_not_to_load",
+                &both,
+                &era,
+                proved("Vuh.zip", false),
+                &[],
+                None,
+            ),
+            ("metadata_silent", &silent, &era, none.clone(), &[], None),
+            (
+                "the_catalog_names_others_only",
+                &silent,
+                &era,
+                none.clone(),
+                &mainline_only,
+                None,
+            ),
+            (
+                "a_client_no_release_json_names",
+                &retail_only,
+                &cata,
+                none.clone(),
+                &[],
+                None,
+            ),
+            ("not_github", &wowi, &era, none.clone(), &[], None),
+        ];
+        for (case, set, target, facts, families, expected) in cases {
+            let range = RulesTable::builtin().family_range(target.family);
+            assert_eq!(
+                look_back_way(set, target, &facts, families, range),
+                expected,
+                "{case}"
+            );
+        }
+
+        // What a look-back found, with its own verdict; nothing when it found nothing.
+        let v1 = set(
+            VUH,
+            "v1",
+            "Vuh-v1.zip",
+            declared(&[("classic", 11_509)]),
+            vec![],
+        );
+        assert_eq!(
+            older_release(Some(&v1), &era, &none, &[]),
+            Some(OlderRelease {
+                version: "v1".into(),
+                release_id: format!("{VUH}@v1"),
+                compat: LoadHint::Declared,
+            })
+        );
+        assert_eq!(older_release(None, &era, &none, &[]), None);
+    }
+
     /// `--limit` is 1 to `INFO_RELEASES_MAX`, 10 when absent; out of range it is
     /// `usage`, its fix the same command at the bound.
     #[test]
@@ -1794,6 +2209,7 @@ mod tests {
             flavors: Vec::new(),
             targets: vec![id.clone()],
             compat: [(id.clone(), LoadHint::Declared)].into(),
+            older_releases: BTreeMap::new(),
             asset_urls: None,
         };
         let r: Ref = "gh:o/r".parse().unwrap();

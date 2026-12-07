@@ -93,7 +93,8 @@ const J11 = ["the settings sheet: Clients ends with Scan for clients and Add a c
   "a folder with no client, pasted: the box keeps it", "the private server's folder: added", "out of the sheet: the toast says it too"]
 // omad-8c50i.49.
 const J12 = ["Search under All clients: vuh, on GitHub", "its page: its newest is made for Retail alone",
-  "Classic Era: Versions, to look for an older release made for it", "v1 on Classic Era, previewed in the plan sheet, then No",
+  "Classic Era: Install here takes v1, the older release made for it; previewed, then No",
+  "Classic Era: Versions, its releases each judged on it", "v1 on Classic Era, previewed in the plan sheet, then No",
   "Versions closed again, the cursor back on Classic Era", "BugGrabber's page: on the 4.3.4 client, nothing to choose"]
 // omad-8c50i.52.
 const J13 = ["Addons: Foo, installed at its newest", "its page: nothing newer, then v2's own notes and More on GitHub",

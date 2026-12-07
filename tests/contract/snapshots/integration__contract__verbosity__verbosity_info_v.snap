@@ -107,6 +107,7 @@ expression: s.stable(&checked.envelope)
         "mainline",
         "mists"
       ],
+      "older_releases": {},
       "release_id": "gh:WeakAuras/WeakAuras2@5.19.2",
       "targets": [
         "retail"

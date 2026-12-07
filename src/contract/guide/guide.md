@@ -122,6 +122,12 @@ Pending updates with their release notes:
 omaddons outdated --changelog --json
 ```
 
+Which release installs on each client (`data.latest.compat`; on GitHub, `data.latest.older_releases`):
+
+```sh
+omaddons info gh:o/vuhdo --json
+```
+
 A fresh machine, from the old one's `omaddons export`, at its versions and the very archives it recorded (another archive fails `hash_mismatch` with `details.reason: "lock_mismatch"`):
 
 ```sh

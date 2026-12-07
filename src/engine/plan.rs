@@ -60,7 +60,7 @@ use crate::resolve::deps::{
     MissingReason, Satisfier, Standing, TukuiDirs, ViewFolder, WowiDirs, bridge_dependencies,
     edges_gained, is_satisfied, needed_folders, requirements_left, resolve,
 };
-use crate::resolve::select::{EmptyReason, NameEvidence, name_evidence, select};
+use crate::resolve::select::{EmptyReason, NameEvidence, declares_client, name_evidence, select};
 use crate::resolve::updates::is_static;
 use crate::rules::{Family, RulesTable};
 use crate::sources::github_rest::evidence_hints;
@@ -7013,16 +7013,13 @@ impl TargetPlanner<'_> {
 
     /// A GitHub look-back for this client, from `newest` (a tag), on any channel: the
     /// feed on stable, the REST listing on beta and alpha. Only on a client a
-    /// `release.json` can name.
+    /// `release.json` can name. `info` asks the same ([`ReleaseCache::client_look_back`]).
     fn look_back(&self, wanted: &Wanted, newest: &str) -> Option<Result<crate::sources::LookBack>> {
-        if !matches!(wanted.r#ref, Ref::GitHub { .. }) {
-            return None;
-        }
         let family = self.target.family;
-        family.release_flavor()?;
         let range = self.ctx.table.family_range(family);
-        let names = move |f: &crate::model::AssetFlavor| declares_client(f, family, range);
-        self.ctx.cache.look_back(wanted, newest, family, &names)
+        self.ctx
+            .cache
+            .client_look_back(wanted, newest, family, range)
     }
 
     /// The second pass of a look-back: `found`, older than `newest`, installs unless the
@@ -7376,20 +7373,6 @@ fn tag_of(wanted: &Wanted, release_id: &str) -> Option<String> {
         .parse::<Ref>()
         .is_ok_and(|r| r.identity() == wanted.r#ref.identity())
         .then(|| tag.to_owned())
-}
-
-/// Whether a release's flavor entry names a client of `family` (whose interfaces lie in
-/// `range`): a `release.json` entry whose interface is in the range, or, failing that,
-/// whose flavor names the family (Questie's `wrath:38002` names Titan).
-fn declares_client(
-    f: &crate::model::AssetFlavor,
-    family: Family,
-    range: Option<crate::rules::NumRange>,
-) -> bool {
-    f.source.is_release_json()
-        && (Family::from_release_flavor(&f.flavor) == Some(family)
-            || f.interface
-                .is_some_and(|i| range.is_some_and(|r| r.contains(i))))
 }
 
 /// `interface 120105`, or `interfaces 11509, 16001`.
