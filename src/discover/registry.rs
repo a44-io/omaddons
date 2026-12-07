@@ -12,6 +12,10 @@
 //! (`product.db`, launcher configs, processes, extra roots, the scan; then by path), so
 //! the first-discovered target previews the bare id.
 
+// Discovery reads what launchers and the disk hold: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -99,17 +103,17 @@ pub fn reconcile(registry: &Registry, discovered: &[DiscoveredTarget]) -> Resolv
         })
         .collect();
     let mut duplicates = Vec::new();
-    for i in 0..discovered.len() {
-        if assigned[i].is_some() {
+    for (i, marker) in markers.iter().enumerate() {
+        if assigned.get(i).is_none_or(Option::is_some) {
             continue;
         }
-        let Some(entry) = markers[i].and_then(|key| registry.entry(&key)) else {
+        let Some(entry) = marker.and_then(|key| registry.entry(&key)) else {
             continue;
         };
         if assigned.iter().flatten().any(|e| e.key == entry.key) {
             duplicates.push((i, entry.key));
-        } else {
-            assigned[i] = Some(entry);
+        } else if let Some(slot) = assigned.get_mut(i) {
+            *slot = Some(entry);
         }
     }
 
@@ -123,12 +127,18 @@ pub fn reconcile(registry: &Registry, discovered: &[DiscoveredTarget]) -> Resolv
     }
     // Provisional ids in route order, so the first-discovered target gets the bare id;
     // the sort is stable, so one route's targets keep discovery's path order.
-    let mut provisional: Vec<usize> = (0..targets.len())
-        .filter(|&i| assigned[i].is_none())
+    let mut provisional: Vec<(usize, _)> = targets
+        .iter()
+        .zip(&assigned)
+        .enumerate()
+        .filter(|(_, (_, entry))| entry.is_none())
+        .map(|(i, (d, _))| (i, route_rank(&d.source)))
         .collect();
-    provisional.sort_by_key(|&i| route_rank(&targets[i].source));
-    for i in provisional {
-        let d = &mut targets[i];
+    provisional.sort_by_key(|&(_, rank)| rank);
+    for (i, _) in provisional {
+        let Some(d) = targets.get_mut(i) else {
+            continue;
+        };
         d.target.key = None;
         d.target.id = free_id(&d.default_id, &d.qualifier, |id| {
             taken.iter().any(|t| t == id)
@@ -138,16 +148,20 @@ pub fn reconcile(registry: &Registry, discovered: &[DiscoveredTarget]) -> Resolv
 
     let warnings = duplicates
         .into_iter()
-        .map(|(i, key)| {
+        .filter_map(|(i, key)| {
             let found = targets.iter().find(|t| t.target.key == Some(key));
             let owner = found.map_or("another target", |t| t.target.id.as_str());
-            let copy = targets[i].target.id.as_str();
-            Warning::new(
-                WarningCode::TargetKeyDuplicate,
-                format!("{copy} carries the key of {owner} (a copied install); {owner} keeps it"),
+            let copy = targets.get(i)?.target.id.as_str();
+            Some(
+                Warning::new(
+                    WarningCode::TargetKeyDuplicate,
+                    format!(
+                        "{copy} carries the key of {owner} (a copied install); {owner} keeps it"
+                    ),
+                )
+                .with_fix(Suggestion::text("it gets a new key on its first mutation"))
+                .about(std::iter::once(copy).chain(found.map(|t| t.target.id.as_str()))),
             )
-            .with_fix(Suggestion::text("it gets a new key on its first mutation"))
-            .about(std::iter::once(copy).chain(found.map(|t| t.target.id.as_str())))
         })
         .collect();
     let missing = registry
@@ -315,9 +329,8 @@ impl<'l> LockedRegistry<'l> {
 
         let marker = read_marker(&t.client_dir);
         if let Some(key) = marker
-            && let Some(index) = registry.targets.iter().position(|e| e.key == key)
+            && let Some(entry) = registry.targets.iter_mut().find(|e| e.key == key)
         {
-            let original = &registry.targets[index].client_dir;
             // Moved. A discovered target was read through [`reconcile`], whose decision
             // every command showed and the first change keeps: the key it gave the target
             // (no client is at the registered directory any more, and this one carries its
@@ -330,10 +343,9 @@ impl<'l> LockedRegistry<'l> {
             // add` registers what it found alone, unreconciled: for it, the original no
             // longer carrying the marker says moved.
             let moved = t.key == Some(key)
-                || (origin == Origin::Manual && read_marker(original) != Some(key));
+                || (origin == Origin::Manual && read_marker(&entry.client_dir) != Some(key));
             if moved {
                 // Moved: re-link the key to the new paths.
-                let entry = &mut registry.targets[index];
                 entry.install_root = t.install_root.clone();
                 entry.client_dir = t.client_dir.clone();
                 entry.flavor_dir = t.flavor_dir.clone();
@@ -384,8 +396,8 @@ impl<'l> LockedRegistry<'l> {
     ) -> Result<(Vec<DiscoveredTarget>, Vec<Warning>)> {
         let (mut found, warnings) = manual_targets(table, path)?;
         if let Some(name) = name {
-            if found.len() > 1 {
-                let root = found[0].target.install_root.clone();
+            if let [first, _, ..] = found.as_slice() {
+                let root = first.target.install_root.clone();
                 return Err(name_needs_one_target(&root, &found, name));
             }
             // Free, unless this client holds it already: by its directory, or by its
@@ -452,7 +464,12 @@ impl<'l> LockedRegistry<'l> {
         if id != new {
             self.check_new_id(new, table)?;
         }
-        let entry = &mut self.loaded.value.targets[index];
+        let entry = self
+            .loaded
+            .value
+            .targets
+            .get_mut(index)
+            .ok_or_else(|| unknown_id(id))?;
         entry.id = new.to_owned();
         let entry = entry.clone();
         self.save(s)?;
@@ -592,6 +609,10 @@ pub(crate) fn name_needs_one_target(root: &Path, found: &[DiscoveredTarget], nam
             name.to_owned(),
         ])
     };
+    // Its callers pass two clients or more; with none, there is no client to name.
+    let Some((first, rest)) = found.split_first() else {
+        return not_a_client(root);
+    };
     let mut error = Error::new(
         ErrorCode::Usage,
         format!(
@@ -599,9 +620,9 @@ pub(crate) fn name_needs_one_target(root: &Path, found: &[DiscoveredTarget], nam
             root.display(),
             found.len()
         ),
-        add(&found[0]),
+        add(first),
     );
-    for d in &found[1..] {
+    for d in rest {
         error = error.alternative(add(d));
     }
     error
@@ -965,11 +986,11 @@ pub fn resolve_one<'a>(
             ids.len(),
             ids.join(", ")
         ),
-        Suggestion::command(with_target(argv, ids[0])),
+        Suggestion::command(with_target(argv, &first.target.id)),
     )
     .details(serde_json::json!({ "selector": selector, "candidates": ids }));
-    for id in &ids[1..] {
-        error = error.alternative(Suggestion::command(with_target(argv, id)));
+    for d in rest {
+        error = error.alternative(Suggestion::command(with_target(argv, &d.target.id)));
     }
     Err(error)
 }
