@@ -239,7 +239,6 @@ Item {
           detail: entry.modelData.detail
           meta: entry.modelData.meta
           band: entry.modelData.band
-          glyph: String.fromCodePoint(entry.modelData.glyph)
           actions: entry.modelData.actions
           cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === entry.index
           // A change undone, or one undo never reverts, reads dimmer than one in effect.

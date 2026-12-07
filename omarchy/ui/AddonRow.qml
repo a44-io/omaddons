@@ -5,12 +5,13 @@ import qs.Ui
 import ".."
 import "../Model.js" as Model
 
-// One row of any list (design doc §5.3): a band mark, a state glyph, the title (it elides
-// first), a version transition (never elides; on a line of its own when it leaves the
-// title too little), chips, a meta line, and the actions of
-// the cursored row only. While a change runs on it, the spinner replaces the glyph and a
-// verb replaces the meta line. It draws what the view hands it and decides nothing:
-// properties in, signals out. Every string it shows goes through PlainLabel.
+// One row of any list (design doc §5.3): a band mark, the title (it elides first) at the
+// kit's row inset, a version transition (never elides; on a line of its own when it
+// leaves the title too little), chips, a meta line, and the actions of the cursored row
+// only. No state glyph (omad-8c50i.47): the band, the chips and the words say the row's
+// state. While a change runs on it, the spinner and a verb replace the meta line. It
+// draws what the view hands it and decides nothing: properties in, signals out. Every
+// string it shows goes through PlainLabel.
 Item {
   id: root
 
@@ -26,8 +27,6 @@ Item {
   property var chips: []
   // "urgent", "accent" or "" (no band).
   property string band: ""
-  // The state glyph, a code point's text (§5.4); "" draws none.
-  property string glyph: ""
   // [{name, glyph, tooltip}]: shown on the cursored row only, as icon buttons.
   property var actions: []
   property bool cursored: false
@@ -68,9 +67,12 @@ Item {
   implicitHeight: Math.max(Style.space(40), column.implicitHeight + Style.spacing.md * 2)
   opacity: inert ? 0.45 : 1.0
 
+  // The meta line as shown: the running verb while a change runs (omad-8c50i.47).
+  readonly property string metaShown: pending ? pendingText : meta
+
   Accessible.role: Accessible.ListItem
   Accessible.name: title + (toVersion !== "" ? ", " + Model.copy(fromVersion !== "" ? "row.versions" : "row.version",
-    { "from": fromVersion, "to": toVersion }) : "") + (meta !== "" ? ", " + meta : "")
+    { "from": fromVersion, "to": toVersion }) : "") + (metaShown !== "" ? ", " + metaShown : "")
 
   CursorSurface {
     anchors.fill: parent
@@ -87,32 +89,12 @@ Item {
     visible: root.band !== ""
   }
 
-  Text {
-    id: glyphLabel
-    objectName: "glyph"
-    // The kit's row inset (rowPaddingX, as its own popup rows use, 1n2p.39).
-    x: Style.spacing.rowPaddingX
-    y: Style.spacing.md
-    width: Style.font.icon + Style.spacing.sm
-    visible: root.glyph !== "" || root.pending
-    textFormat: Text.PlainText
-    text: root.pending ? String.fromCodePoint(0xF04E6) : root.glyph
-    color: root.band !== "" ? root.bandColor : root.dim
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.icon
-
-    RotationAnimation on rotation {
-      running: root.pending && Style.duration(1200) > 0
-      from: 0
-      to: 360
-      duration: 1200
-      loops: Animation.Infinite
-    }
-  }
-
   Column {
     id: column
-    x: glyphLabel.x + glyphLabel.width + Style.spacing.sm
+    objectName: "column"
+    // The kit's row inset (rowPaddingX, as its own popup rows use, 1n2p.39), nothing
+    // reserved before the text (omad-8c50i.47).
+    x: Style.spacing.rowPaddingX
     y: Style.spacing.md
     width: root.width - x - Style.spacing.rowPaddingX
     spacing: Style.spacing.xs
@@ -228,20 +210,47 @@ Item {
       text: root.detail
     }
 
-    // The second line: the meta line (or the running verb), the actions at its end.
+    // The second line: the meta line (or, while a change runs, the spinner and the
+    // running verb), the actions at its end.
     Item {
       width: parent.width
       height: Math.max(metaLabel.implicitHeight, actionRow.height)
-      visible: metaLabel.text !== "" || root.shownActions.length > 0
+      visible: metaLabel.text !== "" || root.shownActions.length > 0 || root.pending
+
+      // U+F04E6 nf-md-sync, before the verb that says the same (§5.5): one turn per
+      // 1.2 s, static and upright under reduced motion (§5.7). A reader hears the verb.
+      PlainLabel {
+        id: spinner
+        objectName: "spinner"
+        visible: root.pending
+        anchors.verticalCenter: metaLabel.verticalCenter
+        width: visible ? implicitWidth : 0
+        elide: Text.ElideNone
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        text: String.fromCodePoint(0xF04E6)
+        Accessible.ignored: true
+
+        RotationAnimation on rotation {
+          running: root.pending && Style.duration(1200) > 0
+          loops: Animation.Infinite
+          from: 0
+          to: 360
+          duration: 1200
+          onRunningChanged: if (!running) spinner.rotation = 0
+        }
+      }
 
       PlainLabel {
         id: metaLabel
         objectName: "meta"
-        width: Math.max(0, parent.width - actionRow.width - (actionRow.width > 0 ? Style.spacing.lg : 0))
+        x: spinner.visible ? spinner.width + Style.spacing.sm : 0
+        width: Math.max(0, parent.width - x - actionRow.width - (actionRow.width > 0 ? Style.spacing.lg : 0))
         color: root.pending ? root.foreground : root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
-        text: root.pending ? root.pendingText : root.meta
+        text: root.metaShown
       }
 
       Row {

@@ -78,8 +78,6 @@ var HISTORY_FIXED = View.HISTORY_FIXED
 var HISTORY_FIXED_WHY = View.HISTORY_FIXED_WHY
 var HISTORY_ADDON_KINDS = View.HISTORY_ADDON_KINDS
 var HISTORY_SKIP_CHANGES = View.HISTORY_SKIP_CHANGES
-var HISTORY_GLYPH = View.HISTORY_GLYPH
-var AGENT_GLYPH = View.AGENT_GLYPH
 var historyRef = View.historyRef
 var skipVersions = View.skipVersions
 var reduceHistory = View.reduceHistory
@@ -178,7 +176,6 @@ var badgeColors = View.badgeColors
 var stableSort = View.stableSort
 var listTargets = View.listTargets
 var releaseAge = View.releaseAge
-var UPDATE_GLYPHS = View.UPDATE_GLYPHS
 var UPDATE_BANDS = View.UPDATE_BANDS
 var UPDATE_RANK = View.UPDATE_RANK
 var rowRelease = View.rowRelease
@@ -251,7 +248,6 @@ var backupKindText = View.backupKindText
 var backupProof = View.backupProof
 var autoState = View.autoState
 var autoSentence = View.autoSentence
-var BACKUP_GLYPH = View.BACKUP_GLYPH
 var RESTORE_GLYPH = View.RESTORE_GLYPH
 var DELETE_GLYPH = View.DELETE_GLYPH
 var backupWhen = View.backupWhen
@@ -7003,7 +6999,6 @@ if (typeof module !== "undefined") {
     BAR_STATES: BAR_STATES,
     BAR_TICK_MS: BAR_TICK_MS,
     BAR_MARK_GLYPHS: BAR_MARK_GLYPHS,
-    UPDATE_GLYPHS: UPDATE_GLYPHS,
     UPDATE_BANDS: UPDATE_BANDS,
     barStaleAfterMs: barStaleAfterMs,
     barState: barState,

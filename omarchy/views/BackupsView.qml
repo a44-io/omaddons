@@ -248,7 +248,6 @@ Item {
             meta: modelData.meta
             chips: modelData.chips
             band: modelData.band
-            glyph: modelData.glyph
             actions: modelData.actions
             cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === modelData.index
             // Another build: visible, inert.

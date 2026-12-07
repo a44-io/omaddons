@@ -178,9 +178,7 @@ function wordsInMarkColours(files) {
 // updated. The key is the file and the binding as written, trimmed.
 const COLOUR_STATES = {
   "ui/AddonRow.qml\treadonly property color bandColor: band === \"urgent\" ? urgent : band === \"accent\" ? accent : \"transparent\"":
-    "a row's band: its state glyph names the state, and its chips or meta say it (rows, below)",
-  "ui/AddonRow.qml\tcolor: root.band !== \"\" ? root.bandColor : root.dim":
-    "a row's state glyph in its band's colour: the glyph names the state, and the row's chips or meta say it (rows, below)",
+    "a row's band: its chips or meta say it in words, an urgent chip beside its alert glyph (rows, below)",
   "ui/NoticeCard.qml\treadonly property color surface: kind === \"failure\" ? Model.tintedSurface(urgent, Commons.Color.popups.background, 0.10)":
     "the card's tint, under its kind's glyph and title (its dim is computed on it)",
   "ui/Chip.qml\tborder.color: urgent ? urgentColor : muted":
@@ -205,8 +203,6 @@ const COLOUR_STATES = {
     "the glyph's shape differs by kind",
   "PanelView.qml\tcolor: root.heroState === \"urgent\" ? root.urgent : (root.heroState === \"busy\" ? root.accent : root.dim)":
     "the hero's line says it in words, urgent first (\"2 NEW ERRORS · 1 PROBLEM\"), and the activity bar names what runs",
-  "views/IssuesView.qml\tcolor: entry.modelData.band === \"urgent\" ? root.urgent : root.dim":
-    "the problem's glyph (broken, needs attention) and its severity word (rows, below)",
   "views/HistoryView.qml\tforeground: entry.modelData.state === \"undoable\" || entry.modelData.state === \"redo\" ? root.foreground : root.dim":
     "a change undone, or one undo never reverts, says so in its chips and its why (\"undone\")",
   "views/ChangePage.qml\tforeground: link.hasCursor ? link.foreground : link.dimColor":
@@ -216,7 +212,7 @@ const COLOUR_STATES = {
   "views/ErrorPage.qml\tcolor: modelData.own ? root.foreground : root.dim":
     "the addon's own stack frames are bold too",
   "ui/AddonRow.qml\tcolor: root.pending ? root.foreground : root.dim":
-    "a pending row's meta is replaced by its verb (\"Updating… downloading (2 of 3)\") and its glyph by the spinner",
+    "a pending row's meta is replaced by its verb (\"Updating… downloading (2 of 3)\"), the spinner turning beside it",
   "ui/Badge.qml\treadonly property var colors: Model.badgeColors(urgent ? urgentColor : accent, background, foreground)":
     "an urgent count comes with the attention mark under it (bar, below), or one that outranks it",
   "views/InstalledView.qml\tcolor: root.count.none ? root.foreground : root.dim":
@@ -226,7 +222,7 @@ const COLOUR_STATES = {
   "views/UpdatesView.qml\tcolor: root.rows.length === 0 && root.scopeRows.length > 0 ? root.foreground : root.dim":
     "\"0 of 5\" says it, bold",
   "views/IssuesView.qml\tcolor: entry.modelData.urgent ? root.foreground : root.dim":
-    "the severity word itself, beside the problem's glyph",
+    "the severity word itself, bold, on a row the urgent band marks",
   "ui/AlertLine.qml\tcolor: root.marked ? root.foreground : root.dim":
     "a marked line carries the alert glyph (alertGlyph)",
   "SettingsSheet.qml\tmarkColor: !!entry.said && entry.said.state === \"ok\" ? root.accent : root.urgent":
@@ -267,25 +263,54 @@ describe("colour alone: every coloured state is told some other way too", () => 
       .toEqual(["views/UpdatesView.qml\tcolor: root.planted ? root.urgent : root.foreground"])
   })
 
-  test("Addons rows: an urgent band has an urgent chip in words, an accent band the update chip", () => {
+  // No row has a state glyph (omad-8c50i.47): a band's state is its row's first chip,
+  // in words, and an urgent chip carries its own alert glyph.
+  test("Addons rows: an urgent band has an urgent first chip in words, an accent band the update chip", () => {
     const env = JSON.parse(JSON.stringify(fixture("list-markers")))
     const rows = M.installedRows(M.reduceList(env), "").concat(M.installedRows(M.reduceList(fixture("list")), ""))
     expect(rows.some((r) => r.band === "urgent")).toBe(true)
+    expect(rows.some((r) => r.band === "accent")).toBe(true)
+    const unindexed = M.copy("installed.chip.unindexed")
     for (const r of rows) {
-      if (r.band === "urgent") expect(r.chips.some((c) => c.urgent && c.text !== ""), r.name).toBe(true)
-      if (r.band === "accent") expect(r.chips.map((c) => c.text), r.name).toContain(M.copy("installed.chip.update"))
-      if (r.band !== "") expect(r.glyph, r.name).toBeGreaterThan(0)
+      const chips = r.chips.map((c) => c.text)
+      if (r.band === "urgent") expect([r.name, r.chips[0].urgent && chips[0] !== ""], JSON.stringify(chips)).toEqual([r.name, true])
+      // Only "can't check files" may come before "update ready": the versions still say it.
+      if (r.band === "accent") {
+        expect(chips.filter((c) => c !== unindexed)[0], r.name).toBe(M.copy("installed.chip.update"))
+        expect([r.name, r.updateAvailable, r.latest !== ""]).toEqual([r.name, true, true])
+      }
     }
   })
 
-  test("Updates rows: each banded kind has a glyph of its own", () => {
+  test("Updates rows: each banded kind says so in words", () => {
+    const env = JSON.parse(JSON.stringify(fixture("list-markers")))
+    const addons = env.data.targets[0].addons
+    addons.push(Object.assign({}, addons[0], { name: "Aaa", latest: { version: null, status: "failed" } }))
+    // One a change just updated: current now, and named done.
+    addons.push(Object.assign({}, addons[0], { name: "Cur", pinned: false, latest: { version: addons[0].version, status: "current" } }))
+    const lists = M.reduceList(env)
+    const rows = M.updateRows(lists, "retail", []).concat(M.updateRows(lists, "retail", [], { done: { "retail/Cur": "Updated" } })
+      .filter((r) => r.kind === "done"))
     const banded = Object.keys(M.UPDATE_BANDS).filter((k) => M.UPDATE_BANDS[k] !== "")
-    const glyphs = Object.keys(M.UPDATE_GLYPHS).map((k) => M.UPDATE_GLYPHS[k])
-    expect(new Set(glyphs).size).toBe(glyphs.length)
-    for (const kind of banded) expect(M.UPDATE_GLYPHS[kind], kind).toBeGreaterThan(0)
+    for (const kind of banded) {
+      const row = rows.find((r) => r.kind === kind)
+      expect([kind, !!row], JSON.stringify(rows.map((r) => r.kind))).toEqual([kind, true])
+      const said = (row.fromVersion !== "" && row.toVersion !== "") || row.meta !== ""
+      expect([kind, row.band, said], JSON.stringify(row)).toEqual([kind, M.UPDATE_BANDS[kind], true])
+    }
   })
 
-  test("Issues rows: an urgent band has its severity word and glyph", () => {
+  test("Backups rows: an urgent band has the damaged chip, urgent", () => {
+    const env = JSON.parse(JSON.stringify(fixture("backups")))
+    Object.assign(env.data.targets[0].backups[0], { integrity: "damaged", busy: false, restorable: false })
+    const rows = [].concat(...M.backupSections(M.reduceBackups(env), "", NOW).map((s) => s.rows))
+    expect(rows.some((r) => r.band === "urgent")).toBe(true)
+    for (const r of rows.filter((r) => r.band === "urgent")) {
+      expect(r.chips.find((c) => c.urgent), r.title).toEqual({ text: M.copy("backups.chip.damaged"), urgent: true })
+    }
+  })
+
+  test("Issues rows: an urgent band has its severity word, and the glyph for the problem page", () => {
     const status = M.reduceStatus(fixture("status-attention"), NOW)
     const rows = M.issueRows(M.issueSections(status.targets, status.warnings || [], "", status.issues || [], status.commands || []))
     expect(rows.some((r) => r.band === "urgent")).toBe(true)

@@ -696,6 +696,13 @@ TestCase {
     compare(findChild(entry, "notesStatus").text, "2 releases behind")
     compare(findChild(findChild(entry, "noteEntry_0"), "noteVersion").text, "12.1.16")
     compare(findChild(findChild(entry, "noteEntry_1"), "noteText").text, "Fixes the pull timer.")
+    // The notes start under the row's title (omad-8c50i.47), and end at its inset.
+    waitForRendering(entry)
+    var titleX = findChild(findChild(entry, "addonRow"), "title").mapToItem(entry, 0, 0).x
+    compare(findChild(entry, "notesStatus").mapToItem(entry, 0, 0).x, titleX, "the status line under the title")
+    compare(findChild(entry, "noteEntry_0").mapToItem(entry, 0, 0).x, titleX, "the first note under the title")
+    var note = findChild(entry, "noteEntry_0")
+    compare(note.mapToItem(entry, 0, 0).x + note.width, entry.width - Style.spacing.rowPaddingX, "ends at the row's inset")
     var link = findChild(entry, "notesLink")
     verify(link.visible)
     compare(link.text, "More on GitHub")
@@ -807,10 +814,23 @@ TestCase {
     verify(dbm.pending)
     compare(dbm.pendingText, "Updating… downloading (1 of 1)")
     verify(!findChild(row("updateRow", 0), "addonRow").pending, "another row is not moved")
+    // omad-8c50i.47: its spinner turns before the verb, on the meta line; another row's
+    // is hidden.
+    waitForRendering(dbm)
+    var spinner = findChild(dbm, "spinner")
+    var meta = findChild(dbm, "meta")
+    verify(spinner.visible, "DBM's spinner")
+    verify(spinner.mapToItem(dbm, 0, 0).x < meta.mapToItem(dbm, 0, 0).x, "left of its verb")
+    compare(meta.text, "Updating… downloading (1 of 1)")
+    verify(!findChild(findChild(row("updateRow", 0), "addonRow"), "spinner").visible, "no spinner on another row")
     svc.activity = null
     svc.doneRows = { "retail/DBM": "Updated" }
     verify(!dbm.pending)
     compare(dbm.meta, "Updated")
+    waitForRendering(dbm)
+    verify(!spinner.visible, "the spinner goes")
+    compare(meta.text, "Updated")
+    compare(meta.mapToItem(dbm, 0, 0).x, findChild(dbm, "title").mapToItem(dbm, 0, 0).x, "at the title's x")
   }
 
   function test_nothing_to_update_says_when_it_was_checked() {
@@ -915,6 +935,16 @@ TestCase {
     compare(json([foo.band, foo.chips[0].text, foo.chips[0].urgent, foo.meta]), json(["urgent", "changed on disk", true, "GitHub · 1 file changed on disk"]))
     var dbm = findChild(row("installedRow", 3), "addonRow")
     compare([dbm.fromVersion, dbm.toVersion, dbm.band], ["12.1.14", "12.1.15", "accent"])
+    // No state glyph (omad-8c50i.47): a pinned row's name starts where a plain one's does,
+    // at the row's inset; it says "pinned" in its chip.
+    waitForRendering(installed)
+    var weakauras = findChild(row("installedRow", 5), "addonRow")
+    var plater = findChild(row("installedRow", 1), "addonRow")
+    compare(json(weakauras.chips.map(function(c) { return c.text })), json(["pinned"]))
+    var titleX = function(r) { return findChild(r, "title").mapToItem(installed, 0, 0).x }
+    compare(titleX(weakauras), titleX(plater), "the pinned and the plain name at one x")
+    compare(findChild(weakauras, "title").mapToItem(weakauras, 0, 0).x, Style.spacing.rowPaddingX)
+    for (var g = 0; g < 6; g++) compare(findChild(row("installedRow", g), "glyph"), null, "row " + g + " has no glyph")
     // Foo: its first button, Repair, puts back its modified files.
     keyClick("j")
     keyClick("j")
@@ -1442,6 +1472,17 @@ TestCase {
     compare([header.title, header.count], ["era", "2 problems"])
     compare(findChild(row("issueRow", 0), "severity").text, "Broken")
     compare(findChild(row("issueRow", 0), "headline").text, "a journal waits for repair")
+    // No mark before the words (omad-8c50i.47): the bold severity word and the sentence
+    // start at the row's inset, beside the urgent band of a broken one.
+    waitForRendering(issues)
+    for (var g = 0; g < 3; g++) {
+      var entry = row("issueRow", g)
+      compare(findChild(entry, "glyph"), null, "row " + g + " has no glyph")
+      compare(findChild(entry, "headline").mapToItem(entry, 0, 0).x, Style.spacing.rowPaddingX, "row " + g + "'s sentence at the inset")
+    }
+    compare(findChild(row("issueRow", 0), "severity").mapToItem(row("issueRow", 0), 0, 0).x, Style.spacing.rowPaddingX)
+    verify(findChild(row("issueRow", 0), "band").visible, "the broken row's urgent band")
+    verify(findChild(row("issueRow", 0), "severity").font.bold)
     // The broken one first; its prose remediation is a sentence, never a button.
     compare(findChild(row("issueRow", 0), "prose").text, "see README: Troubleshooting")
     verify(!findChild(row("issueRow", 0), "buttons").visible)
@@ -1558,6 +1599,12 @@ TestCase {
     compare(foo.meta, "probably caused by it · 4 times · 2 new")
     compare(json(foo.chips.map(function(c) { return c.text })), json(["update available (may fix it)"]))
     compare(findChild(row("errorRow", 0), "message").text, "attempt to index a nil value (field 'x')")
+    // The message starts under the row's title (omad-8c50i.47), with no bug mark before it.
+    waitForRendering(errors)
+    var errorEntry = row("errorRow", 0)
+    var errorRow = findChild(errorEntry, "addonRow")
+    compare(findChild(errorEntry, "message").mapToItem(errorEntry, 0, 0).x, findChild(errorRow, "title").mapToItem(errorEntry, 0, 0).x)
+    compare(findChild(errorRow, "glyph"), null)
     var texts = []
     var collect = function(item) {
       for (var i = 0; i < item.children.length; i++) {
@@ -3085,6 +3132,14 @@ TestCase {
       ["Bartender4", "Works on 2 of 2 clients"], ["Questie", "Works on 1 of 2 clients"], ["WeakAuras", "Works on 1 of 2 clients"]]))
     verify(!findChild(state, "stateEmpty").visible)
     compare(findChild(search, "browseHeader"), null, "no caption over the catalog")
+    // No check mark (omad-8c50i.47): each name at its row's inset, its verdict first in words.
+    waitForRendering(search)
+    for (var i = 0; i < 3; i++) {
+      var addonRow = findChild(row("searchRow", i), "addonRow")
+      compare(findChild(addonRow, "glyph"), null, "row " + i + " has no glyph")
+      compare(findChild(addonRow, "title").mapToItem(addonRow, 0, 0).x, Style.spacing.rowPaddingX, "row " + i + "'s name at the inset")
+      verify(findChild(addonRow, "meta").text.indexOf("Works on") === 0, findChild(addonRow, "meta").text)
+    }
     // Retail: its own read; WeakAuras, installed there, comes last.
     keyClick("t")
     keyClick("t")

@@ -482,7 +482,6 @@ Item {
           detail: entry.modelData.detail
           meta: entry.modelData.meta
           chips: entry.modelData.chips
-          glyph: entry.modelData.glyph
           actions: entry.modelData.actions
           cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === entry.index
           // Another build: visible, inert (as the Updates view's rows).

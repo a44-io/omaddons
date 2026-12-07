@@ -366,7 +366,6 @@ Item {
           pending: !!entry.rowState && entry.rowState.pending
           pendingText: entry.rowState ? entry.rowState.text : ""
           band: entry.modelData.band
-          glyph: entry.modelData.glyph ? String.fromCodePoint(entry.modelData.glyph) : ""
           actions: entry.modelData.actions
           cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === entry.index
           // Another build: visible, inert. A change running keeps the rows readable (their
@@ -391,18 +390,19 @@ Item {
         }
 
         // `e`: every release note since the installed version, newest first, plain text,
-        // with a link only to a safe host.
+        // with a link only to a safe host. They start under the row's title, at the kit's
+        // row inset, and end at the row's inset (omad-8c50i.47).
         Column {
           objectName: "notes"
           visible: entry.open
           width: parent.width
-          leftPadding: Style.spacing.xl
+          leftPadding: Style.spacing.rowPaddingX
           spacing: Style.spacing.sm
 
           // A failed read beside the alert glyph; otherwise dim (1n2p.40).
           AlertLine {
             objectName: "notesStatus"
-            width: parent.width - Style.spacing.xl
+            width: parent.width - Style.spacing.rowPaddingX * 2
             marked: !!entry.notes && entry.notes.state === "failed"
             foreground: root.foreground
             dim: root.dim
@@ -422,7 +422,7 @@ Item {
               required property var modelData
               required property int index
               objectName: "noteEntry_" + index
-              width: parent.width - Style.spacing.xl
+              width: parent.width - Style.spacing.rowPaddingX * 2
               spacing: Style.spacing.xs
 
               PlainLabel {

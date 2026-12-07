@@ -102,24 +102,24 @@ TestCase {
         SectionHeader { width: parent.width; title: "Retail · running"; count: "3 updates"; buttonText: "Update Retail (3)" }
         AddonRow {
           width: parent.width; title: "DBM"; fromVersion: "12.1.14"; toVersion: "12.1.15"; band: "accent"
-          glyph: String.fromCodePoint(0xF0CE1); meta: "2 days ago · then /reload in game"; chips: [{ "text": "Retail" }]
+          meta: "2 days ago · then /reload in game"; chips: [{ "text": "Retail" }]
         }
         AddonRow {
           width: parent.width; title: "Plater"; fromVersion: "Plater-v661"; toVersion: "Plater-v662"; band: "accent"
-          glyph: String.fromCodePoint(0xF0CE1); meta: "5 h ago"; cursored: true; actions: gallery.rowActions
+          meta: "5 h ago"; cursored: true; actions: gallery.rowActions
           chips: [{ "text": "Retail" }, { "text": "beta" }]
         }
         AddonRow {
           width: parent.width; title: "WeakAuras"; fromVersion: "5.19.2"; toVersion: "5.20.0"; pending: true
-          pendingText: "Updating… downloading (2 of 3)"; glyph: String.fromCodePoint(0xF0CE1)
+          pendingText: "Updating… downloading (2 of 3)"
         }
         AddonRow {
           width: parent.width; title: "Details_DamageMeter_StreamerModeAndPluginsCollection_Classic"; toVersion: "v662.20251109"
-          band: "urgent"; glyph: String.fromCodePoint(0xF0DC9); meta: "WoWInterface · files changed on disk (3)"
+          band: "urgent"; meta: "WoWInterface · files changed on disk (3)"
           chips: [{ "text": "changed on disk", "urgent": true }, { "text": "Retail" }]
         }
         AddonRow {
-          width: parent.width; title: "Questie"; toVersion: "12.1.1"; inert: true; glyph: String.fromCodePoint(0xF05E0)
+          width: parent.width; title: "Questie"; toVersion: "12.1.1"; inert: true
           meta: "inert: the panel is from another version"
         }
         Separator { width: parent.width }

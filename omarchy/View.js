@@ -74,9 +74,6 @@ var HISTORY_FIXED_WHY = {
 var HISTORY_ADDON_KINDS = ["install", "update", "remove", "adopt", "sync"]
 // What a `skip` transaction does to an addon's marks (README `history -v`).
 var HISTORY_SKIP_CHANGES = ["skip_marked", "skip_cleared", "skip_changed"]
-// History's glyphs (§5.4): a change, and a change an agent made.
-var HISTORY_GLYPH = 0xF02DA
-var AGENT_GLYPH = 0xF06A9
 
 function historyRef(t) {
   return t && typeof t === "object" ? { "id": str(t.id), "key": str(t.key) } : null
@@ -564,7 +561,6 @@ function historyRows(history, filter, statusTargets, view) {
     row.detail = shown.join(" · ")
     row.meta = meta.filter(function(m) { return m !== "" }).join(" · ")
     row.band = ""
-    row.glyph = r.actor === "agent" ? AGENT_GLYPH : HISTORY_GLYPH
     row.actorWords = actor
     row.undo = undo
     row.actions = undo ? [{ "name": "undo", "glyph": String.fromCodePoint(0xF054C),
@@ -1374,10 +1370,10 @@ function releaseAge(iso, nowMs) {
   return copy("updates.age.years", { "n": Math.floor(days / 365) })
 }
 
-// The glyph, band and order of each kind of Updates row (design doc §5.3, §5.4): an
-// update (arrow up), one a change just updated (a check, in the update's place), a
-// pinned addon (pin), a blocked release (cancel), a failed check (sync alert).
-var UPDATE_GLYPHS = { "update": 0xF0CE1, "done": 0xF012C, "pinned": 0xF0403, "skipped": 0xF04AD, "blocked": 0xF073A, "failed": 0xF04E7 }
+// The band and order of each kind of Updates row (design doc §5.3): an update and one a
+// change just updated (accent), a pinned addon, a skipped or blocked release (none), a
+// failed check (urgent). No row has a state glyph (omad-8c50i.47): its versions and
+// meta line say the kind in words.
 var UPDATE_BANDS = { "update": "accent", "done": "accent", "pinned": "", "skipped": "", "blocked": "", "failed": "urgent" }
 var UPDATE_RANK = { "update": 0, "done": 0, "pinned": 1, "skipped": 2, "blocked": 3, "failed": 4 }
 
@@ -1455,7 +1451,7 @@ function updateRow(t, a, kind, status, client, nowMs, doneWord) {
     "latestAsset": a.latestAsset, "sourceWord": SOURCE_WORDS[a.source] || copy("installed.source.unknown"),
     "fromVersion": kind === "done" ? "" : (a.version || "?"),
     "toVersion": kind === "update" ? str(a.latest) : (kind === "done" ? str(a.version) : ""),
-    "meta": meta.join(" · "), "chips": chips, "glyph": UPDATE_GLYPHS[kind], "band": UPDATE_BANDS[kind], "actions": actions
+    "meta": meta.join(" · "), "chips": chips, "band": UPDATE_BANDS[kind], "actions": actions
   }
 }
 
@@ -1603,7 +1599,7 @@ function oldestCheck(statusTargets, filter) {
 // The addon page reads it too, so it lives below both; the Addons view's list, its sort
 // and its filter stay with the views' states in Model.js.
 
-// One addon's row in the Addons view (design doc §2.3, §5.3): its glyph and band, its
+// One addon's row in the Addons view (design doc §2.3, §5.3): its band, its
 // version (installed → the waiting one), chips for its state at a glance, the most
 // urgent first, a meta line of its source and what the chips cannot say (how many
 // files changed, what needs it), and the actions the cursored row offers.
@@ -1651,8 +1647,6 @@ function installedRow(t, a, client) {
     "key": t.id + "/" + a.name, "target": t.id, "client": client, "name": a.name, "ref": a.ref, "version": a.version, "source": a.source,
     "sourceWord": meta[0], "markers": markers, "chips": chips, "meta": meta.join(" · "), "problem": problem,
     "band": problem ? "urgent" : (a.updateAvailable ? "accent" : ""),
-    "glyph": a.drift === "modified" ? 0xF0DC9 : a.drift === "missing" ? 0xF0258 : a.updateAvailable ? 0xF0CE1
-      : a.pinned ? 0xF0403 : (a.dependency || a.orphan) ? 0xF0431 : 0,
     "pinned": a.pinned, "updateAvailable": a.updateAvailable === true, "primary": primary, "actions": actions,
     "restore": restore, "depth": 0, "group": "", "groupCount": "", "installedAt": a.installedAt, "requiredBy": a.requiredBy,
     "dependency": a.dependency, "targetKey": t.key, "latest": a.latest, "channel": a.channel,
@@ -1863,7 +1857,7 @@ function addonPage(input) {
     if (rec.a.channel && rec.a.channel !== "stable") meta.push(copy("page.channel", { "channel": rec.a.channel }))
     clients.push({
       "key": "c/" + rec.t.id, "target": rec.t.id, "ref": lineRef, "client": client, "installed": true, "row": row,
-      "meta": meta.join(" · "), "chips": row.chips, "band": row.band, "glyph": row.glyph,
+      "meta": meta.join(" · "), "chips": row.chips, "band": row.band,
       "primary": row.problem ? "reinstall" : (row.updateAvailable ? "update" : ""), "actions": actions
     })
   })
@@ -1894,7 +1888,7 @@ function addonPage(input) {
     clients.push({
       "key": "c/" + t.id, "target": t.id, "ref": lineRef, "client": t.displayName || t.id, "installed": false, "row": null,
       "meta": copy("page.not_installed") + (COMPAT_WORDS.hasOwnProperty(verdict) ? " · " + copy(COMPAT_WORDS[verdict]) : ""),
-      "chips": [], "band": "", "glyph": 0, "primary": installable ? "install" : "", "actions": actions
+      "chips": [], "band": "", "primary": installable ? "install" : "", "actions": actions
     })
   })
 
@@ -2159,7 +2153,7 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
     var undo = historyUndo(run, target)
     push({ "kind": "undo", "key": "u/" + run.key, "title": copy("page.versions.undo", { "when": whenText(run.at, nowMs) }),
       "meta": [run.title].concat(others.length ? [copy("page.versions.undo.others", { "n": others.length })] : []).join(" · "),
-      "chips": [], "band": "", "glyph": 0xF054C, "request": undo, "actions": offer(copy("history.action.undo"), 0xF054C) })
+      "chips": [], "band": "", "request": undo, "actions": offer(copy("history.action.undo"), 0xF054C) })
   }
   // A pin is the player's (`pin`), or came with a version installed by name (`install
   // --version`, a sync entry's `version`), which History records as the install, update
@@ -2183,7 +2177,7 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
       var text = copy("page.versions.channel." + channel)
       push({ "kind": "channel", "key": "ch/" + channel, "channel": channel, "title": text,
         "meta": newest ? copy("page.versions.newest", { "version": newest.version }) : (releases.length ? copy("page.versions.none_listed") : ""),
-        "chips": current ? [{ "text": copy("page.versions.following") }] : [], "band": current ? "accent" : "", "glyph": 0xF04E1,
+        "chips": current ? [{ "text": copy("page.versions.following") }] : [], "band": current ? "accent" : "",
         "request": current ? null : { "template": "update_channel", "slots": { "target": target, "channel": channel, "addon": name },
           "label": labelOf(copy("page.versions.channel.label", { "channel": channel, "addon": name, "client": client })) },
         "actions": current ? [] : offer(text, 0xF04E1) })
@@ -2207,7 +2201,7 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
     if (here && record.pinned) chips.push({ "text": pinWhy || copy("page.versions.pinned") })
     var offered = passable && !here && ref !== ""
     push({ "kind": "release", "key": "r/" + r.version, "title": r.version, "meta": meta.join(" · "), "chips": chips,
-      "band": here ? "accent" : "", "glyph": 0xF03D6,
+      "band": here ? "accent" : "",
       "request": offered ? { "template": "install_version", "slots": { "target": target, "version": r.version, "ref": ref },
         "label": labelOf(copy("page.versions.install.label", { "addon": name, "version": r.version, "client": client })) } : null,
       "actions": offered ? offer(copy("page.versions.install"), 0xF0415) : [] })
@@ -2500,15 +2494,16 @@ function searchLink(text) {
   return { "source": source, "text": t }
 }
 
-// What the search box's hint says each verdict is, for one client: the words, the glyph
-// (§5.4), and its rank (the best a result has across clients decides its row's glyph).
+// What the search box's hint says each verdict is, for one client: the words, and its
+// rank (the best a result has across clients chooses the words under All). A row shows
+// no verdict glyph (omad-8c50i.47): its meta line says the verdict first.
 var SEARCH_VERDICTS = {
-  "yes": { "word": "search.verdict.works", "glyph": 0xF05E0, "rank": 4 },
-  "likely": { "word": "search.verdict.likely", "glyph": 0xF05E0, "rank": 3 },
-  "unknown": { "word": "search.verdict.unknown", "glyph": 0xF0625, "rank": 2 },
-  "abandoned": { "word": "search.verdict.abandoned", "glyph": 0xF02FD, "rank": 1 },
-  "unlikely": { "word": "search.verdict.not", "glyph": 0xF02FD, "rank": 0 },
-  "no": { "word": "search.verdict.not", "glyph": 0xF02FD, "rank": 0 }
+  "yes": { "word": "search.verdict.works", "rank": 4 },
+  "likely": { "word": "search.verdict.likely", "rank": 3 },
+  "unknown": { "word": "search.verdict.unknown", "rank": 2 },
+  "abandoned": { "word": "search.verdict.abandoned", "rank": 1 },
+  "unlikely": { "word": "search.verdict.not", "rank": 0 },
+  "no": { "word": "search.verdict.not", "rank": 0 }
 }
 
 function searchVerdict(hint) {
@@ -2581,8 +2576,7 @@ function targetsFor(result, statusTargets, installed) {
   })
 }
 
-// One result's verdict in the scope (design doc §2.3, §6.3): `{words, glyph, action,
-// note}`. For one client, its own hint in words; under All, how many clients it works
+// One result's verdict in the scope (design doc §2.3, §6.3): `{words, action, note}`. For one client, its own hint in words; under All, how many clients it works
 // on. `action` is what the row offers: "install" where a client is eligible, "check"
 // (its page, whose `info` read decides) when no client's hint is known, else "" (Enter
 // still opens its page). `note` is what `i` says when it installs nothing.
@@ -2594,7 +2588,7 @@ function searchVerdictOf(targets, filter) {
     var action = t.eligible ? "install" : (!t.installed && t.hint === "unknown" ? "check" : "")
     var note = t.installed ? copy("search.note.installed", { "client": t.client })
       : t.hint === "unknown" ? copy("search.note.unknown") : copy("search.note.not", { "words": copy(v.word, { "client": t.client }) })
-    return { "words": copy(v.word, { "client": t.client }), "glyph": v.glyph, "action": action, "note": action === "install" ? "" : note }
+    return { "words": copy(v.word, { "client": t.client }), "action": action, "note": action === "install" ? "" : note }
   }
   // The words count every client, the ones that have it too; what `i` may install
   // leaves those out.
@@ -2613,7 +2607,7 @@ function searchVerdictOf(targets, filter) {
   var check = !eligible && unknown && scoped.some(function(t) { return t.hint === "unknown" && !t.installed })
   var note = eligible ? "" : check ? copy("search.note.unknown")
     : works + likely > 0 ? copy("search.note.installed_where") : copy("search.note.not", { "words": words })
-  return { "words": words, "glyph": searchVerdict(best).glyph, "action": eligible ? "install" : (check ? "check" : ""), "note": note }
+  return { "words": words, "action": eligible ? "install" : (check ? "check" : ""), "note": note }
 }
 
 // The installed marker (a chip): "installed 5.19.2" on the scope's client, else
@@ -2634,7 +2628,7 @@ function installedChip(installed, statusTargets, filter) {
 // reduced, for the installed marker) and `nowMs`. A link gives one row, "Install from
 // GitHub", whose page resolves it; each result gives an AddonRow's fields: its name, its
 // summary (`detail`), its verdict first on the meta line with the source, popularity,
-// age and author after it, the verdict's glyph, the installed and catalog chips, and the
+// age and author after it, the installed and catalog chips, and the
 // cursored row's actions. `action` is the row's install action ("install", "check" or
 // ""), `note` what `i` says when it installs nothing, and `targets` its clients with
 // their verdicts (installTargets, for the chooser).
@@ -2648,7 +2642,7 @@ function searchRows(input) {
     return [{
       "key": "link", "kind": "link", "name": "", "ref": "", "link": str(i.link.text),
       "title": copy("search.link.title", { "source": source }), "detail": "", "meta": str(i.link.text),
-      "glyph": String.fromCodePoint(0xF059F), "chips": [], "action": "open", "note": "", "targets": [],
+      "chips": [], "action": "open", "note": "", "targets": [],
       "actions": [{ "name": "enter", "glyph": String.fromCodePoint(0xF0142), "tooltip": withKey(copy("search.action.open_link"), "enter", "search") }]
     }]
   }
@@ -2685,7 +2679,7 @@ function searchRows(input) {
       : installed.length > 0 && verdict.action !== "install"
     return {
       "key": "r/" + at + "/" + str(r.ref), "kind": "result", "name": str(r.name), "ref": str(r.ref), "link": "",
-      "title": str(r.name), "detail": str(r.summary), "meta": meta.join(" · "), "glyph": String.fromCodePoint(verdict.glyph),
+      "title": str(r.name), "detail": str(r.summary), "meta": meta.join(" · "),
       "chips": chips, "action": verdict.action, "note": verdict.note, "targets": targets, "actions": actions,
       "installed": here
     }
@@ -2830,7 +2824,6 @@ function autoSentence(auto, freeBytes) {
     : copy("backups.auto.space_low.unknown")
 }
 
-var BACKUP_GLYPH = 0xF003C
 var RESTORE_GLYPH = 0xF006F
 var DELETE_GLYPH = 0xF01B4
 
@@ -2862,7 +2855,7 @@ function backupRow(t, b, index, nowMs) {
     "damaged": damaged, "at": dateText(b.capturedAt),
     "title": dotted([backupWhen(b, nowMs), backupKindText(b, true), b.reason ? copy("backups.reason", { "reason": b.reason }) : ""]),
     "meta": dotted([plural(num(b.files), "file"), bytesText(b.bytes), backupProof(b), b.consistency === "best_effort" ? copy("backups.writing") : ""]),
-    "chips": chips, "band": damaged ? "urgent" : "", "glyph": String.fromCodePoint(BACKUP_GLYPH), "actions": actions
+    "chips": chips, "band": damaged ? "urgent" : "", "actions": actions
   }
 }
 

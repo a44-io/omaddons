@@ -396,7 +396,6 @@ Item {
           pending: !!entry.rowState && entry.rowState.pending
           pendingText: entry.rowState ? entry.rowState.text : ""
           band: entry.modelData.band
-          glyph: entry.modelData.glyph ? String.fromCodePoint(entry.modelData.glyph) : ""
           actions: entry.modelData.actions
           cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === entry.index
           foreground: root.foreground

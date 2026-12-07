@@ -15,11 +15,14 @@ import "JourneyLog.js" as JourneyLog
 // Each step asserts what the player sees, in the copy table's words, and what the
 // service ran; no step shows an omaddons command line.
 //
-//   J1 before a raid: Update all, applied as the rows showed it, with its Undo.
+//   J1 before a raid: Update all, applied as the rows showed it, with its Undo; its rows
+//      with no state glyph, each updating row's spinner before its verb while it runs, none
+//      once done (omad-8c50i.47).
 //   J2 after a session: opened on Errors, the culprit's page, its report copied, the
 //      errors marked as seen.
-//   J3 find and install: Search, a result's verdict, Every client it works on, one plan
-//      sheet naming the dependency it adds, each client's plan applied in turn.
+//   J3 find and install: Search, a result's verdict (in words, no check mark: omad-8c50i.47),
+//      Every client it works on, one plan sheet naming the dependency it adds, each
+//      client's plan applied in turn.
 //   J3c find and install a catalog addon with a build per client (omad-8c50i.59): BugGrabber
 //      under All, on Retail and a 3.3.5a client; its page judges each client's line by that
 //      client's own build (r152 on the 3.3.5a client, with no versions to choose there);
@@ -48,8 +51,9 @@ import "JourneyLog.js" as JourneyLog
 //      about undo and links the backup it made, whose page it opens; a setting's page and
 //      its Ctrl+Z say where a setting is changed back.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
-//      over from Issues, where Updates' sentence leads; BugGrabber offered in Errors (no
-//      card above the views).
+//      over from Issues, where Updates' sentence leads (its take-over row with no mark
+//      before its words: omad-8c50i.47); BugGrabber offered in Errors (no card above the
+//      views).
 //   J6 an undone update stays away (RG-36): with automatic updates on, the update undone
 //      from History; the next background check starts nothing; Updates shows the release
 //      skipped, and Offer again makes it an update row.
@@ -379,6 +383,17 @@ TestCase {
     return addonRowIn(item) || item
   }
 
+  // The AddonRow of every row the current view has built (omad-8c50i.47): all of them,
+  // or, in a view that scrolls itself (Search's results), those on screen and near it.
+  function rowsShown() {
+    var out = []
+    for (var i = 0; i < frame.currentView.rowCount; i++) {
+      var item = frame.currentView.rowItem(i)
+      if (item) out.push(addonRowIn(item) || item)
+    }
+    return out
+  }
+
   function confirmSheet(mouse) {
     var planSheet = child("planSheet")
     if (mouse) click(child("sheetConfirm", planSheet))
@@ -418,6 +433,18 @@ TestCase {
     log.verify(child("tab_updates").modelData.count > 0, "the Updates tab counts them")
     var button = child("updateAll", updates)
     log.compare(button.text, "Update all (3)", "Update all's words")
+    // omad-8c50i.47: no row has a state glyph; each name starts at its row's inset.
+    log.step("the rows, no glyph")
+    var shown = rowsShown()
+    log.compare(shown.length, 3, "three rows built")
+    for (var r = 0; r < shown.length; r++) {
+      var title = child("title", shown[r])
+      log.note("row " + r + ": " + [shown[r].title, shown[r].fromVersion + " → " + shown[r].toVersion, shown[r].meta,
+        "title x " + title.mapToItem(shown[r], 0, 0).x].join(" | "))
+      log.compare(findChild(shown[r], "glyph"), null, shown[r].title + ": no glyph")
+      log.compare(title.mapToItem(shown[r], 0, 0).x, Style.spacing.rowPaddingX, shown[r].title + ": its name at the row's inset")
+    }
+    log.sees("the rows, no glyph")
     log.step("Update all, previewed")
     if (mouse) click(button)
     else key("U")
@@ -425,12 +452,45 @@ TestCase {
     var preview = answerChange("update", "plan-update-all")
     log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
     log.compare(service.confirm, null, "no sheet: every row matches")
+    // While it runs, each row it updates turns its spinner before its verb, which the
+    // row's accessible name says too.
+    log.step("while Update all runs")
+    var running = null
+    waitFor(function() { running = runningOf("apply"); return running !== null }, 2000, "the apply runs")
+    log.note("the running apply: " + JSON.stringify(words(running.command)))
+    var planned = Model.activityRowKeys(service.activity)
+    log.note("the rows it updates: " + JSON.stringify(planned))
+    shown = rowsShown()
+    laidOut()
+    for (var p = 0; p < shown.length; p++) {
+      var spinner = child("spinner", shown[p])
+      var meta = child("meta", shown[p])
+      log.note("row " + p + ": " + [shown[p].title, meta.text, "spinner " + (spinner.visible ? "shown" : "hidden"),
+        shown[p].Accessible.name].join(" | "))
+      var updating = planned.indexOf(updates.rows[p].key) !== -1
+      log.compare(spinner.visible, updating, shown[p].title + (updating ? ": its spinner turns" : ": no spinner, not in the plan"))
+      if (!updating) continue
+      log.verify(spinner.mapToItem(shown[p], 0, 0).x < meta.mapToItem(shown[p], 0, 0).x, shown[p].title + ": the spinner before its verb")
+      log.verify(meta.text.indexOf("Updating…") === 0, shown[p].title + ": its verb: " + meta.text)
+      log.verify(shown[p].Accessible.name.indexOf(meta.text) !== -1, shown[p].title + ": its accessible name says the verb")
+    }
+    log.verify(planned.length > 0, "the plan names its rows")
+    log.sees("Update all, running")
     log.step("applied as the rows showed it")
     var apply = answerChange("apply", "plan-update-all-apply")
     log.compare(words(apply.command), ["apply", JSON.parse(Fixtures.text("plan-update-all")).data.plan_id], "the preview's plan applied")
     log.compare(resultLine(), "Updated 3 addons on 2 clients", "the result")
-    settle(quiet("status-after-update"))
     log.sees("the result")
+    // Done: no row turns a spinner, before the list is read again and after.
+    log.step("done")
+    shown = rowsShown()
+    for (var d = 0; d < shown.length; d++) {
+      log.note("row " + d + ": " + [shown[d].title, child("meta", shown[d]).text].join(" | "))
+      log.compare(child("spinner", shown[d]).visible, false, shown[d].title + ": no spinner")
+    }
+    settle(quiet("status-after-update"))
+    log.compare(rowsShown().filter(function(row) { return child("spinner", row).visible }).length, 0, "no spinner after the read")
+    log.sees("the rows, done")
     // Its Undo: the change it just made, previewed when pressed.
     log.verify(child("toastUndo").visible, "the result offers its Undo")
     // omad-8c50i.65: the undo's sheet waits for History, which says what the change did.
@@ -558,29 +618,54 @@ TestCase {
   // ---- J3 find and install on every client it works on
 
   function journeyFindAndInstall(width, mouse) {
+    journal("J3 find and install", width, mouse)
+    log.step("Search")
     var answers = quiet("status-updates")
     // The binary's catalog answer: its entries carry both clients' hints, so one works
     // on Retail and on Classic Era.
     answers.search = the("search-catalog")
     begin(width, answers)
     if (mouse) click(child("tab_search"))
-    else keyClick("3")
+    else key("3")
     settle(answers)
+    log.compare(frame.view, "search", "the Search view")
+    log.sees("the Search view")
+    log.step("advanced, searched")
     var field = child("searchField", frame.currentView)
     if (mouse) click(field)
-    else keyClick("s")
-    tryVerify(function() { return field.activeFocus })
+    else key("s")
+    waitFor(function() { return field.activeFocus }, 2000, "the box has the keys")
+    log.input("type", "searchField", "advanced")
     field.text = "advanced"
     // By keys, Enter searches now; by mouse, the search runs as the name is typed.
-    if (!mouse) keyClick(Qt.Key_Return)
-    tryVerify(function() { return ran("search").some(function(l) { return words(l.command).indexOf("advanced") !== -1 }) }, 2000,
-      "the search runs: " + launchLog())
+    if (!mouse) key(Qt.Key_Return)
+    waitFor(function() { return ran("search").some(function(l) { return words(l.command).indexOf("advanced") !== -1 }) }, 2000,
+      "the search runs")
     settle(answers)
     var search = frame.currentView
-    tryVerify(function() { return search.rowCount > 0 }, 2000, "results: " + launchLog())
-    var first = search.rows[0]
-    noCommandLine(first.meta)
+    waitFor(function() { return search.rowCount > 0 }, 2000, "results")
+    log.sees("the results")
+    // omad-8c50i.47: no check mark on a row; its name at the row's inset, its verdict the
+    // first words of its meta line.
+    log.step("results, no check mark")
+    var searched = ran("search").filter(function(l) { return words(l.command).indexOf("advanced") !== -1 })
+    log.note("the search: " + JSON.stringify(words(searched[searched.length - 1].command)))
+    var shown = rowsShown()
+    log.note(shown.length + " of " + search.rowCount + " results built (the list builds those it shows)")
+    log.verify(shown.length >= Math.min(3, search.rowCount), "the first results built")
+    for (var r = 0; r < shown.length; r++) {
+      var title = child("title", shown[r])
+      var meta = child("meta", shown[r]).text
+      log.note("row " + r + ": " + shown[r].title + " | " + meta)
+      log.compare(findChild(shown[r], "glyph"), null, shown[r].title + ": no check mark")
+      log.compare(title.mapToItem(shown[r], 0, 0).x, Style.spacing.rowPaddingX, shown[r].title + ": its name at the row's inset")
+      log.verify(/^(Works on|Probably works on|Not known yet|Not made for|Not updated in)/.test(meta),
+        shown[r].title + ": its verdict first: " + meta)
+      noCommandLine(meta)
+    }
+    log.sees("the results, no check mark")
     // Every client it works on: each client's preview in turn, then one sheet.
+    log.step("Install: the chooser")
     var row = null
     var at = -1
     for (var i = 0; i < search.rows.length && at < 0; i++) {
@@ -589,39 +674,46 @@ TestCase {
         at = i
       }
     }
-    verify(row !== null, "a result that works on two clients")
+    log.verify(row !== null, "a result that works on two clients")
     if (mouse) {
       // The pointer on its row shows its buttons; Install opens the chooser.
       var target = rowTarget(at)
       pointAt(target)
-      compare(frame.cursor, at)
+      log.compare(frame.cursor, at, "the pointer puts the cursor on its row")
       click(child("action_install", target))
     } else {
+      log.note("the cursor put on row " + at)
       frame.cursor = at
       frame.cursorActive = true
-      keyClick("i")
+      key("i")
     }
-    verify(search.chooserOpen, "under All, the chooser")
-    compare(search.chooserChoices[0].words, Model.copy("search.chooser.every", { "n": 2 }))
+    log.verify(search.chooserOpen, "under All, the chooser")
+    log.compare(search.chooserChoices[0].words, Model.copy("search.chooser.every", { "n": 2 }), "its first choice")
+    log.sees("the chooser")
+    log.step("every client it works on: previewed, then one sheet")
     if (mouse) {
       laidOut()
       click(child("chooserTargets", search).itemAt(0))
     } else {
-      keyClick("j")
-      keyClick(Qt.Key_Return)
+      key("j")
+      key(Qt.Key_Return)
     }
     answerChange("install", "plan-install-two-retail")
     answerChange("install", "plan-install-two-era")
     var s = sheet()
-    verify(s.title.indexOf("Install " + row.name + " on ") === 0, s.title)
-    compare(s.items.map(function(it) { return it.header }).filter(function(h) { return h !== "" }).length, 2)
-    compare(s.effects.map(function(e) { return e.text }), ["Also installs LibFoo 1.0, which Qux needs."])
-    compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.verify(s.title.indexOf("Install " + row.name + " on ") === 0, "the sheet's title: " + s.title)
+    log.compare(s.items.map(function(it) { return it.header }).filter(function(h) { return h !== "" }).length, 2, "both clients")
+    log.compare(s.effects.map(function(e) { return e.text }), ["Also installs LibFoo 1.0, which Qux needs."], "its effect")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    noCommandLine(Model.dialogText(s))
+    log.sees("the install's plan sheet")
+    log.step("Yes: installed on both")
     confirmSheet(mouse)
     answerChange("apply", "plan-install-two-retail-apply")
     answerChange("apply", "plan-install-two-era-apply")
     var line = resultLine()
-    verify(line.indexOf("Installed " + row.name + " on ") === 0, line)
+    log.verify(line.indexOf("Installed " + row.name + " on ") === 0, "the result: " + line)
+    log.sees("the result")
   }
 
   function test_j3_find_and_install_by_keys_540() { journeyFindAndInstall(540, false) }
@@ -1760,92 +1852,129 @@ TestCase {
   }
 
   function journeyFirstRun(width, mouse) {
+    journal("J5 the first run", width, mouse)
+    log.step("the panel opens on no client: the welcome card")
     begin(width, quiet("status-none"))
     var card = welcome()
-    verify(card !== null, "the welcome card")
+    log.verify(card !== null, "the welcome card")
     noCommandLine(card.detail)
+    log.sees("the welcome card")
+    log.step("Add a client folder")
     press(card, "Add a client folder", mouse)
     var page = frame.current
     var field = child("pathField", page)
-    tryVerify(function() { return field.activeFocus })
+    waitFor(function() { return field.activeFocus }, 2000, "the folder's box has the keys")
+    log.sees("the page to add a client")
     // A file manager's copied location of a folder with no client (omad-8c50i.55): the
     // folder it names is tried, the failure card says there is no client in it, and the
     // page's note stops saying "Adding…" when that add ends.
+    log.step("a folder with no client: the failure card")
+    log.input("type", "pathField", "file:///srv/empty%20folder")
     field.text = "file:///srv/empty%20folder"
     if (mouse) click(child("addClient", page))
-    else keyClick(Qt.Key_Return)
-    compare(child("addClientNote", page).text, "Adding…")
+    else key(Qt.Key_Return)
+    log.compare(child("addClientNote", page).text, "Adding…", "the page says it is adding")
     var refused = answerChange("targets", "targets-add-none", 3)
-    compare(words(refused.command), ["targets", "add", "--", "/srv/empty folder"])
+    log.compare(words(refused.command), ["targets", "add", "--", "/srv/empty folder"], "the folder it names, tried")
     settle(quiet("status-none"))
-    compare(child("errorTitle").text, "No game client in that folder")
-    verify(child("errorCard").visible, "the failure card shows over the page")
-    compare(child("addClientNote", page).text, "", "the note no longer says Adding…")
-    verify(frame.topPage !== null, "still on the page")
+    log.compare(child("errorTitle").text, "No game client in that folder", "the failure card's title")
+    log.verify(child("errorCard").visible, "the failure card shows over the page")
+    log.compare(child("addClientNote", page).text, "", "the note no longer says Adding…")
+    log.verify(frame.topPage !== null, "still on the page")
+    log.sees("the failure card over the page")
+    log.step("~/pserver: added")
+    log.input("type", "pathField", "~/pserver")
     field.text = "~/pserver"
     if (mouse) click(child("addClient", page))
-    else keyClick(Qt.Key_Return)
+    else key(Qt.Key_Return)
     var added = answerChange("targets", "targets-add")
-    compare(words(added.command), ["targets", "add", "--", Quickshell.env("HOME") + "/pserver"])
-    compare(resultLine(), "Added Wrath 3.3.5a private server")
+    log.compare(words(added.command), ["targets", "add", "--", Quickshell.env("HOME") + "/pserver"], "the add, at the home")
+    log.compare(resultLine(), "Added Wrath 3.3.5a private server", "the result")
     settle(quiet("status-added"))
-    tryVerify(function() { return frame.topPage === null }, 1000, "the page goes back once the client is here")
+    waitFor(function() { return frame.topPage === null }, 1000, "the page goes back once the client is here")
+    log.sees("the client added")
     // Its folders taken over, over the binary's take-over scene: no card above the views
     // offers it (omad-8c50i.38). Updates' sentence leads to Issues, its cursor on the
     // take-over's row (omad-8c50i.39), and that row's Take over previews it.
+    log.step("Updates leads to Issues")
     var adoptable = quiet("status-adoptable")
     adoptable.list = the("list-adoptable")
+    log.note("the service reads again: the client's folders, none managed")
     service.refresh()
     settle(adoptable)
-    compare(findChild(frame, "onboardingCard"), null, "no first-run card")
+    log.compare(findChild(frame, "onboardingCard"), null, "no first-run card")
+    log.note("the view shown: updates")
     frame.showView("updates")
     settle(adoptable)
     var see = child("emptyAction", frame.currentView)
-    compare(see.text, "See what can be taken over")
+    log.compare(see.text, "See what can be taken over", "Updates' sentence's button")
+    log.sees("Updates, nothing managed")
     if (mouse) click(see)
-    else keyClick(Qt.Key_Return)
-    compare(frame.view, "issues")
+    else key(Qt.Key_Return)
+    log.compare(frame.view, "issues", "Issues")
     settle(adoptable)
+    log.sees("Issues")
+    // omad-8c50i.47: no mark before a row's words; the take-over's sentence at the inset.
+    log.step("Issues' take-over row, no mark")
     var issues = frame.currentView
     var offers = issues.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
-    compare(offers.map(function(r) { return r.target }), ["retail"])
-    compare([frame.cursorActive, frame.cursor], [true, offers[0].index])
+    log.compare(offers.map(function(r) { return r.target }), ["retail"], "Retail's take-over")
+    log.compare([frame.cursorActive, frame.cursor], [true, offers[0].index], "the cursor on it")
+    for (var r = 0; r < issues.rows.length; r++) {
+      log.note("row " + r + ": " + [issues.rows[r].severityWord || "(no severity)", issues.rows[r].title].join(" | "))
+    }
+    log.note("the cursor: " + frame.cursor)
+    laidOut()
+    var offerRow = child("issueRow_" + offers[0].index, issues)
+    log.compare(findChild(offerRow, "glyph"), null, "no mark on the take-over row")
+    log.compare(child("headline", offerRow).mapToItem(offerRow, 0, 0).x, Style.spacing.rowPaddingX, "its sentence at the row's inset")
+    log.sees("Issues' take-over row")
+    log.step("Take over: previewed, then applied")
     if (mouse) {
-      var fix = child("issueButton_fix", child("issueRow_" + offers[0].index, issues))
-      compare(fix.text, "Take over Retail's addons")
+      var fix = child("issueButton_fix", offerRow)
+      log.compare(fix.text, "Take over Retail's addons", "the row's button")
       click(fix)
     } else {
-      keyClick(Qt.Key_Return)
+      key(Qt.Key_Return)
     }
     answerChange("adopt", "adopt-preview")
-    compare(sheet().title, "Take over 2 addons on Retail?")
+    log.compare(sheet().title, "Take over 2 addons on Retail?", "the plan sheet's title")
+    log.sees("the take-over's plan sheet")
     confirmSheet(mouse)
     answerChange("apply", "adopt-apply")
-    resultLine()
+    noCommandLine(resultLine())
+    log.sees("the result")
     // A client that records no Lua errors yet: BugGrabber offered in the Errors view's
     // section for it, never by a card above the views (omad-8c50i.20), previewed first.
+    log.step("Errors: Classic Era's section offers BugGrabber")
     var errors = quiet("status-errors")
     errors.errors = the("errors")
+    log.note("the service reads again: a client that records no Lua errors")
     service.refresh()
     settle(errors)
+    log.note("the view shown: errors")
     frame.showView("errors")
     settle(errors)
     // Its Lua errors read again, as a doorbell would have it: Classic Era records none.
+    log.note("the errors read again, as a doorbell would have it")
     service.readAgain("errors")
     settle(errors)
     var capture = null
-    tryVerify(function() {
+    waitFor(function() {
       var section = findChild(frame.currentView, "errorSection_era")
       capture = section ? findChild(section, "captureCard") : null
       return capture !== null && capture.visible
     }, 2000, "Classic Era's section offers BugGrabber")
-    compare(capture.title, "Lua errors aren't recorded on Classic Era: install BugGrabber to record them.")
-    compare(findChild(frame, "onboardingCard"), null, "no card above the views offers it")
+    log.compare(capture.title, "Lua errors aren't recorded on Classic Era: install BugGrabber to record them.", "its card")
+    log.compare(findChild(frame, "onboardingCard"), null, "no card above the views offers it")
+    log.sees("Errors, BugGrabber offered")
+    log.step("Install BugGrabber: previewed")
     press(capture, "Install BugGrabber", mouse)
     var install = null
-    tryVerify(function() { install = runningOf("install"); return install !== null }, 2000)
-    compare(words(install.command), ["install", "buggrabber", "-t", "era"])
-    verify(install.command.indexOf("--dry-run") !== -1, "a preview, never the install itself")
+    waitFor(function() { install = runningOf("install"); return install !== null }, 2000, "the install's preview runs")
+    log.compare(words(install.command), ["install", "buggrabber", "-t", "era"], "BugGrabber on Classic Era")
+    log.verify(install.command.indexOf("--dry-run") !== -1, "a preview, never the install itself")
+    log.sees("the install, previewed")
   }
 
   function test_j5_the_first_run_540() { journeyFirstRun(540, false) }

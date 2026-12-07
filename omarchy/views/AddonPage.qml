@@ -370,7 +370,6 @@ Item {
         meta: modelData.meta
         chips: modelData.chips
         band: modelData.band
-        glyph: modelData.glyph ? String.fromCodePoint(modelData.glyph) : ""
         actions: modelData.actions
         cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === index
         inert: !root.canChange
@@ -434,7 +433,6 @@ Item {
         meta: modelData.meta
         chips: modelData.chips
         band: modelData.band
-        glyph: modelData.glyph ? String.fromCodePoint(modelData.glyph) : ""
         actions: modelData.actions
         cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === modelData.index
         inert: !root.canChange

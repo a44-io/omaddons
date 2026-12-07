@@ -149,12 +149,20 @@ TestCase {
 
   function test_a_row_shows_what_it_is_handed() {
     var row = make(rowComponent, { "title": "DBM", "fromVersion": "12.1.14", "toVersion": "12.1.15", "meta": "2 days ago",
-      "chips": [{ "text": "Retail" }], "band": "accent", "glyph": String.fromCodePoint(0xF0CE1), "actions": actions })
+      "chips": [{ "text": "Retail" }], "band": "accent", "actions": actions })
+    waitForRendering(row)
     compare(child(row, "title").text, "DBM")
     compare(child(row, "meta").text, "2 days ago")
     verify(child(row, "band").visible)
     compare(child(row, "band").color, row.accent)
     compare(child(row, "chips").children.length >= 1, true)
+    // No state glyph, and nothing kept for one (omad-8c50i.47): the title and the meta
+    // line start at the kit's row inset.
+    compare(findChild(row, "glyph"), null, "no state glyph")
+    compare(child(row, "title").mapToItem(row, 0, 0).x, Commons.Style.spacing.rowPaddingX, "the title at the row's inset")
+    compare(child(row, "meta").mapToItem(row, 0, 0).x, Commons.Style.spacing.rowPaddingX, "the meta line under it")
+    compare(child(row, "column").width, row.width - 2 * Commons.Style.spacing.rowPaddingX)
+    verify(!child(row, "spinner").visible, "no spinner while nothing runs")
     compare(row.shownActions.length, 0, "actions show on the cursored row only")
     row.cursored = true
     compare(row.shownActions.length, 3)
@@ -176,12 +184,49 @@ TestCase {
     compare(activated, 1, "the action's click is the button's, not the row's")
   }
 
+  // omad-8c50i.47: the spinner sits at the start of the meta line, before the verb that
+  // says the same, and the row's accessible name says the verb.
   function test_a_pending_row_shows_its_verb_and_no_actions() {
     var row = make(rowComponent, { "title": "Plater", "meta": "GitHub", "cursored": true, "actions": actions,
       "pending": true, "pendingText": "Updating… downloading (2 of 3)" })
-    compare(child(row, "meta").text, "Updating… downloading (2 of 3)")
-    compare(child(row, "glyph").text, String.fromCodePoint(0xF04E6), "the spinner replaces the glyph")
+    waitForRendering(row)
+    var spinner = child(row, "spinner")
+    var meta = child(row, "meta")
+    compare(meta.text, "Updating… downloading (2 of 3)")
+    verify(spinner.visible, "the spinner shows")
+    compare(spinner.text, String.fromCodePoint(0xF04E6))
+    var s = spinner.mapToItem(row, 0, 0)
+    var m = meta.mapToItem(row, 0, 0)
+    verify(s.x < m.x, "the spinner before the verb: " + s.x + " < " + m.x)
+    compare(s.x, child(row, "title").mapToItem(row, 0, 0).x, "at the title's x")
+    verify(Math.abs((s.y + spinner.height / 2) - (m.y + meta.height / 2)) <= 2, "centred on the verb")
+    verify(spinner.Accessible.ignored, "a reader hears the verb, not the glyph")
+    verify(row.Accessible.name.indexOf("Updating… downloading (2 of 3)") !== -1, row.Accessible.name)
+    verify(row.Accessible.name.indexOf("GitHub") === -1, row.Accessible.name)
     compare(row.shownActions.length, 0)
+    // The change ends: the spinner goes, the meta line is back at the title's x.
+    row.pending = false
+    waitForRendering(row)
+    verify(!spinner.visible, "the spinner goes")
+    compare(meta.text, "GitHub")
+    compare(meta.mapToItem(row, 0, 0).x, child(row, "title").mapToItem(row, 0, 0).x)
+    verify(row.Accessible.name.indexOf("GitHub") !== -1, row.Accessible.name)
+  }
+
+  function test_a_pending_rows_spinner_turns_and_stands_still_with_reduced_motion() {
+    var row = make(rowComponent, { "title": "Plater", "meta": "GitHub", "pending": true, "pendingText": "Updating…" })
+    var spinner = child(row, "spinner")
+    tryVerify(function() { return spinner.rotation !== 0 }, 1000, "it turns")
+    Commons.Style.reduceMotion = true
+    try {
+      tryCompare(spinner, "rotation", 0)
+      wait(150)
+      compare(spinner.rotation, 0, "upright and still")
+      verify(spinner.visible)
+      compare(child(row, "meta").text, "Updating…", "the verb beside it")
+    } finally {
+      Commons.Style.reduceMotion = false
+    }
   }
 
   function test_an_inert_row_is_dimmed_without_actions() {

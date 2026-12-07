@@ -246,7 +246,6 @@ Item {
             implicitHeight: body.implicitHeight + Style.spacing.md * 2
             height: implicitHeight
             readonly property bool cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === entry.modelData.index
-            readonly property string glyph: entry.modelData.glyph ? String.fromCodePoint(entry.modelData.glyph) : ""
 
             Accessible.role: Accessible.ListItem
             Accessible.name: [entry.modelData.severityWord, entry.modelData.title].filter(function(p) { return p !== "" }).join(": ")
@@ -284,28 +283,19 @@ Item {
               visible: entry.modelData.band === "urgent"
             }
 
-            PlainLabel {
-              id: glyphLabel
-              objectName: "glyph"
-              x: Style.spacing.lg
-              y: Style.spacing.md
-              width: Style.font.icon + Style.spacing.sm
-              color: entry.modelData.band === "urgent" ? root.urgent : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.icon
-              text: entry.glyph
-            }
-
+            // No state glyph (omad-8c50i.47): the severity word, the band and the
+            // section's header say what one would. The text starts at the kit's row inset.
             Column {
               id: body
-              x: glyphLabel.x + glyphLabel.width + Style.spacing.sm
+              objectName: "body"
+              x: Style.spacing.rowPaddingX
               y: Style.spacing.md
-              width: entry.width - x - Style.spacing.lg
+              width: entry.width - x - Style.spacing.rowPaddingX
               spacing: Style.spacing.xs
 
-              // "Broken", "Needs attention", "Worth fixing", "Minor" (§6.3). An urgent
-              // one is foreground beside the urgent glyph, which carries the colour
-              // (§5.1: urgent is a mark's colour, never text's; 1n2p.40).
+              // "Broken", "Needs attention", "Worth fixing", "Minor" (§6.3), bold. An
+              // urgent one is foreground on a row the urgent band marks, which carries
+              // the colour (§5.1: urgent is a mark's colour, never text's; 1n2p.40).
               PlainLabel {
                 objectName: "severity"
                 visible: entry.modelData.severityWord !== ""

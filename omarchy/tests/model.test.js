@@ -2865,9 +2865,18 @@ describe("the Updates and Installed views", () => {
       ["Zed", "blocked", "v9 is out, but it doesn't load on Retail"],
       ["Aaa", "failed", "Couldn't check GitHub for a new release"]])
     expect(rows.every((r) => r.reload)).toBe(true)
-    // A glyph and a band per kind; a failed check offers Check again, never Update.
-    expect(rows.map((r) => [r.kind, r.band, r.glyph > 0])).toEqual([["update", "accent", true], ["update", "accent", true],
-      ["pinned", "", true], ["skipped", "", true], ["blocked", "", true], ["failed", "urgent", true]])
+    // A band per kind, and no state glyph (omad-8c50i.47): the versions or the meta line
+    // say the kind in words. A failed check offers Check again, never Update.
+    expect(rows.map((r) => [r.kind, r.band, !!(r.fromVersion && r.toVersion), "glyph" in r])).toEqual([
+      ["update", "accent", true, false], ["update", "accent", true, false], ["pinned", "", false, false],
+      ["skipped", "", false, false], ["blocked", "", false, false], ["failed", "urgent", false, false]])
+    // A row a change just updated: the accent band, "Updated", the new version alone.
+    const doneEnv = JSON.parse(JSON.stringify(fixture("list-markers")))
+    const bar = firstWaiting(doneEnv)
+    bar.latest = { version: bar.version, status: "current" }
+    const done = M.updateRows(M.reduceList(doneEnv), "retail", [], { done: { ["retail/" + bar.name]: "Updated" } })
+      .find((r) => r.kind === "done")
+    expect([done.band, done.meta, done.fromVersion, done.toVersion, "glyph" in done]).toEqual(["accent", "Updated", "", bar.version, false])
     // An update row offers Skip this release; a skipped one Offer again, on the same key.
     expect(rows[0].actions.map((a) => a.name)).toEqual(["update", "notes", "pin", "skip"])
     expect(rows[0].actions[3].tooltip).toBe("Skip this release (S)")
@@ -3058,6 +3067,40 @@ describe("the Updates and Installed views", () => {
     expect(plain.map((r) => [r.name, r.primary, r.band])).toEqual([["Bar", "update", "accent"], ["Foo", "update", "accent"], ["Baz", "", ""]])
     // The folders omaddons does not manage are no row of Addons' (omad-3oru).
     expect(M.unmanagedRows).toBeUndefined()
+  })
+
+  // omad-8c50i.47: no row has a state glyph; each marker is its row's first chip, in
+  // words, and the band is its colour (an urgent chip beside its own alert glyph).
+  test("each marker says itself in words, first", () => {
+    const env = JSON.parse(JSON.stringify(fixture("list-markers")))
+    const [bar, baz, foo] = ["Bar", "Baz", "Foo"].map((n) => env.data.targets[0].addons.find((a) => a.name === n))
+    const current = { version: null, status: "current", source: null, release_id: null, asset: null }
+    const like = (name, extra) => Object.assign(JSON.parse(JSON.stringify(baz)), { name, ref: "gh:o/" + name.toLowerCase(), pinned: false,
+      latest: current }, extra)
+    env.data.targets[0].addons = [
+      Object.assign(JSON.parse(JSON.stringify(foo)), { name: "Mod" }),
+      Object.assign(JSON.parse(JSON.stringify(bar)), { name: "Gone" }),
+      like("Upd", { latest: Object.assign({}, baz.latest, { status: "update_available" }) }),
+      like("Pin", { pinned: true, latest: baz.latest }),
+      like("Dep", { reason: "dependency", required_by: ["Upd"] }),
+      like("Orphan", { reason: "dependency", orphan: true }),
+      like("Plain", {})]
+    const rows = M.installedRows(M.reduceList(env), "retail")
+    const first = (r) => (r.chips.length ? (r.chips[0].urgent ? "!" : "") + r.chips[0].text : "")
+    const cases = [
+      ["modified", "Mod", "!changed on disk", "urgent", null],
+      ["missing", "Gone", "!folder gone", "urgent", null],
+      ["update", "Upd", "update ready", "accent", null],
+      ["pinned", "Pin", "pinned", "", null],
+      ["dependency", "Dep", "dependency", "", /needed by Upd$/],
+      ["orphan", "Orphan", "not needed", "", /nothing needs it any more$/],
+      ["plain", "Plain", "", "", null]]
+    for (const [marker, name, chip, band, meta] of cases) {
+      const r = rows.find((x) => x.name === name)
+      expect([marker, first(r), r.band, "glyph" in r], marker + ": " + JSON.stringify(r.chips)).toEqual([marker, chip, band, false])
+      if (meta) expect(r.meta, marker).toMatch(meta)
+    }
+    for (const r of M.installedRows(M.reduceList(fixture("list")), "")) expect("glyph" in r, r.name).toBe(false)
   })
 
   // The Addons view's order, nesting, filter and sort (1n2p.22), over a list the binary
@@ -3913,6 +3956,8 @@ describe("the Backups view and the restore chooser", () => {
     Object.assign(other.data.targets[0].backups[0], { integrity: "damaged", busy: false, restorable: false })
     const damaged = M.backupSections(M.reduceBackups(other), "retail", at)[0].rows[0]
     expect([damaged.band, damaged.chips, damaged.actions.map((a) => a.name)]).toEqual(["urgent", [{ text: "damaged", urgent: true }], ["remove"]])
+    // No state glyph (omad-8c50i.47): the band and the urgent chip say it.
+    expect(["glyph" in row, "glyph" in busy, "glyph" in damaged]).toEqual([false, false, false])
     expect(M.backupSections(listed, "era", at)).toEqual([])
     // A client with no backups (which `backup list` omits) still has its card, from
     // status: where automatic backups cannot work it says so, and its undo data.
@@ -6689,6 +6734,10 @@ describe("an addon page's Versions", () => {
       ["v3", [], "install_version"], ["v2", [], "install_version"], ["v1", ["installed", "installed as a fixed version"], ""]])
     // Following stable again (the fixed install kept the channel it had: beta).
     expect(all.filter((l) => l[0] === "channel").map((l) => l[3])).toEqual([[], ["following"], []])
+    // No line has a state glyph (omad-8c50i.47): the undo, channel and release lines say
+    // what they are in their titles, as do the client lines.
+    expect(p.versions.lines.concat(p.clients).filter((l) => "glyph" in l).map((l) => l.key)).toEqual([])
+    expect(all.filter((l) => l[0] === "channel").map((l) => l[1])).toEqual(["Follow stable releases", "Follow betas", "Follow alphas"])
   })
 
   test("closed, reading, failed, for another addon, or listing none", () => {
@@ -7547,7 +7596,10 @@ describe("History", () => {
     const removal = rows.find((r) => r.title === "Removed Bar")
     expect(removal.meta).toMatch(/ · an agent · “Bar conflicts with ElvUI”$/)
     expect(removal.chips.map((c) => c.text)).toEqual(["Retail", "undone"])
-    expect([removal.glyph, update.glyph]).toEqual([0xF06A9, 0xF02DA])
+    // Who made it is in words, and no row has a state glyph (omad-8c50i.47).
+    expect(removal.meta).toMatch(/ · an agent · /)
+    expect(update.meta).toMatch(/you, in the panel/)
+    expect("glyph" in removal || "glyph" in update).toBe(false)
     // A whole restore names no addon: "every setting".
     expect(rows[0].detail).toBe("every setting")
     // Undo where it can: the cursored row's action; none on an undone or fixed one.
@@ -9712,9 +9764,15 @@ describe("the Search view", () => {
       const got = rows({ filter: name === "all" ? "" : name }).map(pick)
       expect([name, got]).toEqual([name, expected])
     }
-    // The row's glyph is its best verdict's (§5.4): works, not known, not made for.
-    expect(rows({ filter: "era" }).map((r) => r.glyph.codePointAt(0))).toEqual([0xF05E0, 0xF0625])
-    expect(rows({ filter: "retail" })[0].glyph.codePointAt(0)).toBe(0xF02FD)
+    // No verdict glyph (omad-8c50i.47): the verdict's words lead each meta line.
+    const lead = (r) => r.meta.split(" · ")[0]
+    expect(rows({ filter: "era" }).map(lead)).toEqual(["Works on Classic Era", "Not known yet for Classic Era"])
+    expect(lead(rows({ filter: "retail" })[0])).toBe("Not made for Retail")
+    expect(rows({ filter: "" }).map(lead)).toEqual(["Works on 1 of 2 clients", "Not known yet where it works"])
+    expect(["era", "retail", ""].flatMap((filter) => rows({ filter })).filter((r) => "glyph" in r).map((r) => r.title)).toEqual([])
+    // A pasted link's row says what it is in its title.
+    const link = M.searchRows({ link: { source: "github", text: "https://github.com/o/foo" } })[0]
+    expect([link.title, "glyph" in link]).toEqual(["Install from GitHub", false])
     // The summary is its own line; a hit without one has none.
     expect(M.searchRows({ rows: M.reduceSearch(fixture("search")).rows, filter: "retail", statusTargets: TARGETS, nowMs: SEARCH_NOW })
       .map((r) => r.detail)).toEqual(["", "", "A modular damage meter for World of Warcraft"])
@@ -10116,5 +10174,68 @@ describe("a build per client family (omad-8c50i.59)", () => {
     // On the modern page the line's build is the page's ref: as omad-8c50i.49 leaves it.
     const modern = pageOf(M.reduceInfo(fixture("info-variants")), { versionsFor: "retail", releasesRead: read(MODERN) })
     expect(modern.versions.lines.map((l) => l.request ? l.request.slots.ref : null)).toEqual(releases.releases.map(() => MODERN))
+  })
+})
+
+// omad-8c50i.47: no list row draws a state glyph, so no row model carries one. Every row
+// builder, over every fixture of the read it takes (by the envelope's command). Issues'
+// rows keep theirs, which only the problem page's alert line reads.
+describe("no list row model carries a glyph", () => {
+  const ALL = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5))
+  const of = (command) => ALL.filter((name) => {
+    const env = fixture(name)
+    return env && env.command === command && env.ok === true && env.data
+  })
+  const TARGETS = M.reduceStatus(fixture("status-updates"), NOW).targets
+  // [builder, fixture, rows]: every row a builder gives for one fixture.
+  const sweep = () => {
+    const out = []
+    for (const name of of("list")) {
+      const lists = M.reduceList(fixture(name))
+      out.push(["updateRows", name, M.updateRows(lists, "", TARGETS)])
+      out.push(["installedRows", name, M.installedRows(lists, "", TARGETS)])
+      for (const r of M.installedRows(lists, "", TARGETS)) {
+        const page = M.addonPage({ name: r.name, ref: r.ref, lists, info: null, errors: null, statusTargets: TARGETS, nowMs: NOW,
+          versionsFor: r.target, releasesRead: null })
+        out.push(["addonPage.clients", name + " " + r.name, page.clients])
+        out.push(["addonPage.versions.lines", name + " " + r.name, page.versions.lines])
+      }
+    }
+    for (const name of of("search")) {
+      const rows = M.reduceSearch(fixture(name)).rows
+      out.push(["searchRows", name, M.searchRows({ rows, statusTargets: TARGETS, nowMs: NOW })])
+      out.push(["catalogRows", name, M.catalogRows({ rows, filter: "", statusTargets: TARGETS, lists: null, nowMs: NOW })])
+    }
+    out.push(["searchRows", "a pasted link", M.searchRows({ link: { source: "github", text: "https://github.com/o/foo" } })])
+    for (const name of of("errors")) {
+      out.push(["errorRows", name, M.errorRows(M.errorSections(M.reduceErrors(fixture(name)), TARGETS, "", NOW))])
+    }
+    for (const name of of("backup list")) {
+      out.push(["backupSections", name, [].concat(...M.backupSections(M.reduceBackups(fixture(name)), "", NOW, TARGETS).map((s) => s.rows))])
+    }
+    for (const name of of("history")) {
+      out.push(["historyRows", name, M.historyRows(M.reduceHistory(fixture(name)), "", TARGETS, { nowMs: NOW })])
+    }
+    return out
+  }
+
+  test("every builder, over every fixture it reads", () => {
+    const swept = sweep()
+    // Each builder gave rows from some fixture, so the sweep looked at something.
+    const builders = ["updateRows", "installedRows", "addonPage.clients", "addonPage.versions.lines", "searchRows", "catalogRows",
+      "errorRows", "backupSections", "historyRows"]
+    for (const b of builders) expect([b, swept.some(([builder, , rows]) => builder === b && rows.length > 0)]).toEqual([b, true])
+    const carrying = []
+    for (const [builder, name, rows] of swept) {
+      for (const row of rows) if (row && typeof row === "object" && "glyph" in row) carrying.push([builder, name, row.key || row.name || row.title])
+    }
+    expect(carrying).toEqual([])
+  })
+
+  test("Issues' rows keep theirs, for the problem page", () => {
+    const status = M.reduceStatus(fixture("status-attention"), NOW)
+    const rows = M.issueRows(M.issueSections(status.targets, status.warnings || [], "", status.issues || [], status.commands || []))
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every((r) => typeof r.glyph === "number" && r.glyph > 0)).toBe(true)
   })
 })

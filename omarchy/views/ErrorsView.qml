@@ -213,7 +213,6 @@ Item {
               chips: entry.modelData.chips
               meta: entry.modelData.meta
               band: entry.modelData.band
-              glyph: String.fromCodePoint(0xF00E4)
               actions: entry.modelData.actions
               cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === entry.modelData.index
               foreground: root.foreground
@@ -234,12 +233,13 @@ Item {
               }
             }
 
-            // The first error's message, as the widget may show it.
+            // The first error's message, as the widget may show it, under the row's title
+            // at the kit's row inset (omad-8c50i.47).
             PlainLabel {
               objectName: "message"
               visible: entry.modelData.message !== ""
-              x: Style.spacing.xl * 2
-              width: parent.width - x - Style.spacing.lg
+              x: Style.spacing.rowPaddingX
+              width: parent.width - x - Style.spacing.rowPaddingX
               color: root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
