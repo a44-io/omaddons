@@ -542,7 +542,7 @@ var KEYMAP = [
   { "keys": ["r"], "context": "page", "action": "restore", "label": "restore the addon's settings from a backup, or choose what to restore from a backup's page's backup", "hint": "r", "nothing": "No settings to restore here" },
   { "keys": ["w"], "context": "page", "action": "web", "label": "an addon page: open its web page", "hint": "w", "nothing": "No web page here" },
   { "keys": ["v"], "context": "page", "action": "versions", "label": "an addon page: its versions and channels on the client line's client (again: close them)", "hint": "v", "nothing": "No versions to choose here" },
-  { "keys": ["y"], "context": "page", "action": "copy", "label": "copy an error page's report, a problem page's command, or an addon page's source", "hint": "y", "nothing": "Nothing to copy here" },
+  { "keys": ["y"], "context": "page", "action": "copy", "label": "copy an error page's report, a problem page's command, or an addon page's source, which Search opens", "hint": "y", "nothing": "Nothing to copy here" },
   { "keys": ["Enter", "Space"], "context": "search", "action": "enter", "label": "open the result's page (a pasted link's: where it works, and Install)", "hint": "Enter" },
   { "keys": ["i"], "context": "search", "action": "install", "label": "install the result where it works (under All, choose the client)", "hint": "i", "nothing": "Nothing to install here" },
   { "keys": ["Enter"], "context": "field", "action": "search", "label": "search now, and go to the results", "hint": "Enter" },
@@ -644,6 +644,17 @@ function panelKey(name, context) {
       return { "action": null, "note": other.nothing }
   }
   return null
+}
+
+// Why a key does nothing where it was pressed (design doc §3.3, UX-11): the `nothing`
+// note of KEYMAP's row for `action` in `context`, or "" (omad-8c50i.51: a page's `w`
+// with no web page, its `y` with nothing to copy).
+function keyNothing(action, context) {
+  for (var i = 0; i < KEYMAP.length; i++) {
+    var row = KEYMAP[i]
+    if (row.action === action && row.context === context) return str(row.nothing)
+  }
+  return ""
 }
 
 // What a dialog does with the key `name` (KEYMAP's sheet rows): "cancel", "line",
@@ -1674,6 +1685,13 @@ function addonPage(input) {
 
 // How many of an addon's changes its page lists (the comment .23 left for 1n2p.30).
 var ADDON_PAGE_CHANGES = 5
+
+// What `y` on an addon page says it copied (omad-8c50i.51): the addon's source, and,
+// when Search's box takes the ref (searchLink), that Search opens it. It never shows the
+// ref itself, which the glossary keeps off screen (§6.3).
+function refCopied(name, ref) {
+  return copy(searchLink(ref) ? "page.copied" : "page.copied.local", { "owner": possessive(name) })
+}
 
 // A release note folded (omad-z3ur): its first line that says anything, trimmed.
 function noteFirstLine(text) {

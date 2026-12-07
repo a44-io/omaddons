@@ -1863,6 +1863,23 @@ describe("the bar button", () => {
 })
 
 describe("the key map", () => {
+  // omad-8c50i.51: a page key with nothing to act on says KEYMAP's note for it (UX-11).
+  test.each([
+    ["web", "page", "No web page here"],
+    ["copy", "page", "Nothing to copy here"],
+    ["versions", "page", "No versions to choose here"],
+    ["install", "search", "Nothing to install here"],
+    ["help", "view", ""],
+    ["nonsense", "page", ""],
+  ])("keyNothing(%p, %p) is %p", (action, context, note) => {
+    expect(M.keyNothing(action, context)).toBe(note)
+  })
+
+  test("y on a page says what an addon page's copy is for", () => {
+    expect(M.keyRow("y", "page").label)
+      .toBe("copy an error page's report, a problem page's command, or an addon page's source, which Search opens")
+  })
+
   // The contexts whose rows one lookup reads together: no key may appear twice in one.
   const LOOKUPS = M.VIEWS.map((v) => M.keyScopes(v)).concat([M.keyScopes("card"), ["field"], ["sheet"], ["help"]])
   // The keys PanelKeyCatcher turns into its own signals (moves and the delete key):
@@ -6106,6 +6123,25 @@ describe("the addon page", () => {
     expect(p.facts).not.toContain("by ")
     // `source` keeps its word for the code that reads it.
     expect(p.source).toBe(ref ? { "gh": "GitHub", "wowi": "WoWInterface", "tukui": "Tukui", "wowace": "WowAce", "git": "git" }[ref.split(":")[0]] || "a file" : "")
+  })
+
+  // omad-8c50i.51: what `y` says it copied, never the ref itself; that Search opens it
+  // exactly when Search's box takes the ref.
+  const HINT = ": paste it in Search to open its page"
+  test.each([
+    ["BugGrabber", "wowace:bug-grabber", "Copied BugGrabber's source" + HINT],
+    ["BugGrabber", "wowace:bug-grabber#r152", "Copied BugGrabber's source" + HINT],
+    ["Details!", "wowi:23056", "Copied Details!'s source" + HINT],
+    ["Bartender4", "gh:Nevcairiel/Bartender4", "Copied Bartender4's source" + HINT],
+    ["ElvUI", "tukui:elvui", "Copied ElvUI's source" + HINT],
+    ["DBM", "git:https://github.com/DeadlyBossMods/DBM-Unified#main", "Copied DBM's source" + HINT],
+    ["Quests", "url:https://github.com/o/q/releases/download/v1/Q.zip", "Copied Quests' source" + HINT],
+    ["Foo", "file:/addons/Foo.zip", "Copied Foo's source"],
+    ["Foo", "./Foo.zip", "Copied Foo's source"],
+  ])("refCopied(%p, %p)", (name, ref, said) => {
+    expect(M.refCopied(name, ref)).toBe(said)
+    expect(said).not.toContain(ref)
+    expect([ref, M.searchLink(ref) !== null]).toEqual([ref, said.endsWith(HINT)])
   })
 
   test("before its read answers, the local facts; a failed read says so", () => {

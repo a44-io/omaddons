@@ -1446,6 +1446,37 @@ TestCase {
     shoot("addon-page-reading")
   }
 
+  // Three pages deep at 400 px (omad-8c50i.51): the trail's words elided beside Web page
+  // at the back row's right end, both inside the panel.
+  function test_addon_page_trail_400() {
+    panelWidth = 400
+    var scene = everyday()
+    open(scene, "installed")
+    frame.openAddon("Details! Damage Meter", "wowi:23056")
+    frame.openAddon("Recount Damage Meter", "wowi:7000")
+    frame.openAddon("Foo", "gh:o/foo")
+    settle(scene)
+    compare(frame.pages.length, 3)
+    verify(findChild(frame, "pageWeb").visible, "Web page")
+    var back = findChild(frame, "backButton")
+    verify(back.width < back.implicitWidth, "the trail elides")
+    shoot("addon-page-trail-400")
+  }
+
+  // `y` on Foo's page at 400 px (omad-8c50i.51): what was copied and what it is for, the
+  // whole sentence in the corner toast, never the ref.
+  function test_addon_page_copied_400() {
+    panelWidth = 400
+    var scene = everyday()
+    open(scene, "installed")
+    frame.openAddon("Foo", "gh:o/foo")
+    settle(scene)
+    verify(frame.flash(Model.copyFlash(true, Model.refCopied("Foo", "gh:o/foo")), true))
+    tryCompare(findChild(frame, "toast"), "opacity", 1, 1000)
+    compare(findChild(frame, "toastLine").text, "Copied Foo's source: paste it in Search to open its page")
+    shoot("addon-page-copied-400")
+  }
+
   // A WowAce addon installed nowhere (omad-8c50i.53), over the binary's read of it: no
   // description, so its byline "WowAce" and why its source says nothing more are two dim
   // lines, set a paragraph apart.

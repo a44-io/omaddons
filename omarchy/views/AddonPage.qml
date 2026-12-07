@@ -11,15 +11,17 @@ import "../Model.js" as Model
 // frame.openAddon from a list (Updates, Addons, Search) or from another page (a
 // dependency): what it is (its TOC's title; its name when that is another; where it
 // comes from and who made it, "WowAce by Funkeh"; what its source says of it; then, a
-// paragraph below, why its source says nothing more, omad-8c50i.53; its web page),
-// one line per client (the version installed there and what is waiting, else whether
+// paragraph below, why its source says nothing more, omad-8c50i.53; its web page, the
+// `headerLink` the frame draws at the back row's right end, omad-8c50i.51), one line per
+// client (the version installed there and what is waiting, else whether
 // the newest release loads there), its release notes, the folders it owns, what it
 // needs and what needs it (each a page of its own), and its Lua errors (each client's
 // error page). The local facts (`list -v`) show at once; the page's own `info
 // --changelog` read, on the network lane and view-bound to this addon, adds the rest
 // (Model.addonPage). The cursor walks the client lines; the keys act on the line under
 // it, as the Addons view's do on a row: Enter repairs, updates or installs, `u`, `i`,
-// `x`, `p`, `r`, `o`; `w` opens its web page, `y` copies its source. `v` opens the
+// `x`, `p`, `r`, `o`; `w` opens its web page, from the back row's button too; `y`
+// copies its source, which Search opens, said in the corner toast. `v` opens the
 // line's client's Versions (1n2p.24, its own `info --releases` read): the undo of its
 // last update, the channel to follow and each release listed, lines the cursor walks
 // after the client lines, each previewed in the plan sheet on Enter. Its release notes
@@ -61,8 +63,10 @@ Item {
   readonly property var rows: page.lines
   readonly property int rowCount: rows.length
   readonly property bool typing: false
-  // What `y` copied, said for a moment.
-  property string copied: ""
+  // The page's own button on the frame's back row, at its right end (omad-8c50i.51):
+  // Web page, when its source has one; a click runs the page's `web` key, as `w` does.
+  readonly property var headerLink: page.homepage !== ""
+    ? { "text": Model.copy("page.web"), "tooltip": Model.withKey(Model.copy("page.web"), "web", "page") } : null
   property string askedFor: ""
   // The line under the cursor, null when the cursor is off: what Install it acts on.
   readonly property var cursoredLine: !!frame && frame.cursorActive ? lineAt(frame.cursor) : null
@@ -98,7 +102,6 @@ Item {
       notesOpen = ({})
     }
     askedFor = query
-    copied = ""
     // A read the full network lane could not take (omad-xyip6.19): the page says so
     // where it would say "Reading about it…" (the service's `failed`), and the panel too.
     if (svc.readAddonInfo(query, name) === false && frame) frame.laneFull()
@@ -143,12 +146,14 @@ Item {
       if (line && line.installed) frame.openChooser({ "target": line.target, "addon": page.name })
       return true
     }
+    // A key with nothing to act on here says why (UX-11, omad-8c50i.51).
     if (name === "web") {
-      openWeb(page.homepage)
+      if (page.homepage !== "") openWeb(page.homepage)
+      else if (frame) frame.keyNote = Model.keyNothing("web", "page")
       return true
     }
     if (name === "copy") {
-      copyRef()
+      if (!copyRef() && frame) frame.keyNote = Model.keyNothing("copy", "page")
       return true
     }
     return false
@@ -218,13 +223,16 @@ Item {
     if (Model.isSafeUrl(url)) { Quickshell.execDetached(["omarchy-launch-browser", url]); if (frame) frame.closePanel() }
   }
 
-  // Whether there was a source to copy; the flash follows once wl-copy answers.
+  // `y`: the addon's source (its ref, which Search's box opens), copied through wl-copy's
+  // standard input; whether there was one to copy. Once wl-copy answers, the corner toast
+  // says what was copied and what it is for, never the ref itself (omad-8c50i.51), as the
+  // error page flashes its report.
   function copyRef() {
     if (!svc || page.ref === "") return false
-    var ref = page.ref
-    return svc.copyCommand(ref, function(ok) {
-      root.copied = Model.copyFlash(ok, Model.copy("page.copied", { "ref": ref }))
-      copiedTimer.restart()
+    var said = Model.refCopied(page.name, page.ref)
+    var shown = frame
+    return svc.copyCommand(page.ref, function(ok) {
+      if (shown) shown.flash(Model.copyFlash(ok, said), ok)
     })
   }
 
@@ -239,12 +247,6 @@ Item {
     var row = rows.filter(function(r) { return r.key === entry.key })[0] || null
     if (!row) return false
     return frame.push({ "title": page.name, "component": errorPageComponent, "props": { "rowKey": row.key, "initial": row } })
-  }
-
-  Timer {
-    id: copiedTimer
-    interval: 1500
-    onTriggered: root.copied = ""
   }
 
   Component {
@@ -332,41 +334,6 @@ Item {
         fontFamily: root.fontFamily
         text: root.page.state === "reading" ? Model.copy("page.reading")
           : (root.page.state === "failed" ? Model.copy("page.failed", { "why": root.page.failed }) : root.page.why)
-      }
-    }
-
-    Flow {
-      objectName: "pageButtons"
-      width: parent.width
-      spacing: Style.spacing.sm
-
-      Button {
-        objectName: "pageWeb"
-        visible: root.page.homepage !== ""
-        // A button's label is its words; its tooltip names the key (omad-vqkd).
-        text: Model.copy("page.web")
-        tooltipText: Model.withKey(text, "web", "page")
-        Accessible.role: Accessible.Link
-        Accessible.name: text
-        bordered: true
-        foreground: root.foreground
-        fontFamily: root.fontFamily
-        fontSize: Style.font.bodySmall
-        onClicked: root.openWeb(root.page.homepage)
-      }
-
-      Button {
-        objectName: "pageCopy"
-        visible: root.page.ref !== ""
-        text: root.copied !== "" ? root.copied : Model.copy("page.copy_ref")
-        tooltipText: Model.withKey(Model.copy("page.copy_ref"), "copy", "page")
-        Accessible.role: Accessible.Button
-        Accessible.name: text
-        bordered: true
-        foreground: root.foreground
-        fontFamily: root.fontFamily
-        fontSize: Style.font.bodySmall
-        onClicked: root.copyRef()
       }
     }
 

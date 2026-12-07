@@ -1134,8 +1134,10 @@ var COPY = {
   "page.compat.not": "not made for this client",
   "page.install_here": "Install here",
   "page.web": "Web page",
-  "page.copy_ref": "Copy its source",
-  "page.copied": "Copied {ref}",
+  // What `y` copied, in the corner toast (omad-8c50i.51): never the ref itself; Search
+  // opens it, except a local file's.
+  "page.copied": "Copied {owner} source: paste it in Search to open its page",
+  "page.copied.local": "Copied {owner} source",
   "page.section.clients": "On each client",
   "page.section.notes": "What's new",
   "page.section.folders": "Folders",

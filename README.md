@@ -1400,7 +1400,7 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `r` | A page | restore the addon's settings from a backup, or choose what to restore from a backup's page's backup |
 | `w` | A page | an addon page: open its web page |
 | `v` | A page | an addon page: its versions and channels on the client line's client (again: close them) |
-| `y` | A page | copy an error page's report, a problem page's command, or an addon page's source |
+| `y` | A page | copy an error page's report, a problem page's command, or an addon page's source, which Search opens |
 | `Enter` `Space` | Search | open the result's page (a pasted link's: where it works, and Install) |
 | `i` | Search | install the result where it works (under All, choose the client) |
 | `Enter` | Search box | search now, and go to the results |

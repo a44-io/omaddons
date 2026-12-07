@@ -37,6 +37,9 @@ import "JourneyLog.js" as JourneyLog
 //   J9 an addon page from Search: what it is, then who made it (omad-8c50i.53): BugGrabber's
 //      page reads its name, "WowAce", then, a paragraph below, "Reading about it…" and
 //      why its source says nothing more; Search's results still end with their authors.
+//      Then (omad-8c50i.51) Skada's page: Web page at the back row's right end opens the
+//      browser; `y` copies its source, which pasted in Search opens Skada's page again;
+//      BugGrabber's `w` before its read says there is no web page yet.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
@@ -1005,11 +1008,12 @@ TestCase {
     }
     settle(answers)
     var page = frame.current
-    waitFor(function() { return frame.topPage !== null && child("pageWeb", page).visible }, 2000, "Foo's page shows its web page")
+    // Web page, at the back row's right end (omad-8c50i.51).
+    waitFor(function() { return frame.topPage !== null && child("pageWeb").visible }, 2000, "Foo's page shows its web page")
     log.compare(page.name, "Foo", "Foo's page")
     log.sees("Foo's page")
     var detached = Quickshell.detachedCommands.length
-    if (mouse) click(child("pageWeb", page))
+    if (mouse) click(child("pageWeb"))
     else key("w")
     log.compare(Quickshell.detachedCommands.slice(detached), [["omarchy-launch-browser", "https://github.com/o/foo"]], "the browser, on its page")
     log.compare([closed, frame.opened], [2, false], "the panel closed for the browser")
@@ -1080,6 +1084,7 @@ TestCase {
   // Searches for `query` from the Search view, by its field, answered with `answers`.
   function searchFor(query, mouse, answers) {
     var field = child("searchField", frame.currentView)
+    var before = ran("search").length
     if (mouse) click(field)
     else key("s")
     waitFor(function() { return field.activeFocus }, 2000, "the search field has the keys")
@@ -1087,13 +1092,64 @@ TestCase {
     field.text = query
     // By keys, Enter searches now; by mouse, the search runs as the name is typed.
     if (!mouse) key(Qt.Key_Return)
-    waitFor(function() { return ran("search").some(function(l) { return words(l.command).indexOf(query) !== -1 }) }, 2000,
-      "the search for \"" + query + "\" runs")
+    waitFor(function() { return ran("search").slice(before).some(function(l) { return words(l.command).indexOf(query) !== -1 }) },
+      2000, "the search for \"" + query + "\" runs")
     settle(answers)
     var search = frame.currentView
     waitFor(function() { return search.rowCount > 0 }, 2000, "results")
     log.note("results: " + search.rows.map(function(r) { return r.name + " (" + r.meta + ")" }).join("; "))
     return search
+  }
+
+  // The result named `name` in Search's results opened, by a click (the wheel bringing a
+  // long list's row into view first) or by the cursor and Enter; its page open.
+  function openResult(name, mouse) {
+    var search = frame.currentView
+    var at = -1
+    for (var i = 0; i < search.rows.length; i++) if (search.rows[i].name === name) { at = i; break }
+    log.verify(at >= 0, name + " is a result")
+    if (mouse) {
+      if (search.scrollsItself) wheelToRow(at)
+      click(rowTarget(at))
+    } else {
+      log.note("the cursor put on row " + at)
+      frame.cursor = at
+      frame.cursorActive = true
+      key(Qt.Key_Return)
+    }
+    waitFor(function() { return frame.topPage !== null }, 2000, name + "'s page opens")
+    return frame.current
+  }
+
+  // `info`'s answer for a GitHub addon as the binary gave Foo's (the changelog fixture),
+  // as `name` at `ref` with its web page `homepage`, installed nowhere.
+  function infoAs(name, ref, homepage) {
+    var envelope = JSON.parse(Fixtures.text("changelog"))
+    envelope.data.name = name
+    envelope.data.ref = ref
+    envelope.data.about.homepage = homepage
+    envelope.data.installed = []
+    return { "text": JSON.stringify(envelope), "name": "changelog, as " + name }
+  }
+
+  // `y` on an addon page: its one wl-copy launch, which must get `ref` on its standard
+  // input and nothing on its argv, answered as copied; then the corner toast's words.
+  function copiedSource(ref, said) {
+    var copies = ProcessRegistry.launches.filter(function(l) { return l.command[0] === "wl-copy" })
+    key("y")
+    var copy = null
+    waitFor(function() {
+      var now = ProcessRegistry.launches.filter(function(l) { return l.command[0] === "wl-copy" })
+      copy = now.length > copies.length ? now[now.length - 1] : null
+      return copy !== null && copy.process.stdinClosed
+    }, 2000, "one wl-copy, its standard input closed")
+    log.compare(copy.command, ["wl-copy", "--type", "text/plain"], "the source never on wl-copy's argv")
+    log.note("wl-copy's standard input: " + copy.process.written.length + " characters")
+    log.compare(copy.process.written, ref, "the source, on its standard input")
+    copy.process.exit(0)
+    waitFor(function() { return child("toastLine").text === said }, 2000, "the toast says what was copied: " + said)
+    log.verify(child("toastLine").text.indexOf(ref) === -1, "the toast never shows the source itself")
+    return copy.process.written
   }
 
   function journeyPageHeader(width, mouse) {
@@ -1102,26 +1158,21 @@ TestCase {
     var answers = quiet("status-updates")
     answers.search = the("search-catalog")
     begin(width, answers)
+    // As BarWidget does: the frame's close request closes the panel.
+    var closed = 0
+    frame.closeRequested.connect(function() {
+      closed++
+      frame.opened = false
+      service.setPanelOpen("journeys", false)
+    })
     if (mouse) click(child("tab_search"))
     else key("3")
     settle(answers)
-    var search = searchFor("bug", mouse, answers)
-    var at = -1
-    for (var i = 0; i < search.rows.length; i++) if (search.rows[i].name === "BugGrabber") at = i
-    log.verify(at >= 0, "BugGrabber is a result")
+    searchFor("bug", mouse, answers)
     log.sees("Search's results")
 
     log.step("BugGrabber's page, while it reads about it")
-    if (mouse) {
-      if (frame.currentView.scrollsItself) wheelToRow(at)
-      click(rowTarget(at))
-    } else {
-      log.note("the cursor put on row " + at)
-      frame.cursor = at
-      frame.cursorActive = true
-      key(Qt.Key_Return)
-    }
-    waitFor(function() { return frame.topPage !== null }, 2000, "BugGrabber's page opens")
+    openResult("BugGrabber", mouse)
     var page = frame.current
     var read = null
     waitFor(function() { read = runningOf("info"); return read !== null }, 2000, "the page reads about it")
@@ -1150,11 +1201,93 @@ TestCase {
     else key(Qt.Key_Escape)
     waitFor(function() { return frame.topPage === null }, 2000, "back on Search")
     answers.search = the("search")
-    search = searchFor("damage meter", mouse, answers)
+    var search = searchFor("damage meter", mouse, answers)
     var authored = search.rows.filter(function(r) { return String(r.meta).indexOf(" · by ") !== -1 })
     log.verify(authored.length > 0, "results that name their authors")
     for (var r of authored) log.verify(/ · by [^·]+$/.test(r.meta), "the author ends " + r.name + "'s line: " + r.meta)
     log.sees("Search's results")
+
+    // omad-8c50i.51: Web page at the back row's end, `y` copies the source for Search.
+    log.step("Skada's page: its Web page at the back row's right end")
+    var skadaRef = "gh:Skada-Damage-Meter/Skada"
+    var skadaWeb = "https://github.com/Skada-Damage-Meter/Skada"
+    answers.info = infoAs("Skada", skadaRef, skadaWeb)
+    page = openResult("Skada", mouse)
+    settle(answers)
+    var web = child("pageWeb")
+    var back = child("backButton")
+    waitFor(function() { return web.visible }, 2000, "Web page shows")
+    laidOut()
+    log.compare([web.text, web.tooltipText], ["Web page", "Web page (w)"], "its words, and its key in the tooltip")
+    var middle = function(item) { return item.mapToItem(frame, 0, item.height / 2).y }
+    log.verify(Math.abs(middle(web) - middle(back)) <= 1 && web.mapToItem(frame, 0, 0).x > back.mapToItem(frame, back.width, 0).x,
+      "on the back row, to its right")
+    log.compare([findChild(page, "pageCopy"), findChild(page, "pageButtons")], [null, null], "no button row under the header")
+    log.sees("Skada's page")
+
+    log.step("its web page in the browser")
+    var detached = Quickshell.detachedCommands.length
+    if (mouse) click(web)
+    else key("w")
+    log.compare(Quickshell.detachedCommands.slice(detached), [["omarchy-launch-browser", skadaWeb]], "the browser, on its page")
+    log.compare(closed, 1, "the panel closed for the browser")
+    reopen(answers)
+    log.compare(frame.current.page.name, "Skada", "Skada's page again")
+    log.sees("Skada's page, reopened")
+
+    log.step("y: its source copied, for Search")
+    // No button copies it, by mouse either: `y` does, and the key reference says so.
+    log.compare(findChild(frame.current, "pageCopy"), null, "no Copy its source button")
+    var copied = copiedSource(skadaRef, "Copied Skada's source: paste it in Search to open its page")
+    log.sees("the toast")
+
+    log.step("pasted in Search, it opens Skada's page")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Search")
+    var field = child("searchField", frame.currentView)
+    if (mouse) click(field)
+    else key("s")
+    waitFor(function() { return field.activeFocus }, 2000, "the search field has the keys")
+    log.input("paste", "searchField", copied.length + " characters")
+    field.text = copied
+    search = frame.currentView
+    waitFor(function() { return search.rows.length === 1 && search.rows[0].kind === "link" }, 2000, "one row: the pasted source")
+    if (mouse) click(rowTarget(0))
+    else {
+      key(Qt.Key_Return)
+      key(Qt.Key_Return)
+    }
+    waitFor(function() { return frame.topPage !== null }, 2000, "the pasted source's page opens")
+    var read = null
+    waitFor(function() { read = runningOf("info"); return read !== null }, 2000, "the page reads about it")
+    log.compare(words(read.command), ["info", "--changelog", "--", skadaRef], "read by the pasted source")
+    settle(answers)
+    waitFor(function() { return frame.current.page.name === "Skada" }, 2000, "the page names Skada once read")
+    log.compare([frame.current.page.name, frame.current.page.ref], ["Skada", skadaRef], "Skada's page, from the paste")
+    log.sees("Skada's page, from the paste")
+
+    log.step("BugGrabber's page: no web page until its read, then WowAce's; its source copied")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Search")
+    delete answers.info
+    answers.search = the("search-catalog")
+    searchFor("bug", mouse, answers)
+    page = openResult("BugGrabber", mouse)
+    // While its read runs the page knows no web page: `w` says so, and launches nothing.
+    log.verify(!child("pageWeb").visible, "no Web page before its read")
+    detached = Quickshell.detachedCommands.length
+    key("w")
+    waitFor(function() { return child("toastLine").text === "No web page here" }, 2000, "w says why it does nothing")
+    log.compare(Quickshell.detachedCommands.length, detached, "nothing launched")
+    // WowAce describes no project, but its page is the ref's: Web page shows it.
+    answerChange("info", "info-wowace")
+    waitFor(function() { return child("pageWeb").visible }, 2000, "Web page shows once read")
+    log.compare(page.page.homepage, "https://www.wowace.com/projects/bug-grabber", "WowAce's page for it")
+    copiedSource("wowace:bug-grabber", "Copied BugGrabber's source: paste it in Search to open its page")
+    log.compare(closed, 1, "the panel stays open")
+    log.sees("BugGrabber's page and the toast")
   }
 
   function test_j9_page_header_by_keys_540() { journeyPageHeader(540, false) }

@@ -115,6 +115,7 @@ var keyScopes = View.keyScopes
 var keyRows = View.keyRows
 var keyRow = View.keyRow
 var panelKey = View.panelKey
+var keyNothing = View.keyNothing
 var dialogKey = View.dialogKey
 var helpKey = View.helpKey
 var actionRow = View.actionRow
@@ -180,6 +181,7 @@ var reduceInfo = View.reduceInfo
 var COMPAT_WORDS = View.COMPAT_WORDS
 var addonPage = View.addonPage
 var ADDON_PAGE_CHANGES = View.ADDON_PAGE_CHANGES
+var refCopied = View.refCopied
 var noteFirstLine = View.noteFirstLine
 var dependencyInstall = View.dependencyInstall
 var addonVersions = View.addonVersions
@@ -6513,6 +6515,7 @@ if (typeof module !== "undefined") {
     keyScopes: keyScopes,
     keyRow: keyRow,
     panelKey: panelKey,
+    keyNothing: keyNothing,
     dialogKey: dialogKey,
     helpKey: helpKey,
     keyHint: keyHint,
@@ -6587,6 +6590,7 @@ if (typeof module !== "undefined") {
     problemCount: problemCount,
     reduceInfo: reduceInfo,
     addonPage: addonPage,
+    refCopied: refCopied,
     dependencyInstall: dependencyInstall,
     noteFirstLine: noteFirstLine,
     COMPAT_WORDS: COMPAT_WORDS,

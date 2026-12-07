@@ -44,9 +44,11 @@ const J4 = ["the panel opens", "History", "the change's page", "its undo, previe
 const J8 = ["the panel opens on Updates", "Settings: Open config.toml", "the panel reopens on its view",
   "the editor's launcher missing: the panel stays to say so", "an addon's page: its web page in the browser",
   "the panel reopens on the same page", "back to Updates: its client's AddOns folder"]
-// omad-8c50i.53.
+// omad-8c50i.53, then omad-8c50i.51's steps.
 const J9 = ["Search: bug", "BugGrabber's page, while it reads about it", "the read lands: WowAce says nothing more",
-  "back to Search: an author still ends a result's line"]
+  "back to Search: an author still ends a result's line", "Skada's page: its Web page at the back row's right end",
+  "its web page in the browser", "y: its source copied, for Search", "pasted in Search, it opens Skada's page",
+  "BugGrabber's page: no web page until its read, then WowAce's; its source copied"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")

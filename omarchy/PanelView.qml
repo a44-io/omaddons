@@ -369,6 +369,9 @@ Item {
     cursor = 0
     cursorActive = false
     flick.contentY = 0
+    // A page has no field of its own: the keys leave a search box a click opened the page
+    // from, so `w` or `y` acts on the page instead of typing into the box beneath it.
+    leaveField()
     return true
   }
 
@@ -1286,21 +1289,56 @@ Item {
             onClicked: function(name) { if (name === "show") root.showInterrupted() }
           }
 
-          // ---------- A page: its back button, then the page itself ----------
-          Button {
-            objectName: "backButton"
+          // ---------- A page: its back row, then the page itself ----------
+          // Back at the row's left; at its right end, the top page's own button when it
+          // offers one (`headerLink`: an addon page's Web page, §2.4's [w], omad-8c50i.51).
+          // On a deep trail back's words elide before that button leaves the row, and the
+          // row is as tall with it as without, so the page never moves.
+          Item {
+            objectName: "backRow"
             visible: !!root.topPage
-            // U+F0141 nf-md-chevron_left: back names where it goes (§2.4).
-            iconText: String.fromCodePoint(0xF0141)
-            text: root.backText()
-            tooltipText: Model.withKey("Back", "close")
-            // "Back (h), Updates › DBM": what it does, then where it goes.
-            Accessible.role: Accessible.Button
-            Accessible.name: tooltipText + ", " + text
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            fontSize: Style.font.bodySmall
-            onClicked: root.pop()
+            width: parent.width
+            height: Math.max(backButton.implicitHeight, pageWeb.implicitHeight)
+
+            Button {
+              id: backButton
+              objectName: "backButton"
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, parent.width - (pageWeb.visible ? pageWeb.width + Style.spacing.sm : 0))
+              // U+F0141 nf-md-chevron_left: back names where it goes (§2.4).
+              iconText: String.fromCodePoint(0xF0141)
+              text: root.backText()
+              tooltipText: Model.withKey("Back", "close")
+              // "Back (h), Updates › DBM": what it does, then where it goes.
+              Accessible.role: Accessible.Button
+              Accessible.name: tooltipText + ", " + text
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              onClicked: root.pop()
+            }
+
+            Button {
+              id: pageWeb
+              objectName: "pageWeb"
+              readonly property var link: !!root.topPage && !!pageLoader.item && !!pageLoader.item.headerLink
+                ? pageLoader.item.headerLink : null
+              visible: link !== null
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              // Measured with its words while hidden too, so the row keeps its height.
+              text: link ? link.text : Model.copy("page.web")
+              // A button's label is its words; its tooltip names the key (omad-vqkd).
+              tooltipText: link ? link.tooltip : ""
+              Accessible.role: Accessible.Link
+              Accessible.name: text
+              bordered: true
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              // The page's own `web` key, so the click and `w` are one path.
+              onClicked: if (pageLoader.item) pageLoader.item.handleKey("web", root.cursor)
+            }
           }
 
           Loader {

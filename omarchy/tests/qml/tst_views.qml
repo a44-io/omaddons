@@ -1779,6 +1779,7 @@ TestCase {
     keyClick("e")
     compare(view.pages.length, 1)
     var page = findChild(view, "page").item
+    verify(!findChild(view, "pageWeb").visible, "no Web page on a problem page (omad-8c50i.51)")
     compare(findChild(page, "pageButton_fix").text, "Repair")
     compare(findChild(page, "pageButton_fix").tooltipText, "")
     keyClick(Qt.Key_Return)
@@ -1967,6 +1968,8 @@ TestCase {
     keyClick(Qt.Key_Return)
     compare(view.pages.length, 1)
     compare(findChild(view, "backButton").text, "Errors")
+    // An error page offers no Web page at the back row's end (omad-8c50i.51).
+    verify(!findChild(view, "pageWeb").visible, "no Web page on an error page")
     var page = findChild(view, "page").item
     compare(findChild(page, "pageTitle").text, "Foo")
     compare(findChild(page, "errors").count, 2)
@@ -2182,19 +2185,97 @@ TestCase {
     compare(view.cursor, 1)
     keyClick("i")
     compare(json(svc.runs[0]), json(["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]))
-    // `w` opens its web page; `y` copies its source.
+    // Web page at the back row's right end, the frame's (omad-8c50i.51): its words, its
+    // key in the tooltip, a link to a screen reader; a click opens it, and so does `w`.
+    var web = findChild(view, "pageWeb")
+    var back = findChild(view, "backButton")
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+    verify(web.visible, "Web page shows")
+    compare(findChild(page, "pageWeb"), null, "not in the page")
+    var centre = function(item) { return item.mapToItem(view, 0, item.height / 2).y }
+    verify(Math.abs(centre(web) - centre(back)) <= 1, "on the back button's row: " + centre(web) + " and " + centre(back))
+    verify(web.mapToItem(view, 0, 0).x > back.mapToItem(view, back.width, 0).x, "to its right")
+    compare([web.text, web.tooltipText, web.Accessible.name, web.Accessible.role], ["Web page", "Web page (w)", "Web page", Accessible.Link])
+    var browser = ["omarchy-launch-browser", "https://www.wowinterface.com/downloads/info23056"]
+    mouseClick(web)
+    compare(json(Quickshell.detachedCommands), json([browser]))
     keyClick("w")
-    compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]), json(["omarchy-launch-browser", "https://www.wowinterface.com/downloads/info23056"]))
+    compare(json(Quickshell.detachedCommands), json([browser, browser]))
+    // `y` copies its source, said in the corner toast in words that say what it is for,
+    // never the ref (omad-8c50i.51); no Copy its source button, no button row.
     keyClick("y")
     compare(json(svc.copies), json(["wowi:23056"]))
-    compare(findChild(page, "pageCopy").text, "Copied wowi:23056")
-    // wl-copy missing (omad-phcg): the button says so, then reads as before.
-    tryCompare(findChild(page, "pageCopy"), "text", Model.copy("page.copy_ref"), 3000)
-    compare(findChild(page, "pageCopy").tooltipText, Model.withKey(Model.copy("page.copy_ref"), "copy", "page"))
+    compare([findChild(view, "toastLine").text, view.toastView.marked], ["Copied Details!'s source: paste it in Search to open its page", false])
+    compare(findChild(page, "pageCopy"), null)
+    compare(findChild(page, "pageButtons"), null)
+    // wl-copy missing (omad-phcg): the toast says so, marked.
     svc.copyOk = false
     keyClick("y")
     compare(svc.copies.length, 2)
-    compare(findChild(page, "pageCopy").text, "Couldn't copy (wl-copy is missing)")
+    compare([findChild(view, "toastLine").text, view.toastView.marked], ["Couldn't copy (wl-copy is missing)", true])
+  }
+
+  // omad-8c50i.51: a page with no web page shows nothing at the back row's end, and its
+  // `w` says why and launches nothing; its `y` still copies its source. Before a pasted
+  // link's page knows its ref, `y` says there is nothing to copy.
+  function test_a_page_without_a_web_page_says_why_w_does_nothing() {
+    keyClick("2")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    compare([page.name, page.ref], ["Bar", "gh:o/bar"])
+    svc.addonInfo = { "selection": { "ref": "gh:o/bar" }, "failed": "", "data": { "name": "Bar", "ref": "gh:o/bar", "about": null,
+      "aboutWhy": "not_supported", "latest": null, "installed": [], "changelog": null, "changelogWhy": "not_supported" } }
+    compare(page.headerLink, null)
+    verify(!findChild(view, "pageWeb").visible, "no Web page")
+    keyClick("w")
+    compare([findChild(view, "toastLine").text, Quickshell.detachedCommands.length], ["No web page here", 0])
+    keyClick("y")
+    compare(json(svc.copies), json(["gh:o/bar"]))
+    compare(findChild(view, "toastLine").text, "Copied Bar's source: paste it in Search to open its page")
+    // Back: the row gives Web page's room back to nothing, as before.
+    keyClick("h")
+    compare(view.pages.length, 0)
+    // A pasted link's page, before its read names the addon and its ref.
+    verify(view.openLink("https://github.com/o/foo"))
+    page = findChild(view, "page").item
+    compare(page.page.ref, "")
+    keyClick("y")
+    compare([findChild(view, "toastLine").text, svc.copies.length], ["Nothing to copy here", 1])
+    verify(!findChild(view, "pageWeb").visible, "no Web page before the read")
+  }
+
+  // A click on a result while the search box has the keys opens its page with the keys
+  // (found doing omad-8c50i.51): `y` acts on the page, never types into the box beneath.
+  function test_a_result_clicked_from_the_box_gives_its_page_the_keys() {
+    searchReady({ "retail": "likely" })
+    var field = findChild(content(), "searchField")
+    keyClick("s")
+    tryVerify(function() { return field.activeFocus })
+    var typed = field.text
+    mouseClick(findChild(row("searchRow", 0), "addonRow"))
+    compare(view.pages.length, 1)
+    verify(!field.activeFocus, "the box has let go of the keys")
+    keyClick("y")
+    compare(json(svc.copies), json(["wowi:23056"]))
+    compare(field.text, typed, "nothing typed into the box")
+  }
+
+  // omad-8c50i.51: at 400 px the copy's whole sentence shows in the corner toast, wrapped
+  // inside the panel.
+  function test_the_copy_toast_wraps_inside_the_panel_at_400() {
+    view.width = 400
+    keyClick("2")
+    keyClick(Qt.Key_Return)
+    keyClick("y")
+    var line = findChild(view, "toastLine")
+    compare(line.text, "Copied Bar's source: paste it in Search to open its page")
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+    // The label's own Text: PlainLabel wraps one.
+    var text = findChild(line, "alertText").children[0]
+    var right = line.mapToItem(view, line.width, 0).x
+    verify(right <= view.width + 0.5, "the toast ends inside the panel: " + right + " of " + view.width)
+    verify(text.contentWidth <= text.width + 0.5, "the sentence inside its line: " + text.contentWidth + " of " + text.width)
+    verify(!text.truncated && text.lineCount <= 2, "whole, in at most two lines: " + text.lineCount)
   }
 
   // The Search result's page, its read answered with `about` (`summary`, `author`) and
@@ -3192,7 +3273,8 @@ TestCase {
     keyClick("w")
     compare(closed.n, 1)
     compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]), json(["omarchy-launch-browser", "https://github.com/o/dbm"]))
-    var web = findChild(page, "pageWeb")
+    // The back row's Web page, the frame's (omad-8c50i.51), runs the page's own `w`.
+    var web = findChild(view, "pageWeb")
     verify(web.visible)
     web.clicked()
     compare(closed.n, 2)
@@ -3201,12 +3283,13 @@ TestCase {
     more.clicked()
     compare(closed.n, 3)
     compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]), json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
-    // No web page: nothing launched, the panel stays.
+    // No web page: nothing launched, the panel stays, and `w` says why (omad-8c50i.51).
     svc.addonInfo = info("")
     var launched = Quickshell.detachedCommands.length
     keyClick("w")
     compare([closed.n, Quickshell.detachedCommands.length], [3, launched])
     compare(view.pages.length, 1, "the page stays")
+    compare(findChild(view, "toastLine").text, "No web page here")
   }
 
   // A release's notes link in Updates closes the panel once the browser is launched.

@@ -161,6 +161,27 @@ TestCase {
     }
   }
 
+  // A page that offers its own button for the back row's right end (`headerLink`, an
+  // addon page's Web page, omad-8c50i.51), and records the keys it gets.
+  Component {
+    id: linkedPage
+    Item {
+      property var frame: null
+      property int rowCount: 0
+      property bool typing: false
+      property var keys: []
+      readonly property var headerLink: ({ "text": "Web page", "tooltip": "Web page (w)" })
+      width: 500
+      implicitHeight: 90
+
+      function handleKey(name, cursor) {
+        keys = keys.concat([[name, cursor]])
+        return true
+      }
+      function rowItem(i) { return null }
+    }
+  }
+
   // A view whose rows belong to clients (an era row, then a retail row), as every real
   // view's `rows` do: what `o` acts on under All.
   Component {
@@ -1548,6 +1569,46 @@ TestCase {
     view.push({ "title": "DBM", "component": fakeView })
     keyClick("5")
     compare([view.view, view.pages.length], ["issues", 0])
+  }
+
+  // omad-8c50i.51: a page's own button sits at the back row's right end; on a deep trail
+  // back's words elide before it leaves the row, at 400 px and at 540 px zoomed 1.5×;
+  // back to a page with none, back has the row again.
+  function test_a_page_s_own_button_shares_the_back_row_on_a_deep_trail() {
+    for (var size of [[400, 1.0], [540, 1.5]]) {
+      var what = size[0] + " px at zoom " + size[1]
+      view.width = size[0]
+      view.uiScale = size[1]
+      view.push({ "title": "A page whose title runs long", "component": fakeView })
+      view.push({ "title": "Another page whose title is long as well", "component": fakeView })
+      view.push({ "title": "LibDBIcon", "component": linkedPage })
+      verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+      var row = child("backRow")
+      var back = child("backButton")
+      var web = child("pageWeb")
+      verify(web.visible, what + ": the page's button shows")
+      compare([web.text, web.tooltipText, web.Accessible.role], ["Web page", "Web page (w)", Accessible.Link])
+      compare(back.text, "Updates › A page whose title runs long › Another page whose title is long as well", "the whole trail")
+      verify(back.width < back.implicitWidth, what + ": back's words elide (" + back.width + " of " + back.implicitWidth + ")")
+      verify(back.width + web.width + Style.spacing.sm <= row.width + 0.5, what + ": both fit the row (" + back.width + " + "
+        + web.width + " in " + row.width + ")")
+      var right = web.mapToItem(view, web.width, 0).x
+      verify(right <= view.width + 0.5, what + ": the page's button inside the panel (" + right + " of " + view.width + ")")
+      var middle = function(item) { return item.mapToItem(row, 0, item.height / 2).y }
+      verify(Math.abs(middle(web) - middle(back)) <= 1, what + ": centred together")
+      // Its click is the page's own `web` key.
+      web.clicked()
+      compare(JSON.stringify(view.current.keys.map(function(k) { return k[0] })), JSON.stringify(["web"]))
+      // Back to a page that offers none: back has the row again, at the same height.
+      var height = row.height
+      keyClick("h")
+      verify(!web.visible, what + ": no button for a page without one")
+      compare(back.width, Math.min(back.implicitWidth, row.width))
+      compare(row.height, height, what + ": the row keeps its height")
+      keyClick("h")
+      keyClick("h")
+      compare(view.pages.length, 0)
+    }
   }
 
   function test_z_fills_the_screen_and_the_text_zoom_scales_within_bounds() {
