@@ -4,6 +4,9 @@
 //! candidate as an exact command, never a guess. The only side effect is checking
 //! whether a path exists and what it is.
 
+// A ref is typed or pasted: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -340,8 +343,14 @@ fn url(input: &str, rest: &str, ctx: &RefContext<'_>) -> Result<ParsedRef> {
             // Each segment decoded after the split, so an encoded `/` stays inside its
             // segment; GitHub writes a tag's own slashes literally (`bundle/v1.0+x`).
             let decoded: Vec<String> = segments.iter().map(|s| percent_unescape(s)).collect();
-            let owner = decoded[0].as_str();
-            let repo = decoded[1].strip_suffix(".git").unwrap_or(&decoded[1]);
+            let [owner, repo, rest @ ..] = decoded.as_slice() else {
+                return Err(invalid(
+                    input,
+                    "a GitHub link names a repository: https://github.com/<owner>/<repo>",
+                ));
+            };
+            let owner = owner.as_str();
+            let repo = repo.strip_suffix(".git").unwrap_or(repo);
             if !is_github_owner(owner) || !is_github_repo(repo) {
                 return Err(invalid(input, "the GitHub owner or repo is not valid"));
             }
@@ -357,7 +366,7 @@ fn url(input: &str, rest: &str, ctx: &RefContext<'_>) -> Result<ParsedRef> {
                     Err(invalid(input, "the release tag is not valid"))
                 }
             };
-            let rest: Vec<&str> = decoded[2..].iter().map(String::as_str).collect();
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             return Ok(match rest.as_slice() {
                 ["releases", "tag", t @ ..] if !t.is_empty() => ParsedRef {
                     version_hint: Some(tag(t)?),

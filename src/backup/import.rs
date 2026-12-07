@@ -22,6 +22,9 @@
 //! any failure the stage is removed and nothing is listed. Messages name a path only
 //! below `Account/`, through a redactor learned from the archive's own names.
 
+// An imported archive is outside input: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -420,20 +423,23 @@ fn pax_records(body: &[u8]) -> Result<Vec<(&str, &[u8])>> {
     while !rest.is_empty() {
         let malformed = || refused("unsupported_entry", None);
         let space = rest.iter().position(|b| *b == b' ').ok_or_else(malformed)?;
-        let len: usize = std::str::from_utf8(&rest[..space])
+        let (count, after_count) = rest.split_at_checked(space).ok_or_else(malformed)?;
+        let len: usize = std::str::from_utf8(count)
             .ok()
             .and_then(|n| n.parse().ok())
-            .filter(|n| *n > space + 1 && *n <= rest.len())
+            .filter(|n| *n > space + 1)
             .ok_or_else(malformed)?;
-        let record = &rest[space + 1..len];
+        // The length counts the whole record, its own digits and space included.
+        let record = after_count.get(1..len - space).ok_or_else(malformed)?;
         let record = record.strip_suffix(b"\n").ok_or_else(malformed)?;
         let eq = record
             .iter()
             .position(|b| *b == b'=')
             .ok_or_else(malformed)?;
-        let key = std::str::from_utf8(&record[..eq]).map_err(|_| malformed())?;
-        out.push((key, &record[eq + 1..]));
-        rest = &rest[len..];
+        let (key, value) = record.split_at_checked(eq).ok_or_else(malformed)?;
+        let key = std::str::from_utf8(key).map_err(|_| malformed())?;
+        out.push((key, value.get(1..).unwrap_or_default()));
+        rest = rest.get(len..).ok_or_else(malformed)?;
     }
     Ok(out)
 }
@@ -874,7 +880,9 @@ fn shown(path: &str, names: &WtfPathRedactor) -> Option<String> {
         .zip(&replaced)
         .enumerate()
         .map(|(i, (o, r))| {
-            let saved_variables_file = i == last && i > 0 && original[i - 1] == "SavedVariables";
+            let saved_variables_file = i == last
+                && i.checked_sub(1).and_then(|before| original.get(before))
+                    == Some(&"SavedVariables");
             if o != r || *o == "Account" || *o == "SavedVariables" || saved_variables_file {
                 *r
             } else {

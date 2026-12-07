@@ -2,6 +2,9 @@
 //! with no host shared by construction. Hosts match exactly and ASCII-case-insensitively;
 //! subdomains are never implied.
 
+// No index here may panic at run time (omad-36lxn); the two in constants say why.
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeSet;
 
 use crate::sources::SourceId;
@@ -22,9 +25,14 @@ pub const TUKUI_HOSTS: &[&str] = &["api.tukui.org"];
 /// WowAce's public Subversion host.
 pub const WOWACE_HOSTS: &[&str] = &["repos.wowace.com"];
 /// The HTTPS hosts `git:` refs on github.com are read from (`sources::git_github`).
+// Evaluated at compile time: an index out of range fails the build, never a run
+// (omad-36lxn).
+#[allow(clippy::indexing_slicing)]
 pub const GIT_GITHUB_HOSTS: &[&str] = &[GITHUB_HOSTS[1], GITHUB_HOSTS[2]];
 
 /// `parts` end to end, as an array of exactly `N` hosts (checked at compile time).
+// Called only in constants, so an index out of range fails the build (omad-36lxn).
+#[allow(clippy::indexing_slicing)]
 const fn joined<const N: usize>(parts: &[&[&'static str]]) -> [&'static str; N] {
     let mut hosts = [""; N];
     let mut part = 0;

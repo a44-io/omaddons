@@ -368,14 +368,19 @@ fn pinned(base: &str, revision: u32) -> Result<Pinned> {
 pub fn packaging_refusal(error: &Error) -> Option<String> {
     let refused = error.code == ErrorCode::BadArchive
         && matches!(
-            error.details["reason"].as_str(),
+            error
+                .details
+                .get("reason")
+                .and_then(serde_json::Value::as_str),
             Some(PACKAGING_UNSUPPORTED)
         );
     if !refused {
         return None;
     }
-    let named: Vec<&str> = error.details["unsupported"]
-        .as_array()
+    let named: Vec<&str> = error
+        .details
+        .get("unsupported")
+        .and_then(serde_json::Value::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
         .unwrap_or_default();
     Some(named.join("; "))
@@ -615,12 +620,18 @@ fn packaging(
 
 /// `body` with every `from` replaced by `to`, byte for byte (a TOC need not be UTF-8).
 fn replace(body: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    // Nothing to find in an empty `from`: `windows(0)` would panic.
+    if from.is_empty() {
+        return body.to_vec();
+    }
     let mut out = Vec::with_capacity(body.len());
     let mut rest = body;
-    while let Some(at) = rest.windows(from.len()).position(|w| w == from) {
-        out.extend_from_slice(&rest[..at]);
+    while let Some(at) = rest.windows(from.len()).position(|w| w == from)
+        && let Some((before, found)) = rest.split_at_checked(at)
+    {
+        out.extend_from_slice(before);
         out.extend_from_slice(to);
-        rest = &rest[at + from.len()..];
+        rest = found.get(from.len()..).unwrap_or_default();
     }
     out.extend_from_slice(rest);
     out
@@ -1293,6 +1304,8 @@ mod tests {
     fn replace_swaps_every_occurrence_bytewise() {
         assert_eq!(replace(b"a@x@b@x@", b"@x@", b"\xff"), b"a\xffb\xff");
         assert_eq!(replace(b"none", b"@x@", b"y"), b"none");
+        // An empty pattern finds nothing (omad-36lxn: `windows(0)` panicked).
+        assert_eq!(replace(b"none", b"", b"y"), b"none");
         assert_eq!(encode_path("tags/v1 1/!Bug%"), "tags/v1%201/!Bug%25");
     }
 }

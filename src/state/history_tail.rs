@@ -22,6 +22,9 @@
 //! (M4-D50): a skill line leaves `lines` like any other, so the list is kept apart, and
 //! every installed skill stays known however old its line.
 
+// History is read back from disk: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -289,16 +292,32 @@ fn trim(tail: &mut HistoryTail, facts: &[Option<LineFacts>]) {
             .min()
             .unwrap_or(0)
     };
-    let mut held: u64 = tail.lines[start..].iter().map(|l| l.len() as u64 + 1).sum();
-    while held > HISTORY_TAIL_MAX_BYTES && start < tail.lines.len() {
-        held -= tail.lines[start].len() as u64 + 1;
+    let mut held: u64 = tail
+        .lines
+        .get(start..)
+        .unwrap_or_default()
+        .iter()
+        .map(|l| l.len() as u64 + 1)
+        .sum();
+    while held > HISTORY_TAIL_MAX_BYTES
+        && let Some(line) = tail.lines.get(start)
+    {
+        held -= line.len() as u64 + 1;
         start += 1;
     }
     if start == 0 {
         return;
     }
-    let dropped: BTreeSet<RunKey> = facts[..start].iter().flatten().map(|f| f.run).collect();
-    let kept: BTreeSet<RunKey> = facts[start..].iter().flatten().map(|f| f.run).collect();
+    // `facts` are the lines' own, one a line, so both split at `start`; were they not,
+    // nothing is dropped.
+    let (Some((before, after)), Some(cut)) =
+        (facts.split_at_checked(start), tail.lines.get(..start))
+    else {
+        return;
+    };
+    let cut_bytes: u64 = cut.iter().map(|l| l.len() as u64 + 1).sum();
+    let dropped: BTreeSet<RunKey> = before.iter().flatten().map(|f| f.run).collect();
+    let kept: BTreeSet<RunKey> = after.iter().flatten().map(|f| f.run).collect();
     let mut partial: BTreeSet<String> = tail
         .partial
         .iter()
@@ -309,12 +328,9 @@ fn trim(tail: &mut HistoryTail, facts: &[Option<LineFacts>]) {
         .cloned()
         .collect();
     partial.extend(dropped.intersection(&kept).filter_map(|r| run_id(*r)));
-    let newest_dropped = facts[..start].iter().flatten().map(|f| f.at).max();
+    let newest_dropped = before.iter().flatten().map(|f| f.at).max();
     tail.dropped_at = tail.dropped_at.max(newest_dropped);
-    tail.covers.from += tail.lines[..start]
-        .iter()
-        .map(|l| l.len() as u64 + 1)
-        .sum::<u64>();
+    tail.covers.from += cut_bytes;
     tail.lines.drain(..start);
     tail.partial = partial.into_iter().collect();
 }
