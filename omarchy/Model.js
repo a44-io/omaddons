@@ -96,6 +96,8 @@ var undoEffectOf = View.undoEffectOf
 var undoEffect = View.undoEffect
 var undoDirection = View.undoDirection
 var undoBefore = View.undoBefore
+var historyUndid = View.historyUndid
+var historyUndidText = View.historyUndidText
 var historyReason = View.historyReason
 var historyActor = View.historyActor
 var historyRuns = View.historyRuns
@@ -7313,6 +7315,8 @@ if (typeof module !== "undefined") {
     undoEffect: undoEffect,
     undoDirection: undoDirection,
     undoBefore: undoBefore,
+    historyUndid: historyUndid,
+    historyUndidText: historyUndidText,
     historyReason: historyReason,
     historyActor: historyActor,
     historyRuns: historyRuns,

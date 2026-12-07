@@ -44,7 +44,8 @@ const J1_UPDATE = ["the panel opens on two clients behind", "Updates", "Update a
 const J1 = J1_UPDATE.concat(["History answers: the sheet names the addons", "Cancel"])
 const J1F = J1_UPDATE.concat(["History fails: the sheet says what it can", "Cancel"])
 const J4 = ["the panel opens", "History", "the change's page", "its undo, previewed in the plan sheet", "Details, then back",
-  "Yes: the undo applied"]
+  "Yes: the undo applied", "History lists the undo", "the undo's page", "an addon line opens its page, and Back returns",
+  "Redo, previewed"]
 const J6 = ["the panel opens: automatic updates took Foo v2", "History: the update's page", "its undo, previewed in the plan sheet",
   "Yes: the undo applied", "the next automatic check: no update starts", "Updates: Foo v2, passed over",
   "Offer again, previewed in the plan sheet", "Yes: Foo v2 offered again"]

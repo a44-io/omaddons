@@ -209,6 +209,8 @@ const COLOUR_STATES = {
     "the problem's glyph (broken, needs attention) and its severity word (rows, below)",
   "views/HistoryView.qml\tforeground: entry.modelData.state === \"undoable\" || entry.modelData.state === \"redo\" ? root.foreground : root.dim":
     "a change undone, or one undo never reverts, says so in its chips and its why (\"undone\")",
+  "views/ChangePage.qml\tforeground: link.hasCursor ? link.foreground : link.dimColor":
+    "a link's chevron brightens with its line, which wears the cursor's highlight; the line's words and its tooltip say what it opens",
   "views/AddonPage.qml\tforeground: modelData.state === \"undone\" ? root.dim : root.foreground":
     "an undone change's words say \"undone\" (page.change.undone)",
   "views/ErrorPage.qml\tcolor: modelData.own ? root.foreground : root.dim":

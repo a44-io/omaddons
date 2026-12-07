@@ -135,6 +135,10 @@ TestCase {
       function readBackupsDetail(target) { detailReads = detailReads.concat([target]) }
       function clearBackupsDetail() { detailClears++; backupsDetail = null }
       function restoreFolder(addon) { folders = folders.concat([addon]); return "" }
+      // A view's read when it is due (a backup's page asks for Backups', omad-8c50i.66):
+      // every call, by resource.
+      property var dueReads: []
+      function readDue(resource) { dueReads = dueReads.concat([resource]); return true }
 
       property var runs: []
       property var cliRuns: []
@@ -4544,6 +4548,24 @@ TestCase {
     env.data.targets[1].backups = [env.data.targets[1].backups[0]]
     svc.backups = Model.reduceBackups(env)
     verify(findChild(page(), "backupGone").visible)
+  }
+
+  // omad-8c50i.66: a backup's page opened before Backups were read (from History) asks for
+  // them and says nothing until they answer; then it shows the backup, or that it is gone.
+  function test_a_backup_page_opened_before_backups_were_read_waits_for_them() {
+    svc.backups = null
+    view.nowMs = Date.parse("2100-01-01T00:00:00Z")
+    view.openBackup("retail", "01RET00000000000000000000B", "The backup it came from")
+    tryVerify(function() { return svc.dueReads.indexOf("backups") !== -1 }, 2000, "the page asks for Backups")
+    compare(findChild(page(), "backupGone").visible, false)
+    compare(findChild(page(), "pageTitle").visible, false)
+    svc.backups = Model.reduceBackups(backupsEnvelope())
+    verify(findChild(page(), "pageTitle").visible)
+    compare(findChild(page(), "backupGone").visible, false)
+    // Read, and no such backup: it is gone.
+    view.pop()
+    view.openBackup("retail", "01RET0000000000000000000ZZ", "The backup it came from")
+    tryVerify(function() { return findChild(page(), "backupGone").visible }, 2000, "a backup Backups does not list is gone")
   }
 
   // bmcx.4: the card states the undo data `status -v` measured; past the cleanup rules

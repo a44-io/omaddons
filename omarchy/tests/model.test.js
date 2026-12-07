@@ -7357,7 +7357,7 @@ describe("History", () => {
       ["a_backup_is_fixed", "backup", ["Backed up the settings", "fixed", "Nothing to undo. To remove the backup, delete it in Backups."]],
       ["an_export_is_fixed", "export", ["Saved the addon list", "fixed", "Nothing to undo: saving the addon list changed no addon."]],
       ["a_dismissal_is_fixed", "dismiss", ["Marked Lua errors as seen", "fixed", "Marking errors as seen can't be undone."]],
-      ["the_undo_stands_so_it_redoes", "undo", ["Undid the removal", "redo", ""]],
+      ["the_undo_stands_so_it_redoes", "undo", ["Undid removing Bar", "redo", ""]],
       ["the_update_of_two_clients", "update", ["Updated 2 addons", "undoable", ""]],
     ], (kind) => { const r = byKind(kind); return [r.title, r.state, r.why] })
     table([
@@ -7376,11 +7376,162 @@ describe("History", () => {
       plan: null, targets: [{ id: "retail", key: "K" }], items: [], restoredFrom: "" })
     const entries = [line("C", "undo", "B"), line("B", "undo", "A"), line("A", "update")]
     expect(M.historyStanding(entries)).toEqual({ C: true, B: false, A: true })
-    const states = M.historyRuns({ entries }, []).map((r) => [r.tx, r.state])
-    expect(states).toEqual([["C", "redo"], ["B", "undone"], ["A", "undoable"]])
+    // C redid the update: undoing it undoes the update again (omad-8c50i.66, the chain).
+    const states = M.historyRuns({ entries }, []).map((r) => [r.tx, r.title, r.state, (M.historyUndo(r, "") || {}).label || null])
+    expect(states).toEqual([["C", "Redid the update", "undoable", "Undo the update"], ["B", "Undid the update", "undone", null],
+      ["A", "Updated addons", "undoable", "Undo the update"]])
     // A line from before runs: nothing to name, so undo it from a terminal.
     const old = M.historyRuns({ entries: [Object.assign(line("D", "update"), { run: null })] }, [])[0]
     expect([old.state, old.why, M.historyUndo(old, "")]).toEqual(["old", "Made by an older omaddons, before changes were grouped: undo it from a terminal.", null])
+  })
+
+  // omad-8c50i.66: an undo's row and page, kind by kind, over synthetic lines: the change
+  // (O), its undo (U), the undo of that undo (R, a redo) and the redo's undo (X). Each case
+  // is [the row's title, the page's lines, its one-client button, the undo's label].
+  const chainLine = (tx, kind, reverts, items, target) => ({ tx, run: tx + "R", kind, at: "2026-11-01T00:00:00Z", actor: "widget",
+    reason: null, reverts: reverts || null, plan: "P", targets: [{ id: target || "retail", key: "K" + (target || "retail") }],
+    items: items || [], restoredFrom: "", backup: null })
+  const chainItem = (addon, change, from, to, extra) => Object.assign({ addon, change, folders: 1, moved: 1, from: from || null,
+    to: to || null, skipsMarked: [], skipsCleared: [] }, extra || {})
+  const pageOf = (entries, tx) => {
+    const h = { entries }
+    const run = M.historyRuns(h, [{ id: "retail", displayName: "Retail" }]).find((r) => r.tx === tx)
+    const page = M.historyPage(h, run.key, [{ id: "retail", displayName: "Retail" }], NOW)
+    return [run.title, page.lines.map((l) => l.text), page.undos.map((u) => u.text), (M.historyUndo(run, "") || {}).label || null]
+  }
+  // Each kind: its original line's kind and item, and what its undo line records.
+  const KINDS = {
+    install: ["install", chainItem("BugSack", "installed", null, "v12.1.10"), chainItem("BugSack", "reverted", "v12.1.10", null)],
+    remove: ["remove", chainItem("Bar", "removed", "v2", null), chainItem("Bar", "reverted", null, "v2")],
+    update: ["update", chainItem("Foo", "updated", "v1", "v2"), chainItem("Foo", "reverted", "v2", "v1")],
+    adopt: ["adopt", chainItem("DBM", "adopted", null, "12.1.15", { moved: 0 }), chainItem("DBM", "reverted", "12.1.15", null, { moved: 0 })],
+    pin: ["pin", chainItem("BugGrabber", "pinned", "v1", "v1", { moved: 0 }), chainItem("BugGrabber", "reverted", "v1", "v1", { moved: 0 })],
+    unpin: ["pin", chainItem("BugGrabber", "unpinned", "v1", "v1", { moved: 0 }), chainItem("BugGrabber", "reverted", "v1", "v1", { moved: 0 })],
+    skip: ["skip", chainItem("Foo", "skip_marked", "v1", "v1", { moved: 0, skipsMarked: ["v2"] }), chainItem("Foo", "reverted", "v1", "v1", { moved: 0 })],
+    offer: ["skip", chainItem("Foo", "skip_cleared", "v1", "v1", { moved: 0, skipsCleared: ["v2"] }), chainItem("Foo", "reverted", "v1", "v1", { moved: 0 })],
+    files: ["update", chainItem("Foo", "reinstalled", "v1", "v1"), chainItem("Foo", "reverted", "v1", "v1")],
+    settings: ["restore", chainItem("Foo", "settings_restored", null, null, { moved: 0 }), chainItem("Foo", "reverted", null, null, { moved: 0 })],
+    whole: ["restore", chainItem(null, "settings_restored", null, null, { moved: 0 }), chainItem(null, "reverted", null, null, { moved: 0 })],
+    list: ["sync", chainItem("Foo", "installed", null, "v1"), chainItem("Foo", "reverted", "v1", null)],
+  }
+  const undoOf = (kind) => [chainLine("U", "undo", "O", [KINDS[kind][2]]), chainLine("O", KINDS[kind][0], null, [KINDS[kind][1]])]
+
+  test.each([
+    ["install", ["Undid installing BugSack", ["Removed BugSack v12.1.10"], ["Redo installing BugSack"], "Redo installing BugSack"]],
+    ["remove", ["Undid removing Bar", ["Put back Bar v2"], ["Redo removing Bar"], "Redo removing Bar"]],
+    ["update", ["Undid updating Foo", ["Took Foo from v2 back to v1"], ["Redo updating Foo"], "Redo updating Foo"]],
+    ["adopt", ["Undid taking over DBM", ["Stopped managing DBM"], ["Redo taking over DBM"], "Redo taking over DBM"]],
+    ["pin", ["Undid pinning BugGrabber", ["Unpinned BugGrabber"], ["Redo pinning BugGrabber"], "Redo pinning BugGrabber"]],
+    ["unpin", ["Undid unpinning BugGrabber", ["Pinned BugGrabber again"], ["Redo unpinning BugGrabber"], "Redo unpinning BugGrabber"]],
+    ["skip", ["Undid skipping a release of Foo", ["Offered Foo v2 again"], ["Redo skipping a release of Foo"], "Redo skipping a release of Foo"]],
+    ["offer", ["Undid offering a release of Foo again", ["Skipped Foo v2 again"], ["Redo offering a release of Foo again"],
+      "Redo offering a release of Foo again"]],
+    ["files", ["Undid repairing Foo's files", ["Put back Foo's files as they were"], ["Redo repairing Foo's files"], "Redo repairing Foo's files"]],
+    ["settings", ["Undid restoring Foo's settings", ["Put back Foo's settings as they were"], ["Redo restoring Foo's settings"],
+      "Redo restoring Foo's settings"]],
+    ["whole", ["Undid restoring the settings", ["Put every setting back as it was"], ["Redo restoring the settings"], "Redo restoring the settings"]],
+    ["list", ["Undid matching your addon list", ["Removed Foo v1"], ["Redo matching your addon list"], "Redo matching your addon list"]],
+  ])("an undo's page, kind by kind: %s", (kind, expected) => {
+    expect(pageOf(undoOf(kind), "U")).toEqual(expected)
+  })
+
+  test.each([
+    ["install", ["Redid installing BugSack", ["Put back BugSack v12.1.10"], ["Undo installing BugSack"], "Undo installing BugSack"]],
+    ["remove", ["Redid removing Bar", ["Removed Bar v2"], ["Undo removing Bar"], "Undo removing Bar"]],
+    ["update", ["Redid updating Foo", ["Took Foo from v1 back to v2"], ["Undo updating Foo"], "Undo updating Foo"]],
+    ["adopt", ["Redid taking over DBM", ["Took over DBM again"], ["Undo taking over DBM"], "Undo taking over DBM"]],
+    ["unpin", ["Redid unpinning BugGrabber", ["Unpinned BugGrabber"], ["Undo unpinning BugGrabber"], "Undo unpinning BugGrabber"]],
+  ])("a redo's page makes the change again, and its undo undoes it again: %s", (kind, expected) => {
+    // R undoes U, which undid O: R makes O's change again (its own versions are R's).
+    const [own] = [KINDS[kind][1]]
+    const redoItem = Object.assign({}, own, { change: "reverted" })
+    const entries = [chainLine("R", "undo", "U", [redoItem])].concat(undoOf(kind))
+    expect(pageOf(entries, "R")).toEqual(expected)
+  })
+
+  test("the undo of a redo undoes the change again, and History reads the chain newest first", () => {
+    const bug = KINDS.install
+    const entries = [chainLine("X", "undo", "R", [bug[2]]), chainLine("R", "undo", "U", [Object.assign({}, bug[1], { change: "reverted" })])]
+      .concat(undoOf("install"))
+    // X undid R, so U's undo stands again (historyStanding): both offer the redo.
+    expect(M.historyRuns({ entries }, []).map((r) => [r.title, r.state])).toEqual([
+      ["Undid installing BugSack", "redo"], ["Redid installing BugSack", "undone"], ["Undid installing BugSack", "redo"],
+      ["Installed BugSack", "undone"]])
+    expect(pageOf(entries, "X")).toEqual(["Undid installing BugSack", ["Removed BugSack v12.1.10"], ["Redo installing BugSack"],
+      "Redo installing BugSack"])
+  })
+
+  test.each([
+    // The original not read: the line's own versions, where a folder moved.
+    ["undo_of_an_install", "U", () => [chainLine("U", "undo", "O", [KINDS.install[2]])],
+      ["Undid a change", ["Removed BugSack v12.1.10"], ["Redo the change"], "Redo the change"]],
+    ["undo_of_a_removal", "U", () => [chainLine("U", "undo", "O", [KINDS.remove[2]])],
+      ["Undid a change", ["Put back Bar v2"], ["Redo the change"], "Redo the change"]],
+    ["undo_of_an_update", "U", () => [chainLine("U", "undo", "O", [KINDS.update[2]])],
+      ["Undid a change", ["Took Foo from v2 back to v1"], ["Redo the change"], "Redo the change"]],
+    // A take-over's undo moved no folder: it says no more than that.
+    ["undo_of_a_take_over", "U", () => [chainLine("U", "undo", "O", [KINDS.adopt[2]])],
+      ["Undid a change", ["Put DBM back as it was"], ["Redo the change"], "Redo the change"]],
+    // A redo whose original is not read: its undo undoes it again.
+    ["redo", "R", () => [chainLine("R", "undo", "U", [Object.assign({}, KINDS.install[1], { change: "reverted" })]),
+      chainLine("U", "undo", "O", [KINDS.install[2]])],
+      ["Redid a change", ["Put back BugSack v12.1.10"], ["Undo the change"], "Undo the change"]],
+  ])("an undo whose original History does not hold: %s", (_, tx, entries, expected) => {
+    expect(pageOf(entries(), tx)).toEqual(expected)
+  })
+
+  test("an undo of two clients counts its addons over both, and a reason shows under the meta", () => {
+    const two = [chainItem("Bar", "updated", "v1", "v2"), chainItem("Foo", "updated", "v1", "v2")]
+    const back = [chainItem("Bar", "reverted", "v2", "v1"), chainItem("Foo", "reverted", "v2", "v1")]
+    const entries = [Object.assign(chainLine("U1", "undo", "O1", back, "retail"), { run: "UR", actor: "agent", reason: "Foo broke" }),
+      Object.assign(chainLine("U2", "undo", "O2", back, "era"), { run: "UR", actor: "agent", reason: "Foo broke" }),
+      Object.assign(chainLine("O1", "update", null, two, "retail"), { run: "OR" }), Object.assign(chainLine("O2", "update", null, two, "era"), { run: "OR" })]
+    const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+    const run = M.historyRuns({ entries }, targets)[0]
+    const page = M.historyPage({ entries }, run.key, targets, NOW)
+    expect([run.title, page.meta.replace(/^.* · /, ""), page.notes, page.undos.map((u) => u.text), M.historyUndo(run, "").label]).toEqual([
+      "Undid updating 2 addons", "an agent", ["“Foo broke”"], ["Redo all of it", "Redo on Retail only", "Redo on Classic Era only"],
+      "Redo updating 2 addons"])
+    expect(page.lines.map((l) => l.text)).toEqual(["Retail", "Took Bar from v2 back to v1", "Took Foo from v2 back to v1",
+      "Classic Era", "Took Bar from v2 back to v1", "Took Foo from v2 back to v1"])
+    // No "Made from what you approved in the panel." on a change from a plan.
+    expect(M.COPY["history.page.plan"]).toBeUndefined()
+  })
+
+  test("the everyday scene's undo of the removal of Bar: its page", () => {
+    const undo = byKind("undo")
+    const page = M.historyPage(history(), undo.key, [], soon())
+    expect([page.title, page.lines.map((l) => l.text), page.notes, page.undos.map((u) => u.text)]).toEqual([
+      "Undid removing Bar", ["Put back Bar v2"], [], ["Redo removing Bar"]])
+    expect(page.meta).toMatch(/ · you, in a terminal$/)
+    expect(page.items[0].open).toBe("Open Bar's page (Enter)")
+    // Its button's preview, in .65's sheet: the redo removes Bar again.
+    const sheet = M.confirmSheet("undo", fixture("history-redo-remove-preview"), CONTEXT, [{ id: "retail", displayName: "Retail" }], history())
+    expect([sheet.title, sheet.lead, sheet.confirmLabel]).toEqual(["Redo removing Bar?", "This removes Bar v2 from Retail.", "Remove Bar"])
+  })
+
+  // The binary's History after the panel undid the update (journey J4's steps 6 to 9).
+  test("after the undo of the update: its row, its page, and its redo previewed", () => {
+    const after = M.reduceHistory(fixture("history-after-undo"))
+    const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+    const rows = M.historyRows(after, "", targets, { nowMs: soon() })
+    const update = rows.find((r) => r.kind === "update")
+    expect([rows[0].title, rows[0].state, update.title, update.chips.map((c) => c.text)]).toEqual([
+      "Undid updating 2 addons", "redo", "Updated 2 addons", ["Classic Era", "Retail", "undone"]])
+    const page = M.historyPage(after, rows[0].key, targets, soon())
+    expect([page.title, page.meta, page.notes, page.undos.map((u) => u.text)]).toEqual(["Undid updating 2 addons",
+      "30 min ago · you, in the panel", [], ["Redo all of it", "Redo on Retail only", "Redo on Classic Era only"]])
+    expect(page.lines.map((l) => l.text)).toEqual(["Retail", "Took Bar from v2 back to v1", "Took Foo from v2 back to v1",
+      "Classic Era", "Took Bar from v2 back to v1", "Took Foo from v2 back to v1"])
+    expect(M.historyUndo(M.historyRuns(after, targets)[0], "").label).toBe("Redo updating 2 addons")
+    const sheet = M.confirmSheet("undo", fixture("history-redo-preview"), CONTEXT, targets, after)
+    expect([sheet.title, sheet.lead, sheet.confirmLabel]).toEqual(["Redo updating 2 addons?",
+      "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the undo.", "Take 2 addons back"])
+  })
+
+  test("the reference card: Enter on a change's page opens the cursored addon's page or the backup it came from", () => {
+    const row = M.KEYMAP.find((r) => r.context === "page" && r.action === "enter")
+    expect(row.label).toContain("on a change's page the cursored addon's page or the backup it came from,")
   })
 
   test("the rows: day headings, clients under All, the addons once, who and why", () => {
@@ -7402,7 +7553,7 @@ describe("History", () => {
     // Undo where it can: the cursored row's action; none on an undone or fixed one.
     expect(rows.map((r) => [r.title, r.actions.map((a) => a.name)]).slice(0, 7)).toEqual([
       ["Restored the settings", ["undo"]], ["Removed Foo", ["undo"]], ["Changed a setting", []], ["Backed up the settings", []],
-      ["Undid the removal", ["undo"]], ["Removed Bar", []], ["Updated 2 addons", ["undo"]]])
+      ["Undid removing Bar", ["undo"]], ["Removed Bar", []], ["Updated 2 addons", ["undo"]]])
   })
 
   test("the scope keeps its own changes, and the filter matches what a row says", () => {
@@ -7421,9 +7572,13 @@ describe("History", () => {
 
   test("undo names the run, whole or on one client, and previews first", () => {
     const update = byKind("update")
-    expect(M.historyUndo(update, "")).toEqual({ template: "undo_run", slots: { run: update.run }, label: "Undo: Updated 2 addons" })
-    expect(M.historyUndo(update, "era")).toEqual({ template: "undo_run_target", slots: { run: update.run, target: "era" }, label: "Undo: Updated 2 addons" })
-    expect(M.historyUndo(byKind("undo"), "").label).toBe("Redo: Undid the removal")
+    // Its label is the sheet's question without the "?" (omad-8c50i.66).
+    expect(M.historyUndo(update, "")).toEqual({ template: "undo_run", slots: { run: update.run }, label: "Undo updating 2 addons" })
+    expect(M.historyUndo(update, "era")).toEqual({ template: "undo_run_target", slots: { run: update.run, target: "era" }, label: "Undo updating 2 addons" })
+    expect(M.historyUndo(byKind("undo"), "").label).toBe("Redo removing Bar")
+    // {what} keeps the 90-character cap.
+    const long = Object.assign({}, update, { what: "x".repeat(120) })
+    expect(M.historyUndo(long, "").label).toBe("Undo " + "x".repeat(89) + "…")
     expect([M.historyUndo(byTitle("Removed Bar"), ""), M.historyUndo(byKind("config"), "")]).toEqual([null, null])
     // Its real run is refused: Yes applies the preview's plan.
     expect(reasonOf(() => M.buildArgv("undo_run", { run: update.run }, opts()))).toBe("preview_required")
@@ -7442,7 +7597,11 @@ describe("History", () => {
   test("a change's page: each client's addons, and an undo for all of it and per client", () => {
     const update = byKind("update")
     const page = M.historyPage(history(), update.key, [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }], soon())
-    expect(page.header).toBe("Updated 2 addons · 30 min ago · you, in the panel")
+    // Its title alone, then when and by whom (omad-8c50i.66).
+    expect([page.title, page.meta, page.header]).toEqual(["Updated 2 addons", "30 min ago · you, in the panel", undefined])
+    // Each addon's line links to its page, and says so.
+    expect(page.items.map((i) => i.open)).toEqual(["Open Bar's page (Enter)", "Open Foo's page (Enter)", "Open Bar's page (Enter)",
+      "Open Foo's page (Enter)"])
     expect(page.lines.map((l) => [l.kind, l.text])).toEqual([
       ["client", "Classic Era"], ["item", "Updated Bar v1 → v2"], ["item", "Updated Foo v1 → v2"],
       ["client", "Retail"], ["item", "Updated Bar v1 → v2"], ["item", "Updated Foo v1 → v2"]])
@@ -7453,11 +7612,13 @@ describe("History", () => {
     const removal = M.historyPage(history(), byTitle("Removed Bar").key, [], soon())
     expect([removal.lines.map((l) => l.text), removal.undos, removal.why]).toEqual([["Removed Bar v2"], [], "It was already undone."])
     expect(removal.notes).toEqual(["“Bar conflicts with ElvUI”"])
-    // A whole restore: every setting, and the backup it came from, which its last line
-    // shows in Backups.
+    // A whole restore: every setting, a line that opens nothing, and the backup it came
+    // from, whose page its last line opens; one client's button says the undo's label.
     const restore = M.historyPage(history(), byKind("restore").key, [], soon())
-    expect([restore.lines.map((l) => l.text), restore.undos.map((u) => u.text)]).toEqual([["Restored every setting"], ["Undo"]])
-    expect(restore.backup).toEqual({ id: history().entries[0].restoredFrom, target: "retail" })
+    expect([restore.lines.map((l) => [l.kind, l.text]), restore.items, restore.undos.map((u) => u.text)])
+      .toEqual([[["plain", "Restored every setting"]], [], ["Undo restoring the settings"]])
+    expect(restore.backup).toEqual({ id: history().entries[0].restoredFrom, target: "retail", text: "The backup it came from",
+      open: "Open the backup's page (Enter)" })
     const config = M.historyPage(history(), byKind("config").key, [], soon())
     expect([config.lines, config.undos.length, config.why]).toEqual([[], 0, "Undo doesn't change a setting back. Change it again in Settings."])
     expect(M.historyPage(history(), "run:nosuch", [], soon())).toBeNull()
@@ -7475,6 +7636,8 @@ describe("History", () => {
     widget: ["Undo doesn't install or remove the bar widget. Do it again from a terminal.", true],
     skill: ["Undo doesn't remove the agent guide. Delete its skill folder to remove it.", true],
   }
+  // A backup line's chevron tooltip (omad-8c50i.66).
+  const OPEN_BACKUP = "Open the backup's page (Enter)"
   // One line of `kind` in a run of its own, as reduceHistory gives it.
   const fixedLine = (tx, kind, targets, backup) => ({ tx, run: tx + "R", kind, at: "2026-11-01T00:00:00Z", actor: "human", reason: null,
     reverts: null, plan: null, targets: targets || [], items: [], restoredFrom: "", backup: backup || null })
@@ -7515,13 +7678,13 @@ describe("History", () => {
       const run = byKind("backup")
       const id = history().entries.find((e) => e.kind === "backup").backup.id
       expect(facts(of(history(), run.key))).toEqual(["", backupWhy,
-        [{ id, target: "retail", client: "Retail", text: "The backup it made: Enter on this line shows it in Backups." }], 0])
+        [{ id, target: "retail", client: "Retail", text: "The backup it made", open: OPEN_BACKUP }], 0])
     } else if (scene === "two") {
       const two = { entries: [fixedLine("A", "backup", [{ id: "retail", key: "K1" }], { id: "B1", kind: "manual" }),
         Object.assign(fixedLine("A2", "backup", [{ id: "era", key: "K2" }], { id: "B2", kind: "manual" }), { run: "AR" })] }
       expect(facts(of(two, "run:AR"))).toEqual(["", backupWhy, [
-        { id: "B1", target: "retail", client: "Retail", text: "Retail's backup: Enter on this line shows it in Backups." },
-        { id: "B2", target: "era", client: "Classic Era", text: "Classic Era's backup: Enter on this line shows it in Backups." }], 0])
+        { id: "B1", target: "retail", client: "Retail", text: "Retail's backup", open: OPEN_BACKUP },
+        { id: "B2", target: "era", client: "Classic Era", text: "Classic Era's backup", open: OPEN_BACKUP }], 0])
     } else if (scene === "bare") {
       const bare = { entries: [fixedLine("A", "backup", [{ id: "retail", key: "K1" }])] }
       expect(facts(of(bare, "run:AR"))).toEqual(["", backupWhy, [], 0])
@@ -7546,7 +7709,7 @@ describe("History", () => {
     expect(rows.slice(0, 4).map((r) => [r.kind, r.title, r.detail, r.state])).toEqual([
       ["skip", "Skipped a release of Foo", "Foo v2", "undoable"],
       ["skip", "Offered a release of Foo again", "Foo v2", "undoable"],
-      ["undo", "Undid the update", "Foo v2 → v1", "redo"],
+      ["undo", "Undid updating Foo", "Foo v2 → v1", "redo"],
       ["update", "Updated Foo", "Foo v1 → v2", "undone"]])
     const page = (row) => M.historyPage(skips(), row.key, targets, soon()).lines.map((l) => l.text)
     expect([page(rows[0]), page(rows[1])]).toEqual([["Skipped Foo v2"], ["Offered Foo v2 again"]])
@@ -7583,7 +7746,7 @@ describe("History", () => {
   test("an addon's page lists its newest changes, each opening its change's page", () => {
     const page = M.addonPage({ name: "Bar", history: history(), statusTargets: [], nowMs: soon() })
     expect(page.changes.map((c) => c.text.replace(/ · 30 min ago/, ""))).toEqual([
-      "Undid the removal", "Removed Bar · undone", "Updated 2 addons", "Installed Bar", "Installed Bar"])
+      "Undid removing Bar", "Removed Bar · undone", "Updated 2 addons", "Installed Bar", "Installed Bar"])
     expect(page.changes[0].key).toBe(byKind("undo").key)
     // At most five, and none without History's read.
     expect(M.addonPage({ name: "Foo", history: history(), statusTargets: [], nowMs: soon() }).changes.length).toBe(4)

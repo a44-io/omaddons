@@ -267,15 +267,36 @@ TestCase {
     return frame.current
   }
 
-  // omad-8c50i.64: a backup's page says nothing about undo and links the backup it made:
-  // its page where Backups' read lists it, else Backups on its client, read again.
+  // The window's layout settled, so a click lands where an item is drawn (a page made
+  // again on Back places its lines on the next polish).
+  function laidOut() {
+    verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+  }
+
+  // Answers each running `backup list` (a backup page's -v read, Backups' own) in turn.
+  function answerBackupReads() {
+    for (var round = 0; round < 8; round++) {
+      pending().forEach(function(l) {
+        var w = words(l.command)
+        if (w[0] === "backup" && w[1] === "list")
+          l.process.finish(0, Fixtures.text(w.indexOf("-v") !== -1 ? "history-backups-detail" : "history-backups"), "streamFirst")
+      })
+      wait(15)
+    }
+  }
+
+  // omad-8c50i.64: a backup's page says nothing about undo and links the backup it made,
+  // whose page it opens over the change page (omad-8c50i.66: with Backups not read yet,
+  // that page reads them first).
   function test_a_backups_page_links_the_backup_it_made() {
     var page = pageOf("Backed up the settings")
     verify(!findChild(page, "why").visible, "no sentence about undo")
     compare(findChild(page, "pageUndo_0"), null)
     var line = findChild(page, "madeLine_0")
     verify(line !== null && line.visible, "the backup it made")
-    compare([line.Accessible.role, line.Accessible.name], [Accessible.Link, "The backup it made: Enter on this line shows it in Backups."])
+    compare([line.Accessible.role, line.Accessible.name, line.Accessible.description],
+      [Accessible.Link, "The backup it made", "Open the backup's page (Enter)"])
+    compare(findChild(page, "madeOpen_0").tooltipText, "Open the backup's page (Enter)")
     compare(page.rowCount, 1)
     keyClick("j")
     compare([frame.cursor, frame.cursorActive, line.hasCursor], [0, true, true])
@@ -296,26 +317,86 @@ TestCase {
     tryVerify(function() { return frame.pages.length === 2 }, 2000, "the backup's page, by a click")
     compare(frame.current.backupId, id)
     keyClick("h")
-    // Backups' read not in: Backups on its client, which reads it (after the backup
-    // page's own read, which the reads answer here).
+    // The chevron's click does the same.
+    // The page is made again on Back: its lines placed before the pointer reaches them.
+    laidOut()
+    mouseClick(findChild(frame.current, "madeOpen_0"))
+    tryVerify(function() { return frame.pages.length === 2 }, 2000, "the backup's page, by the chevron")
+    keyClick("h")
+    // Backups' read not in: the backup's page all the same, which reads them and says
+    // nothing meanwhile.
+    var lists = function() {
+      return launched("backup").filter(function(l) { var w = words(l.command); return w[1] === "list" && w.indexOf("-v") === -1 }).length
+    }
+    answerBackupReads()
+    service.backups = null
+    var reads = lists()
+    frame.current.select(0)
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return frame.pages.length === 2 }, 2000, "the backup's page, Backups unread")
+    var backupPage = frame.current
+    compare([frame.view, backupPage.backupId, findChild(backupPage, "backupGone").visible], ["history", id, false])
+    tryVerify(function() { return lists() === reads + 1 }, 2000, "Backups read: " + launchLog())
+    answerBackupReads()
+    tryVerify(function() { return findChild(backupPage, "pageTitle").visible }, 2000, "the backup, once Backups answer")
+    compare(findChild(backupPage, "backupGone").visible, false)
+    keyClick("h")
+    compare(frame.pages.length, 1, "Back returns to the change page")
+  }
+
+  // omad-8c50i.66: an undo's page says what it did, in the past tense, and its one button
+  // is named for the redo it previews, in .65's sheet; Esc applies nothing.
+  function test_an_undos_page_says_what_it_did_and_its_redo_previews() {
+    var page = pageOf("Undid removing Bar")
+    var run = page.page.run.run
+    compare(page.page.lines.map(function(l) { return l.text }), ["Put back Bar v2"])
+    compare([findChild(page, "notes").count, findChild(page, "itemOpen_0").tooltipText], [0, "Open Bar's page (Enter)"])
+    var button = findChild(page, "pageUndo_0")
+    compare(button.text, "Redo removing Bar")
+    button.clicked()
+    var preview = last("undo")
+    verify(preview !== null && preview.command.indexOf("--dry-run") !== -1, launchLog())
+    compare(words(preview.command), ["undo", "--run=" + run])
+    preview.process.finish(0, Fixtures.text("history-redo-remove-preview"), "streamFirst")
+    tryVerify(function() { return frame.confirming }, 2000, "the plan sheet opens")
+    var sheet = findChild(frame, "planSheet")
+    compare([sheet.plan.title, sheet.plan.lead, sheet.plan.confirmLabel], ["Redo removing Bar?", "This removes Bar v2 from Retail.", "Remove Bar"])
+    tryVerify(function() { return sheet.keyItem.activeFocus })
+    keyClick(Qt.Key_Escape)
+    tryVerify(function() { return !frame.confirming })
+    compare(launched("apply").length, 0, "cancelled: nothing applied")
+  }
+
+  // omad-8c50i.66: a whole restore's "Restored every setting" opens nothing; its backup
+  // line opens the backup it came from over the change page, Backups read first when they
+  // are not in, and Back returns to the change page.
+  function test_a_whole_restores_page_opens_the_backup_it_came_from() {
+    var page = pageOf("Restored the settings")
+    compare([findChild(page, "plainLine").visible, findChild(page, "plainLine").text], [true, "Restored every setting"])
+    compare([findChild(page, "itemLine_0"), page.rowCount], [null, 1])
+    var line = findChild(page, "backupLine")
+    compare([line.visible, line.Accessible.name, line.Accessible.role], [true, "The backup it came from", Accessible.Link])
+    compare(findChild(page, "backupOpen").tooltipText, "Open the backup's page (Enter)")
     var lists = function() {
       return launched("backup").filter(function(l) { var w = words(l.command); return w[1] === "list" && w.indexOf("-v") === -1 }).length
     }
     service.backups = null
     var reads = lists()
-    frame.current.select(0)
+    // Only the page on top is made: what it came from, read before the backup's opens.
+    var from = page.page.run.restoredFrom
+    verify(from !== "", "the restore names its backup")
+    keyClick("j")
+    compare([frame.cursor, line.hasCursor], [0, true])
     keyClick(Qt.Key_Return)
-    compare([frame.view, frame.filter, frame.pages.length], ["backups", "retail", 0])
-    // Each backup page's -v read, then Backups' own, answered in turn.
-    for (var round = 0; round < 8; round++) {
-      pending().forEach(function(l) {
-        var w = words(l.command)
-        if (w[0] === "backup" && w[1] === "list")
-          l.process.finish(0, Fixtures.text(w.indexOf("-v") !== -1 ? "history-backups-detail" : "history-backups"), "streamFirst")
-      })
-      wait(15)
-    }
-    compare(lists(), reads + 1, launchLog())
+    tryVerify(function() { return frame.pages.length === 2 }, 2000, "the backup's page")
+    var backupPage = frame.current
+    compare([backupPage.target, backupPage.backupId], ["retail", from])
+    compare(findChild(backupPage, "backupGone").visible, false, "nothing said while Backups are read")
+    tryVerify(function() { return lists() === reads + 1 }, 2000, "Backups read: " + launchLog())
+    answerBackupReads()
+    tryVerify(function() { return findChild(backupPage, "pageTitle").visible }, 2000, "the backup it came from")
+    keyClick("h")
+    compare(frame.pages.length, 1, "Back returns to the change page")
   }
 
   // An export changed nothing to undo: its page says nothing about undo; Ctrl+Z says why.
@@ -346,7 +427,15 @@ TestCase {
     var page = frame.current
     compare(page.changeKey, history.rows[at].key)
     verify(!findChild(frame, "pageWeb").visible, "no Web page on a change page (omad-8c50i.51)")
-    compare(findChild(page, "pageTitle").text.indexOf("Updated 2 addons · "), 0)
+    // Its title alone, then when and by whom (omad-8c50i.66).
+    compare(findChild(page, "pageTitle").text, "Updated 2 addons")
+    verify(/ · you, in the panel$/.test(findChild(page, "pageMeta").text), findChild(page, "pageMeta").text)
+    // Each addon's line is a link that says where it goes.
+    var open = findChild(page, "itemOpen_0")
+    verify(open !== null && open.visible, "the first line's chevron")
+    compare(open.tooltipText, "Open Bar's page (Enter)")
+    var first = findChild(page, "itemLine_0")
+    compare([first.Accessible.role, first.Accessible.description], [Accessible.Link, "Open Bar's page (Enter)"])
     compare(page.page.undos.map(function(u) { return u.text }), ["Undo all of it", "Undo on Classic Era only", "Undo on Retail only"])
     // One client's part: `undo -t <client> --run=<run>`, previewed.
     findChild(page, "pageUndo_1").clicked()

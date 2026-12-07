@@ -181,13 +181,17 @@ function historyItemText(item) {
 }
 
 // What a run did, in one sentence (design doc §2.3): "Updated DBM", "Removed 2 addons",
-// "Undid the update", "Backed up settings".
-function historyTitle(kind, items, revertedKind) {
+// "Undid installing BugSack", "Redid installing BugSack", "Backed up settings". `undid`,
+// for an undo, is historyUndid's: what it undid ("" when History does not hold it) and
+// whether it made that change again (omad-8c50i.66).
+function historyTitle(kind, items, undid) {
   var addons = []
   for (var i = 0; i < items.length; i++) if (items[i].addon && addons.indexOf(items[i].addon) === -1) addons.push(items[i].addon)
   var slots = { "n": addons.length, "addon": addons.length === 1 ? addons[0] : "", "owner": addons.length === 1 ? possessive(addons[0]) : "" }
   if (kind === "undo") {
-    return revertedKind ? copy("history.title.undo", { "change": changeWord(revertedKind) }) : copy("history.title.undo.unknown")
+    var u = undid && typeof undid === "object" ? undid : { "what": "", "redo": false }
+    if (u.redo) return u.what ? copy("history.title.redo", { "what": u.what }) : copy("history.title.redo.unknown")
+    return u.what ? copy("history.title.undo", { "what": u.what }) : copy("history.title.undo.unknown")
   }
   if (kind === "restore") return addons.length ? copy("history.title.restore.addons", slots) : copy("history.title.restore")
   if (kind === "pin") {
@@ -343,6 +347,43 @@ function undoBefore(kind, items, redo) {
   return copy("sheet.undo.before", { "change": changeWord(kind) })
 }
 
+// What an undo run did (omad-8c50i.66): the change at the end of each of its undo lines'
+// chains (undoOrigin from the line each reverts), named by undoWhat with its addons counted
+// over them all ("updating 2 addons" for the undo of an update on two clients); `what` ""
+// when History does not hold one of them. `redo` is whether `main` made that change again
+// (an odd number of undos before it), so undoing `main` undoes the change again (the redo's
+// own row offers "Undo installing BugSack"); otherwise undoing it redoes the change.
+function historyUndid(history, main, lines) {
+  var undos = (Array.isArray(lines) ? lines : []).filter(function(l) { return l && l.kind === "undo" })
+  var kind = ""
+  var items = []
+  var read = undos.length > 0
+  undos.forEach(function(l) {
+    var origin = undoOrigin(history, historyLine(history, l.reverts))
+    if (!origin.original) {
+      read = false
+      return
+    }
+    if (!kind) kind = origin.original.kind
+    items = items.concat(origin.original.items)
+  })
+  var redo = undoOrigin(history, historyLine(history, main ? main.reverts : "")).redo
+  return { "what": read ? undoWhat(kind, items) : "", "redo": redo }
+}
+
+// One addon's line on an undo's page, in the past tense (omad-8c50i.66): `effect` is what
+// the undo (or the redo) did to it (undoEffect, or undoDirection of the line's own item),
+// `item` the undo line's own, whose versions are what it records.
+function historyUndidText(item, effect) {
+  var addon = str(item.addon)
+  var e = effect && typeof effect === "object" ? effect : undoEffectOf("as_was")
+  var slots = { "addon": addon, "owner": possessive(addon), "item": historyItemText(item),
+    "from": str(item.from) || e.now, "to": str(item.to) || e.then }
+  // A skip's releases are the reversed line's: the undo line records none of its own.
+  if (e.effect === "skip" || e.effect === "unskip") slots.item = e.versions.length ? addon + " " + e.versions.join(", ") : addon
+  return copy("history.change.undid." + e.effect, slots)
+}
+
 // Why a change was made, quoted, when someone said: an agent's reason is often the only
 // explanation the player gets (bead Considerations). The panel's own is the label of
 // the button pressed ("Update all (bar widget)"), which says no more than "you, in the
@@ -359,18 +400,19 @@ function historyActor(actor) {
 
 // History's runs, newest first: the transactions of one command run together (a line
 // from before runs, alone). Each is `{key, run, tx, kind, at, actor, reason, plan,
-// targets, clients, items, title, state, why, whyOnPage}`: `state` is `undoable`, `redo`
-// (an undo that stands, undone in turn by undoing it), `undone` (nothing of it stands),
-// `fixed` (a backup or a settings change, which undo never reverts) or `old` (no run to
-// name). `why` is what Ctrl+Z says where there is no undo (HISTORY_FIXED_WHY for a fixed
-// one), and `whyOnPage` whether the change's page says it too.
+// targets, clients, items, title, what, state, why, whyOnPage}`: `state` is `undoable`,
+// `redo` (an undo that stands, whose undo makes the change it undid again; a redo's own
+// undo undoes that change again, so a redo is `undoable`, omad-8c50i.66), `undone`
+// (nothing of it stands), `fixed` (a backup or a settings change, which undo never
+// reverts) or `old` (no run to name). `what` names the change its undo undoes or redoes
+// (undoWhat; "" when History does not hold it). `why` is what Ctrl+Z says where there is
+// no undo (HISTORY_FIXED_WHY for a fixed one), and `whyOnPage` whether the change's page
+// says it too.
 // The widget never pre-judges an undo further: a later change on the same folders, or
 // a pruned snapshot, is the CLI's preview to say (bead Considerations).
 function historyRuns(history, statusTargets) {
   var entries = history && Array.isArray(history.entries) ? history.entries : []
   var stands = historyStanding(entries)
-  var byTx = {}
-  for (var e = 0; e < entries.length; e++) byTx[entries[e].tx] = entries[e]
   var groups = {}
   var order = []
   for (var i = 0; i < entries.length; i++) {
@@ -398,8 +440,8 @@ function historyRuns(history, statusTargets) {
     })
     var undoable = lines.filter(function(l) { return HISTORY_FIXED.indexOf(l.kind) === -1 })
     var standing = undoable.filter(function(l) { return stands[l.tx] === true })
-    var state = !undoable.length ? "fixed" : !main.run ? "old" : !standing.length ? "undone" : main.kind === "undo" ? "redo" : "undoable"
-    var reverted = main.kind === "undo" && main.reverts && byTx.hasOwnProperty(main.reverts) ? byTx[main.reverts].kind : ""
+    var undid = main.kind === "undo" ? historyUndid(history, main, lines) : null
+    var state = !undoable.length ? "fixed" : !main.run ? "old" : !standing.length ? "undone" : undid && !undid.redo ? "redo" : "undoable"
     var why = ""
     var whyOnPage = true
     if (state === "fixed") {
@@ -412,7 +454,8 @@ function historyRuns(history, statusTargets) {
     return {
       "key": key, "run": main.run, "tx": main.tx, "kind": main.kind, "at": main.at, "actor": main.actor,
       "reason": main.reason, "plan": main.plan, "targets": targets, "clients": clients, "items": items,
-      "title": historyTitle(main.kind, items, reverted), "state": state, "why": why, "whyOnPage": why !== "" && whyOnPage,
+      "title": historyTitle(main.kind, items, undid), "what": undid ? undid.what : undoWhat(main.kind, items),
+      "state": state, "why": why, "whyOnPage": why !== "" && whyOnPage,
       "restoredFrom": main.kind === "restore" ? str(main.restoredFrom) : ""
     }
   })
@@ -467,10 +510,16 @@ function whenText(iso, nowMs) {
 
 // The undo of a run as a request for Service.run: the whole run, or (with `target`) its
 // transaction on that client alone; null for a run nothing of which can be undone.
+// Its label names the change as the plan sheet's question does, without the "?" ("Undo
+// installing BugSack", "Redo removing Bar", "Redo the change"; omad-8c50i.66): the
+// activity bar shows it while the undo previews, and History records it as the reason.
 function historyUndo(run, target) {
   if (!run || !run.run || (run.state !== "undoable" && run.state !== "redo")) return null
-  var title = run.title.length > 90 ? run.title.slice(0, 89) + "…" : run.title
-  var label = copy(run.state === "redo" ? "history.redo.label" : "history.undo.label", { "title": title })
+  var what = str(run.what)
+  if (what.length > 90) what = what.slice(0, 89) + "…"
+  var redo = run.state === "redo"
+  var label = what !== "" ? copy(redo ? "history.redo.label" : "history.undo.label", { "what": what })
+    : copy(redo ? "history.redo.label.unknown" : "history.undo.label.unknown")
   if (target) {
     return { "template": "undo_run_target", "slots": { "run": run.run, "target": str(target) }, "label": label }
   }
@@ -535,14 +584,15 @@ function historyCount(history, filter, statusTargets, query, nowMs) {
   return { "shown": shown, "total": total, "text": copy("installed.count", { "shown": shown, "total": total }), "none": total > 0 && shown === 0 }
 }
 
-// A change's page (design doc §2.4, Enter in History): what it did, when and by whom,
-// why when a reason was given, the plan it applied, then each client's addons, one line
-// each (`lines`, `{kind: "client"|"item", text, addon, target}`, the items cursorable
-// for their addon's page), and its undo: the whole run, and with several clients each
-// client's alone; or why it cannot be undone (`why`, said on the page where the run's
-// `whyOnPage`; `undoWhy`, what Ctrl+Z says). A backup's page links each backup it made
-// (`made`, `{id, target, client, text}` in its clients' order, omad-8c50i.64). Null when
-// `key` names no run read.
+// A change's page (design doc §2.4, Enter in History): what it did (`title`), when and by
+// whom (`meta`), why when a reason was given (`notes`), then each client's addons, one line
+// each (`lines`, `{kind: "client"|"item", text, addon, target}`; `items`, those that name
+// an addon, each a link to its page), and its undo: the whole run, and with several
+// clients each client's alone; or why it cannot be undone (`why`, said on the page where
+// the run's `whyOnPage`; `undoWhy`, what Ctrl+Z says). An undo's lines say what it did to
+// each addon, in the past tense (omad-8c50i.66). A restore's page links the backup it came
+// from (`backup`), and a backup's each backup it made (`made`, `{id, target, client,
+// text}` in its clients' order, omad-8c50i.64). Null when `key` names no run read.
 function historyPage(history, key, statusTargets, nowMs) {
   var runs = historyRuns(history, statusTargets)
   var run = null
@@ -556,14 +606,31 @@ function historyPage(history, key, statusTargets, nowMs) {
       return (run.run ? e.run === run.run : e.tx === run.tx) && e.targets.some(function(t) { return t.id === id })
     })
     var changed = []
-    mine.forEach(function(e) { e.items.forEach(function(item) { changed.push(item) }) })
+    mine.forEach(function(e) {
+      // An undo line's change at the end of its chain, whose items say what it did.
+      var origin = e.kind === "undo" ? undoOrigin(history, historyLine(history, e.reverts)) : null
+      e.items.forEach(function(item) { changed.push({ "item": item, "origin": origin }) })
+    })
     if (run.targets.length > 1 || changed.length === 0) lines.push({ "kind": "client", "text": run.clients[at], "addon": "", "target": id })
-    changed.forEach(function(item) {
-      // A whole `WTF/` names no addon: its own words ("Restored every setting").
-      var id2 = (item.addon ? "history.change." : "history.change.whole.") + item.change
-      var cleared = Array.isArray(item.skipsCleared) ? item.skipsCleared.join(", ") : ""
-      var text = COPY.hasOwnProperty(id2) ? copy(id2, { "item": historyItemText(item), "cleared": cleared }) : historyItemText(item)
-      var line = { "kind": "item", "text": text, "addon": str(item.addon), "target": id, "index": items.length }
+    changed.forEach(function(c) {
+      var item = c.item
+      var text
+      if (c.origin && item.addon) {
+        var original = c.origin.original
+        var match = original ? original.items.filter(function(o) { return asciiLower(str(o.addon)) === asciiLower(str(item.addon)) })[0] : null
+        text = historyUndidText(item, match ? undoEffect(match, c.origin.redo) : undoDirection(item))
+      } else {
+        // A whole `WTF/` names no addon: its own words ("Restored every setting").
+        var id2 = (item.addon ? "history.change." : "history.change.whole.") + item.change
+        var cleared = Array.isArray(item.skipsCleared) ? item.skipsCleared.join(", ") : ""
+        text = COPY.hasOwnProperty(id2) ? copy(id2, { "item": historyItemText(item), "cleared": cleared }) : historyItemText(item)
+      }
+      if (!item.addon) {
+        lines.push({ "kind": "plain", "text": text, "addon": "", "target": id })
+        return
+      }
+      var line = { "kind": "item", "text": text, "addon": str(item.addon), "target": id, "index": items.length,
+        "open": withKey(copy("history.page.open_addon", { "owner": possessive(str(item.addon)) }), "enter", "page") }
       items.push(line)
       lines.push(line)
     })
@@ -571,8 +638,9 @@ function historyPage(history, key, statusTargets, nowMs) {
   var undos = []
   var whole = historyUndo(run, "")
   if (whole) {
-    undos.push({ "name": "undo", "text": copy(run.targets.length > 1 ? (run.state === "redo" ? "history.page.redo_all" : "history.page.undo_all")
-      : (run.state === "redo" ? "history.action.redo" : "history.action.undo")), "request": whole })
+    // One client: the button says the undo's label ("Undo installing BugSack").
+    undos.push({ "name": "undo", "text": run.targets.length > 1 ? copy(run.state === "redo" ? "history.page.redo_all" : "history.page.undo_all")
+      : whole.label, "request": whole })
     if (run.targets.length > 1) {
       run.targets.forEach(function(id, at) {
         undos.push({ "name": "undo_" + id, "text": copy(run.state === "redo" ? "history.page.redo_on" : "history.page.undo_on",
@@ -580,13 +648,13 @@ function historyPage(history, key, statusTargets, nowMs) {
       })
     }
   }
-  var header = [run.title, whenText(run.at, nowMs), historyActor(run.actor)].filter(function(p) { return p !== "" }).join(" · ")
+  var meta = [whenText(run.at, nowMs), historyActor(run.actor)].filter(function(p) { return p !== "" }).join(" · ")
   var notes = []
   var reason = historyReason(run)
   if (reason) notes.push(reason)
-  if (run.plan) notes.push(copy("history.page.plan"))
-  // A restore's backup, which its page's last line links to (the Backups view).
-  var backup = run.restoredFrom ? { "id": run.restoredFrom, "target": run.targets.length ? run.targets[0] : "" } : null
+  // A restore's backup, which its page's last line opens.
+  var backup = run.restoredFrom ? { "id": run.restoredFrom, "target": run.targets.length ? run.targets[0] : "",
+    "text": copy("history.page.backup"), "open": withKey(copy("history.page.backup.open"), "enter", "page") } : null
   // A backup's: each it made, by its line's note (none on a line from before the note).
   // Other runs' backup lines (the one before an update) are their undo's to put back.
   var made = []
@@ -601,9 +669,10 @@ function historyPage(history, key, statusTargets, nowMs) {
     })
     made.forEach(function(m) {
       m.text = made.length > 1 ? copy("history.page.backup_made_on", { "owner": possessive(m.client) }) : copy("history.page.backup_made")
+      m.open = withKey(copy("history.page.backup.open"), "enter", "page")
     })
   }
-  return { "key": run.key, "run": run, "title": run.title, "header": header, "notes": notes, "lines": lines, "items": items,
+  return { "key": run.key, "run": run, "title": run.title, "meta": meta, "notes": notes, "lines": lines, "items": items,
     "undos": undos, "why": run.whyOnPage ? run.why : "", "undoWhy": run.why, "state": run.state, "backup": backup, "made": made }
 }
 
@@ -714,7 +783,7 @@ var KEYMAP = [
   { "keys": ["x"], "context": "backups", "action": "remove", "label": "delete this backup, after a confirmation", "hint": "x", "nothing": "Nothing to remove here" },
   { "keys": ["Enter", "Space"], "context": "history", "action": "enter", "label": "open the change's page: what it did on each client, and its undo", "hint": "Enter" },
   { "keys": ["/"], "context": "history", "action": "filter", "label": "filter the changes by addon, client, who or reason", "hint": "/", "nothing": "Nothing to filter here" },
-  { "keys": ["Enter", "Space"], "context": "page", "action": "enter", "label": "run the page's main action: a problem's fix, on an addon page the client line's repair, update or install (on a release note, show all of it or fold it), on a change's page the cursored addon's page, on an error page the first way back from the change before it (Go back), or on a backup's page the cursored addon's settings back", "hint": "Enter" },
+  { "keys": ["Enter", "Space"], "context": "page", "action": "enter", "label": "run the page's main action: a problem's fix, on an addon page the client line's repair, update or install (on a release note, show all of it or fold it), on a change's page the cursored addon's page or the backup it came from, on an error page the first way back from the change before it (Go back), or on a backup's page the cursored addon's settings back", "hint": "Enter" },
   { "keys": ["u"], "context": "page", "action": "update", "label": "update the addon, when one is waiting (on an addon page, on the client line)", "hint": "u", "nothing": "Nothing to update here" },
   { "keys": ["i"], "context": "page", "action": "install", "label": "an addon page: install it on the client line's client", "hint": "i", "nothing": "Nothing to install here" },
   { "keys": ["x"], "context": "page", "action": "remove", "label": "remove the addon from the client line's client, or delete a backup's page's backup, after a confirmation", "hint": "x", "nothing": "Nothing to remove here" },

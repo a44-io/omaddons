@@ -7,15 +7,18 @@ import "../ui"
 import "../Model.js" as Model
 
 // A change's page (1n2p.30, design doc §2.4), pushed from History by Enter: what the
-// change did, when, by whom and why; the plan it was applied from; each client's addons,
-// one line each (Model.historyPage); and its undo: all of it, and with several clients
-// each client's alone, previewed in the plan sheet first. A change undo never reverts,
-// or one already undone, says why instead, except a backup's and an export's, which
-// changed nothing to undo (omad-8c50i.64). The addon lines take the cursor: Enter opens
-// that addon's page; on a restore the backup line shows the backup in Backups; on a
-// backup each backup it made is a line that opens that backup's page. Ctrl+Z undoes the
-// change, or says why it can't. The page is read from History's data by the change's
-// key, so a doorbell's re-read keeps it current. The keys are Model.KEYMAP's page rows.
+// change did, then when and by whom, and why when someone said; each client's addons, one
+// line each (Model.historyPage); and its undo: all of it, and with several clients each
+// client's alone, previewed in the plan sheet first. A change undo never reverts, or one
+// already undone, says why instead, except a backup's and an export's, which changed
+// nothing to undo (omad-8c50i.64). Every line that opens something is a link that says
+// what it opens (omad-8c50i.66): it ends in a chevron whose tooltip names it, takes the
+// cursor, and Enter or a click opens it, pushed over this page so Back returns. An
+// addon's line opens that addon's page; a restore's backup line the backup it came from;
+// a backup's each backup it made. A line that names no addon ("Restored every setting")
+// opens nothing and takes no cursor. Ctrl+Z undoes the change, or says why it can't. The
+// page is read from History's data by the change's key, so a doorbell's re-read keeps it
+// current. The keys are Model.KEYMAP's page rows.
 Item {
   id: root
 
@@ -32,7 +35,9 @@ Item {
   readonly property var rows: {
     if (!page) return []
     var out = page.items.slice()
-    if (page.backup) out.push({ "kind": "backup", "text": Model.copy("history.page.backup"), "addon": "", "target": page.backup.target })
+    if (page.backup) {
+      out.push({ "kind": "backup", "text": page.backup.text, "addon": "", "target": page.backup.target, "id": page.backup.id })
+    }
     page.made.forEach(function(m, i) {
       out.push({ "kind": "made", "text": m.text, "addon": "", "target": m.target, "id": m.id, "made": i })
     })
@@ -66,8 +71,8 @@ Item {
     var row = cursor >= 0 && cursor < rows.length ? rows[cursor] : null
     if (name === "enter") {
       if (!row) return true
-      if (row.kind === "backup") frame.showView("backups")
-      else if (row.kind === "made") openMade(row)
+      // A backup's page, over this one: it reads Backups itself when they are not in.
+      if (row.kind === "backup" || row.kind === "made") frame.openBackup(row.target, row.id, row.text)
       else if (row.addon) frame.openAddon(row.addon, "")
       return true
     }
@@ -78,16 +83,10 @@ Item {
     return false
   }
 
-  // A backup this backup made (omad-8c50i.64): its page where Backups' read lists it,
-  // else Backups on its client, whose own read then says what is there (a backup deleted
-  // since is in neither).
-  function openMade(row) {
-    if (Model.backupPage(svc ? svc.backups : null, null, row.target, row.id, statusTargets, nowMs)) {
-      frame.openBackup(row.target, row.id)
-      return
-    }
-    frame.setFilter(row.target)
-    frame.showView("backups")
+  // A link line's click, or its chevron's: the cursor there, and Enter.
+  function open(index) {
+    select(index)
+    handleKey("enter", index)
   }
 
   // One of the page's undos (all of it, or one client's), previewed first; none: why.
@@ -103,6 +102,76 @@ Item {
   function select(index) {
     frame.cursor = index
     frame.cursorActive = true
+  }
+
+  // A line that opens something (omad-8c50i.66): its words, wrapped before a chevron
+  // (U+F0142 nf-md-chevron_right, Search's "open") whose tooltip says what opens. Hover
+  // moves the cursor (through the frame's PointerMoveGate); a click on the line or the
+  // chevron opens it, as Enter does (§4, 1n2p.15). The line is the link to assistive
+  // tools: its role Link, its words the name, the tooltip's the description. `owner` is
+  // the page, and each use hands it the page's colours and font (an inline component sees
+  // none of the page's ids).
+  component LinkLine: CursorSurface {
+    id: link
+
+    property var owner: null
+    property int row: -1
+    property string label: ""
+    property string tip: ""
+    property string chevronName: ""
+    property color textColor: Commons.Color.foreground
+    property color dimColor: Commons.Color.foreground
+    property string fontFamily: Style.font.family
+    property real textSize: Style.font.body
+
+    implicitHeight: linkText.implicitHeight + Style.spacing.sm * 2
+    hasCursor: visible && !!owner && !!owner.frame && owner.frame.cursorActive && owner.frame.cursor === row
+    Accessible.role: Accessible.Link
+    Accessible.name: label
+    Accessible.description: tip
+
+    PlainLabel {
+      id: linkText
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.leftMargin: Style.spacing.lg
+      anchors.rightMargin: chevron.width + Style.spacing.lg + Style.spacing.sm
+      anchors.verticalCenter: parent.verticalCenter
+      wrapMode: Text.WordWrap
+      color: link.textColor
+      font.family: link.fontFamily
+      font.pixelSize: link.textSize
+      text: link.label
+    }
+
+    MouseArea {
+      id: linkArea
+      anchors.fill: parent
+      hoverEnabled: true
+      onPositionChanged: function(mouse) {
+        if (!link.owner) return
+        if (!link.owner.frame || link.owner.frame.pointerGate.moved(linkArea, mouse)) link.owner.select(link.row)
+      }
+      onClicked: if (link.owner) link.owner.open(link.row)
+    }
+
+    // Inset as the words are, which also keeps it clear of the content's scrollbar, an
+    // overlay on the right edge while a long page scrolls.
+    Button {
+      id: chevron
+      objectName: link.chevronName
+      anchors.right: parent.right
+      anchors.rightMargin: Style.spacing.lg
+      anchors.verticalCenter: parent.verticalCenter
+      iconText: String.fromCodePoint(0xF0142)
+      tooltipText: link.tip
+      bordered: false
+      // Dim, and in the foreground while its line has the cursor.
+      foreground: link.hasCursor ? link.foreground : link.dimColor
+      fontFamily: link.fontFamily
+      Accessible.ignored: true
+      onClicked: if (link.owner) link.owner.open(link.row)
+    }
   }
 
   Column {
@@ -122,16 +191,34 @@ Item {
       text: Model.copy("history.page.gone")
     }
 
-    PlainLabel {
-      objectName: "pageTitle"
+    // What it did, bold; under it, dim and smaller, when and by whom (omad-8c50i.66), as a
+    // backup's page has its title and its facts.
+    Column {
       visible: !!root.page
       width: parent.width
-      wrapMode: Text.WordWrap
-      color: root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.body
-      font.bold: true
-      text: root.page ? root.page.header : ""
+      spacing: Style.spacing.xs
+
+      PlainLabel {
+        objectName: "pageTitle"
+        width: parent.width
+        wrapMode: Text.WordWrap
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        font.bold: true
+        text: root.page ? root.page.title : ""
+      }
+
+      PlainLabel {
+        objectName: "pageMeta"
+        visible: text !== ""
+        width: parent.width
+        wrapMode: Text.WordWrap
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        text: root.page ? root.page.meta : ""
+      }
     }
 
     Repeater {
@@ -150,7 +237,8 @@ Item {
     }
 
     // Each client's name (several clients, or one that changed no addon), then its
-    // addons, one line each: the addon lines take the cursor.
+    // addons, one line each: an addon's line is a link to its page; a line that names no
+    // addon is words alone.
     Repeater {
       objectName: "lines"
       model: root.page ? root.page.lines : []
@@ -159,13 +247,14 @@ Item {
         id: line
         required property var modelData
         readonly property bool item: modelData.kind === "item"
+        readonly property bool plain: modelData.kind === "plain"
         width: column.width
-        implicitHeight: item ? itemSurface.implicitHeight : clientLabel.implicitHeight
+        implicitHeight: item ? itemSurface.implicitHeight : (plain ? plainText.implicitHeight + Style.spacing.sm * 2 : clientLabel.implicitHeight)
 
         PlainLabel {
           id: clientLabel
           objectName: "clientLine"
-          visible: !line.item
+          visible: !line.item && !line.plain
           width: parent.width
           color: root.foreground
           font.family: root.fontFamily
@@ -174,137 +263,85 @@ Item {
           text: line.modelData.text
         }
 
-        CursorSurface {
-          id: itemSurface
-          objectName: "itemLine_" + (line.item ? line.modelData.index : -1)
-          visible: line.item
-          width: parent.width
-          implicitHeight: itemText.implicitHeight + Style.spacing.sm * 2
-          hasCursor: line.item && !!root.frame && root.frame.cursorActive && root.frame.cursor === line.modelData.index
-          foreground: root.foreground
-          // What the change did to one addon; Enter opens its page (1n2p.40).
-          Accessible.role: Accessible.ListItem
-          Accessible.name: String(line.modelData.text || "")
-
-          Component.onCompleted: if (line.item) root.lineItems[line.modelData.index] = itemSurface
-          Component.onDestruction: if (line.item && root.lineItems[line.modelData.index] === itemSurface) delete root.lineItems[line.modelData.index]
-
-          PlainLabel {
-            id: itemText
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: Style.spacing.lg
-            anchors.verticalCenter: parent.verticalCenter
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-            text: line.modelData.text
-          }
-
-          // Hover moves the cursor (through the frame's PointerMoveGate), one click
-          // opens the addon's page, as Enter does (§4, 1n2p.15).
-          MouseArea {
-            id: itemArea
-            anchors.fill: parent
-            enabled: line.item
-            hoverEnabled: true
-            onPositionChanged: function(mouse) {
-              if (!root.frame || root.frame.pointerGate.moved(itemArea, mouse)) root.select(line.modelData.index)
-            }
-            onClicked: {
-              root.select(line.modelData.index)
-              root.handleKey("enter", line.modelData.index)
-            }
-          }
-        }
-      }
-    }
-
-    // A restore's backup: Enter (or a click) shows it in Backups.
-    CursorSurface {
-      id: backupLine
-      objectName: "backupLine"
-      visible: !!root.page && !!root.page.backup
-      width: parent.width
-      implicitHeight: backupText.implicitHeight + Style.spacing.sm * 2
-      hasCursor: !!root.frame && root.frame.cursorActive && root.frame.cursor === root.backupIndex && visible
-      foreground: root.foreground
-      Accessible.role: Accessible.Link
-      Accessible.name: Model.copy("history.page.backup")
-
-      PlainLabel {
-        id: backupText
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: Style.spacing.lg
-        anchors.verticalCenter: parent.verticalCenter
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        text: Model.copy("history.page.backup")
-      }
-
-      MouseArea {
-        id: backupArea
-        anchors.fill: parent
-        hoverEnabled: true
-        onPositionChanged: function(mouse) {
-          if (!root.frame || root.frame.pointerGate.moved(backupArea, mouse)) root.select(root.backupIndex)
-        }
-        onClicked: {
-          root.select(root.backupIndex)
-          root.handleKey("enter", root.backupIndex)
-        }
-      }
-    }
-
-    // A backup's: each backup it made, one line each (omad-8c50i.64). Enter (or a click)
-    // opens that backup's page.
-    Repeater {
-      objectName: "madeLines"
-      model: root.page ? root.page.made : []
-
-      CursorSurface {
-        id: madeLine
-        required property var modelData
-        required property int index
-        readonly property int row: root.madeStart + index
-        objectName: "madeLine_" + index
-        width: column.width
-        implicitHeight: madeText.implicitHeight + Style.spacing.sm * 2
-        hasCursor: !!root.frame && root.frame.cursorActive && root.frame.cursor === row
-        foreground: root.foreground
-        Accessible.role: Accessible.Link
-        Accessible.name: String(modelData.text || "")
-
-        Component.onCompleted: root.madeItems[index] = madeLine
-        Component.onDestruction: if (root.madeItems[index] === madeLine) delete root.madeItems[index]
-
         PlainLabel {
-          id: madeText
+          id: plainText
+          objectName: "plainLine"
+          visible: line.plain
           anchors.left: parent.left
           anchors.right: parent.right
           anchors.leftMargin: Style.spacing.lg
           anchors.verticalCenter: parent.verticalCenter
           wrapMode: Text.WordWrap
-          color: root.dim
+          color: root.foreground
           font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          text: madeLine.modelData.text
+          font.pixelSize: Style.font.body
+          text: line.modelData.text
         }
 
-        MouseArea {
-          id: madeArea
-          anchors.fill: parent
-          hoverEnabled: true
-          onPositionChanged: function(mouse) {
-            if (!root.frame || root.frame.pointerGate.moved(madeArea, mouse)) root.select(madeLine.row)
-          }
-          onClicked: {
-            root.select(madeLine.row)
-            root.handleKey("enter", madeLine.row)
-          }
+        LinkLine {
+          id: itemSurface
+          objectName: "itemLine_" + (line.item ? line.modelData.index : -1)
+          visible: line.item
+          enabled: line.item
+          width: parent.width
+          owner: root
+          foreground: root.foreground
+          textColor: root.foreground
+          dimColor: root.dim
+          fontFamily: root.fontFamily
+          row: line.item ? line.modelData.index : -1
+          label: String(line.modelData.text || "")
+          tip: line.item ? String(line.modelData.open || "") : ""
+          chevronName: "itemOpen_" + (line.item ? line.modelData.index : -1)
+
+          Component.onCompleted: if (line.item) root.lineItems[line.modelData.index] = itemSurface
+          Component.onDestruction: if (line.item && root.lineItems[line.modelData.index] === itemSurface) delete root.lineItems[line.modelData.index]
         }
+      }
+    }
+
+    // A restore's backup: the backup it came from, whose page it opens.
+    LinkLine {
+      id: backupLine
+      objectName: "backupLine"
+      visible: !!root.page && !!root.page.backup
+      width: parent.width
+      owner: root
+      foreground: root.foreground
+      dimColor: root.dim
+      fontFamily: root.fontFamily
+      row: root.backupIndex
+      label: root.page && root.page.backup ? root.page.backup.text : ""
+      tip: root.page && root.page.backup ? root.page.backup.open : ""
+      chevronName: "backupOpen"
+      textColor: root.dim
+      textSize: Style.font.caption
+    }
+
+    // A backup's: each backup it made, one line each (omad-8c50i.64), whose page it opens.
+    Repeater {
+      objectName: "madeLines"
+      model: root.page ? root.page.made : []
+
+      LinkLine {
+        id: madeLine
+        required property var modelData
+        required property int index
+        objectName: "madeLine_" + index
+        width: column.width
+        owner: root
+        foreground: root.foreground
+        dimColor: root.dim
+        fontFamily: root.fontFamily
+        row: root.madeStart + index
+        label: String(modelData.text || "")
+        tip: String(modelData.open || "")
+        chevronName: "madeOpen_" + index
+        textColor: root.dim
+        textSize: Style.font.caption
+
+        Component.onCompleted: root.madeItems[index] = madeLine
+        Component.onDestruction: if (root.madeItems[index] === madeLine) delete root.madeItems[index]
       }
     }
 

@@ -48,14 +48,23 @@ Item {
 
   function rowItem(i) { return addonRepeater.itemAt(i) }
 
+  // Whether Backups' own read is on its way or due: none is in, or a change since made it
+  // stale. The page then says nothing of a backup it does not find (omad-8c50i.66).
+  readonly property bool backupsDue: !svc || svc.backups === null || (!!svc.staleReads && svc.staleReads.backups === true)
+
   // The read, once the frame has handed the page its backup (its props come after the
   // page is made, one by one: callLater asks once for the last of them).
   onTargetChanged: Qt.callLater(root.ask)
   onSvcChanged: Qt.callLater(root.ask)
+  onBackupsDueChanged: if (backupsDue) Qt.callLater(root.ask)
   Component.onCompleted: Qt.callLater(root.ask)
   Component.onDestruction: if (svc && askedFor !== "") svc.clearBackupsDetail()
   function ask() {
-    if (!svc || target === "" || askedFor === target) return
+    if (!svc || target === "") return
+    // Opened from History (omad-8c50i.66), Backups may not be read yet, or be read from
+    // before the backup was made: their own read first.
+    svc.readDue("backups")
+    if (askedFor === target) return
     askedFor = target
     svc.readBackupsDetail(target)
   }
@@ -117,10 +126,11 @@ Item {
     width: root.width
     spacing: Style.spacing.md
 
-    // Backups was read again and no longer lists it (deleted, or past the limit).
+    // Backups was read again and no longer lists it (deleted, or past the limit); nothing
+    // while their read is on its way.
     PlainLabel {
       objectName: "backupGone"
-      visible: !root.page
+      visible: !root.page && !root.backupsDue
       width: parent.width
       wrapMode: Text.WordWrap
       color: root.dim

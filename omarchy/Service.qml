@@ -740,9 +740,17 @@ Item {
       : (currentView === "errors" ? "errors" : (currentView === "backups" ? "backups"
       : (currentView === "history" ? "history" : "")))
     if (resource === "") return false
+    return readDue(resource, viewMaxAgeMs)
+  }
+
+  // `resource`'s read (list, errors, backups or history) when it is due: none is in, a
+  // doorbell rang since, or the one in is older than `maxAgeMs` (none given: any age will
+  // do). A backup's page opened from History asks for Backups' this way (omad-8c50i.66).
+  function readDue(resource, maxAgeMs) {
     var have = resource === "list" ? lists : (resource === "errors" ? errors : (resource === "backups" ? backups : history))
     var at = resource === "list" ? listsAt : (resource === "errors" ? errorsAt : (resource === "backups" ? backupsAt : historyAt))
-    if (have && staleReads[resource] !== true && Date.now() - at <= viewMaxAgeMs) return false
+    var young = typeof maxAgeMs !== "number" || Date.now() - at <= maxAgeMs
+    if (have && staleReads[resource] !== true && young) return false
     var next = {}
     for (var key in staleReads) if (key !== resource) next[key] = staleReads[key]
     staleReads = next

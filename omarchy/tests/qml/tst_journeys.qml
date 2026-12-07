@@ -26,7 +26,9 @@ import "JourneyLog.js" as JourneyLog
 //      Retail's Versions list the modern build's tags; Install here on the 3.3.5a line
 //      previews r152, cancelled; Every client it works on previews and applies each
 //      client's own build.
-//   J4 undo yesterday: History, the change's page, its undo previewed and applied.
+//   J4 undo yesterday: History, the change's page, its undo previewed and applied; then
+//      (omad-8c50i.66) History names the undo, its page says what it did to each addon
+//      and links each addon's page (Back returns), and its button previews the redo.
 //   J4b restore all settings, then undo it (omad-8c50i.57): Backups, a backup's Restore
 //      settings, all of them; the plan sheet and the result say nothing of restarting the
 //      game (no restore runs while it does), and neither do the undo's.
@@ -937,6 +939,85 @@ TestCase {
     answerChange("apply", "history-undo-apply")
     resultLine()
     log.sees("the result")
+
+    // omad-8c50i.66: History after the undo names what it undid, its page says what it did
+    // to each addon and links each addon's page, and its button previews the redo.
+    log.step("History lists the undo")
+    answers.history = the("history-after-undo")
+    settle(answers)
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.pages.length === 0 && frame.view === "history" }, 2000, "History again")
+    history = frame.currentView
+    var update = history.rows.filter(function(r) { return r.kind === "update" })[0]
+    log.compare([history.rows[0].title, update.title, update.chips.map(function(c) { return c.text }).indexOf("undone") !== -1],
+      ["Undid updating 2 addons", "Updated 2 addons", true], "the undo first, the update undone")
+    log.sees("History: the undo, and the update undone")
+
+    log.step("the undo's page")
+    if (mouse) click(rowTarget(0))
+    else {
+      log.note("the cursor put on row 0")
+      frame.cursor = 0
+      frame.cursorActive = true
+      key(Qt.Key_Return)
+    }
+    waitFor(function() { return frame.pages.length === 1 }, 2000, "the undo's page opens")
+    var undoPage = frame.current
+    log.compare(child("pageTitle", undoPage).text, "Undid updating 2 addons", "its title alone")
+    log.verify(/ · you, in the panel$/.test(child("pageMeta", undoPage).text), "when, then by whom: " + child("pageMeta", undoPage).text)
+    log.compare(undoPage.page.lines.map(function(l) { return l.text }), ["Retail", "Took Bar from v2 back to v1",
+      "Took Foo from v2 back to v1", "Classic Era", "Took Bar from v2 back to v1", "Took Foo from v2 back to v1"],
+      "what it did to each addon, each client's")
+    log.compare([child("itemOpen_0", undoPage).visible, child("itemOpen_0", undoPage).tooltipText], [true, "Open Bar's page (Enter)"],
+      "each addon's line ends in a link to its page")
+    log.compare(undoPage.page.undos.map(function(u) { return u.text }), ["Redo all of it", "Redo on Retail only", "Redo on Classic Era only"],
+      "its redo, all of it or one client's")
+    noCommandLine(child("pageMeta", undoPage).text)
+    log.sees("the undo's page")
+
+    log.step("an addon line opens its page, and Back returns")
+    if (mouse) {
+      laidOut()
+      click(child("itemLine_0", undoPage))
+    } else {
+      key("j")
+      key(Qt.Key_Return)
+    }
+    waitFor(function() { return frame.pages.length === 2 }, 2000, "Bar's page opens")
+    log.compare([frame.topPage.title, child("backButton").text], ["Bar", "History › Undid updating 2 addons"], "Bar's page, under the undo")
+    log.sees("Bar's page, its trail")
+    if (mouse) click(child("backButton"))
+    else key("h")
+    waitFor(function() { return frame.pages.length === 1 }, 2000, "back on the undo's page")
+    log.compare(child("pageTitle", frame.current).text, "Undid updating 2 addons", "the undo's page again")
+    log.sees("the undo's page again")
+
+    log.step("Redo, previewed")
+    var historyReads = ran("history").length
+    if (mouse) click(child("pageUndo_0", frame.current))
+    else keys("Ctrl+Z")
+    var redo = answerChange("undo", "history-redo-preview")
+    log.compare(words(redo.command), ["undo", "--run=" + frame.current.page.run.run], "the redo is the undo of the undo's run")
+    var rs = sheet()
+    planSheet = child("planSheet")
+    log.compare(ran("history").length, historyReads, "the redo reads no History: the view had")
+    log.compare([rs.title, child("planLead", planSheet).text], ["Redo updating 2 addons?",
+      "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the undo."], "the title and its lead")
+    log.compare(rs.items.map(function(i) { return i.text }), ["Bar v1 → v2", "Foo v1 → v2", "Bar v1 → v2", "Foo v1 → v2"],
+      "each addon's versions, forward again")
+    log.compare(rs.effects.map(function(e) { return e.text }), ["Updates offer Bar v2 and Foo v2 again."], "what Updates do then")
+    log.compare(child("sheetConfirm", planSheet).text, String.fromCodePoint(0xF054C) + " Take 2 addons back", "its button")
+    noCommandLine(Model.dialogText(rs))
+    log.sees("the redo's plan sheet")
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 5000, "the plan sheet has the keys")
+      key("n")
+    }
+    waitFor(function() { return !frame.confirming }, 2000, "the sheet closes")
+    log.compare(ran("apply").length, 1, "cancelled: only the undo was applied")
+    log.sees("the undo's page, nothing redone")
   }
 
   function test_j4_undo_yesterday_by_keys_540() { journeyUndoYesterday(540, false) }

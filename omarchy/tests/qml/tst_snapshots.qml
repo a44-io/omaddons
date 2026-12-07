@@ -2153,6 +2153,33 @@ TestCase {
     shoot("history-change-page")
   }
 
+  // omad-8c50i.66: an undo's page (the everyday scene's "Undid removing Bar"): its title,
+  // when and by whom under it, what it did in the past tense with a chevron to the addon's
+  // page, the cursor on that line, and its redo named; at 540 and at 400 px. A whole
+  // restore's: "Restored every setting" plain, then the backup it came from, a link.
+  function test_history_undo_and_restore_pages() {
+    var widths = [540, 400]
+    for (var i = 0; i < widths.length; i++) {
+      closePanel()
+      panelWidth = widths[i]
+      open(everyday(), "history")
+      var undo = frame.currentView.rows.filter(function(r) { return r.kind === "undo" })[0]
+      frame.openChange(undo.key, undo.title)
+      compare(findChild(frame.current, "pageTitle").text, "Undid removing Bar")
+      verify(findChild(frame.current, "itemOpen_0").visible, "the line's chevron")
+      frame.cursor = 0
+      frame.cursorActive = true
+      shoot(widths[i] === 540 ? "history-change-page-undo" : "history-change-page-undo-400")
+    }
+    closePanel()
+    panelWidth = 540
+    open(everyday(), "history")
+    var restore = frame.currentView.rows.filter(function(r) { return r.kind === "restore" })[0]
+    frame.openChange(restore.key, restore.title)
+    compare([findChild(frame.current, "plainLine").text, findChild(frame.current, "backupLine").visible], ["Restored every setting", true])
+    shoot("history-change-page-restore")
+  }
+
   // omad-8c50i.64: a backup's page says nothing about undo and links the backup it made,
   // the cursor on that line, at 540 and at 400 px (where it wraps); a setting's page says
   // where a setting is changed back.

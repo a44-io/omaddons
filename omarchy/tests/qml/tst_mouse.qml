@@ -234,9 +234,20 @@ TestCase {
     compare(frame.pages.length, 1)
     laidOut()
     var line = child("itemLine_" + at, page)
+    var addon = page.rows[at].addon
     mouseClick(line, 30, line.height / 2)
     compare(frame.pages.length, 2, "one click opened the addon's page")
-    compare(frame.topPage.title, page.rows[at].addon)
+    compare(frame.topPage.title, addon)
+    // omad-8c50i.66: the line's chevron says where it goes, and its click goes there too.
+    keyClick(Qt.Key_Escape)
+    compare(frame.pages.length, 1)
+    laidOut()
+    var chevron = child("itemOpen_" + at, frame.current)
+    mouseMove(chevron, chevron.width / 2, chevron.height / 2)
+    compare(chevron.tooltipText, "Open " + Model.possessive(addon) + " page (Enter)")
+    mouseClick(chevron, chevron.width / 2, chevron.height / 2)
+    compare(frame.pages.length, 2, "the chevron's click opened the addon's page")
+    compare(frame.topPage.title, addon)
   }
 
   // ---- hover

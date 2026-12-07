@@ -4984,6 +4984,15 @@ fn history_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
             "{name}: {applied}"
         );
     }
+    // The redo of the undo of Bar's removal, the one undo `history` lists (omad-8c50i.66:
+    // its page's button), once the restore's undo has put WTF/ back (a redo under a later
+    // restore conflicts) and before the update's undo changes Bar's folder.
+    let bar_undo = run_of("undo");
+    preview(
+        "history-redo-remove-preview",
+        "undo_run",
+        &[("run", &bar_undo)],
+    );
     preview(
         "history-undo-target-preview",
         "undo_run_target",
@@ -5003,6 +5012,54 @@ fn history_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         .map(|o| &o["status"])
         .collect();
     assert_eq!(committed, ["committed", "committed"], "{applied}");
+
+    // After the undo (omad-8c50i.66, journey J4's steps 6 to 9): History lists it, and its
+    // own undo, the redo of the update, previews.
+    let log = tlog!();
+    log.step("History after the undo of the update");
+    let read = home.exec(&fill(t, "history", &[]));
+    let after = write_fixture(dir, "history-after-undo", &read, 0);
+    pin_history_times(dir, "history-after-undo", &read.stdout, HISTORY_NEWEST_AT);
+    let lines = after["data"]["entries"].as_array().unwrap();
+    let undo_run = lines[0]["run"].as_str().unwrap().to_owned();
+    let mut reverts = BTreeSet::new();
+    for line in lines.iter().filter(|e| e["run"] == undo_run.as_str()) {
+        log.assert_eq(
+            "each line of the newest run is an undo",
+            &line["kind"],
+            &Value::from("undo"),
+        );
+        reverts.insert(line["reverts"].as_str().unwrap_or_default().to_owned());
+    }
+    let update_lines: BTreeSet<String> = entries
+        .iter()
+        .filter(|e| e["run"] == update.as_str())
+        .map(|e| e["tx"].as_str().unwrap().to_owned())
+        .collect();
+    log.assert_eq(
+        "the undo reverts both of the update's lines",
+        &reverts,
+        &update_lines,
+    );
+    log.note("history-after-undo: its newest run undoes the update on both clients");
+    log.step("the redo of the update, previewed");
+    let redo = write_fixture(
+        dir,
+        "history-redo-preview",
+        &home.exec(&support::preview_of(fill(
+            t,
+            "undo_run",
+            &[("run", &undo_run)],
+        ))),
+        0,
+    );
+    log.assert_eq(
+        "it reverts an undo",
+        &redo["data"]["reverted"]["kind"],
+        &Value::from("undo"),
+    );
+    support::planned(&redo);
+    log.note("history-redo-preview: the redo's plan is stored, offered as one apply");
 }
 
 /// RG-36: a release that was left, as the panel meets it (journey J6, the Updates view's

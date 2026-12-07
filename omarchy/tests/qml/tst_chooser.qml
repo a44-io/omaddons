@@ -137,6 +137,7 @@ TestCase {
       function run(name, slots, label) { runs = runs.concat([[name, slots, label]]); return "" }
       function runCliArgv(argv, label) { return "" }
       function readView(view) {}
+      function readDue(resource) { return false }
       function readBackupsDetail(target) { detailReads = detailReads.concat([target]) }
       function clearBackupsDetail() { detailClears++; backupsDetail = null }
       function restoreFolder(addon) { folders = folders.concat([addon]); return "" }
