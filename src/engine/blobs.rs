@@ -16,6 +16,10 @@
 //! directory when missing or corrupt. CurseForge and Wago archives (M5) must never be
 //! cached: [`Storage::Uncached`] writes them to the transaction's stage instead.
 
+// Blobs come from the network and the disk: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
@@ -865,7 +869,8 @@ impl VerifyMemo {
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                 Err(err) => return Verification::Unreadable { kind: err.kind() },
             };
-            hasher.update(&buf[..read]);
+            // A reader returns at most the buffer's length.
+            hasher.update(buf.get(..read).unwrap_or_default());
             let read = read as u64;
             size += read;
             since_stop += read;
@@ -910,7 +915,13 @@ pub fn damaged_instead(error: Error, damaged: Option<&DamagedBlob>) -> Error {
     };
     let for_good = match error.code {
         ErrorCode::Offline | ErrorCode::NotFound => true,
-        ErrorCode::HttpStatus => matches!(error.details["status"].as_u64(), Some(404 | 410)),
+        ErrorCode::HttpStatus => matches!(
+            error
+                .details
+                .get("status")
+                .and_then(serde_json::Value::as_u64),
+            Some(404 | 410)
+        ),
         _ => false,
     };
     if !for_good {

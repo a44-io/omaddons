@@ -9,6 +9,9 @@
 //! reactivation follows ([`validate`]), and plans the order recovery takes repairs in
 //! ([`Passes`]). It never writes.
 
+// It reads journals that may be torn: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -396,9 +399,9 @@ impl Passes {
         while let Some(ready) = unplaced
             .iter()
             .find(|tx| {
-                !unplaced
-                    .iter()
-                    .any(|namer| namer != *tx && owners[namer].contains(tx))
+                !unplaced.iter().any(|namer| {
+                    namer != *tx && owners.get(namer).is_some_and(|names| names.contains(tx))
+                })
             })
             .copied()
         {
@@ -466,10 +469,11 @@ impl Passes {
             .iter()
             .filter(|owner| *owner != tx)
             .find(|owner| {
-                let names = match &self.roles[*owner] {
-                    Role::Unknowable => true,
-                    Role::Owner(names) => names.contains(tx),
-                    Role::Rest => false,
+                // `order` holds only repairs `roles` has.
+                let names = match self.roles.get(*owner) {
+                    Some(Role::Unknowable) => true,
+                    Some(Role::Owner(names)) => names.contains(tx),
+                    Some(Role::Rest) | None => false,
                 };
                 names && self.holds(owner)
             })

@@ -7,6 +7,10 @@
 //! escape, so a template holds no literal `{{`; text a generator returns is never scanned
 //! again; a carriage return or a tab in the template is an error.
 
+// It renders the guide on a person's machine: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use crate::app::COMMANDS;
 use crate::build_info::BUILD_ID;
 use crate::contract::actions::Action;
@@ -552,11 +556,12 @@ pub fn render(template: &str, inputs: &GuideInputs) -> Result<String, RenderErro
     };
     // The provisional line holds zeros; the digest ignores that line, so it is the digest
     // of the finished document too.
-    let digest =
-        stamp::digest_without_stamp(&joined(&out)).map_err(|_| RenderError::StampMisplaced {
-            line: closing_fence.map_or(1, |fence| fence + 2),
-        })?;
-    out[at] = stamp::line(&stamp::hex(&digest));
+    let misplaced = || RenderError::StampMisplaced {
+        line: closing_fence.map_or(1, |fence| fence + 2),
+    };
+    let digest = stamp::digest_without_stamp(&joined(&out)).map_err(|_| misplaced())?;
+    // `at` is the position the stamp line was pushed at.
+    *out.get_mut(at).ok_or_else(misplaced)? = stamp::line(&stamp::hex(&digest));
     Ok(joined(&out))
 }
 
@@ -740,8 +745,12 @@ fn table(header: &[&str], rows: &[Vec<String>]) -> String {
         format!("| {} |", padded.join(" | "))
     };
     let separator: Vec<String> = widths.iter().map(|width| "-".repeat(*width)).collect();
-    let mut out = vec![line(&cells[0]), format!("| {} |", separator.join(" | "))];
-    out.extend(cells[1..].iter().map(|row| line(row)));
+    // `cells` starts with the header.
+    let Some((head, body)) = cells.split_first() else {
+        return String::new();
+    };
+    let mut out = vec![line(head), format!("| {} |", separator.join(" | "))];
+    out.extend(body.iter().map(|row| line(row)));
     out.join("\n")
 }
 

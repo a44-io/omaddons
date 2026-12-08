@@ -3,6 +3,10 @@
 //! Published schemas are open for forward compatibility. The reference matcher
 //! rejects undeclared keys so tests can detect changes to the contract.
 
+// It checks every error's details as they are sent: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -139,7 +143,8 @@ impl DetailSpec {
             Self::Enum(values) => json!({"enum": values}),
             Self::Array(item) => json!({"type": "array", "items": item.to_json_schema()}),
             Self::Object(fields) => {
-                let mut schema = json!({"type": "object"});
+                let mut schema = serde_json::Map::new();
+                schema.insert("type".to_owned(), json!("object"));
                 if !fields.is_empty() {
                     let properties: serde_json::Map<String, Value> = fields
                         .iter()
@@ -150,7 +155,7 @@ impl DetailSpec {
                             )
                         })
                         .collect();
-                    schema["properties"] = Value::Object(properties);
+                    schema.insert("properties".to_owned(), Value::Object(properties));
                 }
                 let required: Vec<_> = fields
                     .iter()
@@ -158,9 +163,9 @@ impl DetailSpec {
                     .map(|field| field.key)
                     .collect();
                 if !required.is_empty() {
-                    schema["required"] = json!(required);
+                    schema.insert("required".to_owned(), json!(required));
                 }
-                schema
+                Value::Object(schema)
             }
             Self::OneOf(branches) => {
                 json!({"oneOf": branches.iter().map(|branch| branch.to_json_schema()).collect::<Vec<_>>()})
@@ -383,7 +388,7 @@ impl DetailSpec {
                     return Err(fault("oneOf needs at least two branches"));
                 }
                 for (index, branch) in branches.iter().enumerate() {
-                    if branches[..index].contains(branch) {
+                    if branches.iter().take(index).any(|earlier| earlier == branch) {
                         return Err(fault("oneOf has equal branches"));
                     }
                     branch.well_formed_at(path)?;

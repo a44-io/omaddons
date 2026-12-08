@@ -11,6 +11,10 @@
 //! `doctor diff` plans as a default `doctor fix --dry-run` does, with no run directory,
 //! no lock and no write.
 
+// A fix runs over state that may be damaged: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -910,8 +914,10 @@ fn joint_set_aside(mut error: Error, plan: &FixPlan, argv: &[String]) -> Error {
     if plan.suspended.is_empty() {
         return error;
     }
-    let Some(other) = error.details["tx"]
-        .as_str()
+    let Some(other) = error
+        .details
+        .get("tx")
+        .and_then(serde_json::Value::as_str)
         .and_then(|tx| tx.parse::<TxId>().ok())
     else {
         return error;
@@ -919,8 +925,10 @@ fn joint_set_aside(mut error: Error, plan: &FixPlan, argv: &[String]) -> Error {
     if plan.suspended.iter().any(|s| s.tx == other) {
         return error;
     }
-    let Some(reason) = error.details["reason"]
-        .as_str()
+    let Some(reason) = error
+        .details
+        .get("reason")
+        .and_then(serde_json::Value::as_str)
         .and_then(crate::engine::journal::StopReason::parse)
     else {
         return error;
@@ -958,7 +966,7 @@ fn record_of(req: &FixRequest, outcome: &FixOutcome) -> Result<Vec<u8>> {
     let (mut warnings, _) = req.notes.snapshot();
     let found = warnings.len();
     for warning in &outcome.warnings {
-        if !warnings[..found].contains(warning) {
+        if !warnings.iter().take(found).any(|seen| seen == warning) {
             warnings.push(warning.clone());
         }
     }

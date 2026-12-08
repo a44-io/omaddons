@@ -14,6 +14,10 @@
 //! restore reads, so undoing it needs no code of its own. It never runs while the client
 //! runs, or may (M3-D29), and names no account, realm or character in any message.
 
+// It restores what a backup and the game's WTF hold: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -246,8 +250,11 @@ pub fn plan(
     files.sort_by(|a, b| a.live.cmp(&b.live));
 
     let mut counts = vec![AddonFiles::default(); addons.len()];
+    // Each file's addon is a position in `addons`, which its owners were found in.
     for file in &files {
-        let count = &mut counts[file.addon];
+        let Some(count) = counts.get_mut(file.addon) else {
+            continue;
+        };
         match file.action {
             SvAction::Replace => count.replaced += 1,
             SvAction::Restore => count.restored += 1,
@@ -996,7 +1003,10 @@ impl Window<'_> {
     fn history_line(&self, key: TargetKey, at: Timestamp) -> HistoryEntry {
         let mut ops: Vec<HistoryOp> = Vec::new();
         for file in &self.plan.files {
-            let addon = self.addons[file.addon].addon.clone();
+            // The plan's files name positions in the same addons.
+            let Some(addon) = self.addons.get(file.addon).map(|a| a.addon.clone()) else {
+                continue;
+            };
             // ubs:ignore — comparing folder keys, not secrets
             let same = |op: &&mut HistoryOp| op.folder.key() == file.folder.key();
             match ops.iter_mut().find(same) {

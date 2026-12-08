@@ -19,6 +19,9 @@
 //!
 //! This module reads and decides; it never writes.
 
+// It reads journals that may be torn: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -401,7 +404,11 @@ pub(crate) fn repair_stop(
 /// The stop recovery reports for the repair `tx`, whose recovery failed with `error`:
 /// its code, and its reason from its details.
 pub(crate) fn stop_of_error(tx: TxId, error: &Error, closed: bool) -> FenceStop {
-    let reason = error.details["reason"].as_str().and_then(StopReason::parse);
+    let reason = error
+        .details
+        .get("reason")
+        .and_then(serde_json::Value::as_str)
+        .and_then(StopReason::parse);
     repair_stop(tx, error.code, reason, closed)
 }
 
@@ -541,8 +548,8 @@ pub(crate) fn behind_error(
         "target": target,
         "tx": owner,
     });
-    if let Some(reason) = stuck.stop.reason {
-        details["reason"] = serde_json::json!(reason);
+    if let (Some(reason), Some(fields)) = (stuck.stop.reason, details.as_object_mut()) {
+        fields.insert("reason".to_owned(), serde_json::json!(reason));
     }
     Error::new(stuck.stop.code, message, stuck.stop.fix.clone()).details(details)
 }
