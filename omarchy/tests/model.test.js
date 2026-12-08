@@ -5874,6 +5874,27 @@ describe("the other reducers", () => {
       for (const r of [null, undefined, "x", {}]) expect(M.askedOf(r)).toEqual({ argv: null, target: "", addon: "", ref: "", path: "" })
     })
 
+    // omad-8c50i.85: an install's template takes a ref, so the name the view showed rides
+    // on its spec (Service.run's `addon`), never a slot; a slot's name wins where one is.
+    test("an install names its addon by the name the view showed, its preview's and its plan's alike", () => {
+      const spec = { template: "install", slots: { target: "era", ref: "gh:o/baz" }, addon: "Baz" }
+      for (const purpose of ["preview", "planned"]) {
+        expect([purpose, M.askedOf({ purpose: purpose, argv: ["omaddons", "apply", "x"], spec: spec }).addon]).toEqual([purpose, "Baz"])
+      }
+      expect(M.askedOf({ purpose: "preview", spec: { template: "pin", slots: { target: "era", addon: "Foo" }, addon: "Bar" } }).addon).toBe("Foo")
+      expect(M.askedOf({ purpose: "preview", spec: { template: "install", slots: { target: "era", ref: "gh:o/baz" } } }).addon).toBe("")
+      // The card's title by that name: a GitHub repository's, a WowAce slug's and a number.
+      const status = M.reduceStatus(fixture("status-wrong-flavor"), NOW).targets
+      const refused = fixture("install-wrong-flavor").error
+      const titleOf = (ref, addon) => M.errorWords(Object.assign({}, refused, { details: Object.assign({}, refused.details, { ref: ref }) }),
+        Object.assign({ targets: status }, M.askedOf({ purpose: "preview", spec: { template: "install", slots: { target: "era", ref: ref },
+          addon: addon } }))).title
+      expect([["gh:o/baz", "Baz"], ["wowace:bug-grabber", "BugGrabber"], ["wowi:23056", "Details!"]].map(([ref, name]) => [titleOf(ref, name), titleOf(ref)]))
+        .toEqual([["Baz has no version for Classic Era", "baz has no version for Classic Era"],
+          ["BugGrabber has no version for Classic Era", "bug-grabber has no version for Classic Era"],
+          ["Details! has no version for Classic Era", "This addon has no version for Classic Era"]])
+    })
+
     test("no client id, ref or URL reaches the words, and every button has its words", () => {
       for (const [title, sentence] of shown) {
         for (const text of [title, sentence]) {
@@ -7285,8 +7306,9 @@ describe("an addon page's Versions", () => {
     expect(stable).toEqual({ template: "update_channel", slots: { target: "retail", channel: "stable", addon: "Foo" },
       label: "Follow stable releases of Foo on Retail" })
     const v1 = p.versions.lines[5].request
+    // `addon`: the page's name for its failure's words, never a slot (omad-8c50i.85).
     expect(v1).toEqual({ template: "install_version", slots: { target: "retail", version: "v1", ref: "gh:o/foo" },
-      label: "Install Foo v1 on Retail" })
+      label: "Install Foo v1 on Retail", addon: "Foo" })
     // Each builds as its preview, the version and the channel one element each.
     for (const r of [stable, v1]) {
       const argv = M.buildArgv(r.template, r.slots, opts({ preview: true, label: r.label })).argv

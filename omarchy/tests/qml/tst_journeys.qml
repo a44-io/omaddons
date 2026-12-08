@@ -2142,7 +2142,8 @@ TestCase {
     var preview = answerChange("install", "install-wrong-flavor", 3)
     log.compare(words(preview.command), ["install", "-t", "era", "--", "gh:o/baz"], "Classic Era's preview")
     var seen = cardSeen()
-    log.verify(/ has no version for Classic Era$/.test(seen[0]), "the card says it has no version for Classic Era: " + seen[0])
+    // By the row's name, not its ref's "baz" (omad-8c50i.85).
+    log.compare(seen[0], "Baz has no version for Classic Era", "the card names Baz as its row did")
     log.compare(seen[1], ["Open its page", "Install anyway"], "its page, then Install anyway: never Install Baz")
     log.compare(child("errorSentence").text, "Its newest version is built for other versions of the game.", "why")
     log.sees("the refusal's card")

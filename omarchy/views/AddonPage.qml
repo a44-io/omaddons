@@ -173,9 +173,12 @@ Item {
     return false
   }
 
+  // `action.addon`, where it names one, is the page's name for a failure's words
+  // (omad-8c50i.85): Versions' install of one version takes a ref, not a name.
   function run(action) {
     if (!canChange || !action) return false
-    return frame.report(svc.run(action.template, action.slots, action.label, action.shown))
+    return frame.report(svc.run(action.template, action.slots, action.label, action.shown, undefined, undefined,
+      typeof action.addon === "string" ? action.addon : undefined))
   }
 
   // `v` (1n2p.24): the client line's Versions, its releases read once for this ref while
@@ -244,8 +247,10 @@ Item {
   // when no one names it (omad-8c50i.80).
   function install(line) {
     if (!canChange || page.ref === "") return false
+    // The same name for its failure's words (omad-8c50i.85).
     return frame.report(svc.run("install", { "target": line.target, "ref": line.ref || page.ref },
-      Model.copy("activity.label.install", { "addon": page.name || page.title }), []))
+      Model.copy("activity.label.install", { "addon": page.name || page.title }), [], undefined, undefined,
+      String(page.name || page.title || "")))
   }
 
   // Install it, beside a missing dependency (omad-z3ur): on the cursored client line's

@@ -938,8 +938,10 @@ Item {
     for (var i = 0; i < ids.length; i++) {
       var target = String(ids[i])
       var build = own.hasOwnProperty(target) && typeof own[target] === "string" && own[target] !== "" ? own[target] : String(ref || "")
+      // `addon`: the name Search showed, for a failure's words (omad-8c50i.85).
       var spec = { "template": "install", "slots": { "target": target, "ref": build },
-        "label": label, "priority": "user", "mode": "match", "shown": [], "each": true, "eachId": id }
+        "label": label, "priority": "user", "mode": "match", "shown": [], "each": true, "eachId": id,
+        "addon": String(addon || "") }
       var refusal = trialBuild(spec)
       if (refusal) return refusal
       specs.push(spec)
@@ -1319,14 +1321,17 @@ Item {
   // the view showed of the change, for a `match` preview. `input` is a pasted addon list
   // for a template that takes one on standard input (1n2p.37); buildArgv checks it again.
   // `done(ok, line, how)` hears how it ended, once (answerDone), when it was taken.
-  // Returns "" or why it was refused.
-  function run(name, slots, label, shown, input, done) {
+  // `addon` is the name the view showed for a template that takes a ref, not a name
+  // (`install`): never a slot, so never in the argv, only in its failure's words
+  // (Model.askedOf, omad-8c50i.85). Returns "" or why it was refused.
+  function run(name, slots, label, shown, input, done, addon) {
     if (!canAct) return incompatibleText || Model.copy("service.not_ready")
     var template = templates.hasOwnProperty(name) ? templates[name] : null
     if (!template || template.mutates !== true) return cantRun("no such action: " + name)
     if (template.bind === true) return cantRun(name + " runs with its view's token (runBound)")
     var spec = { "template": name, "slots": slots || {}, "label": String(label || Model.copy("service.label.change")),
       "priority": template.silent === true ? "background" : "user" }
+    if (typeof addon === "string" && addon !== "") spec.addon = addon
     if (typeof input === "string") spec.stdin = input
     var refusal = trialBuild(spec)
     if (refusal) return refusal

@@ -4096,7 +4096,9 @@ function askedOf(r) {
   // A template's own command path (omad-8c50i.63): a planned change from a template keeps
   // no argv, and its `apply` names nothing.
   var template = typeof spec.template === "string" && COMMANDS.hasOwnProperty(spec.template) ? COMMANDS[spec.template] : null
-  return { "argv": argv, "target": str(slots.target), "addon": str(slots.addon), "ref": str(slots.ref),
+  // An install names its addon by the name the view showed (Service.run's `addon`,
+  // omad-8c50i.85), never a slot: its template takes a ref.
+  return { "argv": argv, "target": str(slots.target), "addon": str(slots.addon) || str(spec.addon), "ref": str(slots.ref),
     "path": template ? pathOf(template.argv) : "" }
 }
 

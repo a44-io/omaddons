@@ -2906,6 +2906,33 @@ TestCase {
     compare(Store.get(), null)
   }
 
+  // ---- an install's failure names the addon as the view showed it (omad-8c50i.85)
+
+  // `run`'s addon rides on the spec, never a slot: the argv is the same with it or
+  // without, and the failure card's title names it, where the ref's own name ("baz")
+  // stood before. A run without one keeps the ref's name.
+  function test_an_install_failure_names_the_addon_the_view_showed() {
+    ready(0)
+    var refusal = JSON.parse(Fixtures.text("install-wrong-flavor"))
+    refusal.error.details.target = "retail"
+    var titles = []
+    var argvs = []
+    for (var i = 0; i < 2; i++) {
+      var named = i === 0
+      compare(service.run("install", { "target": "retail", "ref": "gh:o/baz" }, "Install Baz", [], undefined, undefined,
+        named ? "Baz" : undefined), "")
+      var launch = lastRun("install")
+      verify(launch.command.indexOf("--dry-run") !== -1, "the install's preview")
+      argvs.push(launch.command.slice())
+      launch.process.finish(3, JSON.stringify(refusal))
+      titles.push(service.lastError.title)
+      service.dismissError()
+    }
+    // This status names no client by a player name, so the client is its id.
+    compare(titles, ["Baz has no version for retail", "baz has no version for retail"])
+    compare(JSON.stringify(argvs[0]), JSON.stringify(argvs[1]), "the name is never in the argv")
+  }
+
   // ---- a restore or an undo the backup can't do (omad-8c50i.63)
 
   // A one-addon restore whose addon neither side holds settings of: the card in its own

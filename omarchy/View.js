@@ -2289,8 +2289,10 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first, c
     var offered = passable && !here && ref !== ""
     push({ "kind": "release", "key": "r/" + r.version, "title": r.version, "meta": meta.join(" · "), "chips": chips,
       "band": here ? "accent" : "",
+      // `addon`: the page's name for its failure's words, never a slot (omad-8c50i.85).
       "request": offered ? { "template": "install_version", "slots": { "target": target, "version": r.version, "ref": ref },
-        "label": labelOf(copy("page.versions.install.label", { "addon": str(called) || name, "version": r.version, "client": client })) } : null,
+        "label": labelOf(copy("page.versions.install.label", { "addon": str(called) || name, "version": r.version, "client": client })),
+        "addon": str(called) || str(name) } : null,
       "actions": offered ? offer(copy("page.versions.install"), 0xF0415) : [] })
   })
   return { "open": true, "target": target, "client": client, "state": state, "failed": failed, "why": why, "lines": lines }

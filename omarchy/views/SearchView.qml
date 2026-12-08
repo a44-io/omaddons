@@ -287,8 +287,9 @@ Item {
     if (!canChange) return false
     var line = (row.targets || []).filter(function(t) { return t.id === target })[0] || null
     // The view shows no release for a search result: the dialog always opens (M4-D28).
+    // Its failure card names the row as shown (omad-8c50i.85).
     return frame.report(svc.run("install", { "target": target, "ref": line && line.ref ? line.ref : row.ref },
-      Model.copy("activity.label.install", { "addon": row.name }), []))
+      Model.copy("activity.label.install", { "addon": row.name }), [], undefined, undefined, String(row.name || "")))
   }
 
   // Every eligible client at once (omad-3rre): each client's preview in turn, one sheet

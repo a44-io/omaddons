@@ -153,8 +153,12 @@ TestCase {
       // `done` (how the change ended, omad-8c50i.54) waits in `runDone` for the test to
       // answer, as `done(ok, line, how)`.
       property var runDone: null
-      function run(name, slots, label, shown, input, done) {
+      // `addon`, the name a view showed for a failure's words (omad-8c50i.85), in its own
+      // list: one per run, null where none was given.
+      property var runAddons: []
+      function run(name, slots, label, shown, input, done, addon) {
         runs = runs.concat([shown === undefined ? [name, slots, label] : [name, slots, label, shown]])
+        runAddons = runAddons.concat([addon === undefined ? null : addon])
         runDone = typeof done === "function" ? done : null
         return ""
       }
@@ -2363,6 +2367,8 @@ TestCase {
     compare(searchMeta(0), "Probably works on Retail · WoWInterface · 515.9k downloads")
     keyClick("i")
     compare(json(svc.runs[0]), json(["install", { "target": "retail", "ref": "wowi:23056" }, "Install Details!", []]))
+    // The row's name for its failure's words, never its ref's (omad-8c50i.85).
+    compare(svc.runAddons[svc.runAddons.length - 1], "Details!")
     // A result for another filter is not this view's; the shown query is searched again
     // for the new scope once the pause ends.
     var before = svc.searches.length
@@ -2589,6 +2595,8 @@ TestCase {
     compare([findChild(view, "toastLine").text, page.versionsFor, svc.releaseReads.length], ["No versions to choose here", "", 0])
     keyClick("i")
     compare(json(svc.runs[0]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
+    // The page's name for its failure's words, never the build's slug (omad-8c50i.85).
+    compare(svc.runAddons[svc.runAddons.length - 1], "BugGrabber")
     keyClick("h")
     compare(view.pages.length, 0)
 
@@ -2618,6 +2626,7 @@ TestCase {
     while (view.cursor < page.page.versions.lines[0].index) keyClick("j")
     keyClick(Qt.Key_Return)
     compare(json(svc.runs[2].slice(0, 2)), json(["install_version", { "target": "retail", "version": releases.releases[0].version, "ref": MODERN }]))
+    compare(svc.runAddons[2], "BugGrabber", "one version's install names the page's addon too")
     keyClick("v")
     keyClick("h")
     compare(view.pages.length, 0)
@@ -3219,6 +3228,7 @@ TestCase {
     compare(view.cursor, 1)
     keyClick("i")
     compare(json(svc.runs[0]), json(["install", { "target": "retail", "ref": "gh:tullamods/OmniCC" }, "Install OmniCC", []]))
+    compare(svc.runAddons[0], "OmniCC", "the page's name for its failure's words (omad-8c50i.85)")
     // `i` on the link row opens its page too: it never installs the text.
     keyClick(Qt.Key_Escape)
     compare(view.pages.length, 0)
