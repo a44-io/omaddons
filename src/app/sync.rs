@@ -11,6 +11,10 @@
 //! changes commits one transaction of kind `sync`, all under one run, so `omaddons undo`
 //! reverts the whole sync.
 
+// Sync reads the desired-state file a person wrote: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -385,8 +389,10 @@ fn ambiguous_refs(error: &Error) -> Vec<Ref> {
     if error.code != ErrorCode::RefAmbiguous {
         return Vec::new();
     }
-    error.details["candidates"]
-        .as_array()
+    error
+        .details
+        .get("candidates")
+        .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|c| c.as_str()?.parse().ok())
@@ -658,8 +664,11 @@ fn target_work(
         }
     }
     let duplicates = resolved_duplicates(&wants);
+    // Each pair is two positions in `wants`, which resolved_duplicates found there.
     for (&i, &j) in &duplicates {
-        let (a, b) = (&wants[i], &wants[j]);
+        let (Some(a), Some(b)) = (wants.get(i), wants.get(j)) else {
+            continue;
+        };
         let (first, later) = (
             a.entry.line.min(b.entry.line),
             a.entry.line.max(b.entry.line),

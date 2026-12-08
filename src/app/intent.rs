@@ -10,6 +10,10 @@
 //! [`StoredIntent::validate`] checks the rules decoding cannot express. `display_argv`
 //! is derived from the intent, for people and history; nothing parses or dispatches it.
 
+// An intent is read back from stored plans: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 #[cfg(feature = "schemas")]
 use std::borrow::Cow;
 use std::fmt;
@@ -523,12 +527,17 @@ impl TargetScope {
         if self
             .targets
             .windows(2)
-            .any(|w| w[0].target_id > w[1].target_id)
+            .any(|w| matches!(w, [a, b] if a.target_id > b.target_id))
         {
             return Err("a scope's clients are sorted by id".to_owned());
         }
         for (n, target) in self.targets.iter().enumerate() {
-            if self.targets[..n].iter().any(|t| t.target == target.target) {
+            if self
+                .targets
+                .iter()
+                .take(n)
+                .any(|t| t.target == target.target)
+            {
                 return Err(format!("a scope names {} once", target.target));
             }
         }

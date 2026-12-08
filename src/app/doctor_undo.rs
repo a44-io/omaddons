@@ -6,6 +6,9 @@
 //! exits 0. It neither stores a plan nor binds (M4-D22): its bound form is `omaddons undo
 //! <tx> --dry-run`, then `apply`, which its dry run offers.
 
+// It reads the history back from disk: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::fs;
 use std::io::{Read, Write};
 
@@ -90,7 +93,12 @@ pub fn run(ctx: &Context, args: &DoctorUndoArgs) -> Result<DoctorUndoRun, Doctor
         Selected::At(at) => at,
         Selected::Nothing(said) => return Ok(nothing(&paths, started_at, said)),
     };
-    let entry = &entries[at];
+    let Some(entry) = entries.get(at) else {
+        return Err(DoctorFailure::from(Error::internal(format!(
+            "doctor undo names history line {at} of {}",
+            entries.len()
+        ))));
+    };
     let delegated = delegated_forward(&paths, entry);
     if let UndoState::UndoneBy(by) = undo_state(entries, at) {
         return Ok(already_undone(started_at, entry, by, None, delegated));
@@ -219,7 +227,7 @@ fn select(
         return Err(not_a_run(entries, v));
     };
     Ok(match resolve(paths, entries, &run)? {
-        Some(at) if !entries[at].repairs.is_empty() => Selected::At(at),
+        Some(at) if entries.get(at).is_some_and(|e| !e.repairs.is_empty()) => Selected::At(at),
         _ => Selected::Nothing(Said::ChangedNothing(run)),
     })
 }
@@ -263,14 +271,18 @@ fn not_a_run(entries: &[HistoryEntry], v: &str) -> Error {
 /// lines are skipped, so a second bare `doctor undo` finds nothing; diagnoses write no
 /// history, so they never change the answer.
 fn newest_in_effect(entries: &[HistoryEntry]) -> Option<usize> {
-    (0..entries.len()).rev().find(|&at| {
-        let e = &entries[at];
+    let in_effect = |(at, e): &(usize, &HistoryEntry)| {
         e.kind == TxKind::Repair
             && is_repair_family(e)
             && e.result == TxResult::Committed
             && !e.repairs.is_empty()
-            && undo_state(entries, at) == UndoState::InEffect
-    })
+            && undo_state(entries, *at) == UndoState::InEffect
+    };
+    entries
+        .iter()
+        .enumerate()
+        .rfind(in_effect)
+        .map(|(at, _)| at)
 }
 
 /// The history line `run` committed: a fix run's repair line, or an undo run's undo line

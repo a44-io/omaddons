@@ -2,6 +2,10 @@
 //! the exact fix. Every refusal comes before the run starts and creates nothing; a run
 //! records itself in `<state>/doctor/runs/<run>/` and changes nothing else.
 
+// The doctor reads state that may be damaged: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fs;
@@ -1083,7 +1087,11 @@ impl DoctorOutcome for FixRun {
             let mut shown = std::collections::BTreeSet::new();
             for action in planned {
                 let step = serde_json::to_value(action).unwrap_or_default();
-                let fm = step["fm"].as_str().unwrap_or_default().to_owned();
+                let fm = step
+                    .get("fm")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
                 if !fms.contains(&fm) {
                     writeln!(w, "  {fm}")?;
                     fms.push(fm);
@@ -1289,7 +1297,11 @@ impl DoctorOutcome for DiffRun {
         let mut fms: Vec<String> = Vec::new();
         for action in planned {
             let step = serde_json::to_value(action).unwrap_or_default();
-            let fm = step["fm"].as_str().unwrap_or_default().to_owned();
+            let fm = step
+                .get("fm")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
             if !fms.contains(&fm) {
                 writeln!(w, "  {fm}")?;
                 fms.push(fm);
@@ -1319,7 +1331,7 @@ fn record_of(ctx: &Context, outcome: &DiagnoseOutcome) -> crate::error::Result<V
     let (mut warnings, _) = ctx.notes.snapshot();
     let found = warnings.len();
     for warning in &outcome.warnings {
-        if !warnings[..found].contains(warning) {
+        if !warnings.iter().take(found).any(|seen| seen == warning) {
             warnings.push(warning.clone());
         }
     }

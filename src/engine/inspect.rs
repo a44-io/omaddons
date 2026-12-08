@@ -15,6 +15,9 @@
 //! [`FolderView`], so [`verify`] applies the client's own TOC load rules to the
 //! archive's contents (D5): upstream metadata is a hint, the TOCs decide.
 
+// Archives are outside input: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -179,7 +182,10 @@ pub fn archive_error(fault: ArchiveFault, message: impl Into<String>, details: V
             ),
         ),
         ArchiveFault::TooLarge => {
-            let key = details["config_key"].as_str().unwrap_or("limits");
+            let key = details
+                .get("config_key")
+                .and_then(Value::as_str)
+                .unwrap_or("limits");
             (
                 ErrorCode::ArchiveTooLarge,
                 Suggestion::text(format!(
@@ -310,8 +316,7 @@ pub fn normalize_entry(raw: &str) -> Result<Option<(String, bool)>> {
             "is an absolute path",
         ));
     }
-    let bytes = unified.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    if matches!(unified.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()) {
         return Err(hostile(
             raw,
             HostileReason::DriveLetter,

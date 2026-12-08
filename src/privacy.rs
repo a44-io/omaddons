@@ -10,6 +10,10 @@
 //! `character ?`, never to itself. The names never leave the type: its `Debug` prints
 //! counts, and it does not implement `Serialize`.
 
+// It redacts text the game and the disk hold: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -168,8 +172,11 @@ impl WtfPathRedactor {
         let chars: Vec<char> = s.chars().collect();
         let mut out = String::with_capacity(s.len());
         let mut at = 0;
-        while at < chars.len() {
-            let before_is_word = at > 0 && is_word(chars[at - 1]);
+        while let Some(&here) = chars.get(at) {
+            let before_is_word = at
+                .checked_sub(1)
+                .and_then(|i| chars.get(i))
+                .is_some_and(|c| is_word(*c));
             let found = (!before_is_word)
                 .then(|| {
                     self.words.iter().find(|(word, _)| {
@@ -184,7 +191,7 @@ impl WtfPathRedactor {
                     at += word.len();
                 }
                 None => {
-                    out.push(chars[at]);
+                    out.push(here);
                     at += 1;
                 }
             }
@@ -341,11 +348,9 @@ fn is_word(c: char) -> bool {
 
 /// Whether `word` (folded) starts at `chars[at]`, ignoring case.
 fn matches_at(chars: &[char], at: usize, word: &[char]) -> bool {
-    chars.len() >= at + word.len()
-        && chars[at..at + word.len()]
-            .iter()
-            .zip(word)
-            .all(|(c, w)| fold_char(*c) == *w)
+    chars
+        .get(at..at + word.len())
+        .is_some_and(|here| here.iter().zip(word).all(|(c, w)| fold_char(*c) == *w))
 }
 
 #[cfg(test)]

@@ -18,6 +18,9 @@
 //!   is `{"games": [{"install": {"executable": …}}]}` (`sideload/library.ts:19-49`): how
 //!   Battle.net or a private-server client is added. Its WoW exes are kept.
 
+// Heroic's configs are outside input: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -147,10 +150,11 @@ pub struct Settings {
 /// The prefix settings of Heroic's `config.json`.
 pub fn settings(text: &str) -> Result<Settings, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let defaults = &value["defaultSettings"];
+    let defaults = value.get("defaultSettings");
     let string = |key: &str| {
-        defaults[key]
-            .as_str()
+        defaults
+            .and_then(|defaults| defaults.get(key))
+            .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
@@ -166,11 +170,16 @@ pub fn settings(text: &str) -> Result<Settings, String> {
 /// The `install.executable` of every sideloaded app in `sideload_apps/library.json`.
 pub fn sideloaded(text: &str) -> Result<Vec<String>, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    Ok(value["games"]
-        .as_array()
+    Ok(value
+        .get("games")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|game| game["install"]["executable"].as_str())
+        .filter_map(|game| {
+            game.get("install")?
+                .get("executable")
+                .and_then(Value::as_str)
+        })
         .filter(|exe| !exe.is_empty())
         .map(str::to_owned)
         .collect())

@@ -11,6 +11,10 @@
 //! duplicates; it never decides what may be mutated, and it never writes (not even
 //! `AddOns/`).
 
+// The inventory reads whatever AddOns holds: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -244,8 +248,10 @@ pub fn inventory_shared(
     folders.sort_by(|a, b| (&a.key, &a.name).cmp(&(&b.key, &b.name)));
     let duplicate_keys: Vec<String> = folders
         .windows(2)
-        .filter(|pair| pair[0].key == pair[1].key)
-        .map(|pair| pair[0].key.clone())
+        .filter_map(|pair| match pair {
+            [a, b] if a.key == b.key => Some(a.key.clone()),
+            _ => None,
+        })
         .collect();
     for entry in &mut folders {
         entry.case_duplicate = duplicate_keys.contains(&entry.key);
