@@ -46,8 +46,14 @@ const J1_UPDATE = ["the panel opens on two clients behind", "the bar counts the 
   "its Undo, previewed"]
 const J1 = J1_UPDATE.concat(["History answers: the sheet names the addons", "Cancel"])
 const J1F = J1_UPDATE.concat(["History fails: the sheet says what it can", "Cancel"])
+// omad-kzger.
+const J2 = ["the panel opens on Errors: new Lua errors", "Foo's error: its page", "Copy report: the report on the clipboard",
+  "back to Errors", "Dismiss: the new errors marked as seen"]
 const J3 = ["Search", "advanced, searched", "results, no check mark", "Install: the chooser",
   "every client it works on: previewed, then one sheet", "Yes: installed on both"]
+// omad-kzger.
+const J3U = ["Install LibNowhere on Retail: no such addon", "the card offers Search for it, and its other fix as an alternative",
+  "Search for it: Search on LibNowhere, searched at once"]
 // omad-8c50i.60.
 const J3B = ["open Search", "find Bar: it works on Retail alone", "Bartender4, which both can take: the chooser, then Esc",
   "install Bar: straight to Retail's preview, no chooser", "the sheet names Retail", "Yes: installed on Retail"]
@@ -61,6 +67,10 @@ const J4 = ["the panel opens", "History", "the change's page", "its undo, previe
 const J6 = ["the panel opens: automatic updates took Foo v2", "History: the update's page", "its undo, previewed in the plan sheet",
   "Yes: the undo applied", "the next automatic check: no update starts", "Updates: Foo v2, passed over",
   "Offer again, previewed in the plan sheet", "Yes: Foo v2 offered again"]
+// omad-kzger.
+const J7 = ["the bar asks for attention: new Lua errors since Foo's update", "Errors: Foo's row says it came after an update",
+  "the error's page: what changed before it, and Go back", "Go back: previewed, then the plan sheet", "Yes: Foo back at v1",
+  "Updates: Foo's v2 skipped, with Offer again", "Offer again: Foo's update is an update row again"]
 // omad-8c50i.59.
 const J3C = ["open Search", "find BugGrabber: a build of its own for each client", "its page: each client's line judged by its own build",
   "nothing to choose on the 3.3.5a line", "Versions on Retail's line: the modern build's tags",
@@ -374,13 +384,16 @@ describe("the suite's own journey logs, from this run", () => {
   const cases = [
     [/^Journeys\.test_j1_before_a_raid_/, 4, [J1]],
     [/^Journeys\.test_j1_undo_when_history_fails_/, 4, [J1F]],
+    [/^Journeys\.test_j2_/, 4, [J2]],
     [/^Journeys\.test_j3_find_and_install_/, 4, [J3]],
+    [/^Journeys\.test_j3_search_for_an_unknown_dependency_/, 2, [J3U]],
     [/^Journeys\.test_j3b_/, 4, [J3B]],
     [/^Journeys\.test_j3c_/, 4, [J3C]],
     [/^Journeys\.test_j5_/, 4, [J5]],
     [/^Journeys\.test_j4_/, 4, [J4]],
     [/^Journeys\.test_j4b_/, 4, [J4B]],
     [/^Journeys\.test_j6_/, 4, [J6]],
+    [/^Journeys\.test_j7_/, 4, [J7]],
     [/^Journeys\.test_j8_/, 4, [J8]],
     [/^Journeys\.test_j9_/, 4, [J9]],
     [/^Journeys\.test_j10_/, 4, [J10]],
@@ -392,7 +405,7 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j16_/, 4, [J16]],
     [/^Journeys\.test_j17_/, 4, [J17]],
     [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1,
-      [J1, J1F, J3, J3B, J3C, J4, J4B, J5, J6, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17]],
+      [J1, J1F, J2, J3, J3U, J3B, J3C, J4, J4B, J5, J6, J7, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

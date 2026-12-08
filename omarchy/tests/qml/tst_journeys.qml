@@ -109,10 +109,10 @@ import "JourneyLog.js" as JourneyLog
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
-// A journey that logs (omad-8c50i.68: J1, J3, J3b, J3c, J4, J4b, J5, J6, J8, J9, J10,
-// J11, J12, J13, J14, J15, J16 and J17 so far) opens its journey log first
-// (journal()); then each phase is a log.step, each assertion goes through the log, and
-// the helpers below record every key, click and answer while a log is open. Its log is
+// Every journey logs (omad-8c50i.68; J2, J7 and J3's unknown dependency since omad-kzger):
+// it opens its journey log first (journal()); then each phase is a log.step, each
+// assertion goes through the log, and the helpers below record every key, click, typed
+// text (type()) and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
 TestCase {
   id: testCase
@@ -185,7 +185,8 @@ TestCase {
   function test_every_journey_at_400_with_the_text_zoomed() {
     var journeys = [function() { journeyBeforeRaid(400, false) }, function() { journeyBeforeRaid(400, false, true) },
       function() { journeyAfterSession(400, false) },
-      function() { journeyFindAndInstall(400, false) }, function() { journeyInstallOnTheOneClient(400, false) },
+      function() { journeyFindAndInstall(400, false) }, function() { searchForAnUnknownName(400) },
+      function() { journeyInstallOnTheOneClient(400, false) },
       function() { journeyBuildsPerClient(400, false) },
       function() { journeyUndoYesterday(400, false) },
       function() { journeyRestoreThenUndo(400, false) },
@@ -249,6 +250,13 @@ TestCase {
   function keys(sequence) {
     if (log) log.input("keys", sequence)
     keySequence(sequence)
+  }
+
+  // `text` typed (or pasted) into `field`, recorded under the field's name: a field whose
+  // name says it holds a token, secret, credential or password logs only the length.
+  function type(field, text) {
+    if (log) log.input("type", JourneyLog.nameOf(field), text)
+    field.text = text
   }
 
   function keyName(k) {
@@ -619,50 +627,67 @@ TestCase {
   // ---- J2 after a session: the errors
 
   function journeyAfterSession(width, mouse) {
+    journal("J2 after a session", width, mouse)
+    log.step("the panel opens on Errors: new Lua errors")
     var answers = quiet("status-errors")
     answers.errors = the("errors")
     begin(width, answers)
     // A middle click opens on the most urgent view: Errors, with new Lua errors.
-    compare(Model.urgentView(service.summary), "errors")
+    log.compare(Model.urgentView(service.summary), "errors", "the most urgent view")
+    log.note("the middle click's view, shown directly: frame.showView(\"errors\")")
     frame.showView(Model.urgentView(service.summary))
     settle(answers)
     var errors = frame.currentView
-    verify(errors.rowCount > 0, "the culprit's row")
+    log.verify(errors.rowCount > 0, "the culprit's row")
     var row = errors.rows[0]
-    compare(row.addon, "Foo")
+    log.compare(row.addon, "Foo", "Foo's row first")
+    log.sees("Errors")
+
+    log.step("Foo's error: its page")
     if (mouse) click(rowTarget(0))
     else {
-      keyClick("j")
-      keyClick("k")
-      keyClick(Qt.Key_Return)
+      key("j")
+      key("k")
+      key(Qt.Key_Return)
     }
-    verify(frame.topPage !== null, "the error page opens")
+    log.verify(frame.topPage !== null, "the error page opens")
     var page = frame.current
     noCommandLine(child("pageTitle", page).text)
+    log.sees("the error's page")
+
+    log.step("Copy report: the report on the clipboard")
     // `y` or Copy report: the report on the clipboard, through wl-copy's standard input
     // (never its argv, omad-widget-plugin-3bcbh.5), never run.
     if (mouse) click(child("pageCopy", page))
-    else keyClick("y")
+    else key("y")
     // Its own wl-copy process, whose exit says whether it was copied (omad-phcg).
     var copied = ProcessRegistry.launches.filter(function(l) { return l.command[0] === "wl-copy" })
-    compare(copied.length, 1)
-    compare(copied[0].command, ["wl-copy", "--type", "text/plain"])
-    tryVerify(function() { return copied[0].process.written.indexOf("Foo") !== -1 }, 1000, "the report names the addon")
-    verify(copied[0].process.stdinClosed)
+    log.compare(copied.length, 1, "one wl-copy")
+    log.compare(copied[0].command, ["wl-copy", "--type", "text/plain"], "wl-copy's argv holds no report")
+    log.tryVerify(function() { return copied[0].process.written.indexOf("Foo") !== -1 }, 1000, "the report names the addon")
+    log.verify(copied[0].process.stdinClosed, "its standard input closed")
+    log.note("wl-copy exits 0")
     copied[0].process.exit(0)
     // The flash is the corner toast's (omad-92d5).
-    tryCompare(child("toastLine"), "text", "Copied the report on Foo", 1000)
-    verify(child("toast").showing)
+    log.tryCompare(child("toastLine"), "text", "Copied the report on Foo", 1000, "the toast")
+    log.verify(child("toast").showing, "the toast shows")
+    log.sees("the toast")
+
+    log.step("back to Errors")
     if (mouse) click(child("backButton"))
-    else keyClick(Qt.Key_Escape)
-    compare(frame.topPage, null)
+    else key(Qt.Key_Escape)
+    log.compare(frame.topPage, null, "no page")
+    log.sees("Errors")
+
+    log.step("Dismiss: the new errors marked as seen")
     // `d` or Dismiss: the new errors marked as seen, bound to the read the panel showed.
     if (mouse) click(child("dismiss", frame.currentView))
-    else keyClick("d")
+    else key("d")
     var dismiss = answerChange("errors", "dismiss")
-    compare(words(dismiss.command).slice(0, 2), ["errors", "dismiss"])
-    verify(dismiss.command.indexOf("--if-match") !== -1, "bound to the read it showed")
-    resultLine()
+    log.compare(words(dismiss.command).slice(0, 2), ["errors", "dismiss"], "errors dismiss")
+    log.verify(dismiss.command.indexOf("--if-match") !== -1, "bound to the read it showed")
+    log.note("the result: " + resultLine())
+    log.sees("the result")
   }
 
   function test_j2_after_a_session_by_keys_540() { journeyAfterSession(540, false) }
@@ -690,8 +715,7 @@ TestCase {
     if (mouse) click(field)
     else key("s")
     waitFor(function() { return field.activeFocus }, 2000, "the box has the keys")
-    log.input("type", "searchField", "advanced")
-    field.text = "advanced"
+    type(field, "advanced")
     // By keys, Enter searches now; by mouse, the search runs as the name is typed.
     if (!mouse) key(Qt.Key_Return)
     waitFor(function() { return ran("search").some(function(l) { return words(l.command).indexOf("advanced") !== -1 }) }, 2000,
@@ -882,31 +906,43 @@ TestCase {
   // never a search command line; Search for it opens Search on that name, the box
   // holding it and the keys, and searches it at once, the card gone.
   function searchForAnUnknownName(width) {
+    journal("J3 search for an unknown dependency", width, true)
+    log.step("Install LibNowhere on Retail: no such addon")
     var answers = quiet("status-updates")
     begin(width, answers)
-    compare(service.run("install", { "target": "retail", "ref": "LibNowhere" }, "Install LibNowhere", []), "")
+    // What a dependency's Install does with a name no source knows.
+    log.note("the install asked directly: service.run(\"install\", {target: retail, ref: LibNowhere})")
+    log.compare(service.run("install", { "target": "retail", "ref": "LibNowhere" }, "Install LibNowhere", []), "", "the install starts")
     answerChange("install", "install-unknown-name", 3)
-    tryVerify(function() { return !!service.lastError }, 2000, "the preview fails: " + launchLog())
-    compare([service.lastError.code, service.lastError.search, service.lastError.fixText], ["not_found", "LibNowhere", ""])
+    waitFor(function() { return !!service.lastError }, 2000, "the preview fails")
+    log.compare([service.lastError.code, service.lastError.search, service.lastError.fixText], ["not_found", "LibNowhere", ""],
+      "not_found, its search, no Fix button")
+    log.sees("the failure card")
+
+    log.step("the card offers Search for it, and its other fix as an alternative")
     var offer = child("searchForIt")
     laidOut()
-    verify(offer.visible)
-    compare(offer.text, "Search for it")
+    log.verify(offer.visible, "Search for it shows")
+    log.compare(offer.text, "Search for it", "its words")
     // An alternative, named as one, never its command line (omad-8c50i.17).
-    compare(child("fix_0").text, "Try another way", "an alternative, not the Fix")
-    verify(!child("fix_0").bordered)
-    verify(findChild(frame, "fix_1") === null, "the search command is no button of its own")
-    compare(ran("search").length, 0, "nothing searched before the click")
+    log.compare(child("fix_0").text, "Try another way", "an alternative, not the Fix")
+    log.verify(!child("fix_0").bordered, "the alternative unbordered")
+    log.verify(findChild(frame, "fix_1") === null, "the search command is no button of its own")
+    log.compare(ran("search").length, 0, "nothing searched before the click")
+    log.sees("the card's buttons")
+
+    log.step("Search for it: Search on LibNowhere, searched at once")
     click(offer)
-    tryCompare(frame, "view", "search")
+    log.tryCompare(frame, "view", "search", 5000, "Search shows")
     var field = child("searchField", frame.currentView)
-    compare(field.text, "LibNowhere")
-    tryVerify(function() { return field.activeFocus })
-    tryVerify(function() { return ran("search").some(function(l) { return words(l.command).indexOf("LibNowhere") !== -1 }) }, 2000,
-      "the search runs: " + launchLog())
-    compare(ran("search").filter(function(l) { return words(l.command).indexOf("LibNowhere") !== -1 }).length, 1, "searched once")
-    compare(service.lastError, null, "the card goes")
-    compare(ran("install").length, 1, "only the preview ran")
+    log.compare(field.text, "LibNowhere", "the box holds the name")
+    waitFor(function() { return field.activeFocus }, 5000, "the box has the keys")
+    waitFor(function() { return ran("search").some(function(l) { return words(l.command).indexOf("LibNowhere") !== -1 }) }, 2000,
+      "the search runs")
+    log.compare(ran("search").filter(function(l) { return words(l.command).indexOf("LibNowhere") !== -1 }).length, 1, "searched once")
+    log.compare(service.lastError, null, "the card goes")
+    log.compare(ran("install").length, 1, "only the preview ran")
+    log.sees("Search on LibNowhere")
   }
 
   function test_j3_search_for_an_unknown_dependency_540() { searchForAnUnknownName(540) }
@@ -2047,25 +2083,31 @@ TestCase {
   }
 
   function journeyUpdateBrokeSomething(width, mouse) {
+    journal("J7 an update broke something", width, mouse)
+    log.step("the bar asks for attention: new Lua errors since Foo's update")
     var broken = rollbackReads("rollback")
     begin(width, broken)
-    // The bar asks for attention: new Lua errors since Foo's update.
-    compare([service.bar.state, service.bar.mark], ["attention", "attention"])
-    // Errors: Foo's row says what it came after.
+    log.compare([service.bar.state, service.bar.mark], ["attention", "attention"], "the bar's state and mark")
+    log.sees("the panel, opened")
+
+    log.step("Errors: Foo's row says it came after an update")
     if (mouse) click(child("tab_errors"))
-    else keyClick("4")
+    else key("4")
     settle(broken)
     var errors = frame.currentView
-    compare(errors.rows[0].addon, "Foo")
-    verify(errors.rows[0].chips.map(function(c) { return c.text }).indexOf(Model.copy("errors.tag.update")) !== -1,
+    log.compare(errors.rows[0].addon, "Foo", "Foo's row first")
+    log.verify(errors.rows[0].chips.map(function(c) { return c.text }).indexOf(Model.copy("errors.tag.update")) !== -1,
       "the row's tag: " + JSON.stringify(errors.rows[0].chips))
+    log.sees("Errors")
+
+    log.step("the error's page: what changed before it, and Go back")
     if (mouse) click(rowTarget(0))
     else {
-      keyClick("j")
-      keyClick("k")
-      keyClick(Qt.Key_Return)
+      key("j")
+      key("k")
+      key(Qt.Key_Return)
     }
-    verify(frame.topPage !== null, "the error page opens")
+    log.verify(frame.topPage !== null, "the error page opens")
     var page = frame.current
     // The section: what changed before this error, how strongly, and its way back.
     var list = child("errors", page)
@@ -2074,62 +2116,77 @@ TestCase {
       var candidate = findChild(list.itemAt(i), "change")
       if (candidate && candidate.visible) section = candidate
     }
-    verify(section !== null, "a linked error's section")
-    compare(child("changeHeading", section).text, Model.copy("errors.change.heading"))
-    compare(child("changeWord", section).text, Model.copy("errors.confidence.high"))
+    log.verify(section !== null, "a linked error's section")
+    log.compare(child("changeHeading", section).text, Model.copy("errors.change.heading"), "its heading")
+    log.compare(child("changeWord", section).text, Model.copy("errors.confidence.high"), "how strongly")
     noCommandLine(child("changeLine", section).text)
     var goBack = child("changeButtons", section).itemAt(0)
-    compare(goBack.text, Model.copy("errors.change.action.rollback"))
+    log.compare(goBack.text, Model.copy("errors.change.action.rollback"), "its way back")
+    log.sees("the error's page")
+
+    log.step("Go back: previewed, then the plan sheet")
     // Go back: the envelope's own argv, previewed, and the plan sheet in its words.
     var appliedBefore = ran("apply").length
     if (mouse) {
       wheelTo(goBack)
       click(goBack)
-    } else keyClick(Qt.Key_Return)
+    } else key(Qt.Key_Return)
     var offered = JSON.parse(Fixtures.text("rollback-errors")).data.targets[0].addons[0].errors
       .filter(function(e) { return e.after_change && e.after_change.commands.length > 0 })[0].after_change.commands[0]
     var preview = answerChange("skip", "rollback-preview")
-    verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
-    compare(words(preview.command), offered.argv.slice(1))
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), offered.argv.slice(1), "the envelope's own argv")
     var s = sheet()
-    compare(s.title, Model.copy("sheet.title.rollback.one", { "addon": "Foo", "client": Model.sheetClient(service.targets, "retail", "") }))
-    compare(s.confirmLabel, Model.copy("sheet.confirm.rollback.one"))
+    log.compare(s.title, Model.copy("sheet.title.rollback.one", { "addon": "Foo", "client": Model.sheetClient(service.targets, "retail", "") }),
+      "the sheet's title")
+    log.compare(s.confirmLabel, Model.copy("sheet.confirm.rollback.one"), "its Yes")
     noCommandLine(s.title)
-    compare(ran("apply").length, appliedBefore, "nothing runs before Yes")
+    log.compare(ran("apply").length, appliedBefore, "nothing runs before Yes")
+    log.sees("the plan sheet")
+
+    log.step("Yes: Foo back at v1")
     confirmSheet(mouse)
     answerChange("apply", "rollback-apply")
-    resultLine()
+    log.note("the result: " + resultLine())
     var skipped = rollbackReads("rollback-skipped")
     settle(skipped)
+    log.sees("the result")
+
+    log.step("Updates: Foo's v2 skipped, with Offer again")
     if (frame.topPage !== null) {
       if (mouse) click(child("backButton"))
-      else keyClick(Qt.Key_Escape)
+      else key(Qt.Key_Escape)
     }
-    // Updates: Foo's v2, skipped, with Offer again.
     if (mouse) click(child("tab_updates"))
-    else keyClick("1")
+    else key("1")
     settle(skipped)
     var updates = frame.currentView
-    compare(updates.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "skipped"]])
-    compare(updates.rows[0].meta, Model.copy("updates.meta.skipped", { "latest": "v2", "version": "v1" }))
+    log.compare(updates.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "skipped"]], "Foo's row, skipped")
+    log.compare(updates.rows[0].meta, Model.copy("updates.meta.skipped", { "latest": "v2", "version": "v1" }), "its line")
+    log.sees("Updates")
+
+    log.step("Offer again: Foo's update is an update row again")
     // Offer again: previewed, confirmed, applied; Foo's update is offered again.
     if (mouse) {
       var target = rowTarget(0)
       pointAt(target)
       click(child("action_skip", target))
     } else {
+      log.note("the cursor put on row 0")
       frame.cursor = 0
       frame.cursorActive = true
-      keyClick("S")
+      key("S")
     }
     var unskip = answerChange("unskip", "rollback-unskip-preview")
-    compare(words(unskip.command).slice(0, 2), ["unskip", "--release=gh:o/foo@v2"])
-    compare(sheet().title, Model.copy("sheet.title.unskip.one", { "addon": "Foo", "client": Model.sheetClient(service.targets, "retail", "") }))
+    log.compare(words(unskip.command).slice(0, 2), ["unskip", "--release=gh:o/foo@v2"], "unskip, its release")
+    log.compare(sheet().title,
+      Model.copy("sheet.title.unskip.one", { "addon": "Foo", "client": Model.sheetClient(service.targets, "retail", "") }), "the sheet's title")
     confirmSheet(mouse)
     answerChange("apply", "rollback-unskip-apply")
-    resultLine()
+    log.note("the result: " + resultLine())
     settle(rollbackReads("rollback-offered"))
-    compare(frame.currentView.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "update"]])
+    log.compare(frame.currentView.rows.map(function(r) { return [r.name, r.kind] }), [["Foo", "update"]], "Foo's update row")
+    log.sees("Updates, Foo offered again")
   }
 
   function test_j7_an_update_broke_something_by_keys_540() { journeyUpdateBrokeSomething(540, false) }
@@ -2190,8 +2247,7 @@ TestCase {
     // folder it names is tried, the failure card says there is no client in it, and the
     // page's note stops saying "Adding…" when that add ends.
     log.step("a folder with no client: the failure card")
-    log.input("type", "pathField", "file:///srv/empty%20folder")
-    field.text = "file:///srv/empty%20folder"
+    type(field, "file:///srv/empty%20folder")
     if (mouse) click(child("addClient", page))
     else key(Qt.Key_Return)
     log.compare(child("addClientNote", page).text, "Adding…", "the page says it is adding")
@@ -2204,8 +2260,7 @@ TestCase {
     log.verify(frame.topPage !== null, "still on the page")
     log.sees("the failure card over the page")
     log.step("~/pserver: added")
-    log.input("type", "pathField", "~/pserver")
-    field.text = "~/pserver"
+    type(field, "~/pserver")
     if (mouse) click(child("addClient", page))
     else key(Qt.Key_Return)
     var added = answerChange("targets", "targets-add")
@@ -2515,8 +2570,7 @@ TestCase {
     if (mouse) click(field)
     else key("s")
     waitFor(function() { return field.activeFocus }, 2000, "the search field has the keys")
-    log.input("type", "searchField", query)
-    field.text = query
+    type(field, query)
     // By keys, Enter searches now; by mouse, the search runs as the name is typed.
     if (!mouse) key(Qt.Key_Return)
     waitFor(function() { return ran("search").slice(before).some(function(l) { return words(l.command).indexOf(query) !== -1 }) },
@@ -2778,8 +2832,7 @@ TestCase {
     var field = null
     waitFor(function() { field = findChild(settings, "settingEdit"); return field !== null && field.activeFocus }, 2000,
       "the binary's box has the keys")
-    log.input("type", "settingEdit", path)
-    field.text = path
+    type(field, path)
     if (mouse) click(child("settingSave", child("setting_binary", settings)))
     else key(Qt.Key_Return)
   }
@@ -3003,8 +3056,7 @@ TestCase {
   // `text` typed (or pasted) into the add row's box, then Enter, or a click on Add.
   function addFolder(settings, text, mouse) {
     var field = addBox(settings)
-    log.input("type", "settingEdit", text)
-    field.text = text
+    type(field, text)
     if (mouse) click(child("settingSave", child("setting_add", settings)))
     else key(Qt.Key_Return)
   }

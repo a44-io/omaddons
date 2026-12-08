@@ -117,8 +117,10 @@ tlog's rules, and adds one for fields that hide their text:
 - Every assertion goes through the log (`log.compare`, `log.verify`, `log.tryVerify`, or
   the journey file's `check` and `waitFor` helpers), with a label.
 - `log.sees` after each step that changes what the player sees.
-- Keys go through `key()` and `keys()`, clicks through `click()`, answers through
-  `settle()` and `answerChange()`: each records itself while a log is open.
+- Keys go through `key()` and `keys()`, clicks through `click()`, typing through
+  `type(field, text)` (recorded under the field's name), answers through `settle()` and
+  `answerChange()`: each records itself while a log is open. A call the player has no
+  key for (`frame.showView`, `service.run`) is a `log.note` before it.
 - A planted secret is given to `log.secret` before it is typed, and compared through the
   log.
 - A bead comment quotes a log by its `target/tmp/test-logs/widget/…` path, never an
