@@ -562,9 +562,11 @@ function editButton(row) {
 }
 
 // The sheet's foot line while `row`'s box is open: Esc keeps the value before, or, where
-// nothing was there before (a client's folder), closes the box.
-function editKeys(row) {
-  return copy(row && row.kind === "folder" ? "settings.edit.keys.add" : "settings.edit.keys")
+// nothing was there before (a client's folder), closes the box; a client's folder names
+// Ctrl+O where Browse is offered (`canPick`, omad-8c50i.70).
+function editKeys(row, canPick) {
+  if (row && row.kind === "folder") return copy(canPick === true ? "settings.edit.keys.add.browse" : "settings.edit.keys.add")
+  return copy("settings.edit.keys")
 }
 
 // omaddons' own settings in the sheet (design doc §2.7): each key, the template that sets
@@ -4263,6 +4265,26 @@ function configEditorArgv(path) {
   return ["omarchy-launch-editor", p]
 }
 
+// The desktop's folder chooser, for Browse beside a client's folder box (omad-8c50i.70):
+// Omarchy's own `omarchy-file-select` on the desktop portal, a folder only, its window
+// titled in the panel's words. Fixed: no slot, no player text. It prints the folder
+// picked and exits 0, exits 1 when none was, and 2 when the chooser never opened; the
+// path it prints goes only to the folder box, checked there as a typed one is
+// (clientPath).
+function folderPickArgv() {
+  return ["omarchy-file-select", "--directory", "--title", copy("addclient.pick.title")]
+}
+
+// What the chooser printed, as Service's picker reads it (omad-8c50i.70): its first line,
+// the folder picked; "" for none, and null for output past PATH_MAX_BYTES and a newline,
+// which is the chooser's fault. The folder box checks the path as a typed one.
+function pickedFolder(output) {
+  var text = typeof output === "string" ? output : ""
+  if (utf8Length(text) > PATH_MAX_BYTES + 1) return null
+  var line = text.split("\n")[0]
+  return utf8Length(line) > PATH_MAX_BYTES ? null : line
+}
+
 // -------------------------------------------------------------- the views' states (1n2p.19)
 //
 // What a view says around its rows (design doc §7's matrix): `firstLoad` before its data
@@ -6954,6 +6976,8 @@ if (typeof module !== "undefined") {
     otherSettingRows: otherSettingRows,
     GITHUB_SET_COMMAND: GITHUB_SET_COMMAND,
     configEditorArgv: configEditorArgv,
+    folderPickArgv: folderPickArgv,
+    pickedFolder: pickedFolder,
     OMADDONS_SETTINGS: OMADDONS_SETTINGS,
     CONFIG_VALUE_PATTERN: CONFIG_VALUE_PATTERN,
     reduceConfig: reduceConfig,

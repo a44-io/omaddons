@@ -13,6 +13,8 @@ Item {
   property var owner: null
   property bool open: false
   property Item focusTarget: null
+  // The kit's: a panel waiting on another window steps aside for it (Omarchy 4.6).
+  property bool yielding: false
   property int contentWidth: 280
   property int contentHeight: 200
   property int padding: 14

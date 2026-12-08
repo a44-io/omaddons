@@ -12,8 +12,9 @@ import "../Model.js" as Model
 // `file://` location are the folder, it must start at "/"), then `targets add` with the
 // path as a slot after `--`; the CLI says what the folder holds, and a failure shows in
 // the panel's failure card. While another change runs, Enter and Add say so under the
-// box and run nothing (omad-8c50i.55). Once `status` lists a client on this computer,
-// the page goes back: the panel moves on.
+// box and run nothing (omad-8c50i.55). Browse, after Add, opens the desktop's folder
+// chooser and adds the folder picked (omad-8c50i.70). Once `status` lists a client on
+// this computer, the page goes back: the panel moves on.
 Item {
   id: root
   property var frame: null
@@ -25,6 +26,8 @@ Item {
   property string note: ""
   // The add the page waits on, or null: its answer, and no other change's, ends "Adding…".
   property var adding: null
+  // The folder chooser the page waits on (Browse), or null: only its answer fills the box.
+  property var browsing: null
   // The live clients `status` lists; -1 while the page has no service to ask, which is
   // unknown, never none.
   readonly property int liveCount: svc && svc.targets && typeof svc.targets.length === "number"
@@ -90,16 +93,49 @@ Item {
     return true
   }
 
+  // Browse (omad-8c50i.70): the desktop's folder chooser, the panel stepping aside while
+  // it is open. A folder picked fills the box and is added as Enter adds it; a cancel
+  // leaves the box as it was, with no line; a chooser that never opened says so under the
+  // box, and Browse goes for the session (frame.canPick). Ctrl+O in the box does the
+  // same; where Browse is not offered it does nothing.
+  function browse() {
+    if (!svc || !frame || !frame.canPick || adding) return false
+    if (svc.pickingFolder) return true
+    var mine = browsing = { "gone": false }
+    var asked = svc.pickFolder(function(path, how) {
+      if (mine.gone || root.browsing !== mine) return
+      root.browsing = null
+      if (root.note === Model.copy("addclient.browse.waiting")) root.note = ""
+      if (how === "") {
+        field.text = path
+        root.add()
+      } else if (how === "failed") {
+        root.note = Model.copy("addclient.browse.failed")
+      }
+    })
+    if (!asked) {
+      browsing = null
+      return false
+    }
+    // Set after the ask: a chooser that answers at once has already said how it ended.
+    if (browsing === mine) note = Model.copy("addclient.browse.waiting")
+    return true
+  }
+
   function fieldKey(code, text, modifiers) {
     var row = Model.keyRow(Model.keyName(code, text, modifiers), "pathbox")
     if (!row) return false
     if (row.action === "add") add()
+    else if (row.action === "browse") browse()
     else if (row.action === "leave" && frame) frame.leaveField()
     return true
   }
 
   Component.onCompleted: Qt.callLater(function() { field.forceActiveFocus() })
-  Component.onDestruction: if (adding) adding.gone = true
+  Component.onDestruction: {
+    if (adding) adding.gone = true
+    if (browsing) browsing.gone = true
+  }
 
   Column {
     id: column
@@ -126,7 +162,7 @@ Item {
       Accessible.name: Model.copy("addclient.field")
       Accessible.description: placeholderText
       foreground: root.foreground
-      onTextChanged: if (root.note !== Model.copy("addclient.adding")) root.note = ""
+      onTextChanged: if (root.note !== Model.copy("addclient.adding") && root.note !== Model.copy("addclient.browse.waiting")) root.note = ""
       Keys.onPressed: function(event) { event.accepted = root.fieldKey(event.key, event.text, event.modifiers) }
     }
 
@@ -147,16 +183,30 @@ Item {
         onClicked: root.add()
       }
 
-      PlainLabel {
-        objectName: "addClientNote"
-        visible: text !== ""
-        anchors.verticalCenter: parent.verticalCenter
-        wrapMode: Text.WordWrap
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        text: root.note
+      // After Add, where the shell can step aside for the chooser's window (omad-8c50i.70).
+      Button {
+        objectName: "browseClient"
+        visible: !!root.frame && root.frame.canPick
+        text: Model.copy("addclient.browse")
+        Accessible.role: Accessible.Button
+        Accessible.name: Model.copy("addclient.browse.named")
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        onClicked: root.browse()
       }
+    }
+
+    // Under the buttons, so a long line wraps across the page at any width.
+    PlainLabel {
+      objectName: "addClientNote"
+      visible: text !== ""
+      width: parent.width
+      wrapMode: Text.WordWrap
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      text: root.note
     }
   }
 }

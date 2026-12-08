@@ -879,17 +879,44 @@ TestCase {
   }
 
   // The welcome card's Add a client folder (1n2p.32): the page with its path box, a
-  // relative path refused in words.
-  function test_first_run_add_client() {
+  // relative path refused in words; Add, then Browse where the shell's panel can step
+  // aside (omad-8c50i.70), the line under both. At both widths, and at 400 px with the
+  // text zoomed.
+  function firstRunAddClient(zoom) {
     var scene = { "status": the("status-none"), "list": { "text": ok("list", { "targets": [] }) },
       "errors": { "text": ok("errors", { "targets": [] }) }, "backups": { "text": ok("backup list", { "targets": [] }) } }
     open(scene, "updates")
+    frame.shellYields = true
+    frame.uiScale = zoom || 1.0
     verify(frame.stateAction("add"), "the page opens")
     var field = findChild(frame.current, "pathField")
     verify(field !== null)
     field.text = "Games/World of Warcraft"
     frame.current.add()
+    var add = findChild(frame.current, "addClient")
+    var browse = findChild(frame.current, "browseClient")
+    verify(browse.visible, "Browse is offered")
+    wait(30)
+    verify(browse.x >= add.x + add.width && browse.y === add.y, "after Add, on its line")
+    verify(findChild(frame.current, "addClientNote").mapToItem(frame.current, 0, 0).y >= add.mapToItem(frame.current, 0, add.height).y,
+      "the line under both")
+  }
+
+  function test_first_run_add_client() {
+    firstRunAddClient()
     shoot("first-run-add-client")
+  }
+
+  function test_first_run_add_client_400() {
+    panelWidth = 400
+    firstRunAddClient()
+    shoot("first-run-add-client-400")
+  }
+
+  function test_first_run_add_client_400_zoomed() {
+    panelWidth = 400
+    firstRunAddClient(2.0)
+    shoot("first-run-add-client-400-x20")
   }
 
   // The same page after a folder with no client (omad-8c50i.77), as the binary answers it:
@@ -2128,19 +2155,24 @@ TestCase {
     long = long.slice(0, 200)
     var states = {
       "settings-adding-a-client": function(scene) {
+        // Browse after Add, where the shell's panel can step aside (omad-8c50i.70).
+        frame.shellYields = true
         var sheet = settingsOn(scene, "add")
         var field = addBoxOf(sheet)
         compare([field.text, field.placeholderText], ["", "~/Games/World of Warcraft"])
         var row = findChild(sheet, "setting_add")
         var add = findChild(row, "settingSave")
-        compare(add.text, "Add")
-        compare(findChild(sheet, "referenceNote").text, "Enter to add · Esc closes the box")
+        var browse = findChild(row, "settingBrowse")
+        compare([add.text, browse.text, browse.visible], ["Add", "Browse", true])
+        compare(findChild(sheet, "referenceNote").text, "Enter to add · Ctrl+O to browse · Esc closes the box")
         // Beside the box where both fit; under it at the narrow width with the text zoomed.
         wait(30)
         var under = add.mapToItem(row, 0, 0).y >= field.mapToItem(row, 0, field.height).y - 1
         if (panelWidth === 400 && frame.uiScale === 2.0) verify(under, "Add stacks under the box")
         if (frame.uiScale === 1.0) verify(!under, "Add sits beside the box")
         verify(add.mapToItem(row, 0, 0).x >= 0 && add.mapToItem(row, add.width, 0).x <= row.width + 1, "Add inside the row")
+        verify(browse.y === add.y && browse.x >= add.x + add.width, "Browse after Add, on its line")
+        verify(browse.mapToItem(row, browse.width, 0).x <= row.width + 1, "Browse inside the row")
       },
       "settings-adding-a-client-refused": function(scene) {
         scene.targets = the("targets-add-none", 3)

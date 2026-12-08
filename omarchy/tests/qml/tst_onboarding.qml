@@ -327,6 +327,59 @@ TestCase {
     compare(welcome(), null)
   }
 
+  // omad-8c50i.70: Browse on the welcome card's page, on the real service: shown only where
+  // the shell's panel can step aside. Ctrl+O runs the desktop's folder chooser and the
+  // page waits on it; closed with no folder, the box is as it was, with no line; a folder
+  // picked is added, the scan lists it, and the page goes back.
+  function test_a_client_is_added_by_browsing_to_its_folder_on_the_first_run() {
+    settle(scene("status-none"))
+    frame.showView("updates")
+    wait(10)
+    press(welcome(), "Add a client folder")
+    var page = frame.current
+    var field = child("pathField", page)
+    tryVerify(function() { return field.activeFocus }, 1000, "the path box takes the keys")
+    var note = child("addClientNote", page)
+    var browse = child("browseClient", page)
+    verify(!browse.visible, "no Browse where the panel can't step aside")
+    keyClick(Qt.Key_O, Qt.ControlModifier)
+    compare(ProcessRegistry.launches.filter(function(l) { return l.command[0] === "omarchy-file-select" }).length, 0)
+    frame.shellYields = true
+    verify(browse.visible, "Browse after Add")
+    var add = child("addClient", page)
+    tryVerify(function() { return browse.x >= add.x + add.width }, 1000, "after Add")
+    field.text = "/srv/typed"
+    keyClick(Qt.Key_O, Qt.ControlModifier)
+    var pickers = function() { return ProcessRegistry.launches.filter(function(l) { return l.command[0] === "omarchy-file-select" }) }
+    compare(pickers().length, 1)
+    compare(pickers()[0].command, ["omarchy-file-select", "--directory", "--title", "Choose the game's folder"])
+    compare(note.text, "Waiting for the folder window…")
+    verify(service.pickingFolder)
+    // Closed with no folder.
+    pickers()[0].process.finish(1, "")
+    tryVerify(function() { return !service.pickingFolder }, 1000)
+    compare([note.text, field.text], ["", "/srv/typed"])
+    compare(runningOf("targets"), null, "nothing ran")
+    // Browse, and the home's pserver picked: added as a typed one is.
+    mouseClick(browse)
+    compare(pickers().length, 2)
+    pickers()[1].process.finish(0, Quickshell.env("HOME") + "/pserver\n")
+    tryVerify(function() { return runningOf("targets") !== null }, 1000, "targets add runs")
+    var added = runningOf("targets")
+    compare(words(added.command), ["targets", "add", "--", Quickshell.env("HOME") + "/pserver"])
+    compare([field.text, note.text], [Quickshell.env("HOME") + "/pserver", "Adding…"])
+    var before = ProcessRegistry.launches.length
+    added.process.finish(0, Fixtures.text("targets-add"), "streamFirst")
+    wait(10)
+    compare(service.lastResult.line, "Added Wrath 3.3.5a private server")
+    settle(scene("status-added", "status-added"))
+    verify(ProcessRegistry.launches.slice(before).some(function(l) {
+      var w = words(l.command)
+      return w[0] === "status" && w.indexOf("--cached") === -1
+    }), "the add is followed by a scan")
+    tryVerify(function() { return frame.topPage === null }, 1000, "the page goes back once a client is here")
+  }
+
   // omad-8c50i.55: the same add from Settings, typed in the row itself, on the real
   // service over the binary's envelopes. A folder with no client: the CLI's words under
   // the box, which keeps the path. "~/" is the session's home: the client added, the row

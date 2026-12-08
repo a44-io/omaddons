@@ -293,6 +293,15 @@ Item {
   // How long a paste waits for wl-paste before it says the clipboard could not be read
   // (1n2p.37).
   property int pasteDeadlineMs: Model.WIDGET_PASTE_DEADLINE_MS
+  // How long Browse waits on the desktop's folder chooser (omad-8c50i.70): the chooser's
+  // own 600 s answer timeout, then a margin; it is the player's window until then.
+  property int pickDeadlineMs: 610000
+  // The folder chooser is open (pickFolder): the panel steps aside for its window
+  // (BarWidget's `yielding`), and a second Browse opens none.
+  property bool pickingFolder: false
+  // The chooser failed to open in this session: Browse is not offered again (PanelView's
+  // canPick), and a folder is typed.
+  property bool pickFailed: false
 
   // The template table: Model.COMMANDS; the tests add fixture templates.
   property var templates: Model.COMMANDS
@@ -610,6 +619,38 @@ Item {
     var launcher = editorComponent.createObject(root, { "path": path, "done": callback })
     if (launcher) launcher.start()
     else if (callback) callback(false)
+    return true
+  }
+
+  // Browse beside a client's folder box (omad-8c50i.70): the desktop's folder chooser
+  // (Model.folderPickArgv) in a process of its own on no lane, the panel stepping aside
+  // while it is open (`pickingFolder`). `done(path, how)` hears once: the folder picked
+  // and "", or "" and "none" (the player closed it) or "failed" (it never opened, or said
+  // nothing a path box takes); after a failure Browse is not offered again in this
+  // session (`pickFailed`). The path is the box's to check, as a typed one. Whether the
+  // chooser was asked: false while one is open already.
+  function pickFolder(done) {
+    if (pickingFolder) return false
+    var callback = typeof done === "function" ? done : null
+    var answer = function(path, how) {
+      root.pickingFolder = false
+      if (how === "failed") root.pickFailed = true
+      if (!callback) return
+      // The box that asked may have gone (its sheet closed, its page left) meanwhile.
+      try {
+        callback(path, how)
+      } catch (e) {
+        console.warn("omaddons: a folder choice's answer reached no view:", e)
+      }
+    }
+    var picker = pickerComponent.createObject(root, { "done": answer })
+    if (!picker) {
+      console.warn("omaddons: the folder chooser failed: didn't start")
+      answer("", "failed")
+      return true
+    }
+    pickingFolder = true
+    picker.start()
     return true
   }
 
@@ -2740,6 +2781,121 @@ Item {
           reader.check()
         }
         onRunningChanged: if (!running && !reader.started) reader.settle(false)
+      }
+    }
+  }
+
+  // One folder chooser (pickFolder, omad-8c50i.70): omarchy-file-select through its
+  // builder, given no input, decided once it exited and its output ended (in either
+  // order, F0). Exit 0 is the folder it printed (Model.pickedFolder: its first line); 1
+  // is no folder, the player's decision; any other exit, output past a path's cap, no
+  // start within copyDeadlineMs (a missing tool never starts) and no answer within
+  // pickDeadlineMs are its fault, said in the shell's log. The path picked is never
+  // logged: it reaches omaddons as the `targets add` argv, which its change records.
+  Component {
+    id: pickerComponent
+
+    Item {
+      id: picker
+
+      property var done: null
+      property bool started: false
+      property bool exited: false
+      property bool ended: false
+      property int code: -1
+      property bool settled: false
+
+      function start() {
+        startDeadline.restart()
+        answerDeadline.restart()
+        child.running = true
+      }
+
+      function settle(path, how) {
+        if (settled) return
+        settled = true
+        startDeadline.stop()
+        answerDeadline.stop()
+        var callback = done
+        done = null
+        if (callback) callback(path, how)
+        finish()
+      }
+
+      // Goes once it answered and its child is not running.
+      function finish() {
+        if (settled && !child.running) picker.destroy()
+      }
+
+      // Each failure is said in the shell's log, so "Browse does nothing" in a report can
+      // be told from a player who closed the window, which says nothing.
+      function check() {
+        if (!exited || settled) return
+        if (code === 1) {
+          settle("", "none")
+        } else if (code !== 0) {
+          console.warn("omaddons: the folder chooser failed: exit", code)
+          settle("", "failed")
+        } else if (ended) {
+          var path = Model.pickedFolder(typeof collector.text === "string" ? collector.text : "")
+          if (path === null) console.warn("omaddons: the folder chooser failed: its answer is longer than a path")
+          if (path === null) settle("", "failed")
+          else settle(path, path === "" ? "none" : "")
+        }
+      }
+
+      function neverStarted() {
+        if (settled) return
+        console.warn("omaddons: the folder chooser failed: didn't start")
+        settle("", "failed")
+      }
+
+      // No start in time: the child is stopped, and no window opened.
+      Timer {
+        id: startDeadline
+        interval: root.copyDeadlineMs
+        onTriggered: {
+          if (picker.started) return
+          if (child.running) child.running = false
+          picker.neverStarted()
+        }
+      }
+
+      // No answer in time, past the chooser's own timeout: it is stopped (SIGTERM, F0).
+      Timer {
+        id: answerDeadline
+        interval: root.pickDeadlineMs
+        onTriggered: {
+          if (child.running) child.running = false
+          if (!picker.settled) console.warn("omaddons: the folder chooser failed: no answer")
+          picker.settle("", "failed")
+        }
+      }
+
+      Process {
+        id: child
+        command: Model.folderPickArgv()
+        stdout: StdioCollector {
+          id: collector
+          onStreamFinished: {
+            picker.ended = true
+            picker.check()
+          }
+        }
+        onStarted: {
+          picker.started = true
+          startDeadline.stop()
+        }
+        onExited: function(exitCode, exitStatus) {
+          picker.exited = true
+          picker.code = exitStatus === 0 ? exitCode : -1
+          picker.check()
+        }
+        onRunningChanged: {
+          if (running) return
+          if (!picker.started) picker.neverStarted()
+          else picker.finish()
+        }
       }
     }
   }

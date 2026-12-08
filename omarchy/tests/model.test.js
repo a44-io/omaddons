@@ -254,6 +254,16 @@ describe("settings", () => {
       expect([bad.slice(0, 20), M.configEditorArgv(bad)]).toEqual([bad.slice(0, 20), null])
     }
     expect(M.configEditorArgv(long.slice(0, M.PATH_MAX_BYTES))).toEqual(["omarchy-launch-editor", long.slice(0, M.PATH_MAX_BYTES)])
+    // omad-8c50i.70: Browse's folder chooser, fixed, its window titled in the panel's words.
+    expect(M.folderPickArgv()).toEqual(["omarchy-file-select", "--directory", "--title", "Choose the game's folder"])
+    expect(M.folderPickArgv("/elsewhere")).toEqual(M.folderPickArgv())
+    // What it printed: its first line, "" for none, null past a path and its newline.
+    const path = "/" + "x".repeat(M.PATH_MAX_BYTES - 1)
+    for (const [printed, picked] of [["/srv/World of Warcraft\n", "/srv/World of Warcraft"], ["/srv/a b", "/srv/a b"],
+      ["/srv/one\n/srv/two\n", "/srv/one"], ["", ""], ["\n", ""], [path + "\n", path], [path + "x", null], [path + "x\n", null],
+      [null, ""]]) {
+      expect([String(printed).slice(0, 24), M.pickedFolder(printed)]).toEqual([String(printed).slice(0, 24), picked])
+    }
     expect(M.otherSettingRows(Object.assign({}, config, { path: "" }))).toEqual([])
     expect(M.otherSettingRows(null)).toEqual([])
     // Both sections close the sheet, after Clients.
@@ -501,6 +511,9 @@ describe("settings", () => {
       expect([c.row.key, c.row.kind, M.editPlaceholder(c.row), M.editHelp(c.row), M.editButton(c.row), M.editKeys(c.row)])
         .toEqual([c.row.key, c.kind, c.placeholder, c.help, { text: c.button, name: c.named }, c.keys])
     }
+    // Where Browse is offered (omad-8c50i.70), the folder's foot line names Ctrl+O; no
+    // other row's does.
+    expect(cases.map((c) => M.editKeys(c.row, true))).toEqual([save, save, "Enter to add · Ctrl+O to browse · Esc closes the box"])
     // No row (its client gone in a refresh): the saving words, naming nothing.
     expect([M.editButton(null), M.editKeys(null)]).toEqual([{ text: "Save", name: "Save " }, save])
     // The folder row's box is the welcome card's page's: the same example, the same button.
@@ -2232,6 +2245,17 @@ describe("the key map", () => {
     }
     // Free elsewhere: no other context's lookup reads it.
     expect(M.KEYMAP.filter((r) => r.keys.includes("m")).map((r) => r.context)).toEqual(["updates", "page"])
+  })
+
+  // omad-8c50i.70: Ctrl+O in a path box is Browse, the desktop's folder chooser; the key
+  // reference lists it with the box's other keys.
+  test("Ctrl+O in a path box is Browse, and the key reference lists it", () => {
+    const row = M.keyRow(M.keyName(0x4f, "\u000f", 0x04000000), "pathbox")
+    expect(row && { action: row.action, label: row.label, hint: row.hint })
+      .toEqual({ action: "browse", label: "choose the folder in a window (Browse), and add it", hint: "Ctrl+O" })
+    expect(M.KEYMAP.filter((r) => r.context === "pathbox").map((r) => r.action)).toEqual(["add", "browse", "leave"])
+    // Nowhere else.
+    expect(M.KEYMAP.filter((r) => r.keys.includes("Ctrl+O")).map((r) => r.context)).toEqual(["pathbox"])
   })
 
   // The contexts whose rows one lookup reads together: no key may appear twice in one.

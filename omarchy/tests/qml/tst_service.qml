@@ -2876,6 +2876,97 @@ TestCase {
     compare(service.openInEditor("/c/config.toml"), true, "no callback is fine")
   }
 
+  // ---- Browse: the desktop's folder chooser (omad-8c50i.70)
+
+  function pickerLaunches() {
+    return ProcessRegistry.launches.filter(function(l) { return l.command[0] === "omarchy-file-select" })
+  }
+
+  // The chooser runs its fixed argv in a process of its own on no lane, given no input;
+  // `pickingFolder` is true from its start to its answer, which comes once: the folder
+  // printed on exit 0, "none" on exit 1, the player's decision, said nowhere.
+  function test_browse_answers_the_folder_picked_or_none() {
+    ready(0)
+    var lanes = JSON.stringify(JSON.parse(service.stateJson()).lanes)
+    var runsBefore = runs().length
+    failOnWarning(/the folder chooser failed/)
+    var answers = []
+    compare(service.pickFolder(function(path, how) { answers.push([path, how]) }), true)
+    verify(service.pickingFolder, "the panel steps aside from the start")
+    compare(service.pickFolder(function(path, how) { answers.push(["second", how]) }), false, "one chooser at a time")
+    var launches = pickerLaunches()
+    compare(launches.length, 1)
+    compare(launches[0].command, ["omarchy-file-select", "--directory", "--title", "Choose the game's folder"])
+    compare(launches[0].stdinEnabled, false, "it is given no input")
+    launches[0].process.finish(0, "/srv/World of Warcraft\n")
+    tryVerify(function() { return answers.length === 1 }, 1000, "the folder is answered")
+    compare(answers, [["/srv/World of Warcraft", ""]])
+    verify(!service.pickingFolder, "the panel takes the keys again")
+    tryVerify(function() { return ProcessRegistry.processes.indexOf(launches[0].process) === -1 }, 1000, "the chooser goes")
+    // Closed with no folder: none, in either order of its exit and its output's end.
+    for (var order = 0; order < 2; order++) {
+      compare(service.pickFolder(function(path, how) { answers.push([path, how]) }), true)
+      pickerLaunches()[pickerLaunches().length - 1].process.finish(1, "", order === 0 ? "streamFirst" : "")
+      tryVerify(function() { return answers.length === 2 + order }, 1000)
+      compare(answers[answers.length - 1], ["", "none"])
+    }
+    verify(!service.pickFailed, "a cancel is no failure")
+    compare(runs().length, runsBefore, "no omaddons run")
+    compare(Quickshell.detachedCommands, [])
+    compare(JSON.stringify(JSON.parse(service.stateJson()).lanes), lanes, "no lane ran or queued it")
+  }
+
+  // A chooser that never opened (exit 2, a missing tool, no start in time) or printed more
+  // than a path is a failure: said once in the shell's log, answered "failed", and Browse
+  // is not offered again (`pickFailed`).
+  function test_browse_failures_are_said_and_end_browse() {
+    var path = "/" + "x".repeat(Model.PATH_MAX_BYTES)
+    var cases = [
+      ["exit 2", function(p) { p.finish(2, "") }, /^omaddons: the folder chooser failed: exit 2$/],
+      ["a path of 4,097 bytes", function(p) { p.finish(0, path + "\n") }, /^omaddons: the folder chooser failed: its answer is longer than a path$/],
+      ["the tool missing", null, /^omaddons: the folder chooser failed: didn't start$/],
+    ]
+    for (var i = 0; i < cases.length; i++) {
+      make({ "copyDeadlineMs": 80 }, cases[i][1] ? [] : ["omarchy-file-select"])
+      ready(0)
+      ignoreWarning(cases[i][2])
+      var answers = []
+      compare(service.pickFolder(function(p, how) { answers.push([p, how]) }), true, cases[i][0])
+      var launch = pickerLaunches()[0]
+      if (cases[i][1]) cases[i][1](launch.process)
+      tryVerify(function() { return answers.length === 1 }, 1000, cases[i][0] + " is answered")
+      compare(answers, [["", "failed"]], cases[i][0])
+      verify(!service.pickingFolder, cases[i][0])
+      verify(service.pickFailed, cases[i][0] + ": Browse goes for the session")
+      tryVerify(function() { return ProcessRegistry.processes.indexOf(launch.process) === -1 }, 1000, cases[i][0] + ": the chooser goes")
+      compare(service.phase, "ok", cases[i][0] + ": the phase is the binary's, never the chooser's")
+    }
+  }
+
+  // The bar's panel steps aside while the chooser is open, and takes the keys back once
+  // it answered; the frame offers Browse only on a shell whose panel can.
+  function test_the_panel_steps_aside_while_the_chooser_is_open() {
+    ready(0)
+    var widget = barWidgetComponent.createObject(testCase, { "svc": service })
+    verify(widget !== null)
+    try {
+      var panel = findChild(widget, "panel")
+      var view = findChild(widget, "view")
+      verify(!panel.yielding)
+      verify(view.shellYields, "this shell's panel can step aside")
+      verify(view.canPick)
+      service.pickFolder(function() {})
+      verify(panel.yielding, "the chooser takes the keyboard and the pointer")
+      pickerLaunches()[0].process.finish(1, "")
+      tryVerify(function() { return !panel.yielding }, 1000, "the keys come back")
+      verify(view.canPick)
+      service.pickFailed = true
+      verify(!view.canPick, "a chooser that failed is not offered again")
+    } finally {
+      widget.destroy()
+    }
+  }
+
   function test_the_editor_opens_nothing_but_an_absolute_path() {
     var answers = []
     var cases = [["empty", ""], ["relative", "config.toml"], ["a newline", "/a\nb"], ["a flag", "-x"], ["not a string", 7], ["null", null]]

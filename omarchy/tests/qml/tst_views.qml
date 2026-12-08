@@ -131,6 +131,26 @@ TestCase {
       // client's own build (omad-8c50i.59).
       property var eachInstalls: []
       function installEach(ref, addon, ids, refs) { eachInstalls = eachInstalls.concat([[ref, addon, ids, refs]]); return "" }
+      // Browse's folder chooser (omad-8c50i.70), as Service.pickFolder: one at a time, its
+      // answer given by the test (answerPick), a failure ending Browse for the session.
+      property bool pickingFolder: false
+      property bool pickFailed: false
+      property int picks: 0
+      property var pickDone: null
+      function pickFolder(done) {
+        if (pickingFolder) return false
+        picks++
+        pickingFolder = true
+        pickDone = done
+        return true
+      }
+      function answerPick(path, how) {
+        var done = pickDone
+        pickDone = null
+        pickingFolder = false
+        if (how === "failed") pickFailed = true
+        if (done) done(path, how)
+      }
 
       function readBackupsDetail(target) { detailReads = detailReads.concat([target]) }
       function clearBackupsDetail() { detailClears++; backupsDetail = null }
@@ -3749,6 +3769,103 @@ TestCase {
     compare(sheet.editing, "")
     compare(svc.rescans, 1)
     compare(svc.runs.length, runs + 1)
+  }
+
+  // ---- Browse beside the folder's box (omad-8c50i.70)
+
+  // Browse shows after Add only where the shell's panel can step aside for the chooser.
+  // A click and Ctrl+O ask the service's chooser, the row waiting meanwhile; a folder
+  // picked fills the box and is added as Enter adds it; a cancel leaves the box as it was,
+  // with no line; a chooser that never opened says so, and Browse goes.
+  function test_browse_picks_the_folder_and_adds_it() {
+    var sheet = openSheet()
+    var runs = svc.runs.length
+    var row = findChild(sheet, "setting_add")
+    var field = openAddBox(sheet)
+    var browse = findChild(row, "settingBrowse")
+    verify(!browse.visible, "no Browse on a shell that can't step aside")
+    compare(findChild(sheet, "referenceNote").text, "Enter to add · Esc closes the box", "nor its key in the foot line")
+    keyClick(Qt.Key_O, Qt.ControlModifier)
+    compare(svc.picks, 0, "and Ctrl+O does nothing")
+    view.shellYields = true
+    verify(browse.visible)
+    compare([browse.text, browse.Accessible.name], ["Browse", "Choose the folder in a window"])
+    compare(findChild(sheet, "referenceNote").text, "Enter to add · Ctrl+O to browse · Esc closes the box")
+    var add = findChild(row, "settingSave")
+    laidOut()
+    verify(within(browse, row))
+    verify(browse.x > add.x, "after Add")
+    field.text = "/srv/typed"
+    // A click: the chooser asked, the row waiting.
+    mouseClick(browse)
+    compare(svc.picks, 1)
+    compare(addLines(sheet), ["", "Waiting for the folder window…"])
+    mouseClick(browse)
+    compare(svc.picks, 1, "one chooser at a time")
+    // Closed with no folder: no line, the box as it was.
+    svc.answerPick("", "none")
+    compare(addLines(sheet), ["", ""])
+    compare([sheet.editing, field.text, svc.runs.length], ["add", "/srv/typed", runs])
+    // Ctrl+O in the box, then a folder picked: in the box, and added at once.
+    field.forceActiveFocus()
+    keyClick(Qt.Key_O, Qt.ControlModifier)
+    compare(svc.picks, 2)
+    compare(addLines(sheet), ["", "Waiting for the folder window…"])
+    svc.answerPick("/home/fixture/pserver", "")
+    compare(field.text, "/home/fixture/pserver")
+    compare(json(svc.runs[svc.runs.length - 1]), json(["targets_add", { "path": "/home/fixture/pserver" }, "Add a client"]))
+    compare(addLines(sheet), ["", "Adding…"])
+    // A folder with no client: said under the box, which keeps the path picked.
+    svc.runDone(false, "No game client in that folder.", "failed")
+    compare([sheet.editing, field.text], ["add", "/home/fixture/pserver"])
+    // A folder picked that is no path a box takes is said as a typed one is.
+    keyClick(Qt.Key_O, Qt.ControlModifier)
+    svc.answerPick("Games/wow", "")
+    compare(addLines(sheet), ["Type the whole path, from / or ~/.", ""])
+    compare(svc.runs.length, runs + 1)
+    // A chooser that never opened: said in the row, the box kept, Browse gone.
+    keyClick(Qt.Key_O, Qt.ControlModifier)
+    compare(svc.picks, 4)
+    svc.answerPick("", "failed")
+    compare(outcomeOf(sheet, "add").slice(0, 2), [true, "The folder window didn't open. Type the folder's path instead."])
+    compare([sheet.editing, field.text], ["add", "Games/wow"])
+    verify(!view.canPick)
+    verify(!browse.visible, "Browse goes for the session")
+    compare(findChild(sheet, "referenceNote").text, "Enter to add · Esc closes the box", "and its key from the foot line")
+    keyClick(Qt.Key_O, Qt.ControlModifier)
+    compare(svc.picks, 4, "and Ctrl+O does nothing")
+  }
+
+  // At 540 and 400 px, Browse sits after Add on Add's line, nothing cut or overlapped:
+  // beside a box still wide enough to type in, or both under it where it would not be.
+  function test_browse_sits_after_add_at_540_and_400() {
+    view.shellYields = true
+    var widths = [540, 400]
+    for (var i = 0; i < widths.length; i++) {
+      view.width = widths[i]
+      var sheet = openSheet()
+      var row = findChild(sheet, "setting_add")
+      var field = openAddBox(sheet)
+      laidOut()
+      var add = findChild(row, "settingSave")
+      var browse = findChild(row, "settingBrowse")
+      var at = widths[i] + " px"
+      verify(browse.visible, at)
+      compare(browse.y, add.y, at + ": on Add's line")
+      verify(browse.x >= add.x + add.width, at + ": after Add")
+      verify(within(browse, row) && within(add, row) && within(field, row), at + ": nothing cut")
+      var box = field.parent
+      if (box.stacked) {
+        verify(add.mapToItem(row, 0, 0).y >= field.mapToItem(row, 0, field.height).y, at + ": under the box")
+      } else {
+        verify(add.mapToItem(row, 0, 0).x >= field.mapToItem(row, field.width, 0).x, at + ": beside the box")
+        verify(field.width >= Style.space(160), at + ": a box still wide enough to type in")
+      }
+      keyClick(Qt.Key_Escape)
+      tryVerify(function() { return findChild(sheet, "sheetKeys").activeFocus }, 1000, at + ": the box closed")
+      keyClick(Qt.Key_Escape)
+      tryVerify(function() { return !view.settingsOpen }, 1000, at + ": the sheet closed")
+    }
   }
 
   // A client named at length (the CLI keeps a name of 200 characters) can be renamed: the

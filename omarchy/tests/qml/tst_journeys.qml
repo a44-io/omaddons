@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Nineteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Twenty player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -72,6 +72,11 @@ import "JourneyLog.js" as JourneyLog
 //      refused there; the card offers its page, then Install anyway, never Install Baz;
 //      Install anyway previews the CLI's --any-flavor install, whose plan sheet says in red
 //      it may not load, and Yes installs it.
+//   J20 add a client by browsing to its folder (omad-8c50i.70): on a shell whose panel can
+//      step aside, Browse after Add (Ctrl+O in the box) runs the desktop's folder chooser,
+//      titled in the panel's words, and the row waits on it; closed with no folder, the box
+//      is as it was, with no line; the private server's folder picked is added as a typed
+//      one is, said in the row, its client listed above it.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
 //      over from Issues, where Updates' sentence leads (its two buttons naming their keys
 //      in tooltips, no key cap beside them: omad-8c50i.46; its take-over row with no mark
@@ -211,7 +216,7 @@ TestCase {
       function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) },
       function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) },
       function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) },
-      function() { journeyInstallAnyway(400, false) }]
+      function() { journeyInstallAnyway(400, false) }, function() { journeyAddClientByBrowsing(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -2176,6 +2181,98 @@ TestCase {
   function test_j19_install_anyway_by_keys_400() { journeyInstallAnyway(400, false) }
   function test_j19_install_anyway_by_mouse_540() { journeyInstallAnyway(540, true) }
   function test_j19_install_anyway_by_mouse_400() { journeyInstallAnyway(400, true) }
+
+  // ---- J20 add a client by browsing to its folder (omad-8c50i.70)
+
+  // The desktop's folder chooser runs so far, oldest first.
+  function pickers() {
+    return ProcessRegistry.launches.filter(function(l) { return l.command[0] === "omarchy-file-select" })
+  }
+
+  // Browse pressed on the add row: a click on it, or Ctrl+O in its box.
+  function browseFolder(settings, mouse) {
+    if (mouse) click(child("settingBrowse", child("setting_add", settings)))
+    else {
+      addBox(settings)
+      keys("Ctrl+O")
+    }
+  }
+
+  function journeyAddClientByBrowsing(width, mouse) {
+    journal("J20 add a client by browsing to its folder", width, mouse)
+    log.step("Add a client by its folder: Browse after Add")
+    var answers = quiet("status-before-add")
+    answers.config = the("config")
+    begin(width, answers)
+    // The bar's panel on this shell can step aside for a window of the desktop's own.
+    log.note("the shell's panel can step aside (the kit's yielding)")
+    frame.shellYields = true
+    var settings = openSettings(mouse, answers)
+    pressSetting(settings, "add", mouse)
+    var row = child("setting_add", settings)
+    var field = addBox(settings)
+    var add = child("settingSave", row)
+    var browse = child("settingBrowse", row)
+    log.verify(browse.visible, "Browse is offered")
+    log.compare([browse.text, browse.Accessible.name], ["Browse", "Choose the folder in a window"], "its words")
+    log.compare(child("referenceNote", settings).text, "Enter to add · Ctrl+O to browse · Esc closes the box", "the foot line names its key")
+    waitFor(function() { return inSettingsView(settings, row) }, 2000, "the row in view, its box with it")
+    laidOut()
+    log.compare(browse.y, add.y, "on Add's line")
+    log.verify(browse.x >= add.x + add.width, "after Add")
+    log.verify(browse.mapToItem(row, browse.width, 0).x <= row.width + 1, "inside the row")
+    log.verify(field.width >= Style.space(160) || field.parent.stacked, "a box still wide enough to type in, or the buttons under it")
+    log.sees("Browse beside Add")
+
+    log.step("Browse: the folder window opens, the row waits")
+    browseFolder(settings, mouse)
+    waitFor(function() { return pickers().length === 1 }, 2000, "the folder window runs")
+    log.compare(pickers()[0].command, ["omarchy-file-select", "--directory", "--title", "Choose the game's folder"],
+      "the desktop's folder chooser, titled in the panel's words")
+    log.compare(service.pickingFolder, true, "the panel steps aside while it is open")
+    waitFor(function() { return underAddBox(settings)[1] === "Waiting for the folder window…" }, 2000, "the row waits")
+    log.compare(ran("targets").length, 0, "nothing ran")
+    log.sees("the row waiting on the folder window")
+
+    log.step("the window closed with no folder: the box as it was")
+    log.note("omarchy-file-select exits 1")
+    pickers()[0].process.finish(1, "")
+    waitFor(function() { return service.pickingFolder === false }, 2000, "the panel takes the keys again")
+    waitFor(function() { return underAddBox(settings)[1] === "" }, 2000, "no line")
+    log.compare([settings.editing, child("settingEdit", row).text], ["add", ""], "the box stays, as it was")
+    log.compare(ran("targets").length, 0, "nothing ran")
+    log.sees("the box as it was")
+
+    log.step("Browse again: the private server's folder, added")
+    browseFolder(settings, mouse)
+    waitFor(function() { return pickers().length === 2 }, 2000, "the folder window runs again")
+    var picked = Quickshell.env("HOME") + "/pserver"
+    log.note("omarchy-file-select prints the home's pserver and exits 0")
+    pickers()[1].process.finish(0, picked + "\n")
+    waitFor(function() { return underAddBox(settings)[1] === "Adding…" }, 2000, "the row says it is adding")
+    log.compare(child("settingEdit", row).text, picked, "the folder picked, in the box")
+    var before = ProcessRegistry.launches.length
+    var added = answerChange("targets", "targets-add-beside")
+    log.compare(words(added.command), ["targets", "add", "--", picked], "the folder picked, added as a typed one")
+    answers.status = answers.status_full = the("status-added-beside")
+    settle(answers)
+    waitFor(function() { return settings.editing === "" && findChild(settings, "settingEdit") === null }, 2000, "the box closes")
+    waitFor(function() { return underAddBox(settings)[1] === "Added Wrath 3.3.5a private server" }, 2000, "the row says what was added")
+    log.verify(ProcessRegistry.launches.slice(before).some(function(l) {
+      var w = words(l.command)
+      return w[0] === "status" && w.indexOf("--cached") === -1
+    }), "the add is followed by a scan")
+    var clients = settings.rows.filter(function(r) { return r.section === "clients" && r.kind === "name" })
+    log.compare(clients.map(function(r) { return r.label }).sort(), ["Retail", "Wrath 3.3.5a private server"], "the new client's name row")
+    log.compare(settings.rows[settings.choice].key, "add", "the cursor stays on Add a client by its folder")
+    log.compare(pickers().length, 2, "no window but the two asked for")
+    log.sees("the client added")
+  }
+
+  function test_j20_add_a_client_by_browsing_by_keys_540() { journeyAddClientByBrowsing(540, false) }
+  function test_j20_add_a_client_by_browsing_by_keys_400() { journeyAddClientByBrowsing(400, false) }
+  function test_j20_add_a_client_by_browsing_by_mouse_540() { journeyAddClientByBrowsing(540, true) }
+  function test_j20_add_a_client_by_browsing_by_mouse_400() { journeyAddClientByBrowsing(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 

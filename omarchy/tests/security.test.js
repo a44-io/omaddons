@@ -190,7 +190,13 @@ const ARGV_BUILDERS = { "toastArgv": "omarchy-notification-send", "errorToastArg
   "resultToastArgv": "omarchy-notification-send", "waitingToastArgv": "omarchy-notification-send",
   "autoUpdateToastArgv": "omarchy-notification-send",
   "autoUpdateStoppedToastArgv": "omarchy-notification-send", "addonsDirArgv": "xdg-open",
-  "copyArgv": "wl-copy", "pasteArgv": "wl-paste", "configEditorArgv": "omarchy-launch-editor" }
+  "copyArgv": "wl-copy", "pasteArgv": "wl-paste", "configEditorArgv": "omarchy-launch-editor",
+  "folderPickArgv": "omarchy-file-select" }
+// The desktop's folder chooser (omad-8c50i.70): its argv fixed, no slot or player text,
+// run only as the service's picker's Process, and its answer read only there and
+// handed only to the two folder boxes, which check it as a typed path (clientPath).
+const FOLDER_PICK_RETURN = 'return ["omarchy-file-select", "--directory", "--title", copy("addclient.pick.title")]'
+const FOLDER_BOXES = ["SettingsSheet.qml", "views/AddClientPage.qml"]
 // One argv outside the three sources, allowed exactly as written: `show()`'s fallback
 // when the shell's summon facade is missing.
 const SUMMON_FALLBACK = '["omarchy-shell", "shell", "summon", Model.PLUGIN_ID, "{}"]'
@@ -419,6 +425,11 @@ function checkProvenance(files) {
     const arg = c.args.slice(1, -1).trim()
     const builder = arg.match(/^Model\.(\w+)\(/)
     const literal = arg.match(/^\[\s*"([^"]+)"/)
+    // The chooser's answer is read: it runs as the picker's Process, never detached.
+    if ((builder && builder[1] === "folderPickArgv") || (literal && literal[1] === "omarchy-file-select")) {
+      out.push(violation(c.file, c.line, "the folder chooser launched outside the service's picker"))
+      continue
+    }
     if (builder && ARGV_BUILDERS[builder[1]]) continue
     if (arg === SUMMON_FALLBACK) continue
     if (literal && LITERAL_TOOLS.includes(literal[1])) {
@@ -446,12 +457,32 @@ function checkProvenance(files) {
       if (!ok) out.push(violation("Model.js", fn.line, name + " returns something other than " + tool + "'s argv: " + r))
     }
   }
+  // The folder chooser's argv is fixed (omad-8c50i.70): its builder takes nothing and
+  // returns the one argv, its title a COPY literal.
+  const pick = functionBody(model, "folderPickArgv")
+  if (pick) {
+    const returns = pick.body.match(/\breturn\b[^\n]*/g) || []
+    if (!/^function folderPickArgv\(\)/m.test(codeOf(model)) || returns.length !== 1 || returns[0] !== FOLDER_PICK_RETURN) {
+      out.push(violation("Model.js", pick.line, "the folder chooser's argv is not fixed: " + returns.join(" | ").slice(0, 80)))
+    }
+  }
+  // Its answer is read in the service's picker alone, and goes only to the two folder
+  // boxes, each of which checks it as a typed path.
+  for (const c of calls(files, /\bModel\.pickedFolder\(/)) {
+    if (c.file !== "Service.qml") out.push(violation(c.file, c.line, "the folder chooser's answer read outside the service's picker"))
+  }
+  for (const c of calls(files, /\bsvc\.pickFolder\(/)) {
+    if (!FOLDER_BOXES.includes(c.file) || !/\bModel\.clientPath\(/.test(codeOf(files[c.file]))) {
+      out.push(violation(c.file, c.line, "the folder chooser's answer goes to no folder box"))
+    }
+  }
   // Processes: a literal tool, the lane's argv, the clipboard's argv from its builder
   // alone (omad-phcg: a copy reads wl-copy's exit, and a paste wl-paste's output, so each
   // runs as a Process, never from a literal argv), or the editor's from its builder on
   // its launcher's own path, in the service alone (omad-8c50i.16: a missing launcher is
-  // said, so it runs as a Process). No command is assigned: the one that was, the
-  // self-reinstall, is gone (omad-widget-plugin-3bcbh.4).
+  // said, so it runs as a Process), or the folder chooser's from its builder, in the
+  // service alone (omad-8c50i.70: its answer is read). No command is assigned: the one
+  // that was, the self-reinstall, is gone (omad-widget-plugin-3bcbh.4).
   for (const name of qmlNames(files)) {
     for (const l of lines(files[name])) {
       const prop = l.text.match(/^\s*command:\s*(.*)$/)
@@ -460,7 +491,8 @@ function checkProvenance(files) {
         const tool = prop[1].match(/^\[\s*"([^"]+)"/)
         const copy = /^Model\.copyArgv\([\w.]+\)\s*$/.test(prop[1]) || /^Model\.pasteArgv\(\)\s*$/.test(prop[1])
         const editor = name === "Service.qml" && /^Model\.configEditorArgv\(editorLauncher\.path\)\s*$/.test(prop[1])
-        if (!copy && !editor && (!tool || !LITERAL_TOOLS.includes(tool[1]))) out.push(violation(name, l.n, "a Process command from no allowed source: " + prop[1].slice(0, 60)))
+        const picker = name === "Service.qml" && /^Model\.folderPickArgv\(\)\s*$/.test(prop[1])
+        if (!copy && !editor && !picker && (!tool || !LITERAL_TOOLS.includes(tool[1]))) out.push(violation(name, l.n, "a Process command from no allowed source: " + prop[1].slice(0, 60)))
       }
       if (assigned) out.push(violation(name, l.n, "a Process command from no allowed source: " + assigned[1].slice(0, 60)))
     }
@@ -1189,6 +1221,20 @@ const PLANTED = [
     plant(REAL, "Service.qml", SERVICE_ROOT, '  Process {\n    id: planted\n    command: Model.configEditorArgv(root.binary)\n  }\n'), /a Process command from no allowed source: Model\.configEditorArgv/],
   ["3. argv provenance", checkProvenance, "an editor Process outside the service",
     plant(REAL, "SettingsSheet.qml", "Sheet {\n", '  Process {\n    id: planted\n    command: Model.configEditorArgv(editorLauncher.path)\n  }\n'), /a Process command from no allowed source: Model\.configEditorArgv/],
+  // omad-8c50i.70: the folder chooser's argv is fixed, it runs only as the service's
+  // picker, and its answer goes only to the folder boxes, which check it (clientPath).
+  ["3. argv provenance", checkProvenance, "a folder chooser argv with player text",
+    replaced(REAL, "Model.js", 'copy("addclient.pick.title")]', 'copy("addclient.pick.title"), str(root.filter)]'), /the folder chooser's argv is not fixed/],
+  ["3. argv provenance", checkProvenance, "a folder chooser argv with a slot",
+    replaced(REAL, "Model.js", "function folderPickArgv() {", "function folderPickArgv(title) {"), /the folder chooser's argv is not fixed/],
+  ["3. argv provenance", checkProvenance, "a folder chooser Process in a view",
+    plant(REAL, "SettingsSheet.qml", "Sheet {\n", '  Process {\n    id: planted\n    command: Model.folderPickArgv()\n  }\n'), /a Process command from no allowed source: Model\.folderPickArgv/],
+  ["3. argv provenance", checkProvenance, "a folder chooser launched detached from a view",
+    plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    Quickshell.execDetached(Model.folderPickArgv())\n'), /the folder chooser launched outside the service's picker/],
+  ["3. argv provenance", checkProvenance, "a folder chooser's answer used by a view with no folder box",
+    plant(REAL, "views/SearchView.qml", "  function installInto(target, row) {\n", '    svc.pickFolder(function(path) { root.query = path })\n'), /the folder chooser's answer goes to no folder box/],
+  ["3. argv provenance", checkProvenance, "a folder chooser's answer read outside the picker",
+    plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    var picked = Model.pickedFolder(svc.lastError.message)\n'), /the folder chooser's answer read outside the service's picker/],
   // omad-r0to: the config editor runs only through its builder (the path `config` said).
   ["3. argv provenance", checkProvenance, "a bare config editor launch",
     plant(REAL, "PanelView.qml", "  function openAddOns() {\n", '    Quickshell.execDetached(["omarchy-launch-editor", root.filter])\n'), /an argv from no allowed source/],

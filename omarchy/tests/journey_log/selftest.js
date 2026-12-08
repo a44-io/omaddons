@@ -126,6 +126,9 @@ const J18 = ["Backups", "one addon's settings, from a backup pruned since it was
 // omad-8c50i.71.
 const J19 = ["open Search", "find Baz: it works on Classic Era, the catalog says", "install: refused on Classic Era",
   "Install anyway: previewed, and the sheet says it may not load", "Yes: installed anyway"]
+// omad-8c50i.70.
+const J20 = ["Add a client by its folder: Browse after Add", "Browse: the folder window opens, the row waits",
+  "the window closed with no folder: the box as it was", "Browse again: the private server's folder, added"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")
@@ -412,8 +415,9 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j17_/, 4, [J17]],
     [/^Journeys\.test_j18_/, 4, [J18]],
     [/^Journeys\.test_j19_/, 4, [J19]],
+    [/^Journeys\.test_j20_/, 4, [J20]],
     [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1,
-      [J1, J1F, J2, J3, J3U, J3B, J3C, J4, J4B, J5, J6, J7, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17, J18, J19]],
+      [J1, J1F, J2, J3, J3U, J3B, J3C, J4, J4B, J5, J6, J7, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17, J18, J19, J20]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

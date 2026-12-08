@@ -848,6 +848,7 @@ var KEYMAP = [
   { "keys": ["Enter"], "context": "filter", "action": "first", "label": "go to the first match, and leave the box", "hint": "Enter" },
   { "keys": ["Esc"], "context": "filter", "action": "leave", "label": "leave the box (the filter stays: Esc again clears it)", "hint": "Esc" },
   { "keys": ["Enter"], "context": "pathbox", "action": "add", "label": "add the client in this folder", "hint": "Enter" },
+  { "keys": ["Ctrl+O"], "context": "pathbox", "action": "browse", "label": "choose the folder in a window (Browse), and add it", "hint": "Ctrl+O" },
   { "keys": ["Esc"], "context": "pathbox", "action": "leave", "label": "leave the box (its text stays: Esc again goes back)", "hint": "Esc" },
   { "keys": ["j", "k", "Down", "Up"], "context": "card", "action": "move", "label": "move between the card's buttons", "hint": "j k" },
   { "keys": ["Enter", "Space"], "context": "card", "action": "press", "label": "press the button", "hint": "Enter" },

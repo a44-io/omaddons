@@ -347,6 +347,7 @@ var COPY = {
   "settings.edit.keys": "Enter to save · Esc keeps the one before",
   // The box that adds a client (omad-8c50i.55): nothing was there before to keep.
   "settings.edit.keys.add": "Enter to add · Esc closes the box",
+  "settings.edit.keys.add.browse": "Enter to add · Ctrl+O to browse · Esc closes the box",
   "settings.edit.save": "Save",
   "settings.edit.save.named": "Save {label}",
   "settings.section.panel": "Panel",
@@ -1275,6 +1276,13 @@ var COPY = {
   // A path copied from a Windows guide (C:\Program Files (x86)\World of Warcraft): a
   // whole path, of a computer this one is not (omad-8c50i.55).
   "addclient.error.windows": "That's a Windows path. Type where the game's folder is on Linux, inside Wine's drive_c folder.",
+  // Browse (omad-8c50i.70): the desktop's folder chooser beside the box, its window
+  // titled in these words (Model.folderPickArgv); the button named for what it opens.
+  "addclient.browse": "Browse",
+  "addclient.browse.named": "Choose the folder in a window",
+  "addclient.pick.title": "Choose the game's folder",
+  "addclient.browse.waiting": "Waiting for the folder window…",
+  "addclient.browse.failed": "The folder window didn't open. Type the folder's path instead.",
 
   // A change a crash or a reload cut off (1n2p.34).
   "interrupted.title.none": "A change was interrupted",

@@ -1429,6 +1429,7 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `Enter` | Filter box | go to the first match, and leave the box |
 | `Esc` | Filter box | leave the box (the filter stays: Esc again clears it) |
 | `Enter` | Path box | add the client in this folder |
+| `Ctrl+O` | Path box | choose the folder in a window (Browse), and add it |
 | `Esc` | Path box | leave the box (its text stays: Esc again goes back) |
 | `j` `k` `Down` `Up` | Problem card | move between the card's buttons |
 | `Enter` `Space` | Problem card | press the button |
@@ -1448,7 +1449,7 @@ Every gate checks these (`omarchy/tests/security.test.js` scans the widget's sou
 
 - omaddons runs only with an argv from the widget's command table, or one the CLI printed that its classifier accepted, never through a shell or as a string.
 - It runs `omaddons apply` only for the plan it just previewed, never from a fix or a recommendation.
-- Besides omaddons it runs seven desktop tools, each with a fixed argv: `inotifywait`, `omarchy-notification-send`, `xdg-open`, `omarchy-launch-browser` (only an `https:` link to GitHub, WoWInterface, Tukui or WowAce), `wl-copy` (text on its standard input, never an argument), `wl-paste` (only to read a pasted addon list) and `omarchy-launch-editor` (only for the `config.toml` path omaddons reported, which it opens in the editor `omarchy default editor` chose). To open its own panel it also runs `omarchy-shell shell summon a44.omaddons {}`, only when Omarchy's shell offers no summon call.
+- Besides omaddons it runs eight desktop tools, each with a fixed argv: `inotifywait`, `omarchy-notification-send`, `xdg-open`, `omarchy-launch-browser` (only an `https:` link to GitHub, WoWInterface, Tukui or WowAce), `wl-copy` (text on its standard input, never an argument), `wl-paste` (only to read a pasted addon list), `omarchy-launch-editor` (only for the `config.toml` path omaddons reported, which it opens in the editor `omarchy default editor` chose) and `omarchy-file-select` (only `--directory` with the panel's own title, to choose a client's folder; the path it prints goes only to the path box). To open its own panel it also runs `omarchy-shell shell summon a44.omaddons {}`, only when Omarchy's shell offers no summon call.
 - Only a checked pasted addon list (plain text, at most 64 KB) goes to an omaddons child's standard input, to the preview of `sync -`. Nothing pasted runs before the plan sheet's Yes.
 - It never gives consent: never `doctor gc`, `doctor undo`, or a command line holding `--force`, `--yes` or `--purge`. Its own repairs run bound to their preview (`doctor fix --only <id> --if-match <token>`).
 - It sets no variable of a child's environment and writes no file, and `keyHint` and `takeOverHint`, the two settings it changes itself, are saved through Omarchy's shell.

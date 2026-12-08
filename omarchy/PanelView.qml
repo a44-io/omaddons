@@ -129,6 +129,12 @@ Item {
   readonly property bool readOnly: phase === "incompatible"
   readonly property bool canAct: !!svc && svc.canAct === true
   readonly property bool busy: !!svc && !!svc.action
+  // Whether the shell's panel can step aside for another window (the kit's `yielding`):
+  // BarWidget's to say.
+  property bool shellYields: false
+  // Browse beside a client's folder box (omad-8c50i.70): a shell that steps aside for the
+  // folder chooser, and a chooser that has not failed to open in this session.
+  readonly property bool canPick: shellYields && !!svc && typeof svc.pickFolder === "function" && svc.pickFailed !== true
   readonly property var summary: svc ? svc.summary : null
   readonly property var targets: svc && Array.isArray(svc.targets) ? svc.targets : []
   readonly property var machineIssues: svc && Array.isArray(svc.machineIssues) ? svc.machineIssues : []

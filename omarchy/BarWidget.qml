@@ -203,6 +203,19 @@ Panel {
   // state, in memory only. The kit's sizes are the card's: fittedContentHeight adds the
   // card's padding and border (`verticalContentInset`) and rounds, and the frame gets
   // the card less that inset (omad-zppa).
+  // While the desktop's folder chooser is open (Browse, omad-8c50i.70), the panel steps
+  // aside (the kit's `yielding`): the chooser takes the keyboard and the pointer, a click
+  // on it does not close the panel, and the keys come back once it answers. Set, never
+  // bound: a shell whose panel has no `yielding` would refuse a binding to it, and there
+  // Browse is not offered (PanelView's shellYields).
+  Connections {
+    target: root.svc
+    ignoreUnknownSignals: true
+    function onPickingFolderChanged() {
+      if ("yielding" in panel) panel.yielding = !!root.svc && root.svc.pickingFolder === true
+    }
+  }
+
   KeyboardPanel {
     id: panel
     objectName: "panel"
@@ -223,6 +236,8 @@ Panel {
       objectName: "view"
       anchors.fill: parent
       svc: root.svc
+      // Browse needs the panel to step aside for the chooser's window.
+      shellYields: "yielding" in panel
       opened: root.opened
       panelKey: root.panelKey
       // The most the frame may take, the card's cap less its inset: a long list fills

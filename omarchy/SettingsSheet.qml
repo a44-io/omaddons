@@ -24,7 +24,9 @@ import "Model.js" as Model
 //   clients, and Add a client by its folder, typed in its row as the binary is
 //   (omad-8c50i.55): Enter or its Add runs `targets add` on the folder as typed or pasted
 //   (Model.clientPath), the box stays with the path while the add runs and after a
-//   failure, said under it, and closes once the client is added or known already.
+//   failure, said under it, and closes once the client is added or known already. Its
+//   Browse (or Ctrl+O) picks the folder in the desktop's chooser and adds it as Enter
+//   does (omad-8c50i.70).
 // - GitHub (omad-r0to): the token's state from `status` in words, never the token; Use
 //   the gh login (`auth github --from-gh`) and Forget the token (`auth github clear`)
 //   where a stored token counts; setting one by hand is a command copied for a terminal.
@@ -129,7 +131,7 @@ Sheet {
   choosing: true
   // While a box is open, its keys (by what its row takes); what the row takes is said in
   // the row.
-  keysText: editing === "" ? Model.copy("settings.keys") : Model.editKeys(editRow)
+  keysText: editing === "" ? Model.copy("settings.keys") : Model.editKeys(editRow, !!frame && frame.canPick === true)
   choiceCount: rows.length
   choiceItem: function(i) { return root.rowItems[i] || null }
   foreground: frame ? frame.foreground : Commons.Color.foreground
@@ -480,6 +482,33 @@ Sheet {
       function() { if (root.editing === key && root.editOpens === box) root.stopEditing() })
   }
 
+  // Browse beside the folder's box (omad-8c50i.70): the desktop's folder chooser, the
+  // panel stepping aside while it is open, the row saying it waits. A folder picked fills
+  // the box and is added as Enter adds it (addFolder), if that box is still open; a
+  // cancel leaves the box as it was, with no line; a chooser that never opened says so in
+  // the row, and Browse goes for the session (frame.canPick). Ctrl+O in the box does the
+  // same; where Browse is not offered it does nothing.
+  function browse(row) {
+    if (!svc || !frame || !frame.canPick || !row || row.kind !== "folder") return false
+    if (svc.pickingFolder || (outcome && outcome.state === "running" && outcome.key === row.key)) return true
+    var key = row.key
+    var box = editOpens
+    var id = startOutcome(row, Model.copy("addclient.browse.waiting"))
+    var asked = svc.pickFolder(function(path, how) {
+      if (how === "failed") {
+        root.endOutcome(id, "failed", Model.copy("addclient.browse.failed"))
+        return
+      }
+      root.endOutcome(id, "cancelled", "")
+      if (how !== "" || root.editing !== key || root.editOpens !== box) return
+      root.editText = path
+      if (root.editField) root.editField.text = path
+      root.commit()
+    })
+    if (!asked) endOutcome(id, "cancelled", "")
+    return true
+  }
+
   Repeater {
     objectName: "settingsSections"
     model: root.sections
@@ -680,10 +709,11 @@ Sheet {
   }
 
   // A typed row's box and its Save (Add, for a client's folder: Model.editButton), side
-  // by side, or the button under the box where both don't fit (a narrow panel, a large
-  // text zoom). Its row's Loader makes it; it hands the sheet its box, filled with
-  // editText, and takes the keys, so a box a refresh made again holds what was typed and
-  // keeps them.
+  // by side, or the buttons under the box where they don't fit (a narrow panel, a large
+  // text zoom). A client's folder also has Browse after Add, where the shell can step
+  // aside for the folder chooser (omad-8c50i.70). Its row's Loader makes it; it hands the
+  // sheet its box, filled with editText, and takes the keys, so a box a refresh made
+  // again holds what was typed and keeps them.
   Component {
     id: editBox
 
@@ -691,7 +721,10 @@ Sheet {
       id: box
 
       readonly property var button: Model.editButton(root.editRow)
-      readonly property bool stacked: save.implicitWidth + Style.spacing.md + Style.space(160) > width
+      readonly property bool browsable: !!root.editRow && root.editRow.kind === "folder" && !!root.frame && root.frame.canPick
+      // The buttons after the box: Save (or Add), then Browse where it shows.
+      readonly property real buttonsWidth: save.implicitWidth + (browsable ? Style.spacing.md + browse.implicitWidth : 0)
+      readonly property bool stacked: buttonsWidth + Style.spacing.md + Style.space(160) > width
       implicitHeight: stacked ? field.implicitHeight + Style.spacing.xs + save.height
         : Math.max(field.implicitHeight, save.height)
 
@@ -700,7 +733,7 @@ Sheet {
         objectName: "settingEdit"
         x: 0
         y: box.stacked ? 0 : (box.height - height) / 2
-        width: box.stacked ? box.width : Math.max(0, box.width - save.width - Style.spacing.md)
+        width: box.stacked ? box.width : Math.max(0, box.width - box.buttonsWidth - Style.spacing.md)
         foreground: root.foreground
         // Empty is a value too, said in words.
         placeholderText: Model.editPlaceholder(root.editRow)
@@ -715,6 +748,13 @@ Sheet {
           } else if (event.key === Qt.Key_Escape) {
             root.stopEditing()
             event.accepted = true
+          } else if (root.editRow && root.editRow.kind === "folder") {
+            // A client's folder is a path box (KEYMAP's "pathbox"): Ctrl+O is Browse.
+            var row = Model.keyRow(Model.keyName(event.key, event.text, event.modifiers), "pathbox")
+            if (row && row.action === "browse") {
+              root.browse(root.editRow)
+              event.accepted = true
+            }
           }
         }
         Component.onCompleted: {
@@ -729,7 +769,7 @@ Sheet {
       Button {
         id: save
         objectName: "settingSave"
-        x: box.width - width
+        x: box.width - box.buttonsWidth
         y: box.stacked ? field.height + Style.spacing.xs : (box.height - height) / 2
         height: Math.max(implicitHeight, Style.spacing.controlHeight)
         text: box.button.text
@@ -740,6 +780,23 @@ Sheet {
         Accessible.role: Accessible.Button
         Accessible.name: box.button.name
         onClicked: root.commit()
+      }
+
+      // The desktop's folder chooser, after Add (omad-8c50i.70): Ctrl+O's twin.
+      Button {
+        id: browse
+        objectName: "settingBrowse"
+        visible: box.browsable
+        x: box.width - implicitWidth
+        y: save.y
+        height: save.height
+        text: Model.copy("addclient.browse")
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        Accessible.role: Accessible.Button
+        Accessible.name: Model.copy("addclient.browse.named")
+        onClicked: root.browse(root.editRow)
       }
     }
   }
