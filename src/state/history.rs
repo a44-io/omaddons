@@ -11,6 +11,10 @@
 //! A repair (M4) and the undo of one name no single target: `target` is `null`,
 //! `targets` lists the clients they touched, and `repairs` their filesystem operations.
 
+// The history is read back from disk, torn lines and all: no index or slice here may
+// panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io::{Read, Seek, SeekFrom};
@@ -1309,12 +1313,20 @@ fn scan_reverse<R: Read + Seek>(
         let len = usize::try_from(pos).map_or(buf.len(), |pos| pos.min(buf.len()));
         pos -= u64::try_from(len).unwrap_or(pos);
         history.seek(SeekFrom::Start(pos))?;
-        let chunk = &mut buf[..len];
+        // `len` is at most the buffer's, and every `end` at most `len`.
+        let chunk = buf.get_mut(..len).unwrap_or_default();
         history.read_exact(chunk)?;
         stats.bytes_read += u64::try_from(len).unwrap_or(u64::MAX);
         let mut end = len;
-        while let Some(newline) = chunk[..end].iter().rposition(|byte| *byte == b'\n') {
-            gather(&mut line, &chunk[newline + 1..end], max_line);
+        while let Some(newline) = chunk
+            .get(..end)
+            .and_then(|before| before.iter().rposition(|byte| *byte == b'\n'))
+        {
+            gather(
+                &mut line,
+                chunk.get(newline + 1..end).unwrap_or_default(),
+                max_line,
+            );
             held(&line, &mut stats);
             let complete = line.replace(Vec::new());
             if !std::mem::replace(&mut tail, false)
@@ -1324,7 +1336,7 @@ fn scan_reverse<R: Read + Seek>(
             }
             end = newline;
         }
-        gather(&mut line, &chunk[..end], max_line);
+        gather(&mut line, chunk.get(..end).unwrap_or_default(), max_line);
         held(&line, &mut stats);
     }
     // The file's first line, which a newline ends unless it is also its last.

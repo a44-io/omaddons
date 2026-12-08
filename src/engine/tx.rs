@@ -14,6 +14,10 @@
 //! after it rolls forward. One target's failure is a per-item failure; committed targets
 //! stay committed.
 
+// A transaction runs over plans read back from disk: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -498,14 +502,8 @@ pub fn run(req: &TxRequest, ctx: &EngineCtx<'_>) -> Result<TxOutcomes> {
             warnings.extend(recover_waiting(ctx));
         }
     } else {
-        let mut order: Vec<usize> = (0..plan.targets.len()).collect();
-        order.sort_by_key(|i| {
-            (
-                plan.targets[*i].key.is_none(),
-                plan.targets[*i].key,
-                plan.targets[*i].target.clone(),
-            )
-        });
+        let mut order: Vec<_> = plan.targets.iter().enumerate().collect();
+        order.sort_by_key(|(_, tp)| (tp.key.is_none(), tp.key, tp.target.clone()));
         let with_work = plan.targets.iter().filter(|t| !t.work.is_empty()).count() as u64;
         // The cached archives this run's clients stage from, by name: pinned until the
         // run ends. Each commit runs retention, whose eviction otherwise knows only the
@@ -520,8 +518,7 @@ pub fn run(req: &TxRequest, ctx: &EngineCtx<'_>) -> Result<TxOutcomes> {
             .filter(|blob| blob.parent() == Some(blobs_dir.as_path()))
             .filter_map(|blob| blob.file_name()?.to_str().map(str::to_owned))
             .collect();
-        for i in order {
-            let tp = &plan.targets[i];
+        for (i, tp) in order {
             let Some(tt) = req.targets.get(i) else {
                 continue;
             };

@@ -13,6 +13,10 @@
 //! A failure for one change on one target is recorded in `failures` and the rest still
 //! plans; the command layer turns that into `partial` (or `--strict` exit 6).
 
+// Plans are built from records, sources' answers and the disk: no index or slice here
+// may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -4721,8 +4725,14 @@ impl Planned {
             return Ok(());
         };
         // `changes` and `work` are pushed together, so they share indices.
-        let addon = tp.work[at].addon.clone();
-        match (&mut tp.work[at].mode, planned.work.mode) {
+        let Some(existing) = tp.work.get_mut(at) else {
+            return Err(Error::internal(format!(
+                "work {at} of {} found and gone",
+                tp.work.len()
+            )));
+        };
+        let addon = existing.addon.clone();
+        match (&mut existing.mode, planned.work.mode) {
             (WorkMode::Folders(_), WorkMode::Folders(_)) => return Err(changed_twice(&addon)),
             (WorkMode::Folders(folders), WorkMode::Records(records)) => {
                 folders.fold(records.edits, &addon, target)?;
@@ -5027,7 +5037,8 @@ fn lock_mismatch(
 
 /// Whether `error` is a [`lock_mismatch`].
 fn is_lock_mismatch(error: &Error) -> bool {
-    error.code == ErrorCode::HashMismatch && error.details["reason"] == LOCK_MISMATCH
+    error.code == ErrorCode::HashMismatch
+        && error.details.get("reason").and_then(Value::as_str) == Some(LOCK_MISMATCH)
 }
 
 impl WrongFlavorReason {
@@ -7338,7 +7349,7 @@ fn missing_git_rev(err: Error, candidate: &Candidate, url: &str) -> Error {
         return err;
     };
     if err.code != ErrorCode::HttpStatus
-        || err.details["status"] != 404
+        || err.details.get("status").and_then(Value::as_u64) != Some(404)
         || !candidate.release_id.starts_with("git:")
     {
         return err;
