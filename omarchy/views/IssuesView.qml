@@ -155,7 +155,8 @@ Item {
   // The problem's page, on the navigation stack (§2.4): what the doctor says of it.
   function openPage(row) {
     if (!row.explain) return false
-    return frame.push({ "title": row.severityWord, "component": pageComponent, "props": { "rowKey": row.key, "initial": row, "owner": root } })
+    return frame.push({ "title": row.severityWord, "component": pageComponent, "kind": "problem",
+      "props": { "rowKey": row.key, "initial": row, "owner": root } })
   }
 
   // Whether there was a command to copy; the flash follows once wl-copy answers. The key

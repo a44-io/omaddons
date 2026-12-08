@@ -106,6 +106,10 @@ const J12 = ["Search under All clients: vuh, on GitHub", "its page: its newest i
 const J13 = ["Addons: Foo, installed at its newest", "its page: nothing newer, then v2's own notes and More on GitHub",
   "More on GitHub: v2's page in the browser", "v2's note folds, then shows all again",
   "Foo behind: the newer release's notes, no sentence", "Search: BugGrabber's page, from WowAce, says why it has no notes"]
+// omad-8c50i.50.
+const J17 = ["Bar's page over Search: not installed on Retail", "Install here on Retail: previewed, then Yes",
+  "the panel reads again what it shows, still on Bar's page over Search", "Retail's line: installed, and the install in its Changes",
+  "back to Search: Bar's row installed", "Undo from the toast: Retail's line not installed again"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")
@@ -386,8 +390,9 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j14_/, 4, [J14]],
     [/^Journeys\.test_j15_/, 4, [J15]],
     [/^Journeys\.test_j16_/, 4, [J16]],
+    [/^Journeys\.test_j17_/, 4, [J17]],
     [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1,
-      [J1, J1F, J3, J3B, J3C, J4, J4B, J5, J6, J8, J9, J10, J11, J12, J13, J14, J15, J16]],
+      [J1, J1F, J3, J3B, J3C, J4, J4B, J5, J6, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

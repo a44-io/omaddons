@@ -302,9 +302,18 @@ Item {
   property var lastApplied: ({})
   property int lastRequestId: 0
   property var openPanels: ({})
+  // What each open panel shows, by the same key as openPanels: the reads (list, errors,
+  // history, backups) its view, pages and sheet show (Model.shownReads), which a change
+  // reads again (freshen, omad-8c50i.50).
+  property var shownBy: ({})
   property var searchSelection: null
   property var changelogSelection: null
   property var addonInfoSelection: null
+  // The open addon page's addon, as the page names it: its re-read's words.
+  property string addonInfoName: ""
+  // A change came while the panel was closed with an addon page held: the open reads
+  // the page's addon again (afterOpen).
+  property bool addonInfoStale: false
   property var addonReleasesSelection: null
   // What the open confirmation runs on Yes, and the generation it was previewed in.
   property var pendingConfirm: null
@@ -394,6 +403,12 @@ Item {
     for (var k in openPanels) if (k !== key) next[k] = true
     if (open) next[key] = true
     openPanels = next
+    // A closed panel shows nothing: what it showed is read again when it opens and says so.
+    if (!open && shownBy.hasOwnProperty(key)) {
+      var kept = {}
+      for (var s in shownBy) if (s !== key) kept[s] = shownBy[s]
+      shownBy = kept
+    }
     var any = Object.keys(next).length > 0
     var opened = any && !panelOpen
     panelOpen = any
@@ -411,8 +426,9 @@ Item {
 
   // After the first status an open sees: Lua errors (an addon page shows its own, and
   // reads none) and the list (Search and addon pages mark what is installed) when never
-  // read, then a full scan when Model.fullScanDue says so, all in the background, behind
-  // the shown view's read.
+  // read; then what the open panels show that a change made stale while they were
+  // closed, and the held addon page's addon (omad-8c50i.50); then a full scan when
+  // Model.fullScanDue says so, all in the background, behind the shown view's read.
   function afterOpen(commandsNow) {
     openFollowUp = false
     // Never in place of the shown view's own read of the same data (one per key).
@@ -421,6 +437,11 @@ Item {
     }
     if (!lists && reading.indexOf("list") === -1) {
       request({ "resource": "list", "template": "list", "label": Model.copy("activity.read.list"), "priority": "background" })
+    }
+    if (panelOpen) {
+      freshen()
+      if (addonInfoStale) rereadAddonInfo()
+      addonInfoStale = false
     }
     if (Model.fullScanDue(lastFullScanAt, Date.now(), fullScanMaxAgeMs, commandsNow, lastFullScanFailedAt)) {
       request({ "resource": "status", "template": "status_full", "label": Model.copy("activity.read.scan"), "priority": "background" })
@@ -772,11 +793,74 @@ Item {
   }
 
   // Something changed (the doorbell, or the widget's own action): the bar first, then
-  // the open panel's view.
+  // the open panel's view, then everything else the open panels show and the open addon
+  // page's addon, in the background (omad-8c50i.50, design doc §2.4). A closed panel
+  // reads only status; it catches up when it opens (afterOpen).
   function changed() {
     refresh()
     staleReads = { "list": true, "errors": true, "backups": true, "history": true }
     if (panelOpen && currentView !== "") readView(currentView)
+    if (panelOpen) {
+      freshen()
+      rereadAddonInfo()
+    } else if (addonInfoSelection) {
+      addonInfoStale = true
+    }
+  }
+
+  // An open panel says what it shows (PanelView, Model.shownReads): `reads`, the reads
+  // its view, pages and sheet show. Each bar's panel says its own, and what is shown is
+  // every open one's. Anything of it a change made stale, or never read, is read now
+  // (freshen); an open still waiting for its first status reads it after (afterOpen).
+  function showing(key, reads) {
+    // Only the reads freshen can ask for, each through its own template and words.
+    var readable = ["backups", "errors", "history", "list"]
+    var next = {}
+    for (var k in shownBy) if (k !== String(key)) next[k] = shownBy[k]
+    next[String(key)] = (Array.isArray(reads) ? reads : []).filter(function(r) { return readable.indexOf(r) !== -1 })
+    shownBy = next
+    if (panelOpen && !openFollowUp) freshen()
+  }
+
+  // What the open panels show, sorted, each once.
+  function shownNow() {
+    var out = []
+    for (var key in shownBy) {
+      var reads = shownBy[key]
+      for (var i = 0; i < reads.length; i++) if (out.indexOf(reads[i]) === -1) out.push(reads[i])
+    }
+    return out.sort()
+  }
+
+  // Each read the open panels show that a change made stale, or that was never read, in
+  // the background (omad-8c50i.50): behind the view's own read (readView), so a page
+  // over a view that does not own its data (an addon page over Search) shows what the
+  // change did. A read queued after the change serves, as the queue holds one per key;
+  // one already running may have started before it, so a stale one is read again after
+  // it, as readView does. A read never made runs unless one is on its way.
+  function freshen() {
+    var shown = shownNow()
+    var queued = Model.readingResources([], queues)
+    var marks = {}
+    for (var key in staleReads) marks[key] = staleReads[key]
+    var due = []
+    for (var i = 0; i < shown.length; i++) {
+      var resource = shown[i]
+      var have = resource === "list" ? lists : (resource === "errors" ? errors : (resource === "backups" ? backups : history))
+      if (marks[resource] === true) {
+        delete marks[resource]
+        if (queued.indexOf(resource) === -1) due.push(resource)
+      } else if (!have && reading.indexOf(resource) === -1) {
+        due.push(resource)
+      }
+    }
+    staleReads = marks
+    // Each read's own words, as its reader says them.
+    var labels = { "list": Model.copy("activity.read.list"), "errors": Model.copy("activity.read.errors"),
+      "backups": Model.copy("activity.read.backups"), "history": Model.copy("activity.read.history") }
+    for (var d = 0; d < due.length; d++) {
+      request({ "resource": due[d], "template": due[d], "label": labels[due[d]], "priority": "background" })
+    }
   }
 
   // A search, view-bound to its query and target filter; All ("") searches every client
@@ -956,20 +1040,51 @@ Item {
     var selection = { "ref": String(ref || "") }
     if (selection.ref === "") return false
     addonInfoSelection = selection
+    addonInfoName = String(name || "")
+    addonInfoStale = false
     addonInfo = { "selection": selection, "data": null, "failed": "" }
-    var shown = String(name || "") || Model.installName(selection.ref)
-    var taken = request({
+    var taken = request(addonInfoRequest(selection, false))
+    if (!taken) addonInfo = { "selection": selection, "data": null, "failed": Model.copy("activity.lane_full") }
+    return taken
+  }
+
+  // The `info --changelog` read of an addon page's `selection`; `again` for its re-read
+  // after a change, in the background.
+  function addonInfoRequest(selection, again) {
+    var shown = addonInfoName || Model.installName(selection.ref)
+    var r = {
       "resource": "addon_info", "template": "addon_info", "lane": "network", "kind": "view",
       "selection": selection, "slots": { "ref": selection.ref },
       "label": shown ? Model.copy("activity.read.addon_info", { "addon": shown }) : Model.copy("activity.addon_info")
-    })
-    if (!taken) addonInfo = { "selection": selection, "data": null, "failed": Model.copy("activity.lane_full") }
-    return taken
+    }
+    if (again) {
+      r.priority = "background"
+      r.reread = true
+    }
+    return r
+  }
+
+  // The open addon page's addon read again after a change (omad-8c50i.50, design doc
+  // §2.4: "An open page stays open (its addon is re-read)"). The doorbell does not say
+  // which addon changed, so any change does. The page keeps what it shows until the
+  // answer lands, never "Reading about it…" again, and keeps its open Versions and
+  // notes. In the background once the page has an answer, or a failure: no activity in
+  // the bar, so nothing the player stops; a failed re-read goes to the shell's log and
+  // the page keeps what it showed; one the full network lane cannot take changes
+  // nothing. A page whose first read is still on its way asks it again as its own read,
+  // so a failure is the page's to show. Whether it was taken.
+  function rereadAddonInfo() {
+    var selection = addonInfoSelection
+    if (!selection) return false
+    var answered = !!addonInfo && (addonInfo.data !== null || String(addonInfo.failed || "") !== "")
+    return request(addonInfoRequest(selection, answered))
   }
 
   // The page closed: a late answer is dropped.
   function clearAddonInfo() {
     addonInfoSelection = null
+    addonInfoName = ""
+    addonInfoStale = false
     addonInfo = null
     addonReleasesSelection = null
     addonReleases = null

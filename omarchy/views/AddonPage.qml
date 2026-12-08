@@ -254,7 +254,7 @@ Item {
     var rows = Model.errorRows(Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs, svc ? svc.lists : null))
     var row = rows.filter(function(r) { return r.key === entry.key })[0] || null
     if (!row) return false
-    return frame.push({ "title": page.name, "component": errorPageComponent, "props": { "rowKey": row.key, "initial": row } })
+    return frame.push({ "title": page.name, "component": errorPageComponent, "kind": "error", "props": { "rowKey": row.key, "initial": row } })
   }
 
   Component {

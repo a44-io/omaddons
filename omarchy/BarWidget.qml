@@ -224,6 +224,7 @@ Panel {
       anchors.fill: parent
       svc: root.svc
       opened: root.opened
+      panelKey: root.panelKey
       // The most the frame may take, the card's cap less its inset: a long list fills
       // it, and the frame's own content then fits (1n2p.38). Read as the card's cap, the
       // list would overflow the frame by the inset, and the frame would scroll too.

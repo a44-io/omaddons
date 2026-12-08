@@ -96,7 +96,7 @@ Item {
 
   // Enter: the addon's error page, on the navigation stack (§2.4).
   function openPage(row) {
-    return frame.push({ "title": row.addon, "component": pageComponent, "props": { "rowKey": row.key, "initial": row } })
+    return frame.push({ "title": row.addon, "component": pageComponent, "kind": "error", "props": { "rowKey": row.key, "initial": row } })
   }
 
   // A page's Install BugGrabber: the CLI's own command, previewed as any install is.

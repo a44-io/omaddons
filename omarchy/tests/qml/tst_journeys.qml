@@ -33,6 +33,13 @@ import "JourneyLog.js" as JourneyLog
 //      Retail's Versions list the modern build's tags; Install here on the 3.3.5a line
 //      previews r152, cancelled; Every client it works on previews and applies each
 //      client's own build.
+//   J17 an install from a page over Search shows everywhere at once (omad-8c50i.50): Bar's
+//      page over Search, Retail not installed; Install here, previewed and applied; with
+//      no view changed, the service reads status, the list, the Lua errors, History and
+//      the page's addon again by itself, the page keeping its answer meanwhile; Retail's
+//      line then installed, the install in its Changes; back on Search, Bar's row marked
+//      installed and + no longer offering Retail; the install undone from the toast, and
+//      Retail's line not installed again, the undo in its Changes.
 //   J4 undo yesterday: History, the change's page, its undo previewed and applied; then
 //      (omad-8c50i.66) History names the undo, its page says what it did to each addon
 //      and links each addon's page (Back returns), and its button previews the redo.
@@ -103,7 +110,7 @@ import "JourneyLog.js" as JourneyLog
 // sheet's confirm), never a key and never a signal; typing a name or a path stays typing.
 //
 // A journey that logs (omad-8c50i.68: J1, J3, J3b, J3c, J4, J4b, J5, J6, J8, J9, J10,
-// J11, J12, J13, J14, J15 and J16 so far) opens its journey log first
+// J11, J12, J13, J14, J15, J16 and J17 so far) opens its journey log first
 // (journal()); then each phase is a log.step, each assertion goes through the log, and
 // the helpers below record every key, click and answer while a log is open. Its log is
 // target/tmp/test-logs/widget/Journeys.<test>/ (README.md beside this file).
@@ -187,7 +194,8 @@ TestCase {
       function() { journeyPageHeader(400, false) }, function() { journeyChangeSettings(400, false) },
       function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) },
       function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) },
-      function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) }]
+      function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) },
+      function() { journeyInstallFromAPageOverSearch(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -1759,6 +1767,166 @@ TestCase {
   function test_j16_what_history_cant_undo_by_keys_400() { journeyWhatHistoryCantUndo(400, false) }
   function test_j16_what_history_cant_undo_by_mouse_540() { journeyWhatHistoryCantUndo(540, true) }
   function test_j16_what_history_cant_undo_by_mouse_400() { journeyWhatHistoryCantUndo(400, true) }
+
+  // ---- J17 an install from a page over Search shows everywhere at once (omad-8c50i.50)
+
+  // Every read in flight, running first then queued, lane by lane: `template:priority`.
+  function readsInFlight() {
+    var out = []
+    var lanes = ["local", "network"]
+    for (var l = 0; l < lanes.length; l++) {
+      var running = service.laneNamed(lanes[l]).request
+      if (running) out.push(running.template + ":" + running.priority)
+      var queued = service.queues[lanes[l]] || []
+      for (var q = 0; q < queued.length; q++) out.push(queued[q].template + ":" + queued[q].priority)
+    }
+    return out
+  }
+
+  // The page's client lines as the log records them: client, meta, the buttons' names.
+  function pageLines(page) {
+    return page.page.clients.map(function(l) { return [l.client, l.meta, l.actions.map(function(a) { return a.name })] })
+  }
+
+  // The page's line for client `id` (installed lines come first, so it moves).
+  function pageLine(page, id) {
+    return page.page.clients.filter(function(l) { return l.target === id })[0] || null
+  }
+
+  // A Search row's chips but the catalog's own mark: what it says of where it is installed.
+  function installedChips(row) {
+    return row.chips.map(function(c) { return c.text }).filter(function(t) { return t !== Model.copy("search.chip.catalog") })
+  }
+
+  function journeyInstallFromAPageOverSearch(width, mouse) {
+    journal("J17 an install from a page over Search shows everywhere at once", width, mouse)
+    log.step("Bar's page over Search: not installed on Retail")
+    // The binary's Retail and Classic Era home (scene G): Bar, made for Retail alone, on
+    // neither client yet.
+    var answers = quiet("status-updates")
+    answers.search = the("search-one-client")
+    answers.list = the("page-install-list")
+    answers.info = the("page-install-info")
+    begin(width, answers)
+    if (mouse) click(child("tab_search"))
+    else key("3")
+    settle(answers)
+    var search = searchFor("bar", mouse, answers)
+    var row = search.rows.filter(function(r) { return r.name === "Bar" })[0]
+    log.verify(row !== undefined, "Bar is a result")
+    log.compare([row.installed, installedChips(row)], [false, []], "no installed chip")
+    log.compare(row.targets.map(function(t) { return [t.id, t.eligible] }), [["era", false], ["retail", true]], "+ offers Retail")
+    var page = openResult("Bar", mouse)
+    settle(answers)
+    waitFor(function() { return page.page.state === "" && page.page.clients.length === 2 }, 2000, "the page's read lands")
+    log.note("the page's lines: " + JSON.stringify(pageLines(page)))
+    var retailAt = page.page.clients.indexOf(pageLine(page, "retail"))
+    log.verify(retailAt >= 0, "a Retail line")
+    var before = page.page.clients[retailAt]
+    log.verify(before.meta.indexOf("not installed") === 0, "Retail's line: " + before.meta)
+    log.compare(before.actions.map(function(a) { return a.name })[0], "install", "Install here first")
+    log.compare(page.page.changes, [], "no change of Bar yet")
+    log.sees("Bar's page, Retail not installed")
+
+    log.step("Install here on Retail: previewed, then Yes")
+    var retail = child("clientLine_retail", page)
+    if (mouse) {
+      pointAt(retail)
+      click(child("action_install", retail))
+    } else {
+      walkTo(retailAt)
+      key("i")
+    }
+    var preview = answerChange("install", "plan-install-one-retail")
+    log.compare(words(preview.command), ["install", "-t", "retail", "--", "gh:o/bar"], "Bar, on Retail")
+    log.compare(sheet().title, "Install Bar on Retail?", "the sheet")
+    log.sees("the plan sheet")
+    var launched = ProcessRegistry.launches.length
+    confirmSheet(mouse)
+    var applied = answerChange("apply", "plan-install-one-retail-apply")
+    log.compare(words(applied.command), ["apply", planOf("plan-install-one-retail")], "Retail's plan")
+    log.compare(resultLine(), "Installed 1 addon", "the toast")
+    log.sees("the toast")
+
+    log.step("the panel reads again what it shows, still on Bar's page over Search")
+    // What the change asks for, before any of it answers: status first, then the list,
+    // the Lua errors and History in the background, and the page's addon on the network.
+    var asked = readsInFlight()
+    log.note("in flight after the apply: " + JSON.stringify(asked))
+    var pageShows = ["errors:background", "history:background", "list:background", "addon_info:background"]
+    log.verify(pageShows.every(function(r) { return asked.indexOf(r) !== -1 }), "each shown read, in the background: " + asked)
+    log.compare(asked.filter(function(r) { return r.indexOf("backups") === 0 }), [], "no backups: nothing shows them")
+    log.compare([frame.view, frame.pages.length], ["search", 1], "no view changed")
+    var after = quiet("page-install-status-after")
+    after.list = the("page-install-list-after")
+    after.errors = the("page-install-errors-after")
+    after.history = the("page-install-history-after")
+    after.info = the("page-install-info-after")
+    // The page never reads "Reading about it…" while its addon is read again.
+    var states = [page.page.state]
+    settle(after)
+    if (states.indexOf(page.page.state) === -1) states.push(page.page.state)
+    var reread = ProcessRegistry.launches.slice(launched).map(function(l) { return words(l.command).join(" ") })
+    log.note("launched since Yes: " + JSON.stringify(reread))
+    log.verify(reread.indexOf("info --changelog -- gh:o/bar") !== -1, "the page's addon read again")
+    log.compare(states, [""], "the page kept its answer")
+    log.sees("the reads after the install")
+
+    log.step("Retail's line: installed, and the install in its Changes")
+    var installed = pageLine(page, "retail")
+    log.note("the page's lines: " + JSON.stringify(pageLines(page)))
+    log.compare(installed.meta, Model.copy("page.installed", { "version": "v1" }), "Retail's line")
+    var names = installed.actions.map(function(a) { return a.name })
+    log.verify(["pin", "remove", "versions"].every(function(n) { return names.indexOf(n) !== -1 }),
+      "Pin, Remove and Versions (Restore its settings where the facts offer it): " + names)
+    log.compare(names.indexOf("install"), -1, "no Install here")
+    log.note("its Changes: " + JSON.stringify(page.page.changes.map(function(c) { return [c.title, c.state] })))
+    log.compare(page.page.changes.length, 1, "one change of Bar")
+    log.verify(page.page.changes[0].title.indexOf("Bar") !== -1, "the install: " + page.page.changes[0].title)
+    log.sees("Bar's page, installed on Retail")
+
+    log.step("back to Search: Bar's row installed")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Search")
+    row = frame.currentView.rows.filter(function(r) { return r.name === "Bar" })[0]
+    log.compare(installedChips(row), [Model.copy("search.chip.installed.on", { "clients": "Retail" })], "its installed chip")
+    log.compare(row.targets.filter(function(t) { return t.eligible }).length, 0, "+ no longer offers Retail")
+    log.sees("Search's results, Bar installed")
+
+    log.step("Undo from the toast: Retail's line not installed again")
+    if (mouse) click(child("toastUndo"))
+    else keys("Ctrl+Z")
+    var undo = answerChange("undo", "page-install-undo-preview")
+    log.verify(undo.command.indexOf("--dry-run") !== -1, "a preview first")
+    settle(after)
+    sheet()
+    log.sees("the undo's plan sheet")
+    confirmSheet(mouse)
+    var undone = answerChange("apply", "page-install-undo-apply")
+    log.compare(words(undone.command), ["apply", planOf("page-install-undo-preview")], "the undo's plan applied")
+    var afterUndo = quiet("page-install-status-after")
+    afterUndo.list = the("page-install-list-undone")
+    afterUndo.errors = the("page-install-errors-after")
+    afterUndo.history = the("page-install-history-undone")
+    afterUndo.info = the("page-install-info")
+    settle(afterUndo)
+    row = frame.currentView.rows.filter(function(r) { return r.name === "Bar" })[0]
+    log.compare(installedChips(row), [], "no installed chip after the undo")
+    page = openResult("Bar", mouse)
+    settle(afterUndo)
+    log.note("the page's lines: " + JSON.stringify(pageLines(page)))
+    log.verify(pageLine(page, "retail").meta.indexOf("not installed") === 0, "Retail's line: " + pageLine(page, "retail").meta)
+    log.note("its Changes: " + JSON.stringify(page.page.changes.map(function(c) { return [c.title, c.state] })))
+    log.compare(page.page.changes.length, 2, "the install and its undo")
+    log.verify(page.page.changes.some(function(c) { return c.state === "undone" }), "the install, said undone")
+    log.sees("Bar's page after the undo")
+  }
+
+  function test_j17_install_from_a_page_over_search_by_keys_540() { journeyInstallFromAPageOverSearch(540, false) }
+  function test_j17_install_from_a_page_over_search_by_keys_400() { journeyInstallFromAPageOverSearch(400, false) }
+  function test_j17_install_from_a_page_over_search_by_mouse_540() { journeyInstallFromAPageOverSearch(540, true) }
+  function test_j17_install_from_a_page_over_search_by_mouse_400() { journeyInstallFromAPageOverSearch(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 

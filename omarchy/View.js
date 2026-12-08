@@ -687,6 +687,39 @@ var LONG_LIST_ROWS = 50
 var VIEW_GLYPHS = { "updates": 0xF0CE1, "installed": 0xF0431, "search": 0xF0349, "errors": 0xF00E4, "issues": 0xF0026, "backups": 0xF003C,
   "history": 0xF02DA }
 
+// The reads each view, page and sheet shows (omad-8c50i.50, design doc §2.4): a page by
+// the kind PanelView.push gives it. After a change the service reads again every one an
+// open panel shows (Service.freshen), not only the view's own, so a page over a view
+// that does not own its data (an addon page over Search, or over History's change
+// page) never keeps what it showed before the change. Issues, a problem's page and the
+// add-client page show `status` alone, which every change reads.
+var SHOWN_READS = {
+  "views": { "updates": ["list"], "installed": ["list"], "search": ["list"], "errors": ["errors", "list"], "issues": [],
+    "backups": ["backups"], "history": ["history"] },
+  "pages": { "addon": ["errors", "history", "list"], "error": ["errors", "list"], "change": ["history"], "backup": ["backups"],
+    "problem": [], "addclient": [] },
+  "sheets": { "restore": ["backups", "list"] }
+}
+
+// What a panel on `view` shows, under its pages (`pageKinds`, bottom first) and the
+// sheets open over them (`sheets`): the reads, sorted, each once, and `list` always,
+// whatever the view (Search and every addon page mark what is installed, and `U`
+// updates from any view). A name the table does not know adds nothing.
+function shownReads(view, pageKinds, sheets) {
+  var out = ["list"]
+  var add = function(table, name) {
+    var key = String(name)
+    var reads = Object.prototype.hasOwnProperty.call(table, key) ? table[key] : []
+    for (var i = 0; i < reads.length; i++) if (out.indexOf(reads[i]) === -1) out.push(reads[i])
+  }
+  add(SHOWN_READS.views, view)
+  var kinds = Array.isArray(pageKinds) ? pageKinds : []
+  for (var p = 0; p < kinds.length; p++) add(SHOWN_READS.pages, kinds[p])
+  var open = Array.isArray(sheets) ? sheets : []
+  for (var s = 0; s < open.length; s++) add(SHOWN_READS.sheets, open[s])
+  return out.sort()
+}
+
 // ------------------------------------------------------------------ the key map (design doc §3)
 //
 // Three of its functions stay in Model.js, which this file cannot read: forgetAction

@@ -112,6 +112,8 @@ var VIEWS = View.VIEWS
 var VIEW_TITLES = View.VIEW_TITLES
 var LONG_LIST_ROWS = View.LONG_LIST_ROWS
 var VIEW_GLYPHS = View.VIEW_GLYPHS
+var SHOWN_READS = View.SHOWN_READS
+var shownReads = View.shownReads
 // the key map
 var KEY_CONTEXTS = View.KEY_CONTEXTS
 var KEYMAP = View.KEYMAP
@@ -7178,6 +7180,8 @@ if (typeof module !== "undefined") {
     helpSections: helpSections,
     stepView: stepView,
     VIEW_GLYPHS: VIEW_GLYPHS,
+    SHOWN_READS: SHOWN_READS,
+    shownReads: shownReads,
     scopeTargets: scopeTargets,
     liveTargets: liveTargets,
     openingScope: openingScope,

@@ -169,6 +169,9 @@ TestCase {
         return ""
       }
       function readView(view) { reads = reads.concat([view]) }
+      // What the open frame says it shows (omad-8c50i.50): `[key, reads]` each time.
+      property var shown: []
+      function showing(key, reads) { shown = shown.concat([[key, reads]]) }
       function readChangelog(target, addon) { notes = notes.concat([[target, addon]]) }
       function readRawErrors(target, addon) { rawReads = rawReads.concat([[target, addon]]) }
       function clearRawErrors() { rawClears++; rawErrors = null }
@@ -453,6 +456,68 @@ TestCase {
     svc.lists = Model.reduceList(listing())
     verify(!installed.scrollsItself)
     compare(installed.rowItem(0) !== null, true)
+  }
+
+  // omad-8c50i.50: the open frame tells its service what it shows (Model.shownReads),
+  // whenever that changes: a view's reads, a page's over them (by the kind it was pushed
+  // with), the restore chooser's; and again when the panel opens on the pages it kept.
+  function test_the_frame_says_what_it_shows() {
+    view.panelKey = "bar@DP-1"
+    var said = function(what) {
+      var last = svc.shown[svc.shown.length - 1]
+      verify(last !== undefined, what + ": nothing said")
+      compare(last[0], "bar@DP-1", what + ": by its panel's key")
+      return last[1]
+    }
+    view.showView("search")
+    compare(said("Search"), ["list"])
+    verify(view.openAddon("DBM", "gh:o/dbm"))
+    compare(said("an addon page over Search"), ["errors", "history", "list"])
+    compare(view.pages[0].kind, "addon")
+    verify(view.pop())
+    compare(said("back on Search"), ["list"])
+    verify(view.openLink("https://github.com/o/foo"))
+    compare(said("a link's page"), ["errors", "history", "list"])
+    view.showView("history")
+    compare(said("History"), ["history", "list"])
+    verify(view.openChange("01TX0000000000000000000000", "Updated DBM"))
+    compare(said("a change's page"), ["history", "list"])
+    verify(view.openAddon("DBM", "gh:o/dbm"))
+    compare(said("an addon page over a change's page"), ["errors", "history", "list"])
+    compare(view.pages.map(function(p) { return p.kind }), ["change", "addon"])
+    view.showView("backups")
+    compare(said("Backups"), ["backups", "list"])
+    verify(view.openBackup("retail", "01RET00000000000000000000B", "The backup"))
+    compare(said("a backup's page"), ["backups", "list"])
+    view.showView("errors")
+    compare(said("Errors"), ["errors", "list"])
+    view.showView("issues")
+    compare(said("Issues"), ["list"])
+    view.showView("installed")
+    compare(said("Addons"), ["list"])
+    verify(view.openChooser({ "target": "retail", "addon": "DBM" }))
+    compare(said("the restore chooser"), ["backups", "list"])
+    findChild(view, "chooser").close()
+    compare(said("the chooser closed"), ["list"])
+    // Closed, it says nothing; open again on the page it kept, it says that page's reads.
+    view.showView("search")
+    verify(view.openAddon("DBM", "gh:o/dbm"))
+    view.opened = false
+    var before = svc.shown.length
+    view.pop()
+    verify(view.openAddon("BugGrabber", "gh:o/buggrabber"))
+    compare(svc.shown.length, before, "a closed panel says nothing")
+    view.opened = true
+    compare(said("opened again on its page"), ["errors", "history", "list"])
+  }
+
+  // BarWidget hands its frame the key it opens its panel by.
+  function test_the_bar_hands_its_frame_its_panel_key() {
+    var bar = openInBar()
+    var frame = findChild(bar, "view")
+    verify(bar.panelKey !== "")
+    compare(frame.panelKey, bar.panelKey)
+    compare(svc.shown[svc.shown.length - 1][0], bar.panelKey)
   }
 
   // The frame in BarWidget's keyboard panel, opened under All, as make() opens one: the

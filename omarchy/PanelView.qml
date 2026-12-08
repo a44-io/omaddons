@@ -77,8 +77,17 @@ Item {
   // The views opened once: each is created on its first visit and kept.
   property var visitedViews: []
   // The navigation stack (§2.4): pages pushed on the view, each `{title, component,
-  // props}`. The top one is the content; Esc, `h` and the back button pop it.
+  // props, kind}`. The top one is the content; Esc, `h` and the back button pop it.
+  // `kind` says what the page shows (Model.SHOWN_READS): addon, error, change, backup,
+  // problem or addclient; a page without one shows nothing the service reads again.
   property var pages: []
+  // This panel's key in the service's open panels (BarWidget's panelKey).
+  property string panelKey: ""
+  // What this panel shows, which a change reads again (omad-8c50i.50): its view's
+  // reads, its pages' and the restore chooser's, told to the service (reportShown).
+  readonly property var shownReads: Model.shownReads(view, pages.map(function(p) { return String(p.kind || "") }),
+    chooser.opened ? ["restore"] : [])
+  onShownReadsChanged: reportShown()
   // `z`: the panel fills the screen (BarWidget reads it); `uiScale`: the text zoom.
   property bool zoomed: false
   property real uiScale: 1.0
@@ -261,6 +270,8 @@ Item {
     flick.contentY = 0
     publishState()
     if (!takeRequestedView() && svc) svc.readView(view)
+    // The pages it kept while closed included: the open catches up on them.
+    reportShown()
   }
 
   // A client forgotten or renamed since: the scope falls back to All (§2.2). Only on an
@@ -293,6 +304,13 @@ Item {
   // the property (a test's stub) is left alone.
   function publishState() {
     if (opened && svc && "panelState" in svc) svc.panelState = panelState
+  }
+
+  // The open panel tells the service which reads it shows, so a change reads them all
+  // again (Service.showing, omad-8c50i.50); a service without it (a test's stub) is left
+  // alone. A closed panel says nothing: the service drops what it showed.
+  function reportShown() {
+    if (opened && svc && typeof svc.showing === "function") svc.showing(panelKey, shownReads)
   }
 
   // The view the service was asked to show (middle click, `show <view>` over IPC).
@@ -371,7 +389,8 @@ Item {
 
   // ------------------------------------------------------------- the navigation stack
 
-  // A page on top of the view (or of the page before it): `{title, component, props}`.
+  // A page on top of the view (or of the page before it): `{title, component, props,
+  // kind}`, its kind what it shows (Model.SHOWN_READS).
   // The page remembers where the cursor and the scroll stood beneath it, so back returns
   // to the same row (design doc §2.4).
   function push(page) {
@@ -403,7 +422,7 @@ Item {
   // as the row names it, and its `ref` when the row knows one.
   function openAddon(name, ref) {
     if (!name) return false
-    return push({ "title": String(name), "component": addonPageComponent,
+    return push({ "title": String(name), "component": addonPageComponent, "kind": "addon",
       "props": { "name": String(name), "ref": String(ref || ""), "link": "" } })
   }
 
@@ -411,7 +430,7 @@ Item {
   // (the page reads it from History's data, so a doorbell's re-read keeps it current).
   function openChange(key, title) {
     if (!key) return false
-    return push({ "title": String(title || Model.VIEW_TITLES.history), "component": changePageComponent,
+    return push({ "title": String(title || Model.VIEW_TITLES.history), "component": changePageComponent, "kind": "change",
       "props": { "changeKey": String(key) } })
   }
 
@@ -419,7 +438,7 @@ Item {
   // id (the page reads it from Backups' data, so a doorbell's re-read keeps it current).
   function openBackup(target, id, title) {
     if (!target || !id) return false
-    return push({ "title": String(title || Model.VIEW_TITLES.backups), "component": backupPageComponent,
+    return push({ "title": String(title || Model.VIEW_TITLES.backups), "component": backupPageComponent, "kind": "backup",
       "props": { "target": String(target), "backupId": String(id) } })
   }
 
@@ -427,7 +446,7 @@ Item {
   // names nothing else; the read's answer names the addon (Model.addonPage).
   function openLink(text) {
     if (!text) return false
-    return push({ "title": Model.copy("search.link.page"), "component": addonPageComponent,
+    return push({ "title": Model.copy("search.link.page"), "component": addonPageComponent, "kind": "addon",
       "props": { "name": "", "ref": "", "link": String(text) } })
   }
 
@@ -905,7 +924,7 @@ Item {
     // through the plain `targets rm` its own problem offers (the forget plan sheet).
     if (name === "rescan") return typeof svc.rescan === "function" && !!svc.rescan()
     // The welcome card's Add a client folder (1n2p.32): a page with a path box.
-    if (name === "add") return push({ "title": Model.copy("addclient.title"), "component": addClientComponent, "props": {} })
+    if (name === "add") return push({ "title": Model.copy("addclient.title"), "component": addClientComponent, "kind": "addclient", "props": {} })
     if (name === "forget") {
       var forget = Model.forgetAction(selectedTarget)
       return !!forget && runCli(forget, Model.copy("activity.label.forget", { "client": Model.heroTitle(targets, filter) }))

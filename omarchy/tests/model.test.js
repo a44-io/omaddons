@@ -10551,3 +10551,54 @@ describe("no list row model carries a glyph", () => {
     expect(rows.every((r) => typeof r.glyph === "number" && r.glyph > 0)).toBe(true)
   })
 })
+
+// omad-8c50i.50: what the open panel shows, which a change reads again (Service.freshen):
+// a view's reads, its pages' by the kind PanelView.push gives them, a sheet's; and the
+// list whatever the view.
+describe("shownReads: what the panel shows", () => {
+  const cases = [
+    ["updates", [], [], ["list"]],
+    ["installed", [], [], ["list"]],
+    ["search", [], [], ["list"]],
+    ["search", ["addon"], [], ["errors", "history", "list"]],
+    ["search", ["addon", "error"], [], ["errors", "history", "list"]],
+    ["search", ["addon", "addon"], [], ["errors", "history", "list"]],
+    ["history", [], [], ["history", "list"]],
+    ["history", ["change", "addon"], [], ["errors", "history", "list"]],
+    ["errors", ["error"], [], ["errors", "list"]],
+    ["backups", ["backup"], [], ["backups", "list"]],
+    ["issues", ["problem"], [], ["list"]],
+    ["issues", [], ["restore"], ["backups", "list"]],
+    ["installed", ["addclient"], [], ["list"]],
+    ["settings", [], [], ["list"]],
+    ["search", [""], [], ["list"]],
+    ["search", [undefined], [], ["list"]],
+    ["search", null, undefined, ["list"]],
+  ]
+  for (const [view, pages, sheets, expected] of cases) {
+    test(`${view} under ${JSON.stringify(pages)}, ${JSON.stringify(sheets)}: ${expected.join(", ")}`, () => {
+      expect(M.shownReads(view, pages, sheets)).toEqual(expected)
+    })
+  }
+
+  // A view, or a page kind the frame pushes, with no row would show what a change leaves
+  // stale: every view and every kind in the source has one, and every push names its kind.
+  test("every view and every pushed page has a row", () => {
+    for (const view of M.VIEWS) expect(Object.keys(M.SHOWN_READS.views)).toContain(view)
+    const root = path.join(__dirname, "..")
+    const files = ["PanelView.qml"].concat(fs.readdirSync(path.join(root, "views")).filter((f) => f.endsWith(".qml"))
+      .map((f) => path.join("views", f)))
+    const pushes = []
+    for (const file of files) {
+      const text = fs.readFileSync(path.join(root, file), "utf8")
+      for (const m of text.matchAll(/\bpush\(\{([\s\S]*?)"props"/g)) pushes.push([file, m[1]])
+    }
+    expect(pushes.length).toBeGreaterThanOrEqual(8)
+    const kinds = pushes.map(([file, body]) => {
+      const kind = /"kind": "([a-z]+)"/.exec(body)
+      expect([file, kind ? kind[1] : null]).toEqual([file, expect.any(String)])
+      return kind[1]
+    })
+    expect([...new Set(kinds)].sort()).toEqual(Object.keys(M.SHOWN_READS.pages).sort())
+  })
+})

@@ -135,8 +135,10 @@ TestCase {
     verify(waitForPolish(testCase.Window.window), "the window's layout settles")
   }
 
-  // Foo's page, opened from the list, with the keyboard on its Retail line.
-  function openFoo(answers) {
+  // Foo's page, opened from the list, with the keyboard on its Retail line. `under`:
+  // the view it opens over, Updates when none is given, "search", or "change" (History's
+  // first change's page, as ChangePage opens an addon's, omad-8c50i.50).
+  function openFoo(answers, under) {
     ProcessRegistry.reset()
     service = serviceComponent.createObject(testCase, { "bellDebounceMs": 10, "localDeadlineMs": 600000,
       "networkDeadlineMs": 600000, "killGraceMs": 60, "streamGraceMs": 30 })
@@ -144,6 +146,18 @@ TestCase {
     service.setPanelOpen("versions", true)
     frame.opened = true
     settle(answers)
+    if (under === "search") {
+      frame.showView("search")
+      settle(answers)
+    }
+    if (under === "change") {
+      frame.showView("history")
+      settle(answers)
+      var change = frame.current.rows[0]
+      verify(change !== undefined, "History lists a change")
+      verify(frame.openChange(change.key, change.title))
+      settle(answers)
+    }
     frame.openAddon("Foo", "gh:o/foo")
     settle(answers)
     frame.focusItem.forceActiveFocus()
@@ -200,16 +214,38 @@ TestCase {
   // ---- an older release
 
   function test_an_older_release_previews_a_pinned_downgrade_and_applies_through_the_sheet() {
+    olderRelease("")
+  }
+
+  // The same over Search, which owns no data, and over History's change page: the
+  // service reads the list, the Lua errors and History again after the apply by itself,
+  // so the page shows v1 installed and pinned (omad-8c50i.50).
+  function test_an_older_release_from_a_page_over_search_shows_on_the_page() {
+    olderRelease("search")
+  }
+
+  function test_an_older_release_from_a_page_over_a_change_shows_on_the_page() {
+    olderRelease("change")
+  }
+
+  function olderRelease(under) {
     var answers = scene("versions-list-beta")
-    var page = openFoo(answers)
+    if (under === "change") answers.history = the("versions-history")
+    var page = openFoo(answers, under)
+    compare(frame.view, under === "" ? "updates" : (under === "search" ? "search" : "history"))
     openVersions(page, answers)
-    // The release notes' lines come last (omad-z3ur).
-    compare(page.rows.filter(function(r) { return r.kind !== "note" }).map(function(r) { return r.title || r.client }),
+    // The release notes' lines come last (omad-z3ur). With History read (a change's
+    // page), the undo of the last update comes first.
+    var lines = page.rows.filter(function(r) { return r.kind !== "note" }).map(function(r) { return r.title || r.client })
+    var undoes = lines.filter(function(t) { return t.indexOf("Undo the update") === 0 })
+    compare(undoes.length, under === "change" ? 1 : 0, "the undo line: " + lines.join(", "))
+    compare(lines.filter(function(t) { return undoes.indexOf(t) === -1 }),
       ["Retail", "Follow stable releases", "Follow betas", "Follow alphas", "v3", "v2", "v1"])
-    compare(page.rows.slice(7).map(function(r) { return r.kind }), page.page.notes.map(function() { return "note" }))
-    for (var i = 0; i < 5; i++) keyClick("j")
-    compare(frame.cursor, 6)
-    compare(page.rows[6].title, "v1")
+    compare(page.rows.slice(lines.length).map(function(r) { return r.kind }), page.page.notes.map(function() { return "note" }))
+    var v1 = lines.indexOf("v1")
+    for (var i = 1; i < v1; i++) keyClick("j")
+    compare(frame.cursor, v1)
+    compare(page.rows[v1].title, "v1")
     keyClick(Qt.Key_Return)
     var preview = answerChange("install", "versions-install-preview")
     verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
@@ -220,12 +256,21 @@ TestCase {
     compare(ran("apply").length, 0, "nothing runs before Yes")
     tryVerify(function() { return child("planSheet").keyItem.activeFocus })
     keyClick("y")
+    var lists = ran("list").length
+    var histories = ran("history").length
+    var infos = ran("info").filter(function(l) { return l.command.indexOf("--changelog") !== -1 }).length
     var apply = answerChange("apply", "versions-install-apply")
     compare(words(apply.command), ["apply", JSON.parse(Fixtures.text("versions-install-preview")).data.plan_id])
-    // The page reads its addon again: v1 installed, pinned.
+    // The page reads its addon again: v1 installed, pinned. The reads are the service's
+    // own after the change, whatever the view under the page.
     var after = scene("versions-list-fixed")
     after.history = the("versions-history")
     settle(after)
+    var launched = ProcessRegistry.launches.map(function(l) { return words(l.command).slice(0, 2).join(" ") }).join(", ")
+    verify(ran("list").length > lists, "the list read again: " + launched)
+    verify(ran("history").length > histories, "History read again: " + launched)
+    verify(ran("info").filter(function(l) { return l.command.indexOf("--changelog") !== -1 }).length > infos,
+      "the page's addon read again: " + launched)
     tryVerify(function() {
       var v1 = page.page.versions.lines.filter(function(l) { return l.title === "v1" })[0]
       return !!v1 && v1.chips.length === 2 && v1.chips[0].text === "installed"

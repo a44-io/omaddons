@@ -2272,6 +2272,293 @@ TestCase {
     compare(runs("list").length, lists + 1)
   }
 
+  // ---- what the open panel shows, read again after a change (omad-8c50i.50)
+
+  // The first command word each read runs under.
+  readonly property var readWords: ({ "status": "status", "list": "list", "errors": "errors", "history": "history",
+    "backups": "backup", "addon_info": "info", "check": "outdated" })
+
+  // An empty answer to each read.
+  function emptyAnswer(resource) {
+    if (resource === "status") return statusEnvelope(0)
+    if (resource === "backups") return envelope("backup list", { "targets": [] })
+    if (resource === "history") return envelope("history", { "entries": [] })
+    if (resource === "addon_info") return envelope("info", {})
+    if (resource === "check") return checkAnswer()
+    return envelope(resource, { "targets": [] })
+  }
+
+  // Answers every read the lanes run (`lanes`, both when none given), and each one that
+  // starts after it, empty, until those lanes are idle. Returns what ran, in order, as
+  // `template:priority`, so a failure names every launch and how it was asked.
+  function settle(lanes) {
+    var names = lanes || ["local", "network"]
+    var ran = []
+    for (var n = 0; n < 40; n++) {
+      var lane = names.filter(function(l) { return service.laneNamed(l).request !== null })[0]
+      if (!lane) return ran
+      var r = service.laneNamed(lane).request
+      ran.push(r.template + ":" + r.priority)
+      // Its launch, still running (History's runs without --actor, so runs() skips it).
+      var word = readWords[r.resource]
+      var launch = ProcessRegistry.launches.filter(function(l) {
+        return l.command[1] === "--json" && l.command.indexOf(word) !== -1 && l.process && l.process.running === true
+      }).pop()
+      verify(launch !== undefined, "the running " + r.resource + " launched: " + launchLog())
+      answer(launch, emptyAnswer(r.resource))
+    }
+    fail("the lanes never went idle: " + ran.join(", "))
+  }
+
+  // What ran but the status reads (every change and open reads status).
+  function reads(ran) {
+    return ran.filter(function(x) { return x.indexOf("status") !== 0 })
+  }
+
+  function ring() {
+    bell().process.emitStdout("doorbell.json")
+    wait(50)
+  }
+
+  // The service at rest, the panel `key` open on `view`, showing `shown` (the frame's
+  // Model.shownReads): its open's status and background reads answered, which it
+  // returns (settle).
+  function openOn(key, view, shown) {
+    service.setPanelOpen(key, true)
+    service.readView(view)
+    service.showing(key, shown)
+    return settle()
+  }
+
+  // Search, no page: a change reads the list (its chips, its + targets) in the background,
+  // and nothing else.
+  function test_a_change_reads_the_list_with_the_panel_on_search() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["list"])
+    ring()
+    var ran = settle()
+    compare(reads(ran), ["list:background"], "after the doorbell: " + ran.join(", "))
+  }
+
+  // An addon page over Search: the list, the Lua errors and History, once each, no backups.
+  function test_a_change_reads_what_an_addon_page_over_search_shows() {
+    ready(0)
+    openOn("bar@DP-1", "search", Model.shownReads("search", ["addon"], []))
+    ring()
+    var ran = settle()
+    compare(reads(ran), ["errors:background", "history:background", "list:background"], "after the doorbell: " + ran.join(", "))
+  }
+
+  // Updates or Addons with no page: the list once, as the view's own read, nothing else.
+  function test_a_change_reads_the_list_once_on_addons() {
+    ready(0)
+    openOn("bar@DP-1", "installed", ["list"])
+    ring()
+    var ran = settle()
+    compare(reads(ran), ["list:user"], "after the doorbell: " + ran.join(", "))
+  }
+
+  // History: its own read first, the list behind it.
+  function test_a_change_reads_history_and_the_list_on_history() {
+    ready(0)
+    openOn("bar@DP-1", "history", ["history", "list"])
+    ring()
+    var ran = settle()
+    compare(reads(ran), ["history:user", "list:background"], "after the doorbell: " + ran.join(", "))
+  }
+
+  // The restore chooser open: the backups and the list.
+  function test_a_change_reads_what_the_restore_chooser_shows() {
+    ready(0)
+    openOn("bar@DP-1", "installed", Model.shownReads("installed", [], ["restore"]))
+    ring()
+    var ran = settle()
+    compare(reads(ran), ["list:user", "backups:background"], "after the doorbell: " + ran.join(", "))
+  }
+
+  // The widget's own change and its doorbell, before any read answers: one of each.
+  function test_two_changes_in_a_row_queue_one_read_of_each() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["errors", "history", "list"])
+    service.changed()
+    ring()
+    var ran = settle()
+    compare(reads(ran), ["errors:background", "history:background", "list:background"], "after two changes: " + ran.join(", "))
+  }
+
+  // Two bars' panels: what is shown is both's; a panel that closes shows nothing.
+  function test_a_change_reads_what_every_open_panel_shows() {
+    ready(0)
+    openOn("bar@DP-2", "backups", ["backups", "list"])
+    openOn("bar@DP-1", "search", ["errors", "history", "list"])
+    ring()
+    var ran = settle()
+    compare(reads(ran), ["backups:background", "errors:background", "history:background", "list:background"],
+      "both open: " + ran.join(", "))
+    service.setPanelOpen("bar@DP-2", false)
+    ring()
+    ran = settle()
+    compare(reads(ran), ["errors:background", "history:background", "list:background"], "DP-2 closed: " + ran.join(", "))
+  }
+
+  // A closed panel reads only status; the open catches up on what it shows, once, and an
+  // open with no change since reads none of it again.
+  function test_a_closed_panel_catches_up_when_it_opens() {
+    ready(0)
+    var shown = ["errors", "history", "list"]
+    openOn("bar@DP-1", "search", shown)
+    service.setPanelOpen("bar@DP-1", false)
+    ring()
+    var ran = settle()
+    compare(reads(ran), [], "closed: " + ran.join(", "))
+    ran = openOn("bar@DP-1", "search", shown)
+    compare(reads(ran), ["errors:background", "history:background", "list:background"], "opened: " + ran.join(", "))
+    service.setPanelOpen("bar@DP-1", false)
+    ran = openOn("bar@DP-1", "search", shown)
+    compare(reads(ran), [], "opened again with no change: " + ran.join(", "))
+  }
+
+  // ---- the open addon page's addon, read again after a change (omad-8c50i.50)
+
+  function infoOf(name) {
+    return envelope("info", { "about": { "title": name } })
+  }
+
+  // The page's first read, answered with `text`.
+  function pageRead(text) {
+    verify(service.readAddonInfo("gh:o/foo", "Foo"))
+    var launch = lastRun("info")
+    compare(words(launch.command), ["info", "--changelog", "--", "gh:o/foo"])
+    answer(launch, text)
+  }
+
+  // A change re-reads the page's addon in the background on the network lane; until the
+  // answer lands the page keeps what it showed, and the answer replaces it.
+  function test_a_change_reads_the_open_addon_page_again() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["errors", "history", "list"])
+    pageRead(infoOf("First"))
+    var first = service.addonInfo.data
+    verify(first !== null)
+    var launches = runs("info").length
+    ring()
+    settle(["local"])
+    var r = service.laneNamed("network").request
+    verify(r !== null && r.resource === "addon_info", "the re-read runs: " + launchLog())
+    compare([r.priority, r.kind, r.reread, Model.laneOf(r)], ["background", "view", true, "network"])
+    compare(runs("info").length, launches + 1)
+    compare(words(lastRun("info").command), ["info", "--changelog", "--", "gh:o/foo"])
+    verify(lastRun("info").command.indexOf("Reading about Foo (bar widget)") !== -1, JSON.stringify(lastRun("info").command))
+    compare(service.addonInfo.data, first, "the page keeps what it showed while the re-read runs")
+    compare(service.addonInfo.failed, "")
+    answer(lastRun("info"), infoOf("Second"))
+    verify(service.addonInfo.data !== first, "the answer replaces it")
+    compare(service.addonInfo.selection.ref, "gh:o/foo")
+  }
+
+  // A re-read that fails keeps what the page showed, raises no card, and says so once in
+  // the shell's log.
+  function test_a_failed_re_read_keeps_the_page() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["errors", "history", "list"])
+    pageRead(infoOf("First"))
+    var first = service.addonInfo.data
+    ring()
+    settle(["local"])
+    ignoreWarning(/^omaddons: Reading about Foo: /)
+    failOnWarning(/Reading about Foo/)
+    answer(lastRun("info"), failure("info", "source_unreachable", "GitHub did not answer"))
+    compare(service.addonInfo.data, first)
+    compare(service.addonInfo.failed, "")
+    compare(service.lastError, null, "no failure card")
+  }
+
+  // A page whose first read failed: the re-read's answer takes the failure's place.
+  function test_a_re_read_replaces_a_first_read_that_failed() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["errors", "history", "list"])
+    pageRead(failure("info", "source_unreachable", "GitHub did not answer"))
+    verify(service.addonInfo.failed !== "", "the first read failed")
+    ring()
+    settle(["local"])
+    compare(service.laneNamed("network").request.priority, "background")
+    answer(lastRun("info"), infoOf("Second"))
+    verify(service.addonInfo.data !== null)
+    compare(service.addonInfo.failed, "")
+    compare(service.lastError, null, "the failure card went with it")
+  }
+
+  // A re-read is nothing the player waits on: no activity in the bar, nothing to stop.
+  function test_a_re_read_shows_no_activity() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["errors", "history", "list"])
+    pageRead(infoOf("First"))
+    ring()
+    settle(["local"])
+    compare(service.laneNamed("network").request.resource, "addon_info")
+    compare(service.activity, null)
+    compare(service.cancelActivity(), false)
+  }
+
+  // A page whose first read is still on its way asks again as its own read, so its
+  // failure stays the page's to show.
+  function test_a_change_while_the_page_reads_asks_as_the_page() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["errors", "history", "list"])
+    verify(service.readAddonInfo("gh:o/foo", "Foo"))
+    ring()
+    var queued = service.queues.network.filter(function(q) { return q.resource === "addon_info" })
+    compare(queued.length, 1, "asked again: " + launchLog())
+    compare([queued[0].priority, queued[0].reread === true], ["user", false])
+  }
+
+  // A closed page's addon is never read again.
+  function test_a_closed_page_is_not_read_again() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["list"])
+    pageRead(infoOf("First"))
+    service.clearAddonInfo()
+    var launches = runs("info").length
+    ring()
+    settle()
+    compare(runs("info").length, launches)
+  }
+
+  // With the panel closed a change reads no page; the open reads it once, and an open
+  // with no change since reads it no more.
+  function test_a_page_held_while_closed_is_read_when_the_panel_opens() {
+    ready(0)
+    var shown = ["errors", "history", "list"]
+    openOn("bar@DP-1", "search", shown)
+    pageRead(infoOf("First"))
+    service.setPanelOpen("bar@DP-1", false)
+    var launches = runs("info").length
+    ring()
+    settle()
+    compare(runs("info").length, launches, "closed: no page read")
+    verify(service.addonInfoStale)
+    openOn("bar@DP-1", "search", shown)
+    compare(runs("info").length, launches + 1, "the open reads the page: " + launchLog())
+    compare(service.addonInfoStale, false)
+    service.setPanelOpen("bar@DP-1", false)
+    openOn("bar@DP-1", "search", shown)
+    compare(runs("info").length, launches + 1, "no change since: no read")
+  }
+
+  // The full network lane takes no re-read: the page keeps its answer, no card is
+  // raised, and the lane's own warning says what was dropped.
+  function test_a_re_read_the_full_network_lane_refuses_changes_nothing() {
+    ready(0)
+    openOn("bar@DP-1", "search", ["list"])
+    pageRead(infoOf("First"))
+    var first = service.addonInfo.data
+    fillNetworkLane()
+    ignoreWarning("omaddons: the network lane is full; dropped addon_info")
+    ring()
+    compare([service.addonInfo.data, service.addonInfo.failed], [first, ""])
+    compare(service.lastError, null)
+  }
+
   // omad-8c50i.74: a `list -v` whose settings facts a folder kept unknown (null) offers
   // Restore its settings as rc.4 did, and the shell's log says so once per client in a
   // session, so "Restore shows on an addon with no settings" can be told from a bug.

@@ -2349,6 +2349,32 @@ fn plans_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         )),
         "Bar works on Retail alone: {found}"
     );
+    // What the panel reads before the install, for journey J17 (omad-8c50i.50): the list,
+    // Bar on neither client, and Bar's page's own read.
+    gh_feed(&home.http, support::BAR, &[("v1", "<p>First.</p>")], None);
+    let read = |name: &str, argv: Vec<String>| plan_fixture(&log, &home, dir, name, &argv, 0);
+    // Bar's version on `client` in a `list -v` envelope, if it is there.
+    let bar_on = |list: &Value, client: &str| {
+        list["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["id"] == client)
+            .flat_map(|t| t["addons"].as_array().unwrap().iter())
+            .find(|a| a["name"] == "Bar")
+            .map(|a| a["version"].clone())
+    };
+    let list = read("page-install-list", fill(t, "list", &[]));
+    assert_eq!(
+        (bar_on(&list, "retail"), bar_on(&list, "era")),
+        (None, None),
+        "Bar on neither client yet: {list}"
+    );
+    let info = read(
+        "page-install-info",
+        fill(t, "addon_info", &[("ref", "gh:o/bar")]),
+    );
+    assert_eq!(info["ok"], true, "{info}");
     let preview = plan_fixture(
         &log,
         &home,
@@ -2373,6 +2399,51 @@ fn plans_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         applied["data"]["outcomes"][0]["status"], "committed",
         "Bar on Retail: {applied}"
     );
+    // After the apply, what the panel reads again by itself with Bar's page open over
+    // Search (omad-8c50i.50, journey J17): status, the list, the Lua errors, History and
+    // the page's addon. Then the install undone, as the toast's Undo and Ctrl+Z make it
+    // (the status names its run), and the list and History after the undo.
+    let status = read("page-install-status-after", fill(t, "status", &[]));
+    let last = &status["data"]["last_change"];
+    assert_eq!(last["kind"], "install", "{status}");
+    let run = last["run"].as_str().unwrap().to_owned();
+    let list = read("page-install-list-after", fill(t, "list", &[]));
+    assert_eq!(
+        (bar_on(&list, "retail"), bar_on(&list, "era")),
+        (Some("v1".into()), None),
+        "Bar v1 on Retail alone: {list}"
+    );
+    read("page-install-errors-after", fill(t, "errors", &[]));
+    let history = read("page-install-history-after", fill(t, "history", &[]));
+    assert!(
+        history["data"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["run"] == run.as_str()),
+        "History holds the install: {history}"
+    );
+    let info = read(
+        "page-install-info-after",
+        fill(t, "addon_info", &[("ref", "gh:o/bar")]),
+    );
+    assert_eq!(info["ok"], true, "{info}");
+    let undo = read(
+        "page-install-undo-preview",
+        preview_of(fill(t, "undo_run", &[("run", &run)])),
+    );
+    let undone = read("page-install-undo-apply", apply_of(&planned(&undo)));
+    assert_eq!(
+        undone["data"]["outcomes"][0]["status"], "committed",
+        "{undone}"
+    );
+    let list = read("page-install-list-undone", fill(t, "list", &[]));
+    assert_eq!(
+        (bar_on(&list, "retail"), bar_on(&list, "era")),
+        (None, None),
+        "Bar on neither client after the undo: {list}"
+    );
+    read("page-install-history-undone", fill(t, "history", &[]));
 
     let mut written: Vec<String> = fs::read_dir(dir)
         .unwrap()
