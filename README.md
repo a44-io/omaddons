@@ -55,7 +55,7 @@ cargo install --locked --path .        # or from source
 </div>
 
 > [!NOTE]
-> **Alpha.** Milestones 1 to 4 are done. The JSON contract froze at 1.0 with the first tag, `v0.1.0` (2026-11-08). The current release is `v0.2.1` (contract 1.1), and `main` is at contract 1.2 with the regression guard, to be released as 0.3.0. omaddons runs daily on the development machine, where every client it has managed has been seen in game loading the addons it installed. See [What works today](#what-works-today), [Limitations and known issues](#limitations-and-known-issues) and the [Roadmap](#roadmap).
+> **Alpha.** Milestones 1 to 4 are done. The JSON contract froze at 1.0 with the first tag, `v0.1.0` (2026-11-08). The current release is `v0.3.0` (2026-12-08, contract 1.2), with the regression guard and the bar widget as an Omarchy plugin. omaddons runs daily on the development machine, where every client it has managed has been seen in game loading the addons it installed. See [What works today](#what-works-today), [Limitations and known issues](#limitations-and-known-issues) and the [Roadmap](#roadmap).
 
 ---
 
@@ -148,9 +148,9 @@ Everything in this README describes code that exists and is tested, unless it is
 | `backup` of `WTF/` with automatic checkpoints, `errors` (BugGrabber), `status` as triage, the Omarchy bar widget | ✅ M3 |
 | Stored plans, `apply`, `plans show` and `--if-match`, `capabilities`, `robot-docs` and completions, intent inference, the doctor, and the frozen contract with its golden and released baseline | ✅ M4 (`v0.1.0`, 2026-11-08) |
 | The widget rebuilt user-first, its accessibility pass, opt-in automatic updates, sharing an addon set by clipboard | ✅ after `v0.1.0` |
-| The widget as an ordinary Omarchy plugin in its own repository, added by `omarchy install` and no longer rendered by omaddons | 🚧 implemented on `main`, published to its repository with 0.3.0 |
+| The widget as an ordinary Omarchy plugin in its own repository, added by `omarchy install` and no longer rendered by omaddons | ✅ released in `v0.3.0` |
 | In-game load checks, in which retail, Mists Classic, Classic Era, Anniversary, WoW: Forever and 3.3.5a each wrote the SavedVariables of the addons omaddons installed | ✅ observed 2026-10-20 and 21 |
-| Regression guard: `skip` and `unskip`, the errors ledger and the link from a new error to the change before it, `update --auto` (contract 1.2) | 🚧 implemented on `main`, and release 0.3.0 waits on its real-machine checkpoint |
+| Regression guard: `skip` and `unskip`, the errors ledger and the link from a new error to the change before it, `update --auto` (contract 1.2) | ✅ released in `v0.3.0` |
 | Optional CurseForge and Wago (bring your own key), an AUR package, a man page | 🗓️ M5 |
 
 ---
@@ -218,7 +218,7 @@ It needs Linux (developed and tested on x86_64, and the dependency policy also c
 ```bash
 git clone https://github.com/a44-io/omaddons.git && cd omaddons
 cargo install --locked --path .          # into ~/.cargo/bin
-omaddons --version                       # omaddons 0.2.1
+omaddons --version                       # omaddons 0.3.0
 
 cargo build --locked --release           # or build without installing
 ./target/release/omaddons status
@@ -1496,7 +1496,7 @@ What this build can do, answered offline in a few milliseconds, and the first ca
 
 ```text
 $ omaddons capabilities
-omaddons 0.2.1 · contract 1.2 · build e49d5dfe18e17d93
+omaddons 0.3.0 · contract 1.2 · build e49d5dfe18e17d93
 61 commands: look 18 · change 20 · setup 23 (omaddons help <command> for one)
 …
 43 error codes · 57 warning codes · 29 actions · 32 failure modes
@@ -1516,7 +1516,7 @@ Bare help never runs an action, opens a pager or prompts. Its `Agents:` line is 
 ### Success
 
 ```json
-{"ok":true,"schema_version":"1.2","tool_version":"0.2.1","command":"install","exit_code":0,"partial":false,
+{"ok":true,"schema_version":"1.2","tool_version":"0.3.0","command":"install","exit_code":0,"partial":false,
  "data":{"dry_run":false,"target":{"id":"retail","key":"01M51EX04HHWM46XE9F2B9JXED"},"tx":"01M51EX645RCVFN6Z4ZV5GRWVS","kind":"install",
    "items":[{"request":"./Bar-2.1.0.zip","ref":"file:/home/me/src/Bar-2.1.0.zip","name":"Bar","status":"installed",
      "from_version":null,"to_version":"2.1.0","version_confidence":"toc","channel":"stable",
@@ -1533,7 +1533,7 @@ Bare help never runs an action, opens a pager or prompts. Its `Agents:` line is 
 ### Failure
 
 ```json
-{"ok":false,"schema_version":"1.2","tool_version":"0.2.1","command":"install","exit_code":3,
+{"ok":false,"schema_version":"1.2","tool_version":"0.3.0","command":"install","exit_code":3,
  "error":{"code":"target_ambiguous","message":"./Bar-2.1.0.zip is compatible with 2 targets: era, retail",
    "fix":"omaddons install ./Bar-2.1.0.zip -t era","fix_argv":["omaddons","install","./Bar-2.1.0.zip","-t","era"],
    "alternatives":[{"display":"omaddons install ./Bar-2.1.0.zip -t retail","argv":["omaddons","install","./Bar-2.1.0.zip","-t","retail"]}],
@@ -1787,7 +1787,7 @@ A few vocabularies keep their own spelling: the doctor's `state` values and seve
 
 ### Stability
 
-The envelope's `schema_version` is the contract's version (`capabilities`' `contract_version`): 1.0 at `v0.1.0`, 1.1 at `v0.2.0`, and 1.2 on `main` (the regression guard: `skip`, `unskip`, `errors`' `first_seen` and `after_change`, `latest.first_seen_at`, and the bar's other sections, `center_begin`, `center_end` and `tray`, in the `omarchy` commands' `plugin.section`).
+The envelope's `schema_version` is the contract's version (`capabilities`' `contract_version`): 1.0 at `v0.1.0`, 1.1 at `v0.2.0`, and 1.2 at `v0.3.0` (the regression guard: `skip`, `unskip`, `errors`' `first_seen` and `after_change`, `latest.first_seen_at`, and the bar's other sections, `center_begin`, `center_end` and `tray`, in the `omarchy` commands' `plugin.section`).
 
 - **The golden.** The contract is pinned by a semantic manifest, `tests/contract/manifest.json`, generated from the code: every command path, flag and positional, every output field with its type, presence, nullability and enum values, every error code with its exit, retryability and typed `details`, and every warning code, action, failure-mode id, event, exit code, environment variable, config key and persisted file kind. `tests/contract/wire_names.txt` prints the same one name per line. Regenerate both with `OMADDONS_UPDATE_WIRE_NAMES=1 cargo test --test integration contract::wire_names`. The gate fails when they differ from the code.
 - **The released baseline.** The gate also compares the contract with `tests/contract/released/<version>.json`, which only the release step writes. A change that only adds (an output field, enum value, flag or optional positional) needs a higher minor `schema_version`. A change that removes or loosens anything (a field removed or made nullable, a flag removed, a new requirement, a changed default) needs a higher major. A persisted file's schema change needs that file kind's own version bump. Regenerating the golden never satisfies the comparison, only the version bump does.
@@ -2453,8 +2453,8 @@ None at HEAD.
 | **M3, the widget** | The Omarchy bar widget, `errors` (BugGrabber, from a new `wowace:` source), `backup` of `WTF/` | ✅ 2026-10-23 |
 | **M4, the agent surface** | `capabilities`, `robot-docs`, `completions`, intent inference, stored plans and `apply`, the doctor, the contract's golden, and the first tag, `v0.1.0`, which froze the contract at 1.0 | ✅ 2026-11-08 |
 | After `v0.1.0` | The widget rebuilt user-first, launch-week fixes, a `--help` overhaul, `install-completions`, and the first prebuilt release (`v0.2.0`, 2026-11-12) | ✅ |
-| **The widget as a plugin** | The bar widget becomes an ordinary Omarchy plugin in its own repository, with omaddons a prerequisite. `omarchy install` adds it through Omarchy and no longer renders it | 🚧 implemented, published to its repository with 0.3.0 |
-| **Regression guard** | `skip` and `unskip`, `undo` marking the release it leaves, the errors ledger, the link from an error to the change before it with a way back, `update --auto`. Contract 1.2, to be released as 0.3.0 | 🚧 implemented, real-machine checkpoint and release pending |
+| **The widget as a plugin** | The bar widget becomes an ordinary Omarchy plugin in its own repository, with omaddons a prerequisite. `omarchy install` adds it through Omarchy and no longer renders it | ✅ 2026-12-08 (`v0.3.0`) |
+| **Regression guard** | `skip` and `unskip`, `undo` marking the release it leaves, the errors ledger, the link from an error to the change before it with a way back, `update --auto`. Contract 1.2, released as 0.3.0 | ✅ 2026-12-08 (`v0.3.0`) |
 | **M5, accounts and release** | Optional CurseForge and Wago (bring your own credential, never cached), fingerprint adoption, a PKGBUILD, packaged completions, a man page | 🗓️ Planned |
 
 ---
