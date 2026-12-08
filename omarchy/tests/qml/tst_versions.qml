@@ -431,4 +431,81 @@ TestCase {
     compare(w.slice(0, 1), ["undo"])
     verify(w.indexOf("-t") !== -1 && w[w.indexOf("-t") + 1] === "retail", JSON.stringify(w))
   }
+
+  // ---- a pasted source no one names (omad-8c50i.80)
+
+  // gh:o/vuh pasted in Search, read as the binary reads a GitHub source neither installed
+  // nor in the catalog (`name` null, its source calling it vuh), on the per-client scene:
+  // each line offers what the page Search opens offers, Versions included; `v`, or its
+  // button, reads the releases by ref, and a release previews its install by that ref,
+  // its label naming the addon as the page's title does (never a name the CLI records).
+  function test_a_pasted_source_no_one_names_offers_its_versions_by_keys() {
+    pastedVersions(false)
+  }
+
+  function test_a_pasted_source_no_one_names_offers_its_versions_by_mouse() {
+    pastedVersions(true)
+  }
+
+  // The `--reason` a launch ran with.
+  function reasonOf(launch) {
+    return launch.command[launch.command.indexOf("--reason") + 1]
+  }
+
+  function pastedVersions(mouse) {
+    var answers = { "status": the("per-client-status"), "status_full": the("per-client-status"), "list": the("per-client-list"),
+      "errors": envelope("errors", { "targets": [] }), "backup": envelope("backup list", { "targets": [] }),
+      "catalog": envelope("search", { "results": [], "sources_skipped": [] }), "history": the("history-empty"),
+      "auto": envelope("backup create", { "dry_run": false, "run": null, "targets": [] }),
+      "info": the("info-gh-per-client"), "releases": the("releases-gh-per-client") }
+    ProcessRegistry.reset()
+    service = serviceComponent.createObject(testCase, { "bellDebounceMs": 10, "localDeadlineMs": 600000,
+      "networkDeadlineMs": 600000, "killGraceMs": 60, "streamGraceMs": 30 })
+    frame = frameComponent.createObject(testCase, { "svc": service })
+    service.setPanelOpen("versions", true)
+    frame.opened = true
+    settle(answers)
+    frame.showView("search")
+    settle(answers)
+    verify(frame.openLink("gh:o/vuh"))
+    settle(answers)
+    var page = frame.current
+    compare(json([page.page.title, page.page.name, page.page.ref]), json(["vuh", "", "gh:o/vuh"]))
+    compare(json(page.page.clients.map(function(c) { return [c.target, c.actions.map(function(a) { return a.name })] })),
+      json([["cata", ["versions"]], ["era", ["install", "versions"]], ["retail", ["install", "versions"]]]),
+      "the buttons the page Search opens offers")
+    frame.focusItem.forceActiveFocus()
+    tryVerify(function() { return frame.focusItem.activeFocus })
+    frame.cursor = 0
+    frame.cursorActive = true
+    var before = ran("info").length
+    if (mouse) {
+      laidOut()
+      var button = child("action_versions", child("clientLine_cata", page))
+      mouseClick(button, button.width / 2, button.height / 2)
+    } else {
+      keyClick("v")
+    }
+    tryVerify(function() { return ran("info").length > before }, 1000, "the releases read runs")
+    var read = ran("info")[ran("info").length - 1]
+    compare(json(words(read.command)), json(["info", "--releases", "--", "gh:o/vuh"]), "read by ref")
+    compare(reasonOf(read), "Listing vuh's releases (bar widget)")
+    settle(answers)
+    compare(page.page.versions.target, "cata")
+    compare(json(page.page.versions.lines.map(function(l) { return l.title })), json(["v2", "v1"]), "only the releases")
+    var v2 = page.page.versions.lines[0]
+    if (mouse) {
+      var line = child("versionLine_" + v2.key, page)
+      scrollTo(line)
+      mouseClick(line, 40, line.height / 2)
+    } else {
+      frame.cursor = v2.index
+      keyClick(Qt.Key_Return)
+    }
+    var preview = null
+    tryVerify(function() { preview = runningOf("install"); return preview !== null }, 2000, "the release's install previews")
+    verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    compare(json(words(preview.command)), json(["install", "-t", "cata", "--version=v2", "--", "gh:o/vuh"]), "installed by ref")
+    compare(reasonOf(preview), "Install vuh v2 on Cataclysm 4.3.4 private server (bar widget)")
+  }
 }

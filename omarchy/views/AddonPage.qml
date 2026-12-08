@@ -170,7 +170,9 @@ Item {
   // (nothing to choose there, omad-8c50i.49) opens nothing, reads nothing, and says why.
   // The releases are the line's own build's (omad-8c50i.59), else the page's ref's.
   function toggleVersions(line) {
-    if (!line || line.kind === "note" || !svc || page.ref === "" || page.name === "") return false
+    // A page no one names offers them too, by ref (omad-8c50i.80): each line's own actions
+    // say whether it does.
+    if (!line || line.kind === "note" || !svc || page.ref === "") return false
     if (versionsFor !== "" && (line.kind || line.target === versionsFor)) {
       var at = page.clients.map(function(c) { return c.target }).indexOf(versionsFor)
       versionsFor = ""
@@ -184,7 +186,7 @@ Item {
     versionsFor = line.target
     // Not taken by the full network lane: said under their heading and by the panel;
     // `v` closing and opening them asks again (omad-xyip6.19).
-    if (svc.readAddonReleases(line.ref || page.ref, page.name) === false) frame.laneFull()
+    if (svc.readAddonReleases(line.ref || page.ref, page.name || page.title) === false) frame.laneFull()
     // Brought into view at once, laid out first: the cursor on their first line (as a
     // key's move brings it), else their heading while the releases are read.
     column.forceLayout()
@@ -196,11 +198,12 @@ Item {
 
   // Install here: the client line's client, previewed as Search's install is. The ref is
   // that client's own build (omad-8c50i.59), else the list's or the read's, never a
-  // pasted link's text.
+  // pasted link's text. Its label, display text only, names the addon as the page does
+  // when no one names it (omad-8c50i.80).
   function install(line) {
     if (!canChange || page.ref === "") return false
     return frame.report(svc.run("install", { "target": line.target, "ref": line.ref || page.ref },
-      Model.copy("activity.label.install", { "addon": page.name }), []))
+      Model.copy("activity.label.install", { "addon": page.name || page.title }), []))
   }
 
   // Install it, beside a missing dependency (omad-z3ur): on the cursored client line's

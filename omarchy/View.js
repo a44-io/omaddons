@@ -1881,6 +1881,9 @@ function addonPage(input) {
   var installedOn = function(id) { return (info ? info.installed : []).filter(function(r) { return r.target === id })[0] || null }
   var firstToc = (info ? info.installed : []).map(function(r) { return r.toc }).filter(function(t) { return !!t })[0] || null
   var about = info && info.about ? info.about : null
+  // A pasted source no record or catalog names (omad-8c50i.75): its source's title,
+  // display text only, while `name` stays "" (M3-D2).
+  var title = firstToc && firstToc.title ? firstToc.title : (name || (about ? about.title : "") || link)
 
   // The byline under the name (omad-8c50i.53): where it comes from, then who made it
   // ("WowAce by Funkeh"), the source word in sentence case as it starts the line; the
@@ -1953,10 +1956,12 @@ function addonPage(input) {
     // A version of its own choosing (1n2p.24), only where there is one (omad-8c50i.49):
     // where it works and its source lists releases, or, on GitHub, where its newest is
     // not made for this client and an older release may be (README's look-back). No
-    // verdict yet, or none, offers nothing.
+    // verdict yet, or none, offers nothing. A line without the addon needs only a ref, so a
+    // pasted source no one names offers the same (omad-8c50i.80): its releases are read,
+    // and one installed, by ref.
     var versionsWord = ""
-    if (lineRef && name && works && listsReleases(lineRef)) versionsWord = "page.versions.choose"
-    else if (lineRef && name && (verdict === "unlikely" || verdict === "blocked") && sourceKind(lineRef) === "gh") versionsWord = "page.versions.older"
+    if (lineRef && works && listsReleases(lineRef)) versionsWord = "page.versions.choose"
+    else if (lineRef && (verdict === "unlikely" || verdict === "blocked") && sourceKind(lineRef) === "gh") versionsWord = "page.versions.older"
     if (versionsWord) actions.push({ "name": "versions", "text": copy(versionsWord), "glyph": String.fromCodePoint(0xF03D6),
       "tooltip": withKey(copy(versionsWord), "versions", "page") })
     var said = older !== null ? copy("page.compat.older", { "version": older.version })
@@ -2052,7 +2057,8 @@ function addonPage(input) {
   // Its Versions on one client, when `v` opened them: lines after the client lines, read
   // and installed by that line's own build (omad-8c50i.59), else the page's ref.
   var openOn = clients.filter(function(c) { return c.target === str(i.versionsFor) })[0] || null
-  var versions = addonVersions(i, name, openOn && openOn.ref ? openOn.ref : ref, records, statusTargets, nowMs, clients.length)
+  var versions = addonVersions(i, name, openOn && openOn.ref ? openOn.ref : ref, records, statusTargets, nowMs, clients.length,
+    name || title)
 
   // The release notes the page's read brought, newest first, lines after the Versions'
   // (omad-z3ur): each version, its age, its whole text as the CLI sent it (omad-8c50i.42:
@@ -2089,9 +2095,7 @@ function addonPage(input) {
     "name": name,
     "ref": ref,
     "link": link,
-    // A pasted source no record or catalog names (omad-8c50i.75): its source's title,
-    // display text only, while `name` stays "" (M3-D2).
-    "title": firstToc && firstToc.title ? firstToc.title : (name || (about ? about.title : "") || link),
+    "title": title,
     "summary": about && about.summary ? about.summary : (firstToc && firstToc.notes ? firstToc.notes : ""),
     "byline": byline,
     "facts": facts.join(" · "),
@@ -2183,11 +2187,14 @@ function standingUndo(runs, target, name) {
 //   - each release listed, newest first, with its age, channel and how likely it loads
 //     there; the installed one marked, and its pin with why; any other offers
 //     `install --version`, which pins it, previewed.
-// Each offered line has `request` ({template, slots, label}) for Enter.
-function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
+// Each offered line has `request` ({template, slots, label}) for Enter. `called` is what a
+// change's label calls the addon: its name, else the page's title (omad-8c50i.80). With
+// no name (a pasted source no one names), only the releases, read and installed by `ref`:
+// no record, no undo line, no channels, and nothing the CLI records is named by the title.
+function addonVersions(input, name, ref, records, statusTargets, nowMs, first, called) {
   var target = str(input.versionsFor)
   var none = { "open": false, "target": "", "client": "", "state": "", "failed": "", "why": "", "lines": [] }
-  if (target === "" || name === "") return none
+  if (target === "" || (name === "" && ref === "")) return none
   var client = sheetClient(statusTargets, target, "")
   var rec = records.filter(function(r) { return r.t.id === target })[0] || null
   var record = rec ? rec.a : null
@@ -2218,8 +2225,8 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
   // why comes from it (`pin`: the player's; `install` of a fixed version).
   var history = input.history || null
   var runs = historyRuns(history, statusTargets)
-  var run = lastAddonRun(runs, target, name)
-  if (standingUndo(runs, target, name)) {
+  var run = name ? lastAddonRun(runs, target, name) : null
+  if (run && standingUndo(runs, target, name)) {
     var others = []
     var entries = history && Array.isArray(history.entries) ? history.entries : []
     entries.forEach(function(e) {
@@ -2281,7 +2288,7 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first) {
     push({ "kind": "release", "key": "r/" + r.version, "title": r.version, "meta": meta.join(" · "), "chips": chips,
       "band": here ? "accent" : "",
       "request": offered ? { "template": "install_version", "slots": { "target": target, "version": r.version, "ref": ref },
-        "label": labelOf(copy("page.versions.install.label", { "addon": name, "version": r.version, "client": client })) } : null,
+        "label": labelOf(copy("page.versions.install.label", { "addon": str(called) || name, "version": r.version, "client": client })) } : null,
       "actions": offered ? offer(copy("page.versions.install"), 0xF0415) : [] })
   })
   return { "open": true, "target": target, "client": client, "state": state, "failed": failed, "why": why, "lines": lines }

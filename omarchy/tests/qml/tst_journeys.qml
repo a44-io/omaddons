@@ -2959,6 +2959,11 @@ TestCase {
       "titled by its source, named by no one, read by the pasted source")
     log.compare(child("pageTitle", frame.current).text, "Skada", "the title shown")
     log.verify(!child("pageName", frame.current).visible, "no empty line under the title")
+    // Its lines offer what a named page's do, Versions too, read by ref (omad-8c50i.80):
+    // Retail, which the read says it is made for; Classic Era, which it judged not at all,
+    // nothing.
+    log.compare(frame.current.page.clients.map(function(c) { return [c.target, c.actions.map(function(a) { return a.tooltip })] }),
+      [["era", []], ["retail", ["Install here (i)", "Choose a version to install (v)"]]], "Retail: Install here and Versions")
     log.sees("Skada's page, from the paste")
 
     log.step("BugGrabber's page: no web page until its read, then WowAce's; its source copied")

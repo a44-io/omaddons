@@ -7328,6 +7328,68 @@ describe("an addon page's Versions", () => {
     // An install of no fixed version says nothing of a pin.
     expect(M.previewDecision(spec(false), fixture("versions-install-preview")).sheet.effects.map((e) => e.kind)).toEqual(["downgrade"])
   })
+
+  // omad-8c50i.80: a pasted GitHub source the binary names no one (`name` null, the real
+  // answer for a ref neither installed nor in the catalog) offers, on each line without
+  // the addon, what the page Search opens offers, Versions included. They open with its
+  // releases alone, read and installed by ref, each change's label calling it what the
+  // page's title does. The label is only the `--reason`: no slot carries the title.
+  test("a pasted source no one names: Versions by ref, labelled by the page's title", () => {
+    const status = M.reduceStatus(fixture("per-client-status"), NOW).targets
+    const lists = M.reduceList(fixture("per-client-list"))
+    const info = M.reduceInfo(fixture("info-gh-per-client"))
+    expect([info.name, info.ref, info.about.title]).toEqual(["", "gh:o/vuh", "vuh"])
+    const open = (extra) => M.addonPage(Object.assign({ lists, info, errors: null, statusTargets: status, nowMs: NOW }, extra))
+    const buttons = (p) => p.clients.map((c) => [c.target, c.installed, c.actions.map((a) => a.tooltip)])
+    const pasted = open({ name: "", link: "gh:o/vuh" })
+    expect([pasted.title, pasted.name, pasted.ref]).toEqual(["vuh", "", "gh:o/vuh"])
+    expect(buttons(pasted)).toEqual([
+      ["cata", false, ["Look for an older version made for this client (v)"]],
+      ["era", false, ["Install here (i)", "Look for an older version made for this client (v)"]],
+      ["retail", false, ["Install here (i)", "Choose a version to install (v)"]],
+    ])
+    expect(buttons(pasted)).toEqual(buttons(open({ name: "vuh", ref: "gh:o/vuh" })))
+    // By source kind, the named page's buttons: off GitHub no look-back for a client its
+    // newest is not made for, and Versions only where its source lists releases.
+    const names = (p) => p.clients.map((c) => [c.target, c.actions.map((a) => a.name)])
+    table([
+      ["WowAce", "wowace:vuh", [["cata", []], ["era", ["install"]], ["retail", ["install", "versions"]]]],
+      ["WoWInterface", "wowi:23056", [["cata", []], ["era", ["install"]], ["retail", ["install"]]]],
+      ["a URL", "url:https://example.com/vuh.zip", [["cata", []], ["era", ["install"]], ["retail", ["install"]]]],
+    ], (ref) => {
+      const as = Object.assign({}, info, { ref })
+      const shown = names(open({ name: "", link: ref, info: as }))
+      expect(shown).toEqual(names(open({ name: "vuh", ref, info: as })))
+      return shown
+    })
+
+    const read = { selection: { ref: "gh:o/vuh" }, data: M.reduceInfo(fixture("releases-gh-per-client")), failed: "" }
+    const versions = open({ name: "", link: "gh:o/vuh", versionsFor: "cata", releasesRead: read }).versions
+    expect([versions.open, versions.client, versions.state]).toEqual([true, "Cataclysm 4.3.4 private server", ""])
+    // Its releases alone: no record, so no channel to follow and no update to undo.
+    expect(versions.lines.map((l) => [l.kind, l.title, l.chips.length, l.request ? l.request.template : ""])).toEqual([
+      ["release", "v2", 0, "install_version"], ["release", "v1", 0, "install_version"]])
+    const v2 = versions.lines[0].request
+    expect([v2.slots, v2.label]).toEqual([{ target: "cata", version: "v2", ref: "gh:o/vuh" },
+      "Install vuh v2 on Cataclysm 4.3.4 private server"])
+    const argv = M.buildArgv(v2.template, v2.slots, opts({ preview: true, label: v2.label })).argv
+    expect(argv.slice(argv.indexOf("--dry-run") + 1)).toEqual(["install", "-t", "cata", "--version=v2", "--", "gh:o/vuh"])
+
+    // The label's name, as the page's title: its source's title, else the pasted text;
+    // a name first, where the page has one.
+    const untitled = Object.assign({}, info, { about: Object.assign({}, info.about, { title: "" }) })
+    const link = "https://github.com/o/vuh"
+    table([
+      ["its source's title", { name: "", link }, "Install vuh v2 on Cataclysm 4.3.4 private server"],
+      ["no title from its source", { name: "", link, info: untitled }, "Install " + link + " v2 on Cataclysm 4.3.4 private server"],
+      ["a name", { name: "Vuh", ref: "gh:o/vuh", info: untitled }, "Install Vuh v2 on Cataclysm 4.3.4 private server"],
+    ], (extra) => open(Object.assign({ versionsFor: "cata", releasesRead: read }, extra)).versions.lines[0].request.label)
+
+    // Before the read gives a ref, no line offers them, and none open.
+    const reading = open({ name: "", link: "gh:o/vuh", info: null, reading: true, versionsFor: "cata" })
+    expect([reading.ref, reading.clients.some((c) => c.actions.some((a) => a.name === "versions")), reading.versions.open])
+      .toEqual(["", false, false])
+  })
 })
 
 describe("the addon page", () => {
