@@ -2,7 +2,8 @@
 // that reads them under bun (tests/load.js). Each file imports only the one below it and
 // names every top-level name of that one again, so code reads the same in every file
 // and QML still reads one namespace through Model.js; QML imports Model.js alone. The
-// loader turns each `.import` into the imported file's names on the same line.
+// loader turns each `.import` into the imported file's names on the same line. Last, each
+// folder of QML types and its qmldir (omad-widget-plugin-3bcbh.17).
 
 const { describe, expect, test } = require("bun:test")
 const fs = require("fs")
@@ -133,4 +134,38 @@ describe("the loader", () => {
   test("loads afresh, as each QML importer gets its own copy", () => {
     expect(L("Words.js").COPY).not.toBe(L("Words.js").COPY)
   })
+})
+
+// omad-widget-plugin-3bcbh.17: a plugin lives outside the Omarchy shell's config folder, so
+// Quickshell's scanner warns on every load for each folder of QML types that has no
+// qmldir of its own ("Module path … is outside of the config folder", where it would
+// synthesize one). Each folder holds the qmldir it would synthesize: one line per type,
+// `singleton` and `internal` as the scanner reads them, and no module line, which it
+// cannot derive outside its folder.
+describe("each folder of QML types has its own qmldir", () => {
+  const folders = {}
+  for (const [rel, text] of Object.entries(qmlFiles())) {
+    const dir = path.dirname(rel) === "." ? "" : path.dirname(rel)
+    const name = path.basename(rel, ".qml")
+    // The scanner reads only files named with a capital, and the pragmas that mark a type.
+    if (!/^[A-Z]/.test(name)) continue
+    const singleton = text.split("\n").some((line) => line.trim() === "pragma Singleton")
+    const internal = text.split("\n").some((line) => line.trim() === "//@ pragma Internal")
+    const line = (internal ? "internal " : "") + (singleton ? "singleton " : "") + name + " 1.0 " + name + ".qml"
+    folders[dir] = (folders[dir] || []).concat([line])
+  }
+
+  test("the folders of types are the code folder, ui/ and views/", () => {
+    expect(Object.keys(folders).sort()).toEqual(["", "ui", "views"])
+  })
+
+  for (const dir of Object.keys(folders).sort()) {
+    test((dir || "the code folder") + ": its qmldir lists every type there and nothing else", () => {
+      const file = path.join(ROOT, dir, "qmldir")
+      expect(fs.existsSync(file)).toBe(true)
+      const lines = fs.readFileSync(file, "utf8").split("\n").map((l) => l.trim()).filter((l) => l !== "" && !l.startsWith("#"))
+      expect(lines.filter((l) => /^module\b/.test(l))).toEqual([])
+      expect(lines.slice().sort()).toEqual(folders[dir].slice().sort())
+    })
+  }
 })

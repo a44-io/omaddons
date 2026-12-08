@@ -1,0 +1,18 @@
+# The widget's QML types in this folder (omad-widget-plugin-3bcbh.17: see ../qmldir).
+ActivityBar 1.0 ActivityBar.qml
+AddonRow 1.0 AddonRow.qml
+AlertLine 1.0 AlertLine.qml
+Badge 1.0 Badge.qml
+Chip 1.0 Chip.qml
+EmptyState 1.0 EmptyState.qml
+NoticeCard 1.0 NoticeCard.qml
+PlanSheet 1.0 PlanSheet.qml
+ProgressBar 1.0 ProgressBar.qml
+SectionHeader 1.0 SectionHeader.qml
+Separator 1.0 Separator.qml
+Sheet 1.0 Sheet.qml
+TabCount 1.0 TabCount.qml
+TabStrip 1.0 TabStrip.qml
+Toast 1.0 Toast.qml
+ViewState 1.0 ViewState.qml
+VirtualList 1.0 VirtualList.qml

@@ -1,0 +1,14 @@
+# The widget's QML types in this folder (omad-widget-plugin-3bcbh.17: see ../qmldir).
+AddClientPage 1.0 AddClientPage.qml
+AddonPage 1.0 AddonPage.qml
+BackupPage 1.0 BackupPage.qml
+BackupsView 1.0 BackupsView.qml
+ChangePage 1.0 ChangePage.qml
+ErrorPage 1.0 ErrorPage.qml
+ErrorsView 1.0 ErrorsView.qml
+HistoryView 1.0 HistoryView.qml
+InstalledView 1.0 InstalledView.qml
+IssuesView 1.0 IssuesView.qml
+ProblemPage 1.0 ProblemPage.qml
+SearchView 1.0 SearchView.qml
+UpdatesView 1.0 UpdatesView.qml

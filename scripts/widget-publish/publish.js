@@ -17,7 +17,10 @@
 //   omarchy/publish/docs/<name>.png    docs/<name>.png
 //   LICENSE                            LICENSE
 //   omarchy/**/*.qml, omarchy/**/*.js  w-<hex>/**, the runtime files (tests/ and publish/
-//                                      aside), in one code folder per release
+//   omarchy/**/qmldir                  aside), in one code folder per release; each
+//                                      folder's qmldir keeps Quickshell's scanner from
+//                                      warning that it is outside the shell's config
+//                                      folder (omad-widget-plugin-3bcbh.17)
 //
 // Any other file under omarchy/ (outside tests/) is refused, so a new kind of runtime
 // file is listed here on purpose, never shipped by accident. The code folder is named by
@@ -61,7 +64,8 @@ const COUNT_LIMIT = 1000 // securitySnapshotFileLimit
 const REPOSITORY = "a44-io/omaddons-omarchy"
 const REPO_URL = "https://github.com/" + REPOSITORY
 const CODE_FOLDER = /^w-[0-9a-f]{16}$/
-const RUNTIME = /\.(?:qml|js)$/
+// A runtime file: QML, JavaScript, or a folder's qmldir (omad-widget-plugin-3bcbh.17).
+const RUNTIME = /(?:\.(?:qml|js)|(?:^|\/)qmldir)$/
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 // The marketplace's setup-named files (security-baseline-scope.mjs): one it does not read
 // as text it probes as a binary asset instead, which this gate does not reproduce, so
@@ -239,7 +243,7 @@ function layoutGate(root, entries) {
       problems.push(entry.rel + " in docs/ is not a picture")
     }
     if (folder && entry.rel.startsWith(folder + "/") && entry.kind === "file" && !RUNTIME.test(entry.rel)) {
-      problems.push(entry.rel + " in the code folder is not a .qml or .js file")
+      problems.push(entry.rel + " in the code folder is not a .qml or .js file or a qmldir")
     }
   }
   let manifest = null

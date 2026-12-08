@@ -1,0 +1,11 @@
+# The widget's QML types in this folder, as Quickshell would synthesize them
+# (omad-widget-plugin-3bcbh.17). A plugin lives outside the shell's config folder, so
+# a folder of types with no qmldir of its own makes Quickshell's scanner warn on every
+# load. Every *.qml here has a line; omarchy/tests/load.test.js holds the list to the
+# folder.
+BarWidget 1.0 BarWidget.qml
+PanelView 1.0 PanelView.qml
+PlainLabel 1.0 PlainLabel.qml
+RestoreChooser 1.0 RestoreChooser.qml
+Service 1.0 Service.qml
+SettingsSheet 1.0 SettingsSheet.qml
