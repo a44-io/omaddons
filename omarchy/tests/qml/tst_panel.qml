@@ -5,6 +5,7 @@ import qs.Commons
 import "../.."
 import "../../Model.js" as Model
 import "../../Store.js" as Store
+import "Fixtures.js" as Fixtures
 
 // PanelView.qml (the frame) against a stub service (pipeline step 4): view switching,
 // the key map's dispatch to service calls, the key catcher blocked while a view types,
@@ -1038,6 +1039,18 @@ TestCase {
     compare(child("undoButton").tooltipText, "Redo on Classic Era (Ctrl+Z)")
     keyClick(Qt.Key_Z, Qt.ControlModifier)
     compare(json(svc.cliRuns[0]), json([["omaddons", "undo", "--run", "01K"], "Redo on Classic Era"]))
+  }
+
+  // omad-8c50i.83: after a redo, Undo last undoes the install again, as the real binary's
+  // status says after an install, its undo and that undo's undo: its label and the
+  // request's reason name an undo of the install, never a redo.
+  function test_after_a_redo_undo_last_undoes_the_change_again() {
+    var status = JSON.parse(Fixtures.text("status-after-redo"))
+    compare([status.data.last_change.kind, status.data.last_change.redo], ["undo", false])
+    svc.lastChange = Model.reduceStatus(status).lastChange
+    compare(child("undoButton").tooltipText, "Undo install on Retail (Ctrl+Z)")
+    keyClick(Qt.Key_Z, Qt.ControlModifier)
+    compare(json(svc.cliRuns[0]), json([status.data.last_change.undo.argv, "Undo install on Retail"]))
   }
 
   function test_a_take_over_is_undone_in_words() {

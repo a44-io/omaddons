@@ -3227,6 +3227,30 @@ TestCase {
     compare(svc.runs.length, 1)
   }
 
+  // omad-8c50i.75: a pasted source no record or catalog names is titled by what its
+  // source calls the project once read (the real binary's answer: `name` null,
+  // `about.title` Skada), never by the pasted text, and shows no empty line under its
+  // title; one whose read says no title at all keeps the pasted text, with none either.
+  function test_a_pasted_source_nobody_named_is_titled_by_its_source() {
+    var link = "https://github.com/Skada-Damage-Meter/Skada"
+    view.openLink(link)
+    var page = findChild(view, "page").item
+    compare(page.page.title, link, "the pasted text until the read answers")
+    verify(!findChild(page, "pageName").visible, "no empty line under it while reading")
+    var read = Model.reduceInfo(JSON.parse(Fixtures.text("info-unnamed")))
+    compare([read.name, read.about.title], ["", "Skada"], "the binary names nothing, its source Skada")
+    svc.addonInfo = { "selection": { "ref": link }, "failed": "", "data": read }
+    compare([page.page.title, page.page.name, page.page.ref], ["Skada", "", "gh:Skada-Damage-Meter/Skada"])
+    compare(findChild(page, "pageTitle").text, "Skada")
+    verify(!findChild(page, "pageName").visible, "no empty line under the title")
+    // A read that names no title either: the pasted text, and still no empty line.
+    var untitled = JSON.parse(JSON.stringify(read))
+    untitled.about.title = ""
+    svc.addonInfo = { "selection": { "ref": link }, "failed": "", "data": untitled }
+    compare(findChild(page, "pageTitle").text, link)
+    verify(!findChild(page, "pageName").visible, "no empty line under the pasted text")
+  }
+
   // The box's keys (KEYMAP's field rows): Down and Up move the results' cursor while the
   // box keeps the keys; Esc leaves it with the text kept; Esc again clears the search.
   function test_down_and_up_move_the_results_and_esc_twice_clears() {

@@ -283,10 +283,11 @@ Item {
         text: root.page.title
       }
 
-      // Its name, when its TOC's title is another.
+      // Its name, when its TOC's title is another; never an empty line, as on a pasted
+      // source's page no record or catalog names (omad-8c50i.75).
       PlainLabel {
         objectName: "pageName"
-        visible: root.page.title !== root.page.name
+        visible: root.page.name !== "" && root.page.title !== root.page.name
         width: parent.width
         color: root.dim
         font.family: root.fontFamily

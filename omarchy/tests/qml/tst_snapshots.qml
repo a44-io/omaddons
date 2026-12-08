@@ -1492,6 +1492,21 @@ TestCase {
     shoot("addon-page")
   }
 
+  // A source pasted in Search that no record or catalog names (omad-8c50i.75), once its
+  // read answers as the binary does (`name` null): titled by what GitHub calls it, Skada,
+  // with no empty line under the title.
+  function test_addon_page_pasted_source() {
+    var scene = everyday()
+    scene.changelog = the("info-unnamed")
+    open(scene, "search")
+    frame.openLink("https://github.com/Skada-Damage-Meter/Skada")
+    settle(scene)
+    var page = findChild(frame, "page").item
+    compare([page.page.state, page.page.title, page.page.name], ["", "Skada", ""])
+    verify(!findChild(page, "pageName").visible, "no empty line under the title")
+    shoot("addon-page-pasted-source")
+  }
+
   // Its Folders (omad-z3ur): Foo_Config gone from Retail's disk, beside the alert glyph,
   // and the two clients sharing one AddOns folder, as status's typed warning names them;
   // the older release note folded under the newest; and LibNowhere, which no client has,

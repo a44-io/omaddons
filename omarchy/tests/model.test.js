@@ -1405,9 +1405,34 @@ describe("reduceStatus", () => {
     // Clients by player name, never their ids (omad-8c50i.22).
     expect(model.lastChange.label).toBe("Undo update on Classic Era and Retail")
     expect(model.lastChange.undo.argv[1]).toBe("undo")
+    // The binary says which way its undo goes (omad-8c50i.83): after an undo, a redo.
     const redo = JSON.parse(JSON.stringify(fixture("status-after-update")))
     redo.data.last_change.kind = "undo"
+    redo.data.last_change.redo = true
     expect(M.reduceStatus(redo).lastChange.label).toBe("Redo on Classic Era and Retail")
+  })
+
+  // omad-8c50i.83: after an install, its undo and that undo's undo (a redo), Undo last
+  // undoes the install again, as the real binary's status says; it is no redo.
+  test("after a redo, Undo last undoes the change again", () => {
+    const status = fixture("status-after-redo")
+    const change = status.data.last_change
+    expect([change.kind, change.redo, change.original.kind]).toEqual(["undo", false, "install"])
+    const after = M.reduceStatus(status).lastChange
+    expect([after.label, after.redo]).toEqual(["Undo install on Retail", false])
+    // (case, last_change's own fields, the label)
+    table([
+      ["a redo", { redo: true }, "Redo on Retail"],
+      ["the undo of a redo", { redo: false }, "Undo install on Retail"],
+      // An older binary says neither, nor does one whose history lost the chain's first
+      // line: an undo is taken for a redo, as before.
+      ["an older binary", { redo: undefined, original: undefined }, "Redo on Retail"],
+      ["the chain unknown", { redo: null, original: null }, "Redo on Retail"],
+    ], (fields) => {
+      const env = JSON.parse(JSON.stringify(status))
+      Object.assign(env.data.last_change, fields)
+      return M.reduceStatus(env).lastChange.label
+    })
   })
 
   // omad-8c50i.22: every undoable kind in the undo sheet's words, never a raw kind or an id.
@@ -7338,6 +7363,34 @@ describe("the addon page", () => {
     expect([failed.name, failed.ref, failed.state]).toEqual(["", "", "failed"])
   })
 
+  // omad-8c50i.75: a pasted source no record or catalog names (the real binary's answer
+  // for an uncatalogued GitHub ref: `name` null) is titled by what its source calls the
+  // project, else by the text pasted; a TOC's title and a name still come first. Its own
+  // name stays "" until a read names it, so an install takes the read's ref (M3-D2).
+  test("a pasted source nobody named is titled by its source", () => {
+    const link = "https://github.com/Skada-Damage-Meter/Skada"
+    const unnamed = M.reduceInfo(fixture("info-unnamed"))
+    expect([unnamed.name, unnamed.ref, unnamed.about.title]).toEqual(["", "gh:Skada-Damage-Meter/Skada", "Skada"])
+    // `about.title` set to `title`, on a copy of `info`.
+    const titled = (info, title) => Object.assign({}, info, { about: Object.assign({}, info.about, { title }) })
+    const named = M.reduceInfo(fixture("changelog"))
+    const untocced = Object.assign({}, named, { installed: named.installed.map((r) => Object.assign({}, r, { toc: null })) })
+    // (case, the page's read, [its title, its name])
+    table([
+      ["its source's title", unnamed, ["Skada", ""]],
+      ["no title from its source", titled(unnamed, ""), [link, ""]],
+      ["no about at all", Object.assign({}, unnamed, { about: null }), [link, ""]],
+      ["a TOC's title first", titled(named, "foo-repo"), ["edited by hand", "Foo"]],
+      ["a name first", titled(untocced, "foo-repo"), ["Foo", "Foo"]],
+    ], (info) => {
+      const p = page({ name: "", link, info })
+      return [p.title, p.name]
+    })
+    // Before the read answers: the pasted text, and no name.
+    const before = page({ name: "", link, info: null, reading: true })
+    expect([before.title, before.name]).toEqual([link, ""])
+  })
+
   test("an addon installed nowhere: each client's likelihood, and Install here where it likely loads", () => {
     const info = M.reduceInfo(fixture("changelog"))
     info.installed = []
@@ -9242,6 +9295,14 @@ describe("the undo sheet (omad-8c50i.65)", () => {
 
   test("the same over the real binary's envelopes, with History and without", () => {
     const history = M.reduceHistory(fixture("history"))
+    // An envelope as a binary before omad-8c50i.83 wrote it: `reverted` says neither
+    // `original` nor `redo`.
+    const olderBinary = (name) => {
+      const env = JSON.parse(JSON.stringify(fixture(name)))
+      delete env.data.reverted.original
+      delete env.data.reverted.redo
+      return env
+    }
     table([
       ["history-undo-preview", ["history-undo-preview", history, BOTH], {
         title: "Undo updating 2 addons?", lead: "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.",
@@ -9271,10 +9332,23 @@ describe("the undo sheet (omad-8c50i.65)", () => {
       // That install undone, then redone: the redo's undo removes Foo again.
       ["undo-redo-preview", ["undo-redo-preview", M.reduceHistory(fixture("redo-chain-history")), RETAIL], {
         title: "Undo installing Foo?", lead: "This removes Foo v1 from Retail.", items: [], effects: [], confirm: "Remove Foo" }],
-      // Without History the preview says only that it reverts an undo: taken for a redo.
+      // Without History the binary says it is no redo, and which change it undoes again
+      // (omad-8c50i.83): the install.
       ["undo-redo-preview without History", ["undo-redo-preview", null, RETAIL], {
+        title: "Undo the install on Retail?", lead: "This puts Retail back as it was before the redo.",
+        items: [["", "Removes the folder Foo.", ""]], effects: [], confirm: "Undo the install" }],
+      // An older binary's preview says only that it reverts an undo: taken for a redo.
+      ["undo-redo-preview from an older binary, without History", [olderBinary("undo-redo-preview"), null, RETAIL], {
         title: "Redo the change on Retail?", lead: "This puts Retail back as it was before the undo.",
         items: [["", "Removes the folder Foo.", ""]], effects: [], confirm: "Redo the change" }],
+      // The redo's own preview, without History: a redo, word for word as from an older
+      // binary.
+      ...[["history-redo-preview without History", "history-redo-preview"],
+        ["history-redo-preview from an older binary, without History", olderBinary("history-redo-preview")]].map(([name, env]) =>
+        [name, [env, null, BOTH], {
+          title: "Redo the change on Retail and Classic Era?", lead: "This puts Retail and Classic Era back as they were before the undo.",
+          items: [["", "Puts back the folder Bar as it was.", ""], ["", "Puts back the folder Foo as it was.", ""]],
+          effects: [["normal", "Updates offer Bar v2 and Foo v2 again."]], confirm: "Redo the change" }]),
       ["plan-undo", ["plan-undo", M.reduceHistory(fixture("plan-history")), BOTH], {
         title: "Undo updating 2 addons?", lead: "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.",
         items: [["Classic Era", "Bar", "v2 → v1"], ["", "Foo", "v2 → v1"], ["Retail", "Bar", "v2 → v1"]],
@@ -9288,7 +9362,7 @@ describe("the undo sheet (omad-8c50i.65)", () => {
         title: "Undo the removal on Classic Era?", lead: "This puts Classic Era back as it was before the removal.",
         items: [["", "Puts back the folder Foo as it was.", ""]], effects: [], confirm: "Undo the removal" }],
     ], ([name, history, targets]) => {
-      const s = read(sheetOf({ env: fixture(name), history, targets }))
+      const s = read(sheetOf({ env: typeof name === "string" ? fixture(name) : name, history, targets }))
       delete s.details
       return s
     })
@@ -9648,7 +9722,20 @@ describe("the undo sheet (omad-8c50i.65)", () => {
       // The binary's own: Foo installed, undone, redone, and the redo's undo applied
       // through its plan, read as the Service reads an apply.
       ["the_real_chain", [M.applyResult(fixture("undo-redo-applied")), M.reduceHistory(fixture("redo-chain-history"))], "Undid the install on Retail"],
-      ["the_real_chain_unread", [M.applyResult(fixture("undo-redo-applied")), null], "Redid the change on Retail"],
+      // Without History the binary says it (omad-8c50i.83): the install undone again.
+      ["the_real_chain_unread", [M.applyResult(fixture("undo-redo-applied")), null], "Undid the install on Retail"],
+    ], ([env, history]) => M.resultLine(env, null, BOTH, null, history))
+    // The envelopes above name no `redo`, as a binary before omad-8c50i.83 wrote them; the
+    // binary's own word wins over History's, which may hold only part of the chain.
+    const said = (redo, kind) => {
+      const env = result([{ target: { id: "retail" }, reverted: "T3", status: "undone", error: null }])
+      env.data.reverted = Object.assign({}, env.data.reverted, { redo, original: { tx: "T1", kind } })
+      return env
+    }
+    table([
+      ["the_binary_says_undo_again", [said(false, "install"), null], "Undid the install on Retail"],
+      ["the_binary_says_redo", [said(true, "install"), null], "Redid the change on Retail"],
+      ["the_binary_over_history_without_its_install", [said(false, "install"), historyOf(redo, undo)], "Undid the install on Retail"],
     ], ([env, history]) => M.resultLine(env, null, BOTH, null, history))
   })
 })

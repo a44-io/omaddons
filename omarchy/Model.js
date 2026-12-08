@@ -90,6 +90,7 @@ var historyTitle = View.historyTitle
 var historyLine = View.historyLine
 var UNDO_CHAIN_MAX = View.UNDO_CHAIN_MAX
 var undoOrigin = View.undoOrigin
+var undoWay = View.undoWay
 var undoWhat = View.undoWhat
 var undoEffectOf = View.undoEffectOf
 var undoEffect = View.undoEffect
@@ -2213,15 +2214,18 @@ function targetOf(target) {
 // The last change, or `{unknown: true}` when the history projection could not tell
 // (never "nothing to undo"); null when there is none. Its `label` (the Undo button's,
 // and its run's) names the kind in the undo sheet's words and the clients by player
-// name from `targets` (reduced status targets; omad-8c50i.22). An undo's undo is a redo.
+// name from `targets` (reduced status targets; omad-8c50i.22). An undo's undo is a redo,
+// and the undo of a redo undoes the change at its chain's end again, as the binary says
+// (undoWay, omad-8c50i.83): "Undo install on Retail".
 function lastChangeOf(change, state, targets) {
   if (state === "unknown") return { "unknown": true }
   if (!change || typeof change !== "object") return null
   var kind = str(change.kind)
+  var way = undoWay(change)
   var ids = stringList(change.targets)
   var undo = change.undo && typeof change.undo === "object" ? cliAction(change.undo.command, change.undo.argv, true) : null
-  var words = { "change": changeWord(kind), "clients": clientNames(targets, ids) }
-  var label = kind === "undo" ? (ids.length ? copy("redo.label", words) : copy("redo.label.nowhere"))
+  var words = { "change": changeWord(way.kind || kind), "clients": clientNames(targets, ids) }
+  var label = way.redo ? (ids.length ? copy("redo.label", words) : copy("redo.label.nowhere"))
     : (ids.length ? copy("undo.label", words) : copy("undo.label.nowhere", words))
   return {
     "unknown": false,
@@ -2232,7 +2236,7 @@ function lastChangeOf(change, state, targets) {
     "reason": strOrNull(change.reason),
     "targets": ids,
     "changes": change.changes && typeof change.changes === "object" ? change.changes : {},
-    "redo": kind === "undo",
+    "redo": way.redo,
     "label": label,
     "undo": undo
   }
@@ -3564,7 +3568,7 @@ function commandResultLine(command, data, ctx) {
     var ids = revertedIds(undone)
     var n = Array.isArray(data.repairs) ? data.repairs.length : 0
     var counted = { "n": n, "clients": clientNames(known, ids) }
-    if (undone.kind === "undo") return ids.length ? copy("result.redo.repair", counted) : copy("result.redo.repair.nowhere", counted)
+    if (undoWay(undone).redo) return ids.length ? copy("result.redo.repair", counted) : copy("result.redo.repair.nowhere", counted)
     return ids.length ? copy("result.undo.repair", counted) : copy("result.undo.repair.nowhere", counted)
   }
   if (command === "undo") {
@@ -3588,9 +3592,11 @@ function commandResultLine(command, data, ctx) {
     // The kind in the undo sheet's words; "the last change" when the CLI named none.
     var change = str(reverted.kind) !== "" ? changeWord(reverted.kind) : copy("result.undo.last_change")
     // An undo of an undo is a redo (omad-8c50i.65): "Redid the change on Retail". The
-    // undo of a redo undoes the change again, when History holds its chain.
-    var redid = str(reverted.kind) === "undo"
-    var again = redid ? undoneAgain(ctx && ctx.history, data) : null
+    // undo of a redo undoes the change again: "Undid the install on Retail", as the
+    // binary says (undoWay, omad-8c50i.83), else when History holds its chain.
+    var way = undoWay(reverted)
+    var redid = way.redo
+    var again = way.told ? (redid ? null : way.kind) : redid ? undoneAgain(ctx && ctx.history, data) : null
     if (again !== null) {
       redid = false
       change = changeWord(again)
@@ -6077,7 +6083,8 @@ function undoSheet(env, context, targets, history) {
   var approval = approvalOf(data.approval)
   var repair = data.kind === "repair"
   var kind = str(reverted.kind)
-  var redo = kind === "undo"
+  var way = undoWay(reverted)
+  var redo = way.redo
   var ids = []
   var txs = Array.isArray(data.transactions) ? data.transactions : []
   for (var t = 0; !repair && t < txs.length; t++) if (txs[t] && txs[t].target && txs[t].target.id) ids.push(txs[t].target.id)
@@ -6098,8 +6105,9 @@ function undoSheet(env, context, targets, history) {
   }
   var txIds = undoTxIds(data)
   var found = undoAddons(txIds, history, targets, redo)
-  // History's chain says which way it goes: the undo of a redo undoes the change again.
-  redo = found.redo
+  // The binary says which way it goes, having followed the whole history's chain
+  // (omad-8c50i.83); else History's chain: the undo of a redo undoes the change again.
+  redo = way.told ? way.redo : found.redo
   undoChangedSince(effects, data, kind, redo)
   var addons = []
   var clients = []
@@ -6113,8 +6121,10 @@ function undoSheet(env, context, targets, history) {
   var before = undoBefore(redo ? "undo" : kind, found.lineItems, redo)
   var settings = undoSettingsCounts(data)
   var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
-  // The change it undoes or makes again: an undo's own kind, else the chain's original.
-  var originalKind = kind === "undo" ? (found.original ? found.whatKind : "") : kind
+  // The change it undoes or makes again: an undo's own kind, else the chain's original,
+  // from History or, for the undo of a redo History does not hold, the binary. A redo
+  // History does not hold reads as before: "Redo the change".
+  var originalKind = kind === "undo" ? (found.original ? found.whatKind : "") || (redo ? "" : way.kind) : kind
   // Every addon as a sheet item, with what happens to it: listed when there are several,
   // and read by the still-needed and running lines (`named`) in every case.
   var named = found.items.map(function(it) {
@@ -6135,7 +6145,7 @@ function undoSheet(env, context, targets, history) {
   } else {
     // The fallback: the change and its clients, and one sentence per folder it moves.
     sheet.title = redo ? copy(names.length ? "sheet.title.redo.fallback" : "sheet.title.redo.fallback.nowhere", { "clients": joinNames(names) })
-      : copy(names.length ? "sheet.title.undo.fallback" : "sheet.title.undo.nowhere", { "change": changeWord(kind), "clients": joinNames(names) })
+      : copy(names.length ? "sheet.title.undo.fallback" : "sheet.title.undo.nowhere", { "change": changeWord(originalKind || kind), "clients": joinNames(names) })
     sheet.lead = names.length ? copy("sheet.undo.lead.fallback", { "n": names.length, "clients": namedOrCounted(names, "client"), "before": before }) : ""
     var items = []
     undoRemovedFolders(data, approval).forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.undo.item.folder_removed", { "folder": f }) })) })
@@ -7278,6 +7288,7 @@ if (typeof module !== "undefined") {
     historyLine: historyLine,
     UNDO_CHAIN_MAX: UNDO_CHAIN_MAX,
     undoOrigin: undoOrigin,
+    undoWay: undoWay,
     undoneAgain: undoneAgain,
     undoWhat: undoWhat,
     undoEffect: undoEffect,

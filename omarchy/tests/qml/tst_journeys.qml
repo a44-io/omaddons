@@ -86,8 +86,10 @@ import "JourneyLog.js" as JourneyLog
 //      page reads its name, "WowAce", then, a paragraph below, "Reading about it…" and
 //      why its source says nothing more; Search's results still end with their authors.
 //      Then (omad-8c50i.51) Skada's page: Web page at the back row's right end opens the
-//      browser; `y` copies its source, which pasted in Search opens Skada's page again;
-//      BugGrabber's `w` before its read says there is no web page yet.
+//      browser; `y` copies its source, which pasted in Search opens Skada's page again,
+//      titled by its source once read since no record or catalog names it (omad-8c50i.75),
+//      with no empty line under the title; BugGrabber's `w` before its read says there is
+//      no web page yet.
 //   J10 change settings and see what happened (omad-8c50i.54): each change from the settings
 //      sheet says in its own row what it is doing and how it ended (a scan, the gh login with
 //      no gh and then with it, Forget the token, a client forgotten through the plan sheet,
@@ -2867,9 +2869,15 @@ TestCase {
     var read = null
     waitFor(function() { read = runningOf("info"); return read !== null }, 2000, "the page reads about it")
     log.compare(words(read.command), ["info", "--changelog", "--", skadaRef], "read by the pasted source")
+    // Answered as the binary answers a GitHub source no record or catalog names
+    // (omad-8c50i.75): `name` null, and what GitHub calls the project, `about.title`.
+    answers.info = the("info-unnamed")
     settle(answers)
-    waitFor(function() { return frame.current.page.name === "Skada" }, 2000, "the page names Skada once read")
-    log.compare([frame.current.page.name, frame.current.page.ref], ["Skada", skadaRef], "Skada's page, from the paste")
+    waitFor(function() { return frame.current.page.title === "Skada" }, 2000, "the page is titled Skada once read")
+    log.compare([frame.current.page.title, frame.current.page.name, frame.current.page.ref], ["Skada", "", skadaRef],
+      "titled by its source, named by no one, read by the pasted source")
+    log.compare(child("pageTitle", frame.current).text, "Skada", "the title shown")
+    log.verify(!child("pageName", frame.current).visible, "no empty line under the title")
     log.sees("Skada's page, from the paste")
 
     log.step("BugGrabber's page: no web page until its read, then WowAce's; its source copied")

@@ -243,6 +243,19 @@ function undoOrigin(history, line) {
   return { "original": at && at.kind !== "undo" ? at : null, "redo": depth % 2 === 1 }
 }
 
+// Which way reverting a line goes, as the binary says (omad-8c50i.83): undo's
+// `reverted` or status' `last_change`, `{kind, redo, original}`. `told` when it says,
+// having followed the whole history's chain: `redo`, and `kind`, the kind of the change
+// at the chain's end. An older binary, or a chain whose first line the history lost,
+// says neither (`redo` absent or null): `redo` is then whether the line is an undo, the
+// guess the widget made before, and `kind` "".
+function undoWay(line) {
+  var l = line && typeof line === "object" ? line : {}
+  var told = typeof l.redo === "boolean"
+  var original = told && l.original && typeof l.original === "object" ? str(l.original.kind) : ""
+  return { "told": told, "redo": told ? l.redo : str(l.kind) === "undo", "kind": original }
+}
+
 // The change a line of kind `kind` made, as a gerund phrase: "installing BugSack",
 // "updating 2 addons", "matching your addon list", "the repair". Its addons are counted
 // as historyTitle counts them.
@@ -1724,7 +1737,7 @@ function reduceInfo(env) {
     "name": str(d.name),
     "ref": str(d.ref),
     "about": about ? {
-      "summary": str(about.summary), "author": str(about.author), "updatedAt": str(about.updated_at),
+      "title": str(about.title), "summary": str(about.summary), "author": str(about.author), "updatedAt": str(about.updated_at),
       "homepage": isSafeUrl(about.homepage) ? about.homepage : "",
       "stars": typeof popularity.stars === "number" ? popularity.stars : null,
       "downloads": typeof popularity.downloads === "number" ? popularity.downloads : null
@@ -1814,7 +1827,8 @@ var COMPAT_WORDS = { "verified": "page.compat.works", "declared": "page.compat.w
 // answers), `reading` and `failed` (that read's state), `errors` (`errors`, reduced),
 // `statusTargets` (`status`'s clients, for their names), `nowMs`, and for its Versions
 // (1n2p.24) `versionsFor` (the client they are open on) and `releasesRead`. The answer:
-//   - the header: `title` (its TOC's title, else its name), `name`, `byline` ("WowAce by
+//   - the header: `title` (its TOC's title, else its name, else what its source calls the
+//     project, `about.title`, omad-8c50i.75, else the pasted text), `name`, `byline` ("WowAce by
 //     Funkeh": its source and who made it, omad-8c50i.53), `summary`, `facts`
 //     (popularity, when it last changed), `source` (a word), `homepage` (a safe URL or
 //     "");
@@ -2075,7 +2089,9 @@ function addonPage(input) {
     "name": name,
     "ref": ref,
     "link": link,
-    "title": firstToc && firstToc.title ? firstToc.title : (name || link),
+    // A pasted source no record or catalog names (omad-8c50i.75): its source's title,
+    // display text only, while `name` stays "" (M3-D2).
+    "title": firstToc && firstToc.title ? firstToc.title : (name || (about ? about.title : "") || link),
     "summary": about && about.summary ? about.summary : (firstToc && firstToc.notes ? firstToc.notes : ""),
     "byline": byline,
     "facts": facts.join(" · "),
