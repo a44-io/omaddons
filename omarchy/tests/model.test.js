@@ -2847,8 +2847,11 @@ describe("a fix named for what it does", () => {
       // Explain and Search for it keep their own flows.
       [["omaddons", "doctor", "explain", "fm-state-corrupt"], ["Explain", null, false]],
       [["omaddons", "search", "LibNowhere"], ["Search for LibNowhere", null, false]],
+      // An addon's read is its page (omad-8c50i.71), by ref or by an installed name.
+      [["omaddons", "info", "gh:o/baz", "-t", "era"], ["Open its page", { kind: "page", view: "", target: "era", ref: "gh:o/baz" }, false]],
+      [["omaddons", "info", "DBM"], ["Open its page", { kind: "page", view: "", target: "", ref: "DBM" }, false]],
       // A read the panel has no place for, or a form of one it does not show.
-      [["omaddons", "info", "DBM"], ["Try the fix", null, true]],
+      [["omaddons", "info", "--changelog", "--", "DBM"], ["Try the fix", null, true]],
       [["omaddons", "targets"], ["Try the fix", null, true]],
       [["omaddons", "history", "--limit", "5"], ["Open History", null, true]],
       // A change runs, as before: no way, never hidden.
@@ -2897,8 +2900,10 @@ describe("a fix named for what it does", () => {
       [["targets"], null, null],
       [["targets", "-v"], null, null],
       [["help", "install"], null, null],
-      [["info", "-t", "retail", "--", "Foo"], null, null],
-      // Reads with words of their own: the panel's way, or their own flow (omad-8c50i.63).
+      [["info", "--releases", "--", "Foo"], null, null],
+      // Reads with words of their own: the panel's way, or their own flow (omad-8c50i.63);
+      // an addon's read is its page (omad-8c50i.71).
+      [["info", "-t", "retail", "--", "Foo"], "Open its page", "Open its page"],
       [["status"], "Refresh", "Refresh"],
       [["list", "-t", "retail"], "Show Retail's addons", "Show Retail's addons"],
       [["outdated"], "Check for updates", "Check for updates"],
@@ -2915,6 +2920,108 @@ describe("a fix named for what it does", () => {
       [["pin", "-t", "retail", "--", "Foo"], "Try the fix", "Try another way"],
     ]
     for (const [words, fix, alternative] of rows) expect([words, shown(words, false), shown(words, true)]).toEqual([words, fix, alternative])
+  })
+
+  // omad-8c50i.71: a refusal that said an addon has no version for a client offered to
+  // install it there all the same, as "Install {name}". The `--any-flavor` install is
+  // "Install anyway", always after the fix, and its plan sheet says it may not load; the
+  // `info` alternative is the addon's page; a catalog addon's refusal whose fix installs
+  // that client's own build says so.
+  describe("a refusal's Install anyway (omad-8c50i.71)", () => {
+    const baz = () => M.reduceStatus(fixture("status-wrong-flavor"), NOW).targets
+    const variants = () => M.reduceStatus(fixture("status-variants"), NOW).targets
+    const buttons = (env, all) => M.fixButtons(env, all).map((f) => [f.label, f.alternative, f.hidden === true, f.go || null, f.argv.slice(1)])
+
+    test("installName drops a WowAce revision and the path after it; every other name stays", () => {
+      const rows = [
+        ["wowace:bug-grabber", "bug-grabber"],
+        ["wowace:bug-grabber#r152", "bug-grabber"],
+        ["wowace:bug-grabber#r43:tmp/trunk/!BugGrabber", "bug-grabber"],
+        ["wowace:bug-grabber@v12.1.1", "bug-grabber"],
+        ["gh:o/qux", "qux"],
+        ["wowi:23056", ""],
+        ["BugGrabber", "BugGrabber"],
+      ]
+      for (const [operand, name] of rows) expect([operand, M.installName(operand)]).toEqual([operand, name])
+    })
+
+    test("the binary's refusal: Open its page, then Install anyway, each running what the CLI offered", () => {
+      expect(buttons(fixture("install-wrong-flavor"), baz())).toEqual([
+        ["Open its page", true, false, { kind: "page", view: "", target: "era", ref: "gh:o/baz" }, ["info", "gh:o/baz", "-t", "era"]],
+        ["Install anyway", true, false, null, ["install", "gh:o/baz", "-t", "era", "--any-flavor"]],
+      ])
+      // 19a's (omad-8c50i.58): the client's own build first, named by its slug alone.
+      expect(buttons(fixture("install-variant-refused"), variants()).map((b) => [b[0], b[1], b[2]])).toEqual([
+        ["Install bug-grabber", false, false], ["Open its page", true, false], ["Install anyway", true, false]])
+      // Install anyway is never the fix itself, whatever the order the CLI gave.
+      const first = JSON.parse(JSON.stringify(fixture("install-wrong-flavor")))
+      first.error.alternatives.reverse()
+      expect(M.fixButtons(first, baz()).map((f) => f.label)).toEqual(["Install anyway", "Open its page"])
+      expect(M.fixButtons(first, baz()).every((f) => f.alternative)).toBe(true)
+    })
+
+    test("fixLabel: --any-flavor is Install anyway; other installs and reads keep their words", () => {
+      const all = baz()
+      const named = (argv, alternative) => M.fixLabel({ argv: argv }, all, alternative)
+      expect(named(["omaddons", "install", "X", "-t", "era", "--any-flavor"], true)).toBe("Install anyway")
+      expect(named(["omaddons", "install", "X", "-t", "era", "--any-flavor"], false)).toBe("Install anyway")
+      expect(named(["omaddons", "install", "X", "-t", "era"], true)).toBe("Install X")
+      expect(named(["omaddons", "install", "--reinstall", "-t", "era", "--", "X"], false)).toBe("Repair X")
+      expect(named(["omaddons", "info", "X", "-t", "era"], true)).toBe("Open its page")
+      expect(named(["omaddons", "info", "--releases", "--", "X"], true)).toBe("Try another way")
+    })
+
+    test("a catalog addon's refusal whose fix installs the client's own build says so; any other keeps its words", () => {
+      const argv = (target, ref) => M.standardFlags(opts({ label: "Install" }), true, true, "", false).concat(["install", "-t", target, "--", ref])
+      const variant = fixture("install-variant-refused").error
+      const wotlk = variant.details.target
+      const said = (error, all, ctx) => {
+        const w = M.errorWords(error, Object.assign({ targets: all }, ctx))
+        return [w.title, w.sentence]
+      }
+      const client = M.targetById(variants(), wotlk).displayName
+      const own = ["BugGrabber needs its own build on " + client,
+        "This build is made for other versions of the game. Install its build for " + client + " instead."]
+      // By the name the request carries, and by the ref's slug when it carries none.
+      expect(said(variant, variants(), { argv: argv(wotlk, "wowace:bug-grabber"), addon: "BugGrabber" })).toEqual(own)
+      expect(said(variant, variants(), { argv: argv(wotlk, "wowace:bug-grabber") })[0]).toBe("bug-grabber needs its own build on " + client)
+      // wrong_flavor with the same fix says the same.
+      expect(said(Object.assign({}, variant, { code: "wrong_flavor" }), variants(), { argv: argv(wotlk, "wowace:bug-grabber"), addon: "BugGrabber" }))
+        .toEqual(own)
+      // The binary's wrong-flavor refusal: no fix, so today's words.
+      expect(said(fixture("install-wrong-flavor").error, baz(), { argv: argv("era", "gh:o/baz"), addon: "Baz" }))
+        .toEqual(["Baz has no version for Classic Era", "Its newest version is built for other versions of the game."])
+      // An own-build-shaped fix on another client, or of another slug: today's words.
+      const today = ["BugGrabber has no version for " + client, "Its newest version is built for other versions of the game."]
+      for (const fix of [["omaddons", "install", "wowace:bug-grabber#r152", "-t", "retail"],
+        ["omaddons", "install", "wowace:bug-sack#r152", "-t", wotlk],
+        ["omaddons", "install", "wowace:bug-grabber", "-t", wotlk],
+        ["omaddons", "install", "gh:o/bug-grabber", "-t", wotlk]]) {
+        const other = Object.assign({}, variant, { fix_argv: fix, fix: fix.join(" ") })
+        expect([fix, said(other, variants(), { argv: argv(wotlk, "wowace:bug-grabber"), addon: "BugGrabber" })]).toEqual([fix, today])
+      }
+    })
+
+    test("an install made under --any-flavor: its plan sheet's urgent line, by the warning's code", () => {
+      const spec = { mode: "match", shown: [], again: false, path: "install", context: CONTEXT, targets: baz() }
+      const sheet = M.previewDecision(spec, fixture("any-flavor-preview")).sheet
+      expect(sheet.title).toBe("Install Baz on Classic Era?")
+      expect(sheet.effects.filter((e) => e.kind === "any_flavor").map((e) => [e.kind, e.severity, e.text]))
+        .toEqual([["any_flavor", "urgent", "Not made for Classic Era: it may not load."]])
+      // Without the warning, no such line; a warning that only says it in its text, none.
+      for (const warnings of [[], [{ code: "out_of_date", message: "installed under --any-flavor on era", targets: [] }]]) {
+        const env = Object.assign({}, fixture("any-flavor-preview"), { warnings: warnings })
+        expect(M.previewDecision(spec, env).sheet.effects.filter((e) => e.kind === "any_flavor")).toEqual([])
+      }
+      // Two clients' items: the line names neither.
+      expect(M.commonEffects({ warnings: [{ code: "any_flavor" }], data: {} }, [{ client: "Retail" }, { client: "Classic Era" }], [])
+        .map((e) => e.text)).toEqual(["Not made for this client: it may not load."])
+    })
+
+    test("the any_flavor warning has words, and no allowlist line excuses it", () => {
+      expect(Object.keys(M.WARNING_WORDS.any_flavor({}))).toEqual(["title", "sentence", "buttons"])
+      expect(fs.readFileSync(path.join(__dirname, "copy_allowlist.txt"), "utf8")).not.toContain('"any_flavor"')
+    })
   })
 
   // Every read the CLI's paths hold, offered bare as a fix, decided: the panel's way to it,
@@ -6149,8 +6256,9 @@ describe("reasonEffects", () => {
   test("every effect kind has a glyph, and the urgent ones are the costly ones", () => {
     for (const kind of M.SHEET_URGENT) expect([kind, typeof M.SHEET_GLYPHS[kind]]).toEqual([kind, "number"])
     // `played`: an undo puts back addon settings the game changed since (omad-8c50i.65).
-    expect(M.SHEET_URGENT.slice().sort()).toEqual(["changed_since", "folders_removed", "force", "local_changes_replaced", "played", "restore_scope",
-      "still_required"])
+    // `any_flavor`: an install its client's rules refuse, made anyway (omad-8c50i.71).
+    expect(M.SHEET_URGENT.slice().sort()).toEqual(["any_flavor", "changed_since", "folders_removed", "force", "local_changes_replaced", "played",
+      "restore_scope", "still_required"])
   })
 })
 

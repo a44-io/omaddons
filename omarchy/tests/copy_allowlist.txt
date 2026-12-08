@@ -5,7 +5,6 @@
 # deletes its lines here. Never add one.
 code-without-words	warning	"addon_pinned"
 code-without-words	warning	"adopt_name_changed"
-code-without-words	warning	"any_flavor"
 code-without-words	warning	"atomic_swap_unavailable"
 code-without-words	warning	"auto_backup_failed"
 code-without-words	warning	"backup_copied"

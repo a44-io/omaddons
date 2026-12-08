@@ -2423,6 +2423,45 @@ TestCase {
     shoot("confirm-remove-400")
   }
 
+  // omad-8c50i.71: Baz refused on Classic Era, as the binary answers it (its one release is
+  // built for Retail): the card offers Open its page, then Install anyway. Returns the
+  // scene.
+  function refusedOnEra(width) {
+    panelWidth = width
+    var scene = everyday()
+    scene.status = the("status-wrong-flavor")
+    open(scene, "search")
+    scene.install = the("install-wrong-flavor", 3)
+    compare(service.run("install", { "target": "era", "ref": "gh:o/baz" }, "Install Baz"), "")
+    settle(scene)
+    tryVerify(function() { return findChild(frame, "errorCard").visible }, 2000, "the failure card shows")
+    compare([findChild(frame, "fix_0").text, findChild(frame, "fix_1").text], ["Open its page", "Install anyway"])
+    return scene
+  }
+
+  function test_card_install_anyway() {
+    refusedOnEra(540)
+    shoot("card-install-anyway")
+  }
+
+  function test_card_install_anyway_400() {
+    refusedOnEra(400)
+    shoot("card-install-anyway-400")
+  }
+
+  // Install anyway's plan sheet: the `--any-flavor` install previewed, its red line saying
+  // it may not load.
+  function test_confirm_any_flavor() {
+    var scene = refusedOnEra(540)
+    scene.install = the("any-flavor-preview")
+    findChild(frame, "fix_1").clicked()
+    settle(scene)
+    verify(service.confirm !== null, "Install anyway's plan sheet")
+    compare(service.confirm.sheet.effects.filter(function(e) { return e.kind === "any_flavor" }).map(function(e) { return e.text }),
+      ["Not made for Classic Era: it may not load."])
+    shoot("confirm-any-flavor")
+  }
+
   // Update all whose rows the view did not show: the plan sheet lists every update,
   // each client's under its name, at 540 and at 400.
   function updateOnTwoClients(width, name) {

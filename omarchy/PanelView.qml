@@ -743,6 +743,13 @@ Item {
       if (canAct && !busy) keyHandlers["adopt"](root, where.target)
       return true
     }
+    // An addon's page (omad-8c50i.71), which says what each client can take: a ref read as
+    // a pasted source's page reads it, or an installed addon by its name. The view under
+    // it keeps its client.
+    if (where.kind === "page") {
+      var ref = String(where.ref || "")
+      return /^[a-z]+:\S/.test(ref) ? openLink(ref) : openAddon(ref, "")
+    }
     // The fix's own scope: its client, or every client for a fix that names none ("Show
     // the backups" is never one client's).
     setFilter(where.target || "")

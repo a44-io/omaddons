@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Eighteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Nineteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -67,6 +67,11 @@ import "JourneyLog.js" as JourneyLog
 //      Retail and takes the card with it, running only the view's own read; an undo of a
 //      backup the binary refuses says the change can't be undone, and Show the backups
 //      opens every client's.
+//   J19 a result that does not load here, and Install anyway (omad-8c50i.71): Baz, which
+//      the catalog says works on Classic Era but whose one release is built for Retail, is
+//      refused there; the card offers its page, then Install anyway, never Install Baz;
+//      Install anyway previews the CLI's --any-flavor install, whose plan sheet says in red
+//      it may not load, and Yes installs it.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
 //      over from Issues, where Updates' sentence leads (its two buttons naming their keys
 //      in tooltips, no key cap beside them: omad-8c50i.46; its take-over row with no mark
@@ -204,7 +209,8 @@ TestCase {
       function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) },
       function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) },
       function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) },
-      function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) }]
+      function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) },
+      function() { journeyInstallAnyway(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -2086,6 +2092,81 @@ TestCase {
   function test_j18_restore_the_backup_cant_do_by_keys_400() { journeyRestoreTheBackupCantDo(400, false) }
   function test_j18_restore_the_backup_cant_do_by_mouse_540() { journeyRestoreTheBackupCantDo(540, true) }
   function test_j18_restore_the_backup_cant_do_by_mouse_400() { journeyRestoreTheBackupCantDo(400, true) }
+
+  // ---- J19 a result that does not load here: its refusal, and Install anyway (omad-8c50i.71)
+
+  function journeyInstallAnyway(width, mouse) {
+    journal("J19 a result that does not load here, and Install anyway", width, mouse)
+    log.step("open Search")
+    // The binary's Retail and Classic Era home: Baz's catalog entry declares Classic Era,
+    // but its one release is built for Retail.
+    var answers = quiet("status-wrong-flavor")
+    answers.search = the("search-wrong-flavor")
+    begin(width, answers)
+    if (mouse) click(child("tab_search"))
+    else key("3")
+    settle(answers)
+    log.compare(frame.view, "search", "Search")
+    log.sees("Search")
+
+    log.step("find Baz: it works on Classic Era, the catalog says")
+    var search = searchFor("baz", mouse, answers)
+    var at = -1
+    for (var i = 0; i < search.rows.length; i++) if (search.rows[i].name === "Baz") at = i
+    log.verify(at >= 0, "Baz is a result")
+    log.compare(search.rows[at].targets.filter(function(t) { return t.eligible }).map(function(t) { return t.client }), ["Classic Era"],
+      "Classic Era alone can take it")
+    log.sees("Search's results, Baz's row")
+
+    log.step("install: refused on Classic Era")
+    if (mouse) {
+      if (search.scrollsItself) wheelToRow(at)
+      else wheelTo(rowTarget(at))
+      var row = rowTarget(at)
+      pointAt(row)
+      click(child("action_install", row))
+    } else {
+      log.note("the cursor put on row " + at)
+      frame.cursor = at
+      frame.cursorActive = true
+      key("i")
+    }
+    var preview = answerChange("install", "install-wrong-flavor", 3)
+    log.compare(words(preview.command), ["install", "-t", "era", "--", "gh:o/baz"], "Classic Era's preview")
+    var seen = cardSeen()
+    log.verify(/ has no version for Classic Era$/.test(seen[0]), "the card says it has no version for Classic Era: " + seen[0])
+    log.compare(seen[1], ["Open its page", "Install anyway"], "its page, then Install anyway: never Install Baz")
+    log.compare(child("errorSentence").text, "Its newest version is built for other versions of the game.", "why")
+    log.sees("the refusal's card")
+
+    log.step("Install anyway: previewed, and the sheet says it may not load")
+    // A card has no key of its own: its buttons are clicked by keys too.
+    click(child("fix_1"))
+    var anyway = answerChange("install", "any-flavor-preview")
+    log.compare(words(anyway.command), ["install", "gh:o/baz", "-t", "era", "--any-flavor"], "the CLI's own alternative, previewed")
+    log.verify(anyway.command.indexOf("--dry-run") !== -1, "a preview first")
+    var s = sheet()
+    log.compare(s.title, "Install Baz on Classic Era?", "its title")
+    log.compare(s.effects.filter(function(e) { return e.kind === "any_flavor" }).map(function(e) { return [e.severity, e.text] }),
+      [["urgent", "Not made for Classic Era: it may not load."]], "the red line")
+    noCommandLine(Model.dialogText(s))
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.sees("the plan sheet")
+
+    log.step("Yes: installed anyway")
+    confirmSheet(mouse)
+    var applied = answerChange("apply", "any-flavor-apply")
+    log.compare(words(applied.command), ["apply", planOf("any-flavor-preview")], "the preview's plan")
+    settle(answers)
+    var result = resultLine()
+    log.verify(result.indexOf("Installed ") === 0, "the result: " + result)
+    log.sees("the result")
+  }
+
+  function test_j19_install_anyway_by_keys_540() { journeyInstallAnyway(540, false) }
+  function test_j19_install_anyway_by_keys_400() { journeyInstallAnyway(400, false) }
+  function test_j19_install_anyway_by_mouse_540() { journeyInstallAnyway(540, true) }
+  function test_j19_install_anyway_by_mouse_400() { journeyInstallAnyway(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 

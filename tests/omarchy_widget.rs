@@ -3983,6 +3983,149 @@ fn variant_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     }
 }
 
+/// omad-8c50i.71: an addon a client's rules refuse, and Install anyway. Baz's catalog.d
+/// entry declares vanilla, so Search says it works on Classic Era, but its one release
+/// is built for Retail alone. Its install on Classic Era is refused with the
+/// `--any-flavor` install among its alternatives, and that install, run as the panel runs
+/// an alternative, previews with the `any_flavor` warning and applies. Not named
+/// `plan-*`, which plans_fixtures keeps to its own list.
+#[cfg(test)]
+fn wrong_flavor_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use common::http::gh_release_v;
+    use serde_json::json;
+    use support::{apply_of, planned, preview_of};
+
+    let home = Home::new(&["wow", "wow_classic_era"]);
+    let catalog = home.env.config().join("omaddons/catalog.d");
+    fs::create_dir_all(&catalog).unwrap();
+    fs::write(
+        catalog.join("baz.toml"),
+        "schema_version = \"1.0\"\n\n[[addon]]\nname = \"Baz\"\nref = \"gh:o/baz\"\nfamilies = [\"vanilla\"]\nfolders = [\"Baz\"]\n",
+    )
+    .unwrap();
+    let retail_only: &[(&str, u32)] = &[("mainline", 120_001)];
+    gh_release_v(
+        &home.http,
+        support::BAZ,
+        "v1",
+        &[(
+            "Baz.zip",
+            retail_only,
+            vec![
+                (
+                    "Baz/Baz.toc",
+                    "## Interface: 120001\n## Title: Baz\n## Version: v1\n",
+                ),
+                ("Baz/core.lua", "-- Baz v1"),
+            ],
+        )],
+    );
+    gh_latest(&home.http, support::BAZ, "v1");
+    // The feed the refusal looks back through for an older release made for the client.
+    gh_feed(&home.http, support::BAZ, &[("v1", "<p>First.</p>")], None);
+    wowi_filelist(&home.http, &[]);
+    tukui_list(&home.http, &[]);
+    github_search(&home.http, "baz", &[]);
+
+    // The scan's status (the cached one lists no client before a scan).
+    let status = write_fixture(
+        dir,
+        "status-wrong-flavor",
+        &home.exec(&fill(t, "status_full", &[])),
+        0,
+    );
+    assert_eq!(
+        clients_listed(&status).len(),
+        2,
+        "Retail and Classic Era: {status}"
+    );
+    let found = write_fixture(
+        dir,
+        "search-wrong-flavor",
+        &home.exec(&fill(t, "search_all", &[("query", "baz")])),
+        0,
+    );
+    let baz = found["data"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Baz");
+    assert_eq!(
+        baz.map(|r| r["compat"]["era"].clone()),
+        Some(json!("yes")),
+        "the catalog says Baz works on Classic Era: {found}"
+    );
+
+    let refused = write_fixture(
+        dir,
+        "install-wrong-flavor",
+        &home.exec(&preview_of(fill(
+            t,
+            "install",
+            &[("target", "era"), ("ref", "gh:o/baz")],
+        ))),
+        3,
+    );
+    let error = &refused["error"];
+    let alternatives: Vec<&Value> = error["alternatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["argv"])
+        .collect();
+    let anyway = json!([
+        "omaddons",
+        "install",
+        "gh:o/baz",
+        "-t",
+        "era",
+        "--any-flavor"
+    ]);
+    assert_eq!(error["code"], json!("no_compatible_release"), "{refused}");
+    assert!(
+        error["details"]["tried"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|tried| tried["code"] != "internal"),
+        "every attempt is the client's rules, none the scene's: {refused}"
+    );
+    assert_eq!(
+        alternatives.last(),
+        Some(&&anyway),
+        "the --any-flavor install, last among the alternatives: {refused}"
+    );
+
+    // The alternative as the panel runs it: its argv after the standard flags, previewed.
+    let mut argv = support::standard(true);
+    argv.extend(
+        anyway.as_array().unwrap()[1..]
+            .iter()
+            .map(|w| w.as_str().unwrap().to_owned()),
+    );
+    let preview = write_fixture(dir, "any-flavor-preview", &home.exec(&preview_of(argv)), 0);
+    let codes: Vec<&Value> = preview["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| &w["code"])
+        .collect();
+    assert!(
+        codes.contains(&&json!("any_flavor")),
+        "the preview warns it is not made for Classic Era: {preview}"
+    );
+    let applied = write_fixture(
+        dir,
+        "any-flavor-apply",
+        &home.exec(&apply_of(&planned(&preview))),
+        0,
+    );
+    assert_eq!(
+        applied["data"]["outcomes"][0]["status"], "committed",
+        "Baz on Classic Era, anyway: {applied}"
+    );
+}
+
 /// The player names of the clients a `status` or `targets add` envelope lists, with
 /// whether each is missing, in the envelope's order.
 #[cfg(test)]
@@ -6754,6 +6897,7 @@ fn write_widget_fixtures() {
     addon_info_fixtures(&dir, &t);
     current_notes_fixtures(&dir, &t);
     variant_fixtures(&dir, &t);
+    wrong_flavor_fixtures(&dir, &t);
     per_client_fixtures(&dir, &t);
 
     errors_fixtures(&dir, &t);

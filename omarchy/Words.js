@@ -590,6 +590,10 @@ var COPY = {
   "sheet.adopt.identified.source_error": "likely: its release couldn't be checked",
   "sheet.adopt.guess": "a guess",
   "sheet.effect.still_required.unnamed": "Other addons still need what this removes and won't load without it.",
+  // An install made under `--any-flavor` (omad-8c50i.71), as the Addons row's chip says it
+  // (installed.chip.any_flavor).
+  "sheet.effect.any_flavor": "Not made for {client}: it may not load.",
+  "sheet.effect.any_flavor.unnamed": "Not made for this client: it may not load.",
   "sheet.effect.reload": "Then /reload in game.",
   "sheet.effect.restart": "Then restart the game.",
   "sheet.effect.changed_since": {
@@ -1197,6 +1201,9 @@ var COPY = {
   // the table is the Issues view's own words (issues.fix.*).
   "card.fix.install": "Install {name}",
   "card.fix.install.from": "Install from {source}",
+  // An install its client's rules refuse, made anyway (`--any-flavor`, omad-8c50i.71):
+  // its plan sheet says it is not made for that client.
+  "card.fix.install_anyway": "Install anyway",
   // A refused restore's choice that names a folder, after the card's "Restore ".
   "card.choice.folder": "the {folder} folder",
   "card.fix.search": "Search for {name}",
@@ -1210,6 +1217,9 @@ var COPY = {
   "card.fix.backups": "Show {owner} backups",
   "card.fix.backups.all": "Show the backups",
   "card.fix.history": "Open History",
+  // An addon's read (`info`), on its page, which says what each client can take
+  // (omad-8c50i.71).
+  "card.fix.page": "Open its page",
 
   // A failure's details, for a bug report (Copy details).
   "details.what": "What: {what}",
@@ -1772,6 +1782,12 @@ var ERROR_WORDS = {
     return { "title": "Changed since you looked", "sentence": sentence, "buttons": [] }
   },
   "no_compatible_release": function (details, s) {
+    // Its fix installs this client's own build of a catalog addon (omad-8c50i.71).
+    if (s.ownBuild) {
+      return { "title": (s.addon || "This addon") + " needs its own build on " + (s.client || "this client"),
+        "sentence": "This build is made for other versions of the game. Install its build for " + (s.client || "this client") + " instead.",
+        "buttons": [] }
+    }
     var tried = Array.isArray(details.tried) && details.tried.length && details.tried[0] ? details.tried[0].code : ""
     var why = {
       "wrong_flavor": "Its newest version is built for other versions of the game.",
@@ -1938,6 +1954,8 @@ var ERROR_WORDS = {
     }
   },
   "wrong_flavor": function (details, s) {
+    // Its fix installs this client's own build: the same words as no_compatible_release's.
+    if (s.ownBuild) return ERROR_WORDS.no_compatible_release(details, s)
     return { "title": (s.addon || "This addon") + " isn't built for " + (s.client || "this client"),
       "sentence": Array.isArray(details.unloaded_folders) && details.unloaded_folders.length ? "Its folders don't load on this game version." : "",
       "buttons": [] }
@@ -2134,6 +2152,15 @@ var WARNING_WORDS = {
       "title": "No longer skipped",
       "sentence": "You chose this version by its number, so it is installed and no longer skipped.",
       "buttons": [{ "name": "fix", "text": "Undo", "tooltip": "" }]
+    }
+  },
+  // omad-8c50i.71: an install its client's rules refuse, made with Install anyway
+  // (`--any-flavor`); the Addons row's chip says the same (installed.chip.any_flavor).
+  "any_flavor": function (details) {
+    return {
+      "title": "Installed a version not made for this client",
+      "sentence": "It may not load there. Undo removes it.",
+      "buttons": []
     }
   }
 }

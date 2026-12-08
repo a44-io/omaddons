@@ -2037,6 +2037,7 @@ function issueFix(action, targets) {
     var words = go.kind === "check" ? copy("issues.fix.check")
       : go.kind === "refresh" ? copy("issues.fix.refresh")
       : go.kind === "adopt" ? copy("issues.fix.take_over", { "owner": owner })
+      : go.kind === "page" ? copy("card.fix.page")
       : go.view === "errors" ? copy("issues.fix.errors")
       : go.view === "backups" ? copy("issues.fix.backups")
       : go.view === "history" ? copy("card.fix.history")
@@ -2053,9 +2054,10 @@ function issueFix(action, targets) {
 }
 
 // The panel's own way to a command the CLI offered (omad-8c50i.63), from its argvParts
-// `p`: Check now, a refresh, the frame's take-over flow, or the view that shows what it
-// reads, on its client: `{kind, view, target}` for PanelView's goTo; null where the panel
-// has no place for it. The Issues view's fixes and a failure card's both go this way.
+// `p`: Check now, a refresh, the frame's take-over flow, the view that shows what it
+// reads, on its client, or an addon's page: `{kind, view, target}` (and `ref` for a page)
+// for PanelView's goTo; null where the panel has no place for it. The Issues view's fixes
+// and a failure card's both go this way.
 function panelWay(p) {
   var plain = p.flags.length === 0 && p.operands.length === 0
   var only = function(allowed) { return p.flags.every(function(f) { return allowed.indexOf(f) !== -1 }) }
@@ -2071,6 +2073,11 @@ function panelWay(p) {
   // `adopt -t <id>` alone is a report; the take-over flow is the frame's (1n2p.32): its
   // preview, then the plan sheet.
   if (p.path === "adopt" && plain && p.target) return { "kind": "adopt", "view": "installed", "target": p.target }
+  // An addon's read is its page (omad-8c50i.71), which reads it and says what each client
+  // can take: `ref` is the CLI's operand, a ref or an installed addon's name.
+  if (p.path === "info" && p.operands.length === 1 && p.flags.length === 0) {
+    return { "kind": "page", "view": "", "target": p.target, "ref": p.operands[0] }
+  }
   return null
 }
 
@@ -3746,6 +3753,8 @@ function installName(operand) {
   var tail = function(path) { return path.replace(/\/+$/, "").replace(/.*\//, "").replace(/\.git$/, "") }
   if (!ref) return s.indexOf("/") !== -1 ? tail(s) : s
   if (ref[1] === "gh" || ref[1] === "git" || ref[1] === "file") return tail(ref[2])
+  // A WowAce slug's revision, and the path after it, name no other addon (omad-8c50i.71).
+  if (ref[1] === "wowace") return ref[2].replace(/#.*$/, "")
   return /^\d+$/.test(ref[2]) ? "" : ref[2]
 }
 
@@ -3776,8 +3785,13 @@ function fixLabel(action, targets, alternative) {
   }
   if (p.path === "install" && p.operands.length === 1) {
     if (p.flags.indexOf("--reinstall") !== -1) return copy("issues.fix.reinstall", { "addon": one })
+    // An install its client's rules refuse (omad-8c50i.71): its plan sheet says it is not
+    // made for that client.
+    if (p.flags.indexOf("--any-flavor") !== -1) return copy("card.fix.install_anyway")
     return installWords("", p.operands[0])
   }
+  // An addon's page (panelWay), which says what each client can take.
+  if (p.path === "info" && one && p.flags.length === 0) return copy("card.fix.page")
   if (p.path === "outdated") return copy("issues.fix.check")
   if (p.path === "search" && one) return copy("card.fix.search", { "name": one })
   if (p.path === "adopt") {
@@ -4125,6 +4139,13 @@ function errorWords(error, ctx) {
   }
   // A limit in bytes as a size (§6.9); a limit of entries or a ratio has no unit to say.
   var bytes = /bytes/i.test(str(d.config_key) + " " + str(d.constant))
+  // A catalog addon's refusal whose fix installs that client's own build (omad-8c50i.58,
+  // .71): the fix's argv says so, never the message. One WowAce ref on the same client,
+  // another than the one asked, of the same slug.
+  var fix = Array.isArray(e.fix_argv) ? argvParts(e.fix_argv) : null
+  var own = fix && fix.path === "install" && fix.operands.length === 1 ? str(fix.operands[0]) : ""
+  var ownBuild = /^wowace:/.test(own) && /^wowace:/.test(ref) && own !== ref && refName !== "" && installName(own) === refName
+    && clientId !== "" && fix.target === clientId
   var said = words(d, {
     "client": client,
     "whoseClient": possessive(client),
@@ -4145,7 +4166,8 @@ function errorWords(error, ctx) {
     "measured": bytes && typeof d.measured === "number" ? bytesText(d.measured) : "",
     "limit": bytes && typeof d.limit === "number" ? bytesText(d.limit) : "",
     "retryable": e.retryable === true,
-    "fromGh": argvFromGh(c.argv)
+    "fromGh": argvFromGh(c.argv),
+    "ownBuild": ownBuild
   })
   return { "title": str(said.title), "sentence": str(said.sentence), "buttons": Array.isArray(said.buttons) ? said.buttons : [] }
 }
@@ -5321,10 +5343,12 @@ var SHEET_GLYPHS = {
   "source_changed": 0xF059F, "channel_changed": 0xF0093, "while_running": 0xF040A, "reinstall": 0xF006F,
   "force": 0xF0026, "downgrade": 0xF02DA, "still_required": 0xF0026, "changed_since": 0xF02DA,
   "restore_scope": 0xF006F, "kept_backup": 0xF003C, "verified": 0xF05E0, "undo_last": 0xF054C,
-  "delegated": 0xF04E6, "pins": 0xF0403, "note": 0xF02FD, "played": 0xF02DA
+  "delegated": 0xF04E6, "pins": 0xF0403, "note": 0xF02FD, "played": 0xF02DA, "any_flavor": 0xF0026
 }
 // `played`: an undo puts back addon settings the game changed since (omad-8c50i.65).
-var SHEET_URGENT = ["folders_removed", "local_changes_replaced", "force", "still_required", "changed_since", "restore_scope", "played"]
+// `any_flavor`: an install its client's rules refuse, made anyway (omad-8c50i.71).
+var SHEET_URGENT = ["folders_removed", "local_changes_replaced", "force", "still_required", "changed_since", "restore_scope", "played",
+  "any_flavor"]
 // The destructive verb's glyph, by what the sheet changes (design doc §5.4).
 var SHEET_VERB_GLYPHS = { "remove": 0xF01B4, "prune": 0xF01B4, "forget": 0xF01B4, "undo": 0xF054C, "restore": 0xF006F }
 
@@ -5558,6 +5582,13 @@ function commonEffects(env, items, effects) {
     var removed = items.filter(function(i) { return i.op === "remove" && i.addon })
     out.push(sheetEffect("still_required", removed.length === 1 ? copy("sheet.effect.still_required", { "addon": removed[0].addon })
       : copy("sheet.effect.still_required.unnamed")))
+  }
+  // An install made under `--any-flavor` (omad-8c50i.71): not made for its client, which
+  // the sheet's items name.
+  if (codes.indexOf("any_flavor") !== -1) {
+    var clients = items.map(function(i) { return i.client }).filter(function(c, at, all) { return c && all.indexOf(c) === at })
+    out.push(sheetEffect("any_flavor", clients.length === 1 ? copy("sheet.effect.any_flavor", { "client": clients[0] })
+      : copy("sheet.effect.any_flavor.unnamed")))
   }
   var said = effects.some(function(e) { return e.kind === "while_running" })
   var reload = reloadOfData(data)
@@ -7253,6 +7284,7 @@ if (typeof module !== "undefined") {
     eachSheet: eachSheet,
     eachInstallLine: eachInstallLine,
     previewSheet: previewSheet,
+    commonEffects: commonEffects,
     withStale: withStale,
     planItemLine: planItemLine,
     changeLines: changeLines,

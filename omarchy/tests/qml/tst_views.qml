@@ -4928,19 +4928,51 @@ TestCase {
   // A read the panel has no place for draws no button (omad-8c50i.63); Copy command still
   // copies the CLI's command, and a change beside it still runs.
   function test_a_read_fix_with_no_place_draws_no_button() {
-    var env = { "ok": false, "error": { "code": "not_found", "message": "no such addon", "fix": "omaddons info -- gh:o/x",
-      "fix_argv": ["omaddons", "info", "--", "gh:o/x"], "alternatives": [{ "display": "omaddons update -t retail -- Foo",
+    var env = { "ok": false, "error": { "code": "not_found", "message": "no such client", "fix": "omaddons targets",
+      "fix_argv": ["omaddons", "targets"], "alternatives": [{ "display": "omaddons update -t retail -- Foo",
         "argv": ["omaddons", "update", "-t", "retail", "--", "Foo"] }], "details": {} } }
     svc.lastError = { "message": env.error.message, "code": env.error.code, "retry": null, "fixes": Model.fixButtons(env, svc.targets), "fixText": "" }
     laidOut()
-    verify(!findChild(view, "fix_0").visible, "info has no place in the panel")
+    verify(!findChild(view, "fix_0").visible, "the list of clients has no place in the panel")
     verify(findChild(view, "fix_1").visible)
     compare(findChild(view, "fix_1").text, "Update Foo")
     findChild(view, "copyFixCommand").clicked()
-    compare(svc.copies[svc.copies.length - 1], "omaddons info -- gh:o/x")
+    compare(svc.copies[svc.copies.length - 1], "omaddons targets")
     findChild(view, "fix_1").clicked()
     compare(json(svc.cliRuns[svc.cliRuns.length - 1]), json([["omaddons", "update", "-t", "retail", "--", "Foo"], "Update Foo"]))
     compare(svc.errorDismissals, 0, "a change's card stays until it runs")
+  }
+
+  // omad-8c50i.71: Baz on Classic Era, refused by the binary (its one release is built for
+  // Retail). The card's buttons are Open its page, then Install anyway, each named as its
+  // text for a screen reader. Open its page opens Baz's page by its ref over the view, and
+  // the card goes with nothing run; Install anyway runs the CLI's --any-flavor install.
+  function test_a_refusal_offers_its_page_then_install_anyway() {
+    svc.targets = Model.reduceStatus(JSON.parse(Fixtures.text("status-wrong-flavor")), Date.now()).targets
+    var env = JSON.parse(Fixtures.text("install-wrong-flavor"))
+    var card = function() {
+      var words = Model.errorWords(env.error, { "targets": svc.targets, "argv": ["omaddons", "install", "-t", "era", "--", "gh:o/baz"],
+        "addon": "Baz" })
+      svc.lastError = Object.assign({ "message": env.error.message, "code": env.error.code, "retry": null,
+        "fixes": Model.fixButtons(env, svc.targets), "fixText": "" }, words)
+      laidOut()
+    }
+    card()
+    compare(findChild(view, "errorTitle").text, "Baz has no version for Classic Era")
+    var buttons = [findChild(view, "fix_0"), findChild(view, "fix_1")]
+    compare(buttons.map(function(b) { return [b.text, b.Accessible.name, b.visible, b.bordered] }),
+      [["Open its page", "Open its page", true, false], ["Install anyway", "Install anyway", true, false]])
+    var extra = findChild(view, "fix_2")
+    verify(extra === null || !extra.visible, "two buttons")
+    var runs = svc.cliRuns.length
+    buttons[0].clicked()
+    compare(view.pages.length, 1, "Baz's page opens")
+    compare([view.pages[0].kind, view.pages[0].props.link], ["addon", "gh:o/baz"])
+    compare([svc.lastError, svc.cliRuns.length], [null, runs], "the card goes, and nothing runs")
+    verify(view.pop())
+    card()
+    findChild(view, "fix_1").clicked()
+    compare(json(svc.cliRuns[svc.cliRuns.length - 1]), json([["omaddons", "install", "gh:o/baz", "-t", "era", "--any-flavor"], "Install anyway"]))
   }
 
   // `x` on an Installed row: the dry run first, its text and effects in the dialog, Yes
