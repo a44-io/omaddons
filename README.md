@@ -1384,6 +1384,7 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `u` | Updates | update this addon |
 | `p` | Updates | pin or unpin it |
 | `e` | Updates | show or hide the release notes since its version |
+| `m` | Updates | with its release notes open (e), open their page, the More on link after them |
 | `S` | Updates | skip the release waiting, or offer a skipped one again |
 | `/` | Updates | filter the updates by name, source or state |
 | `Enter` `Space` | Addons | open the addon's page; with nothing managed, see what can be taken over |
@@ -1416,6 +1417,7 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `p` | A page | an addon page: pin or unpin it on the client line's client |
 | `r` | A page | restore the addon's settings from a backup, or choose what to restore from a backup's page's backup |
 | `w` | A page | an addon page: open its web page |
+| `m` | A page | an addon page: open its release notes' page, the More on link after What's new |
 | `v` | A page | an addon page: its versions and channels on the client line's client (again: close them) |
 | `y` | A page | copy an error page's report, a problem page's command, or an addon page's source, which Search opens |
 | `Enter` `Space` | Search | open the result's page (a pasted link's: where it works, and Install) |

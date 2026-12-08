@@ -4110,6 +4110,70 @@ TestCase {
     compare(json(Quickshell.detachedCommands[0]), json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
   }
 
+  // `m` (omad-8c50i.84): an addon page's More on {host}, after What's new, as its click
+  // does, the key in its tooltip; with no release page, the toast says so and nothing
+  // launches.
+  function test_m_opens_an_addon_pages_release_notes_page() {
+    var closed = closes()
+    keyClick("j")
+    keyClick("j")
+    keyClick("j")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    compare(page.name, "DBM")
+    var info = function(moreUrl) {
+      return { "selection": { "ref": "gh:o/dbm" }, "failed": "", "data": { "name": "DBM", "ref": "gh:o/dbm",
+        "about": { "summary": "Boss mods", "author": "", "updatedAt": "", "homepage": "", "stars": null, "downloads": null },
+        "aboutWhy": "", "latest": null, "installed": [],
+        "changelog": { "entries": [{ "version": "v2", "publishedAt": "", "text": "Second" }], "truncated": false,
+          "moreUrl": moreUrl }, "changelogWhy": "" } }
+    }
+    svc.addonInfo = info("https://github.com/o/dbm/releases")
+    var link = findChild(page, "notesLink")
+    verify(link.visible)
+    compare([link.text, link.tooltipText], ["More on GitHub", "More on GitHub (m)"])
+    keyClick("m")
+    compare(closed.n, 1)
+    compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]),
+      json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
+    // No release page: nothing launched, the panel stays, and `m` says why.
+    svc.addonInfo = info("")
+    verify(!link.visible)
+    var launched = Quickshell.detachedCommands.length
+    keyClick("m")
+    compare([closed.n, Quickshell.detachedCommands.length], [1, launched])
+    compare(view.pages.length, 1, "the page stays")
+    compare(findChild(view, "toastLine").text, "No release notes page here")
+  }
+
+  // `m` on Updates (omad-8c50i.84): the cursored row's open notes' page, as More on
+  // {host}'s click does, the key in its tooltip; notes closed, or open with no page,
+  // the toast says so and nothing launches.
+  function test_m_opens_an_updates_rows_release_notes_page() {
+    var closed = closes()
+    keyClick("j")
+    keyClick("j")
+    keyClick("j")
+    keyClick("m")
+    compare([closed.n, Quickshell.detachedCommands.length], [0, 0])
+    compare(findChild(view, "toastLine").text, "No release notes page here")
+    keyClick("e")
+    var entry = row("updateRow", 2)
+    svc.changelog = { "selection": { "target": "retail", "addon": "DBM" }, "data": { "changelog": { "truncated": false,
+      "entries": [{ "version": "12.1.16", "text": "Adds the new raid." }], "more_url": "" } } }
+    verify(!findChild(entry, "notesLink").visible)
+    keyClick("m")
+    compare([closed.n, Quickshell.detachedCommands.length], [0, 0], "open notes with no page launch nothing")
+    svc.changelog = { "selection": { "target": "retail", "addon": "DBM" }, "data": { "changelog": { "truncated": false,
+      "entries": [{ "version": "12.1.16", "text": "Adds the new raid." }], "more_url": "https://github.com/o/dbm/releases" } } }
+    var link = findChild(entry, "notesLink")
+    verify(link.visible)
+    compare([link.text, link.tooltipText], ["More on GitHub", "More on GitHub (m)"])
+    keyClick("m")
+    compare(closed.n, 1)
+    compare(json(Quickshell.detachedCommands), json([["omarchy-launch-browser", "https://github.com/o/dbm/releases"]]))
+  }
+
   // Open the AddOns folder (`o`, the hero's button) closes the panel once the file
   // manager is launched; under All with no row it launches nothing and says so.
   function test_open_addons_closes_the_panel() {

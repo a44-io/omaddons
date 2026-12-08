@@ -452,32 +452,46 @@ TestCase {
     return launch.command[launch.command.indexOf("--reason") + 1]
   }
 
-  function pastedVersions(mouse) {
-    var answers = { "status": the("per-client-status"), "status_full": the("per-client-status"), "list": the("per-client-list"),
+  // The per-client scene (gh:o/vuh on the 4.3.4 client, Classic Era and Retail, installed
+  // on none), its answers.
+  function perClient() {
+    return { "status": the("per-client-status"), "status_full": the("per-client-status"), "list": the("per-client-list"),
       "errors": envelope("errors", { "targets": [] }), "backup": envelope("backup list", { "targets": [] }),
       "catalog": envelope("search", { "results": [], "sources_skipped": [] }), "history": the("history-empty"),
       "auto": envelope("backup create", { "dry_run": false, "run": null, "targets": [] }),
       "info": the("info-gh-per-client"), "releases": the("releases-gh-per-client") }
+  }
+
+  // gh:o/vuh's page over Search, `width` px wide (540 when not given): pasted, so named by
+  // no one, or by its name; the keyboard on its line `at`.
+  function openVuh(answers, pasted, at, width) {
     ProcessRegistry.reset()
     service = serviceComponent.createObject(testCase, { "bellDebounceMs": 10, "localDeadlineMs": 600000,
       "networkDeadlineMs": 600000, "killGraceMs": 60, "streamGraceMs": 30 })
     frame = frameComponent.createObject(testCase, { "svc": service })
+    if (width) frame.width = width
     service.setPanelOpen("versions", true)
     frame.opened = true
     settle(answers)
     frame.showView("search")
     settle(answers)
-    verify(frame.openLink("gh:o/vuh"))
+    verify(pasted ? frame.openLink("gh:o/vuh") : frame.openAddon("vuh", "gh:o/vuh"))
     settle(answers)
     var page = frame.current
-    compare(json([page.page.title, page.page.name, page.page.ref]), json(["vuh", "", "gh:o/vuh"]))
+    compare(json([page.page.title, page.page.name, page.page.ref]), json(["vuh", pasted ? "" : "vuh", "gh:o/vuh"]))
+    frame.focusItem.forceActiveFocus()
+    tryVerify(function() { return frame.focusItem.activeFocus })
+    frame.cursor = at
+    frame.cursorActive = true
+    return page
+  }
+
+  function pastedVersions(mouse) {
+    var answers = perClient()
+    var page = openVuh(answers, true, 0)
     compare(json(page.page.clients.map(function(c) { return [c.target, c.actions.map(function(a) { return a.name })] })),
       json([["cata", ["versions"]], ["era", ["install", "versions"]], ["retail", ["install", "versions"]]]),
       "the buttons the page Search opens offers")
-    frame.focusItem.forceActiveFocus()
-    tryVerify(function() { return frame.focusItem.activeFocus })
-    frame.cursor = 0
-    frame.cursorActive = true
     var before = ran("info").length
     if (mouse) {
       laidOut()
@@ -494,12 +508,15 @@ TestCase {
     compare(page.page.versions.target, "cata")
     compare(json(page.page.versions.lines.map(function(l) { return l.title })), json(["v2", "v1"]), "only the releases")
     var v2 = page.page.versions.lines[0]
+    // Their answer brought the cursor to the first release, in view (omad-8c50i.81).
+    tryVerify(function() { return frame.cursor === v2.index }, 2000, "the cursor on v2: " + frame.cursor)
+    laidOut()
+    verify(onScreen(page.rowItem(v2.index)), "v2 is in view")
     if (mouse) {
       var line = child("versionLine_" + v2.key, page)
       scrollTo(line)
       mouseClick(line, 40, line.height / 2)
     } else {
-      frame.cursor = v2.index
       keyClick(Qt.Key_Return)
     }
     var preview = null
@@ -507,5 +524,50 @@ TestCase {
     verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
     compare(json(words(preview.command)), json(["install", "-t", "cata", "--version=v2", "--", "gh:o/vuh"]), "installed by ref")
     compare(reasonOf(preview), "Install vuh v2 on Cataclysm 4.3.4 private server (bar widget)")
+  }
+
+  // ---- the cursor when the releases land (omad-8c50i.81)
+
+  // Versions on Classic Era, a line without the addon, have no line until the releases
+  // land, after Retail's line: their answer brings the cursor to the first release, in
+  // view, so one `j` reaches v1.
+  function test_a_line_without_the_addon_moves_to_its_first_release_when_they_land_540() {
+    firstReleaseOnAnswer(540)
+  }
+
+  function test_a_line_without_the_addon_moves_to_its_first_release_when_they_land_400() {
+    firstReleaseOnAnswer(400)
+  }
+
+  function firstReleaseOnAnswer(width) {
+    var answers = perClient()
+    var page = openVuh(answers, false, 1, width)
+    compare(page.page.clients[1].target, "era")
+    keyClick("v")
+    tryVerify(function() { return runningOf("info") !== null }, 1000, "the releases read runs")
+    compare([page.page.versions.target, page.page.versions.state, frame.cursor], ["era", "reading", 1],
+      "while they are read, the cursor stays on Classic Era")
+    settle(answers)
+    compare(json(page.page.versions.lines.map(function(l) { return [l.title, l.index] })), json([["v2", 3], ["v1", 4]]))
+    tryVerify(function() { return frame.cursor === 3 }, 2000, "the cursor on v2: " + frame.cursor)
+    laidOut()
+    verify(onScreen(page.rowItem(3)), "v2 is in view")
+    keyClick("j")
+    compare(frame.cursor, 4, "one j reaches v1")
+    compare(page.page.lines[frame.cursor].title, "v1")
+  }
+
+  // A player who moved the cursor while the read ran keeps it where they put it.
+  function test_the_releases_answer_leaves_a_cursor_the_player_moved() {
+    var answers = perClient()
+    var page = openVuh(answers, false, 1)
+    keyClick("v")
+    tryVerify(function() { return runningOf("info") !== null }, 1000, "the releases read runs")
+    keyClick("j")
+    compare(frame.cursor, 2, "on Retail while they are read")
+    settle(answers)
+    compare(page.page.versions.lines.length, 2, "they landed")
+    wait(50)
+    compare(frame.cursor, 2, "the answer left the cursor on Retail")
   }
 }

@@ -50,6 +50,11 @@ Item {
     ? svc.addonInfo : null
   // The client whose Versions `v` opened (1n2p.24), "" when they are closed.
   property string versionsFor: ""
+  // Versions opened with no line yet, as on a line without the addon until its releases
+  // land (omad-8c50i.81): the cursor's line then, so their first line takes the cursor
+  // once they land, unless the player moved it meanwhile; -1 when nothing waits.
+  property int versionsFrom: -1
+  onPageChanged: if (versionsFrom >= 0) Qt.callLater(firstVersionsLine)
   // The release notes Enter or a click folded or unfolded, by version (omad-z3ur): the
   // newest starts unfolded, every other folded to its first line.
   property var notesOpen: ({})
@@ -67,6 +72,9 @@ Item {
   // Web page, when its source has one; a click runs the page's `web` key, as `w` does.
   readonly property var headerLink: page.homepage !== ""
     ? { "text": Model.copy("page.web"), "tooltip": Model.withKey(Model.copy("page.web"), "web", "page") } : null
+  // More on {host} shows after What's new, for what the CLI cut (omad-8c50i.42), and
+  // under the sentence when nothing is newer (omad-8c50i.52); `m` opens it only then.
+  readonly property bool moreShown: !!page.moreLink && (page.notes.length > 0 || page.state === "")
   property string askedFor: ""
   // The line under the cursor, null when the cursor is off: what Install it acts on.
   readonly property var cursoredLine: !!frame && frame.cursorActive ? lineAt(frame.cursor) : null
@@ -152,6 +160,12 @@ Item {
       else if (frame) frame.keyNote = Model.keyNothing("web", "page")
       return true
     }
+    // `m`: More on {host}, where it shows, as its click does (omad-8c50i.84).
+    if (name === "more") {
+      if (moreShown) openWeb(page.moreUrl)
+      else if (frame) frame.keyNote = Model.keyNothing("more", "page")
+      return true
+    }
     if (name === "copy") {
       if (!copyRef() && frame) frame.keyNote = Model.keyNothing("copy", "page")
       return true
@@ -176,6 +190,7 @@ Item {
     if (versionsFor !== "" && (line.kind || line.target === versionsFor)) {
       var at = page.clients.map(function(c) { return c.target }).indexOf(versionsFor)
       versionsFor = ""
+      versionsFrom = -1
       if (at >= 0) select(at)
       return true
     }
@@ -188,12 +203,39 @@ Item {
     // `v` closing and opening them asks again (omad-xyip6.19).
     if (svc.readAddonReleases(line.ref || page.ref, page.name || page.title) === false) frame.laneFull()
     // Brought into view at once, laid out first: the cursor on their first line (as a
-    // key's move brings it), else their heading while the releases are read.
+    // key's move brings it), else their heading while the releases are read, and their
+    // first line once they land (firstVersionsLine).
     column.forceLayout()
     frame.layoutContent()
+    versionsFrom = -1
     if (page.versions.lines.length > 0) frame.moveCursor(page.versions.lines[0].index)
-    else frame.showItem(versionsState.visible ? versionsState : versionsHeader)
+    else {
+      versionsFrom = frame.cursorActive ? frame.cursor : -1
+      frame.showItem(versionsState.visible ? versionsState : versionsHeader)
+    }
     return true
+  }
+
+  // The releases' answer for Versions that opened with no line (omad-8c50i.81): their
+  // first line takes the cursor, in view, if it is still on the line they opened from
+  // and this page is the one shown; then nothing waits, so a later read moves nothing.
+  // An answer with no line (a failed read, none listed) ends the wait too.
+  function firstVersionsLine() {
+    if (versionsFrom < 0) return
+    if (versionsFor === "" || page.versions.target !== versionsFor) {
+      versionsFrom = -1
+      return
+    }
+    if (page.versions.lines.length === 0) {
+      if (page.versions.state !== "reading") versionsFrom = -1
+      return
+    }
+    var from = versionsFrom
+    versionsFrom = -1
+    if (!frame || frame.current !== root || !frame.cursorActive || frame.cursor !== from) return
+    column.forceLayout()
+    frame.layoutContent()
+    frame.moveCursor(page.versions.lines[0].index)
   }
 
   // Install here: the client line's client, previewed as Search's install is. The ref is
@@ -577,8 +619,10 @@ Item {
     // where the older notes are (omad-8c50i.52), so it shows under the sentence too.
     Button {
       objectName: "notesLink"
-      visible: !!root.page.moreLink && (root.page.notes.length > 0 || root.page.state === "")
+      visible: root.moreShown
       text: root.page.moreLink || ""
+      // A button's label is its words; its tooltip names the key (omad-8c50i.84).
+      tooltipText: Model.withKey(root.page.moreLink || "", "more", "page")
       Accessible.role: Accessible.Link
       Accessible.name: text
       bordered: true

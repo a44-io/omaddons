@@ -109,6 +109,14 @@ Item {
       if (row && row.kind !== "failed" && row.kind !== "done") toggleNotes(row)
       return true
     }
+    // `m`: the open notes' page, More on {host} after them (omad-8c50i.84); notes closed,
+    // or no page, says so (UX-11).
+    if (name === "more") {
+      var notes = row && expanded === row.key ? Model.releaseNotes(svc ? svc.changelog : null, row, nowMs) : null
+      if (notes && notes.url !== "") openNotes(notes.url)
+      else if (frame) frame.keyNote = Model.keyNothing("more", "updates")
+      return true
+    }
     // A failed check's Check again.
     if (name === "check") {
       if (frame) frame.checkNow()
@@ -129,6 +137,13 @@ Item {
   // A client header's Update: that client's updates, as one preview.
   function updateClient(target) {
     return run(Model.groupUpdateRequest(target, scopeRows, statusTargets))
+  }
+
+  // A row's notes page in the browser, whose window would be under the panel: it closes
+  // (omad-8c50i.45). The click and `m` are one path. One line: the security scan wants
+  // the guard on the launch's own line.
+  function openNotes(url) {
+    if (Model.isSafeUrl(url)) { Quickshell.execDetached(["omarchy-launch-browser", url]); if (frame) frame.closePanel() }
   }
 
   function toggleNotes(row) {
@@ -452,14 +467,15 @@ Item {
             objectName: "notesLink"
             visible: !!entry.notes && entry.notes.url !== ""
             text: entry.notes ? entry.notes.link : ""
+            // A button's label is its words; its tooltip names the key (omad-8c50i.84).
+            tooltipText: entry.notes ? Model.withKey(entry.notes.link, "more", "updates") : ""
             Accessible.role: Accessible.Link
             Accessible.name: text
             bordered: true
             foreground: root.foreground
             fontFamily: root.fontFamily
             fontSize: Style.font.caption
-            // The browser's window would be under the panel: it closes (omad-8c50i.45).
-            onClicked: if (Model.isSafeUrl(entry.notes.url)) { Quickshell.execDetached(["omarchy-launch-browser", entry.notes.url]); if (root.frame) root.frame.closePanel() }
+            onClicked: root.openNotes(entry.notes.url)
           }
         }
       }

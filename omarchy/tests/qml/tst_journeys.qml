@@ -114,7 +114,8 @@ import "JourneyLog.js" as JourneyLog
 //      offers nothing on the 4.3.4 client, where `v` says there are no versions to choose.
 //   J13 What's new says what it has (omad-8c50i.52): Foo installed at its newest reads "No
 //      release is newer than the one installed.", then v2's own notes, then More on GitHub,
-//      whose click opens v2's release page; the note folds and shows all again; read as
+//      whose click, or `m` (omad-8c50i.84), opens v2's release page; the note folds and
+//      shows all again; read as
 //      when Foo was behind, the newer notes alone; BugGrabber's page from WowAce says its
 //      source has no release notes, with no link.
 //
@@ -412,6 +413,13 @@ TestCase {
     laidOut()
     mouseMove(item, item.width / 2 - 6, item.height / 2)
     mouseMove(item, item.width / 2, item.height / 2)
+  }
+
+  // Whether `item` shows whole in the frame's scrolled content.
+  function inView(item) {
+    var flick = child("contentFlick")
+    var at = item.mapToItem(flick, 0, 0)
+    return at.y >= 0 && at.y + item.height <= flick.height
   }
 
   // The wheel over the content (or over `scroller`, a sheet's body) until `item` shows
@@ -3474,6 +3482,13 @@ TestCase {
     log.compare(words(read.command), ["info", "--releases", "--", "gh:o/vuh"], "the releases read")
     settle(answers)
     waitFor(function() { return page.page.versions.open && page.page.versions.state === "" }, 2000, "its releases land")
+    // Their answer brought the cursor from Classic Era's line to the first release, past
+    // Retail's line, in view (omad-8c50i.81).
+    var first = page.page.versions.lines[0].index
+    waitFor(function() { return frame.cursor === first }, 2000, "the cursor on v2, the first release")
+    log.compare([frame.cursor, page.page.lines[frame.cursor].title], [first, "v2"], "the cursor on v2")
+    laidOut()
+    log.verify(inView(page.rowItem(first)), "v2 in view")
     log.compare(child("versionsHeader", page).title, "Versions on Classic Era", "Versions open on Classic Era")
     log.compare(page.page.versions.lines.map(function(l) {
       return [l.title, l.meta.split(" · ").slice(-1)[0], l.actions.map(function(a) { return a.text })]
@@ -3488,7 +3503,9 @@ TestCase {
       pointAt(v1)
       click(child("action_enter", v1))
     } else {
-      walkTo(page.page.versions.lines[1].index)
+      // One `j` from v2 (omad-8c50i.81).
+      key("j")
+      log.compare(frame.cursor, page.page.versions.lines[1].index, "one j reaches v1")
       key(Qt.Key_Return)
     }
     var preview = answerChange("install", "per-client-install-preview")
@@ -3622,21 +3639,19 @@ TestCase {
 
     log.step("More on GitHub: v2's page in the browser")
     var link = child("notesLink", page)
-    if (mouse) {
-      wheelTo(link)
-      var detached = Quickshell.detachedCommands.length
-      click(link)
-      log.compare(Quickshell.detachedCommands.slice(detached), [["omarchy-launch-browser", "https://github.com/o/foo/releases/tag/v2"]],
-        "the browser, on the release's page")
-      log.compare([closed, frame.opened], [1, false], "the panel closed for the browser")
-      reopen(answers)
-      log.compare([frame.topPage !== null, frame.current.page.name], [true, "Foo"], "Foo's page again")
-      page = frame.current
-    } else {
-      // The link has no key (omad-8c50i.42): the mouse pass clicks it.
-      log.verify(link.visible, "the link shows; the mouse pass proves its click")
-      log.note("no key opens More on GitHub; the by-mouse journeys click it")
-    }
+    // Its key, `m` (omad-8c50i.84), named in its tooltip; by keys it opens the link as
+    // the click does.
+    log.compare(link.tooltipText, "More on GitHub (m)", "its key in the tooltip")
+    if (mouse) wheelTo(link)
+    var detached = Quickshell.detachedCommands.length
+    if (mouse) click(link)
+    else key("m")
+    log.compare(Quickshell.detachedCommands.slice(detached), [["omarchy-launch-browser", "https://github.com/o/foo/releases/tag/v2"]],
+      "the browser, on the release's page")
+    log.compare([closed, frame.opened], [1, false], "the panel closed for the browser")
+    reopen(answers)
+    log.compare([frame.topPage !== null, frame.current.page.name], [true, "Foo"], "Foo's page again")
+    page = frame.current
     log.sees("Foo's page, its release page link")
 
     log.step("v2's note folds, then shows all again")
@@ -3687,7 +3702,7 @@ TestCase {
     shown = whatsNew(page)
     log.compare([shown.sentence, shown.notes, shown.link], ["Its source has no release notes.", [], ""],
       "why there are none, and no link")
-    log.compare(closed, mouse ? 1 : 0, "the panel stayed open after the browser")
+    log.compare(closed, 1, "the panel stayed open after the browser")
     log.sees("BugGrabber's page, What's new")
   }
 

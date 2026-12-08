@@ -2204,6 +2204,8 @@ describe("the key map", () => {
   // omad-8c50i.51: a page key with nothing to act on says KEYMAP's note for it (UX-11).
   test.each([
     ["web", "page", "No web page here"],
+    ["more", "page", "No release notes page here"],
+    ["more", "updates", "No release notes page here"],
     ["copy", "page", "Nothing to copy here"],
     ["versions", "page", "No versions to choose here"],
     ["install", "search", "Nothing to install here"],
@@ -2216,6 +2218,20 @@ describe("the key map", () => {
   test("y on a page says what an addon page's copy is for", () => {
     expect(M.keyRow("y", "page").label)
       .toBe("copy an error page's report, a problem page's command, or an addon page's source, which Search opens")
+  })
+
+  // omad-8c50i.84: `m` opens More on {host}, the release notes' page, on an addon page
+  // and on an Updates row whose notes are open; the link's tooltip names it.
+  test("m opens the release notes' page, on a page and on Updates", () => {
+    table([
+      ["page", M.keyRow("m", "page"), { action: "more", label: "an addon page: open its release notes' page, the More on link after What's new" }],
+      ["updates", M.keyRow("m", "updates"), { action: "more", label: "with its release notes open (e), open their page, the More on link after them" }],
+    ], (row) => ({ action: row.action, label: row.label }))
+    for (const context of ["page", "updates"]) {
+      expect([context, M.withKey("More on GitHub", "more", context)]).toEqual([context, "More on GitHub (m)"])
+    }
+    // Free elsewhere: no other context's lookup reads it.
+    expect(M.KEYMAP.filter((r) => r.keys.includes("m")).map((r) => r.context)).toEqual(["updates", "page"])
   })
 
   // The contexts whose rows one lookup reads together: no key may appear twice in one.
@@ -2448,7 +2464,7 @@ describe("the key map", () => {
     // No first-run card, so no section of its own anywhere (omad-8c50i.38).
     for (const v of M.VIEWS.concat(["page", "card"])) expect([v, titles(v).includes("First-run card")]).toEqual([v, false])
     const updates = M.helpSections("updates")[0]
-    expect(updates.rows.map((r) => r.hint)).toEqual(["Enter", "n", "u", "p", "e", "S", "/"])
+    expect(updates.rows.map((r) => r.hint)).toEqual(["Enter", "n", "u", "p", "e", "m", "S", "/"])
     expect(updates.rows[0]).toEqual({ hint: "Enter", label: "open the addon's page; with nothing managed, see what can be taken over" })
     // Every row of those contexts, once.
     const listed = M.helpSections("installed").flatMap((s) => s.rows).length
