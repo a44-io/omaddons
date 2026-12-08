@@ -4787,6 +4787,87 @@ fn backups_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// What a restore or an undo the panel asks for answers when it cannot be done
+/// (omad-8c50i.63), on a scene of its own so the restore scenes above stay as they are.
+/// Each fails `not_found` with the fix the CLI offers. `restore-addon-nothing` is
+/// !BugGrabber's restore, which the backup recorded with no settings on either side
+/// (fix `backup list -t retail -v`). `restore-gone` is a whole restore of a backup pruned
+/// since the panel read it (`details.prefix`). `undo-a-backup` and `undo-a-setting` undo
+/// a backup's transaction (fix `backup list`) and a setting's (fix `history`), as
+/// `undo <tx>`.
+#[cfg(test)]
+fn restore_failure_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    let (home, _wtf, id) = restore_scene(t);
+    let preview = |name: &str, slots: &[(&str, &str)]| support::preview_of(fill(t, name, slots));
+    let fix_of = |env: &Value| env["error"]["fix_argv"].clone();
+    let nothing = home.exec(&preview(
+        "restore_addon",
+        &[
+            ("target", "retail"),
+            ("addon", "!BugGrabber"),
+            ("backup", id.as_str()),
+        ],
+    ));
+    let nothing = write_fixture(dir, "restore-addon-nothing", &nothing, 3);
+    assert_eq!(nothing["error"]["code"], "not_found", "{nothing}");
+    assert_eq!(
+        fix_of(&nothing),
+        serde_json::json!(["omaddons", "backup", "list", "-t", "retail", "-v"]),
+        "{nothing}"
+    );
+    // A backup's transaction, then a setting's: `undo <tx>` of each.
+    let history = home.exec(&fill(t, "history", &[])).expect(0);
+    let backup_tx = history["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "backup")
+        .map(|e| e["tx"].as_str().unwrap().to_owned())
+        .unwrap();
+    let undo = |tx: &str| {
+        let mut argv = support::standard(true);
+        argv.extend(["undo".to_owned(), tx.to_owned()]);
+        support::preview_of(argv)
+    };
+    let backup = write_fixture(dir, "undo-a-backup", &home.exec(&undo(&backup_tx)), 3);
+    assert_eq!(backup["error"]["code"], "not_found", "{backup}");
+    assert_eq!(
+        fix_of(&backup),
+        serde_json::json!(["omaddons", "backup", "list"]),
+        "{backup}"
+    );
+    home.exec(&fill(t, "config_interval", &[("value", "6")]))
+        .expect(0);
+    let history = home.exec(&fill(t, "history", &[])).expect(0);
+    let setting_tx = history["data"]["entries"][0]["tx"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let setting = write_fixture(dir, "undo-a-setting", &home.exec(&undo(&setting_tx)), 3);
+    assert_eq!(setting["error"]["code"], "not_found", "{setting}");
+    assert_eq!(
+        fix_of(&setting),
+        serde_json::json!(["omaddons", "history"]),
+        "{setting}"
+    );
+    // The newest checkpoint is never pruned: a newer backup first, then the prune of
+    // the one the panel read, applied, and that backup's whole restore.
+    home.exec(&fill(t, "backup_target", &[("target", "retail")]))
+        .expect(0);
+    let whole = [("target", "retail"), ("backup", id.as_str())];
+    let prune = home.exec(&preview("prune_backup", &whole)).expect(0);
+    home.exec(&support::apply_of(&support::planned(&prune)))
+        .expect(0);
+    let gone = write_fixture(
+        dir,
+        "restore-gone",
+        &home.exec(&preview("restore", &whole)),
+        3,
+    );
+    assert_eq!(gone["error"]["code"], "not_found", "{gone}");
+    assert!(gone["error"]["details"]["prefix"].is_string(), "{gone}");
+}
+
 /// The restore chooser's scene (omad-8c50i.62) on one home of two clients: Retail as
 /// [`restore_scene`] leaves it, and Classic Era, whose `WTF/` holds only `Config.wtf` (the
 /// game's own settings and no addon's: the owner's finding 12), backed up too. Status,
@@ -6627,6 +6708,7 @@ fn write_widget_fixtures() {
     errors_fixtures(&dir, &t);
     error_link_fixtures(&dir, &t);
     backups_fixtures(&dir, &t);
+    restore_failure_fixtures(&dir, &t);
     chooser_fixtures(&dir, &t);
     history_fixtures(&dir, &t);
     plans_fixtures(&dir, &t);
