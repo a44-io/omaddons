@@ -6,6 +6,9 @@
 //! holds even when parsing fails (vision §5.9, D17). Each command bead adds its own
 //! subcommand (DEC-1).
 
+// The command line is outside input: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -1885,7 +1888,7 @@ pub fn fix_argv_with_value(argv: &[String], flag: &str, new: &str) -> Option<Vec
         .position(|a| a == flag || a.starts_with(&inline))?
         + 1;
     let mut argv = argv.to_vec();
-    let (slot, value) = if argv[position] == flag {
+    let (slot, value) = if argv.get(position).is_some_and(|a| a == flag) {
         (position + 1, new.to_owned())
     } else {
         (position, format!("{inline}{new}"))
@@ -2033,7 +2036,7 @@ fn swapped_neighbours(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let differ: Vec<usize> = (0..a.len()).filter(|&i| a.get(i) != b.get(i)).collect();
     a.len() == b.len()
-        && matches!(differ.as_slice(), [i, j] if *j == i + 1 && a[*i] == b[*j] && a[*j] == b[*i])
+        && matches!(differ.as_slice(), [i, j] if *j == i + 1 && a.get(*i) == b.get(*j) && a.get(*j) == b.get(*i))
 }
 
 /// Edit distance over chars.

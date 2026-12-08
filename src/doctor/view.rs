@@ -6,6 +6,10 @@
 //! layer built from an unavailable one is unavailable too, with that one as its cause.
 //! Nothing here writes, the discovery cache included.
 
+// The doctor reads state and config that may be damaged: no index or slice here may
+// panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read};
@@ -625,11 +629,16 @@ impl DoctorView {
             // `Config::parse` names are kept.
             Err(err) => {
                 let number = |name: &str| {
-                    err.details[name]
-                        .as_u64()
+                    err.details
+                        .get(name)
+                        .and_then(serde_json::Value::as_u64)
                         .and_then(|n| u32::try_from(n).ok())
                 };
-                let key = err.details["toml_key"].as_str().map(str::to_owned);
+                let key = err
+                    .details
+                    .get("toml_key")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
                 let reason = if key.is_some() {
                     FailureReason::InvalidValue
                 } else {
@@ -958,7 +967,11 @@ impl DoctorView {
     /// path is the error's (`details.path`), and `file` names it in titles (its file name
     /// when `None`). The error's message never reaches a finding.
     fn fail_error<T>(&self, layer: Layer, err: &Error, file: Option<&str>) -> LayerState<T> {
-        let path = err.details["path"].as_str().map(PathBuf::from);
+        let path = err
+            .details
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(PathBuf::from);
         let file = file.map_or_else(
             || {
                 path.as_deref()
@@ -978,7 +991,7 @@ impl DoctorView {
         match (err.code, path.as_deref()) {
             (ErrorCode::StateTooNew, Some(path)) => {
                 let evidence = Evidence {
-                    observed: err.details["schema_version"].as_str().map(str::to_owned),
+                    observed: schema_version_of(err),
                     ..Evidence::default()
                 };
                 self.fail(
@@ -1036,7 +1049,7 @@ impl DoctorView {
             }
             Err(err) if err.code == ErrorCode::StateTooNew => {
                 let evidence = Evidence {
-                    observed: err.details["schema_version"].as_str().map(str::to_owned),
+                    observed: schema_version_of(&err),
                     expected: Some(T::CURRENT.to_string()),
                     ..Evidence::default()
                 };
@@ -1695,6 +1708,14 @@ fn record_keys(
         keys.extend(key);
     }
     Ok(keys)
+}
+
+/// The `schema_version` a `state_too_new` error found, none when it names none.
+fn schema_version_of(err: &Error) -> Option<String> {
+    err.details
+        .get("schema_version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
 }
 
 /// `key`'s record as the Records layer reads it, for a command to seed the layer with
