@@ -138,6 +138,30 @@ TestCase {
     return found
   }
 
+  // The card a folder with no client leaves (omad-8c50i.77): its title and sentence, and
+  // no button. The CLI's fix, `omaddons targets`, lists clients in a terminal and the panel
+  // shows that list nowhere, so it is no button; Copy command still copies it, and nothing
+  // runs it.
+  function noClientCard(where) {
+    tryVerify(function() { return child("errorCard").visible }, 1000, where + ": the failure card shows")
+    compare([child("errorTitle").text, child("errorSentence").text], ["No game client in that folder",
+      "Choose the folder the game is installed in: the one with Wow.exe and Interface beside it, or the Battle.net folder."], where)
+    compare(JSON.stringify(service.lastError.fixes.map(function(f) { return [f.command, f.hidden === true] })),
+      JSON.stringify([["omaddons targets", true]]), where + ": the CLI's fix, no button")
+    var fix = findChild(frame, "fix_0")
+    verify(fix === null || !fix.visible, where + ": no Try the fix")
+    verify(findChild(frame, "errorButton_settings") === null || !findChild(frame, "errorButton_settings").visible, where + ": no button of its words")
+    var before = ProcessRegistry.launches.length
+    child("copyFixCommand").clicked()
+    var copies = ProcessRegistry.launches.slice(before).filter(function(l) { return l.command[0] === "wl-copy" })
+    compare(copies.length, 1, where + ": one wl-copy")
+    tryVerify(function() { return copies[0].process.stdinClosed }, 1000, where + ": its standard input closed")
+    compare(copies[0].process.written, "omaddons targets", where + ": Copy command copies the CLI's fix")
+    copies[0].process.exit(0)
+    tryCompare(child("errorCopied"), "text", Model.copy("card.copied"), 1000)
+    compare(ProcessRegistry.launches.slice(before).filter(function(l) { return l.command[1] === "--json" }).length, 0, where + ": nothing runs")
+  }
+
   // The view's welcome notice, or null.
   function welcome() {
     var item = frame.currentView
@@ -281,6 +305,7 @@ TestCase {
     compare(note.text, "", "no longer adding")
     verify(frame.topPage !== null, "still on the page")
     settle(scene("status-none"))
+    noClientCard("the welcome card's page")
     // A file manager's copied location is the folder (omad-8c50i.55): the home's pserver,
     // percent-encoded. The client is added, the scan lists it, the page goes back.
     field.text = "file://" + encodeURI(Quickshell.env("HOME") + "/pserver")
@@ -349,6 +374,9 @@ TestCase {
     field = child("settingEdit", child("setting_add", sheet))
     compare(field.text, "/srv/empty", "and keeps the path")
     tryVerify(function() { return field.activeFocus }, 1000, "and the keys")
+    // The card under the sheet, as the player finds it once the sheet closes.
+    noClientCard("Settings' row")
+    verify(field.activeFocus, "the box keeps the keys")
     // The private server's folder.
     field.text = "~/pserver"
     keyClick(Qt.Key_Return)

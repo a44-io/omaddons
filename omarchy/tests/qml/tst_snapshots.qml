@@ -892,6 +892,37 @@ TestCase {
     shoot("first-run-add-client")
   }
 
+  // The same page after a folder with no client (omad-8c50i.77), as the binary answers it:
+  // the card's title and sentence, no fix button (the CLI's `omaddons targets` lists
+  // clients in a terminal, which the panel shows nowhere), and Copy command.
+  function noClientThere() {
+    var scene = { "status": the("status-none"), "list": { "text": ok("list", { "targets": [] }) },
+      "errors": { "text": ok("errors", { "targets": [] }) }, "backups": { "text": ok("backup list", { "targets": [] }) },
+      "targets": the("targets-add-none", 3) }
+    open(scene, "updates")
+    verify(frame.stateAction("add"), "the page opens")
+    findChild(frame.current, "pathField").text = "/srv/empty folder"
+    frame.current.add()
+    settle(scene)
+    tryVerify(function() { return findChild(frame, "errorCard").visible }, 2000, "the failure card shows")
+    compare(findChild(frame, "errorTitle").text, "No game client in that folder")
+    verify(findChild(frame, "errorSentence").visible)
+    var fix = findChild(frame, "fix_0")
+    verify(fix === null || !fix.visible, "no Try the fix")
+    verify(findChild(frame, "copyFixCommand").visible)
+  }
+
+  function test_first_run_add_client_no_client_there() {
+    noClientThere()
+    shoot("first-run-no-client-there")
+  }
+
+  function test_first_run_add_client_no_client_there_400() {
+    panelWidth = 400
+    noClientThere()
+    shoot("first-run-no-client-there-400")
+  }
+
   // ---------------------------------------------------------------- Updates
 
   function test_updates_loading() {

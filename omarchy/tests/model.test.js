@@ -2847,6 +2847,51 @@ describe("a fix named for what it does", () => {
     expect(M.fixButtonsBesideSearch(failure(["omaddons", "history"]), all).map((f) => [f.label, f.go])).toEqual([["Open History", view("history")]])
   })
 
+  // omad-8c50i.77: a folder with no client fails target_not_found with the CLI's hint for a
+  // terminal, `omaddons targets`. The panel shows that list nowhere, so the card draws no
+  // button for it; Copy command still copies it. The rule is the fix's shape, never the
+  // failure's code: a read with no place is no button, and a change with no words of its
+  // own still is one.
+  test("a fix the panel shows nowhere draws no button; a change with no words still does", () => {
+    expect(M.fixButtons(fixture("targets-add-none"), []).map((f) => [f.command, f.hidden === true, f.runnable]))
+      .toEqual([["omaddons targets", true, true]])
+    const failure = (fix, alternatives) => ({ ok: false, error: { code: "not_found", message: "m", fix: fix.join(" "), fix_argv: fix,
+      alternatives: alternatives || [] } })
+    // A fix's button, or null for none; as an alternative beside an update when `alternative`.
+    const shown = (words, alternative) => {
+      const argv = ["omaddons"].concat(words)
+      const fixes = alternative
+        ? M.fixButtons(failure(["omaddons", "update", "-t", "retail", "--", "Bar"], [{ display: argv.join(" "), argv: argv }]), targets)
+        : M.fixButtons(failure(argv), targets)
+      const f = fixes[alternative ? 1 : 0]
+      expect([words, f.command]).toEqual([words, argv.join(" ")])
+      return f.hidden === true ? null : f.label
+    }
+    const rows = [
+      // Reads the panel shows nowhere.
+      [["targets"], null, null],
+      [["targets", "-v"], null, null],
+      [["help", "install"], null, null],
+      [["info", "-t", "retail", "--", "Foo"], null, null],
+      // Reads with words of their own: the panel's way, or their own flow (omad-8c50i.63).
+      [["status"], "Refresh", "Refresh"],
+      [["list", "-t", "retail"], "Show Retail's addons", "Show Retail's addons"],
+      [["outdated"], "Check for updates", "Check for updates"],
+      [["search", "Foo"], "Search for Foo", "Search for Foo"],
+      [["doctor", "explain", "fm-state-corrupt"], "Explain", "Explain"],
+      // Changes with words.
+      [["update", "-t", "retail", "--", "Foo"], "Update Foo", "Update Foo"],
+      [["install", "-t", "retail", "--", "gh:o/foo"], "Install foo", "Install foo"],
+      [["install", "--reinstall", "-t", "retail", "--", "Foo"], "Repair Foo", "Repair Foo"],
+      [["undo"], "Undo", "Undo"],
+      [["adopt", "-t", "retail"], "Take over Retail's addons", "Take over Retail's addons"],
+      // A change with no words of its own.
+      [["config", "set", "default_channel", "--", "beta"], "Try the fix", "Try another way"],
+      [["pin", "-t", "retail", "--", "Foo"], "Try the fix", "Try another way"],
+    ]
+    for (const [words, fix, alternative] of rows) expect([words, shown(words, false), shown(words, true)]).toEqual([words, fix, alternative])
+  })
+
   // Every read the CLI's paths hold, offered bare as a fix, decided: the panel's way to it,
   // its own flow (Explain, Search for it), or no button. A new read path fails here until
   // it is decided.

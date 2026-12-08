@@ -1972,6 +1972,15 @@ TestCase {
 
   // ---- J18 a restore the backup can't do (omad-8c50i.63)
 
+  // A failure card whose CLI fix only reads what the panel shows nowhere (omad-8c50i.77):
+  // no fix button, Copy command still there.
+  function noFixButton(label) {
+    var fix = findChild(frame, "fix_0")
+    log.verify(fix === null || !fix.visible, label + ": no Try the fix")
+    log.compare(service.lastError.fixes.filter(function(f) { return f.hidden !== true }).length, 0, label + ": no fix to run")
+    log.verify(child("copyFixCommand").visible, label + ": Copy command keeps the CLI's command")
+  }
+
   // The failure card as the player sees it: its title, and each fix button's words.
   function cardSeen() {
     waitFor(function() { return !!service.lastError && child("errorCard").visible }, 2000, "the failure card shows")
@@ -2368,6 +2377,7 @@ TestCase {
     settle(quiet("status-none"))
     log.compare(child("errorTitle").text, "No game client in that folder", "the failure card's title")
     log.verify(child("errorCard").visible, "the failure card shows over the page")
+    noFixButton("the card")
     log.compare(child("addClientNote", page).text, "", "the note no longer says Adding…")
     log.verify(frame.topPage !== null, "still on the page")
     log.sees("the failure card over the page")
@@ -3238,6 +3248,9 @@ TestCase {
     log.compare(child("alertGlyph", settingLine(settings, "add")).text.codePointAt(0), 0xF0028, "beside the alert glyph")
     log.compare([settings.editing, addBox(settings).text], ["add", pasted], "the box keeps what was pasted")
     noCommandLine(noClient)
+    // The card under the sheet, as the player finds it once the sheet closes.
+    log.compare(child("errorTitle").text, "No game client in that folder", "the card under the sheet")
+    noFixButton("the card under the sheet")
     waitFor(function() { return inSettingsView(settings, child("setting_add", settings)) }, 2000, "the row still in view")
     log.sees("no client in that folder")
 
