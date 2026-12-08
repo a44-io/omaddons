@@ -902,8 +902,8 @@ TestCase {
     var applied = answerChange("apply", "plan-install-one-retail-apply")
     log.compare(words(applied.command), ["apply", planOf("plan-install-one-retail")], "Retail's plan")
     settle(answers)
-    // A one-client change's result counts what it did (Model.resultLine's result.changed).
-    log.compare(resultLine(), "Installed 1 addon", "the result")
+    // One addon on one client: the result names both (omad-sm4a4, result.changed.one).
+    log.compare(resultLine(), "Installed Bar on Retail", "the result")
     log.sees("the result")
   }
 
@@ -1895,7 +1895,7 @@ TestCase {
     confirmSheet(mouse)
     var applied = answerChange("apply", "plan-install-one-retail-apply")
     log.compare(words(applied.command), ["apply", planOf("plan-install-one-retail")], "Retail's plan")
-    log.compare(resultLine(), "Installed 1 addon", "the toast")
+    log.compare(resultLine(), "Installed Bar on Retail", "the toast")
     log.sees("the toast")
 
     log.step("the panel reads again what it shows, still on Bar's page over Search")

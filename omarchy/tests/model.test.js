@@ -5331,6 +5331,50 @@ describe("the other reducers", () => {
     expect(M.resultLine(read)).toBe("Done")
   })
 
+  // omad-sm4a4: a change of one addon on one client names both, as the activity line and
+  // the plan sheet do ("from" for a removal, as its sheet asks); every other count, a
+  // partial failure and a command outside the five keep today's lines word for word.
+  test("a change of one addon on one client names the addon and the client; any other count keeps its line", () => {
+    const status = M.reduceStatus(fixture("status-updates"), NOW).targets
+    const clone = (x) => JSON.parse(JSON.stringify(x))
+    // Bar installed on Retail, as the binary's apply says it.
+    const bar = () => clone(M.applyResult(fixture("plan-install-one-retail-apply")))
+    const as = (command, state) => { const v = bar(); v.command = command; v.data.items[0].status = state; return v }
+    const reloading = (word) => { const v = bar(); v.data.reload_required = word; return v }
+    const nameless = bar()
+    nameless.data.items[0].name = ""
+    const partial = bar()
+    partial.data.items.push({ request: "gh:o/qux", ref: "gh:o/qux", name: "Qux", status: "failed",
+      error: { code: "network", message: "the source did not answer" } })
+    const twoClients = clone(fixture("update"))
+    twoClients.data.targets.forEach((t) => { t.items = t.items.slice(0, 1) })
+    const twoAddons = clone(fixture("update"))
+    twoAddons.data.targets = twoAddons.data.targets.slice(0, 1)
+    const rows = [
+      ["install", bar(), "Installed Bar on Retail"],
+      ["update", M.applyResult(fixture("plan-update-routine-apply")), "Updated Foo on Retail"],
+      ["remove", M.applyResult(fixture("plan-remove-apply")), "Removed Bar from Retail"],
+      ["pin", as("pin", "pinned"), "Pinned Bar on Retail"],
+      ["unpin", as("unpin", "unpinned"), "Unpinned Bar on Retail"],
+      ["another client", M.applyResult(fixture("any-flavor-apply")), "Installed Baz on Classic Era"],
+      ["a reload after it", reloading("reload"), "Installed Bar on Retail · /reload in game"],
+      ["a restart after it", reloading("restart"), "Installed Bar on Retail · restart the game"],
+      // Today's lines.
+      ["an item with no name", nameless, "Installed 1 addon"],
+      ["Qux with its dependency LibFoo", M.applyResult(fixture("plan-install-two-retail-apply")), "Installed 2 addons"],
+      ["two addons on one client", twoAddons, "Updated 2 addons"],
+      ["one addon on each of two clients", twoClients, "Updated 2 addons on 2 clients"],
+      ["one installed, one failed", partial, "Installed 1 of 2; Qux: Couldn't connect"],
+      ["a take-over", M.applyResult(fixture("adopt-apply")), "Done: 2 addons"],
+    ]
+    for (const [name, env, line] of rows) {
+      expect([name, M.resultLine(env, null, status)]).toEqual([name, line])
+      expect([name, /omaddons |gh:|wowi:|wowace:/.test(M.resultLine(env, null, status))]).toEqual([name, false])
+    }
+    // A client no status read names: its id, as every other result line says it.
+    expect(M.resultLine(bar())).toBe("Installed Bar on retail")
+  })
+
   test("an undo and a dismissal say what they did, never \"0 addons\"", () => {
     // Clients by player name from status' targets (omad-8c50i.22); the kind in the undo
     // sheet's words.
@@ -6781,7 +6825,8 @@ describe("plans from the binary", () => {
 
   test("the apply's result reads as the update's", () => {
     const view = M.applyResult(fixture("plan-update-routine-apply"))
-    expect(["plan-update-routine-apply", M.resultLine(view)]).toEqual(["plan-update-routine-apply", "Updated 1 addon"])
+    // One addon on one client, named (omad-sm4a4); with no status read, by its client's id.
+    expect(["plan-update-routine-apply", M.resultLine(view)]).toEqual(["plan-update-routine-apply", "Updated Foo on retail"])
     expect(["plan-update-routine-apply", view.commands.some((c) => c.action === "undo" || c.action === "undo_run")])
       .toEqual(["plan-update-routine-apply", true])
     expect(M.resultLine(M.applyResult(fixture("plan-update-all-apply")))).toBe("Updated 3 addons on 2 clients")
@@ -6879,7 +6924,7 @@ describe("plans from the binary", () => {
     expect([named.sheet.title, named.sheet.lead, named.sheet.items.map((i) => [i.header, i.text]), named.sheet.confirmLabel]).toEqual([
       "Undo updating 2 addons?", "This takes Bar and Foo on era and retail back to the versions they had before the update.",
       [["era", "Bar v2 → v1"], ["", "Foo v2 → v1"], ["retail", "Bar v2 → v1"]], "Take 2 addons back"])
-    expect(["plan-remove-apply", M.resultLine(M.applyResult(fixture("plan-remove-apply")))]).toEqual(["plan-remove-apply", "Removed 1 addon"])
+    expect(["plan-remove-apply", M.resultLine(M.applyResult(fixture("plan-remove-apply")))]).toEqual(["plan-remove-apply", "Removed Bar from retail"])
     expect(["plan-undo-apply", M.resultLine(M.applyResult(fixture("plan-undo-apply"))).indexOf("Undid the update on") === 0])
       .toEqual(["plan-undo-apply", true])
   })

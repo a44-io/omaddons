@@ -3818,6 +3818,20 @@ function fixLabel(action, targets, alternative) {
   return fallback
 }
 
+// The one addon a change changed, on its client (omad-sm4a4): "Installed Bar on Retail",
+// "Removed Bar from Retail", as the activity line and the plan sheet name them. The
+// client by its player name, else its id, as the other result lines say it; "" for a
+// command outside RESULT_VERBS, or an item or a client with no name.
+function oneChangeLine(command, verb, only, known) {
+  if (!RESULT_VERBS[command] || !only) return ""
+  var addon = str(only.item && only.item.name)
+  var t = only.result && only.result.target && typeof only.result.target === "object" ? only.result.target : {}
+  var client = str(t.id) || str(t.key) ? sheetClient(known, str(t.id), str(t.key)) : ""
+  if (addon === "" || client === "") return ""
+  return copy(command === "remove" ? "result.changed.one.remove" : "result.changed.one",
+    { "verb": verb, "addon": addon, "client": client })
+}
+
 // `asked` is what the request named, for what a failure acted on (errorWords):
 // `{argv, target, addon, ref}`, as Model.askedOf gives it. `history` (reduceHistory's, or
 // null) tells the undo of a redo from a redo.
@@ -3838,11 +3852,17 @@ function resultLine(env, context, targets, asked, history) {
   // Whether the result reports items at all: a read run from a fix (`list -v`) has none,
   // and is "Done", never "Done: 0 addons".
   var reportsItems = false
+  // The last item changed and its client's result: the one, when only one changed.
+  var only = null
   for (var i = 0; i < targets.length; i++) {
     var items = targets[i] && Array.isArray(targets[i].items) ? targets[i].items : []
     if (targets[i] && Array.isArray(targets[i].items)) reportsItems = true
     var before = changed
-    for (var j = 0; j < items.length; j++) if (isChange(items[j])) changed++
+    for (var j = 0; j < items.length; j++) {
+      if (!isChange(items[j])) continue
+      changed++
+      only = { "item": items[j], "result": targets[i] }
+    }
     if (changed > before) touched++
   }
   var verb = RESULT_VERBS[env.command] || "Done:"
@@ -3852,6 +3872,8 @@ function resultLine(env, context, targets, asked, history) {
   var line = own ? own
     : !reportsItems && failed.length === 0 && !RESULT_VERBS[env.command] ? copy("result.done")
     : changed === 0 && failed.length === 0 && env.command === "update" ? copy("result.up_to_date")
+    : failed.length === 0 && changed === 1 && oneChangeLine(env.command, verb, only, ctx.targets) !== ""
+      ? oneChangeLine(env.command, verb, only, ctx.targets)
     : failed.length === 0 ? copy(touched > 1 ? "result.changed.clients" : "result.changed",
       { "verb": verb, "addons": plural(changed, "addon"), "clients": plural(touched, "client") })
     : andMore(changed > 0 ? copy("result.changed.failed", { "verb": verb, "n": changed, "total": changed + failed.length, "failure": failure })

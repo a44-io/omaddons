@@ -669,6 +669,9 @@ var COPY = {
   "result.up_to_date": "Everything was up to date",
   "result.changed": "{verb} {addons}",
   "result.changed.clients": "{verb} {addons} on {clients}",
+  // One addon on one client (omad-sm4a4); a removal says "from", as its plan sheet asks.
+  "result.changed.one": "{verb} {addon} on {client}",
+  "result.changed.one.remove": "{verb} {addon} from {client}",
   "result.changed.failed": "{verb} {n} of {total}; {failure}",
   "result.item_failed": "{addon} failed: {why}",
   "result.backups_pruned": { "one": "Deleted 1 backup", "other": "Deleted {n} backups" },

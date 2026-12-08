@@ -158,7 +158,8 @@ TestCase {
     verify(apply.command.indexOf("--dry-run") === -1 && apply.command.indexOf("--if-match") === -1)
     var statuses = runs("status").length
     answer(apply, "plan-update-routine-apply")
-    compare(service.lastResult.line, "Updated 1 addon")
+    // One addon on one client, named (omad-sm4a4); this scene's status gives no player names.
+    compare(service.lastResult.line, "Updated Foo on retail")
     compare(runs("status").length, statuses + 1, "the result refreshes the bar")
   }
 
@@ -403,7 +404,7 @@ TestCase {
     var apply = lastRun("apply")
     compare(words(apply.command), ["apply", planIdOf("plan-remove")], launchLog())
     answer(apply, "plan-remove-apply")
-    compare(service.lastResult.line, "Removed 1 addon")
+    compare(service.lastResult.line, "Removed Bar from retail")
   }
 
   // A refused `apply` of a change, as the binary writes one (exit 4 for game_running).
@@ -842,7 +843,7 @@ TestCase {
   function test_a_change_that_ends_with_every_panel_closed_says_so() {
     var said = removeBarUnseen()
     compare(said.length, 1, JSON.stringify(Quickshell.detachedCommands))
-    compare(said[0].slice(7, 9), ["omaddons", "Removed 1 addon"])
+    compare(said[0].slice(7, 9), ["omaddons", "Removed Bar from retail"])
   }
 
   // The binary setting changed while the first client's plan ran: the old binary's
@@ -859,7 +860,7 @@ TestCase {
     compare(runs("apply").length, 1, "era's plan never runs: " + launchLog())
     var said = removeBarUnseen()
     compare(said.length, 1, "the later result is said: " + JSON.stringify(Quickshell.detachedCommands))
-    compare(said[0].slice(7, 9), ["omaddons", "Removed 1 addon"])
+    compare(said[0].slice(7, 9), ["omaddons", "Removed Bar from Retail"])
   }
 
   // ---- a plan sheet, or a preview's failure, that nobody sees (omad-26vbb)
@@ -888,7 +889,7 @@ TestCase {
     Quickshell.resetDetachedCommands()
     compare(service.confirmYes(), "")
     answer(lastRun("apply"), "plan-remove-apply")
-    compare(toasts().map(function(t) { return t[8] }), ["Removed 1 addon"])
+    compare(toasts().map(function(t) { return t[8] }), ["Removed Bar from retail"])
   }
 
   // With a panel open the sheet is in front of the player: no notification.
