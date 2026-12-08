@@ -17,11 +17,11 @@
 <tr>
 <td valign="top" width="50%">
 <img src="docs/widget-updates.png" alt="The omaddons bar widget's panel on its Updates view: DBM and Dominos updates waiting on WoW: Forever, each from its installed version to the new one, with an Update WoW: Forever button">
-<img src="docs/widget-settings.png" alt="The widget's Settings sheet: panel width, refresh, update and notification options, the omaddons binary, omaddons' channel, automatic backups and how long automatic updates wait, the clients, and GitHub access">
+<img src="docs/widget-settings.png" alt="The widget's Settings sheet: panel width, refresh, update and notification options, the omaddons binary, omaddons' channel, automatic backups and how long automatic updates wait, the clients with Scan for clients and Add a client by its folder, the GitHub token with the gh login and a token set in a terminal, and config.toml">
 </td>
 <td valign="top" width="50%">
 <img src="docs/widget-search.png" alt="The Search view for WoW: Forever: the built-in catalog of well-known addons, each saying it works on WoW: Forever and where it comes from, with Install on the hovered row">
-<img src="docs/widget-backups.png" alt="The Backups view for WoW: Forever: automatic backups on, 14 WTF backups made by hand, after play, and before a change or a restore, each with its file count and size">
+<img src="docs/widget-backups.png" alt="The Backups view for WoW: Forever: automatic backups on, 18 WTF backups made by hand, after play, and before a change or a restore, each with its file count and size">
 </td>
 </tr>
 </table>
