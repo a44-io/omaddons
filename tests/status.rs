@@ -1338,6 +1338,83 @@ mod last_change {
         );
     }
 
+    /// omad-8c50i.83: an install, its undo, the redo (the undo's undo) and the redo's
+    /// undo each name the install as `original`, and say whether reverting them redoes it,
+    /// in undo's `reverted` and in status' `last_change` from the whole history and from
+    /// the projection alike. With the install's line gone from the history, both are null.
+    #[test]
+    fn a_chain_of_undos_names_its_original_and_whether_undo_redoes_it() {
+        let home = Home::new(&["wow"]);
+        let bar = home.env.root().join("Bar");
+        fs::create_dir_all(&bar).unwrap();
+        fs::write(bar.join("Bar.toc"), toc("120105", &[])).unwrap();
+        let path = bar.display().to_string();
+        let installed = home.run(&["install", &path]).expect(0);
+        let install_tx = installed["data"]["tx"].as_str().unwrap().to_owned();
+        let original = json!({"tx": install_tx, "kind": "install"});
+        // (last_change.kind, its redo) after each step: an undo now would redo the
+        // install after its undo and after the redo's undo.
+        let check = |step: &str, kind: &str, redo: bool| {
+            let (change, state) = last(&home, &[]);
+            assert_eq!(state, "ok", "{step}");
+            assert_eq!(
+                (&change["kind"], &change["original"], &change["redo"]),
+                (&json!(kind), &original, &json!(redo)),
+                "{step}: {change}"
+            );
+            assert_eq!(
+                last(&home, &["--cached"]),
+                (change, json!("ok")),
+                "{step}: the projection answers what the whole history does"
+            );
+        };
+        check("the install", "install", false);
+
+        // (step, what reverting it does: undo's `reverted.redo`)
+        for (step, redo) in [
+            ("its undo", false),
+            ("the redo", true),
+            ("the redo's undo", false),
+        ] {
+            let preview = home.run(&["undo", "--dry-run"]).expect(0);
+            let undone = home.run(&["undo"]).expect(0);
+            for (how, envelope) in [("previewed", &preview), ("done", &undone)] {
+                let reverted = &envelope["data"]["reverted"];
+                assert_eq!(
+                    (&reverted["original"], &reverted["redo"]),
+                    (&original, &json!(redo)),
+                    "{step}, {how}: {reverted}"
+                );
+            }
+            check(step, "undo", !redo);
+        }
+
+        // The install's line lost from the history (written around omaddons): nothing known.
+        let history = history(&home);
+        let text = fs::read_to_string(&history).unwrap();
+        let kept: String = text
+            .lines()
+            .filter(|line| !line.contains(&format!("\"tx\":\"{install_tx}\"")))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_eq!(kept.lines().count(), text.lines().count() - 1);
+        fs::write(&history, kept).unwrap();
+        let (change, state) = last(&home, &[]);
+        assert_eq!(state, "ok");
+        assert_eq!(
+            (&change["kind"], &change["original"], &change["redo"]),
+            (&json!("undo"), &Value::Null, &Value::Null),
+            "{change}"
+        );
+        let preview = home.run(&["undo", "--dry-run"]).expect(0);
+        let reverted = &preview["data"]["reverted"];
+        assert_eq!(
+            (&reverted["original"], &reverted["redo"]),
+            (&Value::Null, &Value::Null),
+            "{reverted}"
+        );
+    }
+
     #[test]
     fn a_projection_deleted_corrupt_or_bypassed_is_unknown_until_the_next_change() {
         let home = behind_on_two();

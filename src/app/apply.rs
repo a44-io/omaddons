@@ -1266,6 +1266,8 @@ mod tests {
                 actor: Actor::Agent,
                 argv: vec!["omaddons".into(), "install".into()],
                 reason: None,
+                original: None,
+                redo: None,
             },
             tx: transactions.iter().find_map(|t| t.tx),
             folders: Default::default(),

@@ -1051,6 +1051,84 @@ pub(crate) fn line_ids(line: &str) -> Option<LineIds> {
     })
 }
 
+/// The change a chain of undos starts from (omad-8c50i.83): its transaction and kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct OriginalChange {
+    pub tx: TxId,
+    pub kind: TxKind,
+}
+
+/// Where a transaction's chain of undos leads: what reverting it would do again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChainEnd {
+    /// The change at the chain's end: the transaction itself when it is no undo. `None`
+    /// when the history no longer holds a line of the chain.
+    pub original: Option<OriginalChange>,
+    /// Whether reverting the transaction redoes `original`: true when the chain holds an
+    /// odd number of undo lines. `None` with `original`, never a guess.
+    pub redo: Option<bool>,
+}
+
+/// One link of a chain: a transaction's kind and what it reverts.
+pub type Link = (TxKind, Option<TxId>);
+
+/// Follows `reverts` from the transaction `tx` (`kind`, reverting `reverts`) through the
+/// lines `find` gives, at most `bound` undo lines (the history's own length), to the
+/// change at the chain's end. An undo of an undo redoes the change; an undo of that undoes
+/// it again. A line `find` does not hold, or a chain longer than `bound`, ends the walk
+/// with nothing known.
+pub fn chain_end(
+    tx: TxId,
+    (kind, reverts): Link,
+    mut find: impl FnMut(TxId) -> Option<Link>,
+    bound: usize,
+) -> ChainEnd {
+    let (mut tx, mut kind, mut reverts) = (tx, kind, reverts);
+    let mut undos = 0_usize;
+    while kind == TxKind::Undo {
+        undos += 1;
+        let Some(next) = reverts.filter(|_| undos <= bound) else {
+            return ChainEnd::default();
+        };
+        let Some((next_kind, next_reverts)) = find(next) else {
+            return ChainEnd::default();
+        };
+        (tx, kind, reverts) = (next, next_kind, next_reverts);
+    }
+    ChainEnd {
+        original: Some(OriginalChange { tx, kind }),
+        redo: Some(undos % 2 == 1),
+    }
+}
+
+/// [`chain_end`] of `entry` over `entries` (the whole history, as read).
+pub fn chain_in(entries: &[HistoryEntry], entry: &HistoryEntry) -> ChainEnd {
+    let find = |tx: TxId| {
+        entries
+            .iter()
+            .rfind(|e| e.tx == tx)
+            .map(|e| (e.kind, e.reverts))
+    };
+    chain_end(entry.tx, (entry.kind, entry.reverts), find, entries.len())
+}
+
+/// The fields of a line [`line_link`] reads; its ops are skipped.
+#[derive(Deserialize)]
+struct LinkFields {
+    #[serde(default)]
+    tx: Option<TxId>,
+    kind: TxKind,
+    #[serde(default)]
+    reverts: Option<TxId>,
+}
+
+/// One complete line's transaction and its [`Link`], salvaged like [`read_line`] does;
+/// `None` for a line with no transaction (a settings change) or that does not read.
+pub(crate) fn line_link(line: &str) -> Option<(TxId, Link)> {
+    let fields = salvaged::<LinkFields>(line)?;
+    Some((fields.tx?, (fields.kind, fields.reverts)))
+}
+
 /// The fields of a line [`skill_dir_of`] reads.
 #[derive(Deserialize)]
 struct SkillFields {
@@ -1595,6 +1673,81 @@ mod tests {
             repairs: Vec::new(),
             transitions: Vec::new(),
         }
+    }
+
+    /// An install, its undo, the redo (the undo's undo), and the redo's undo; each undo
+    /// reverting the line before it.
+    fn chain() -> Vec<HistoryEntry> {
+        let at = "2026-10-21T18:00:00Z";
+        let mut lines = vec![entry(1, Actor::Human, TxKind::Install, at)];
+        for n in 2..=4 {
+            let mut undo = entry(n, Actor::Widget, TxKind::Undo, at);
+            undo.reverts = lines.last().map(|e| e.tx);
+            lines.push(undo);
+        }
+        lines
+    }
+
+    /// Where each line's chain of undos leads (omad-8c50i.83), over the whole history and
+    /// over the projection's lines alike: reverting the install undoes it; reverting its
+    /// undo redoes it; reverting the redo undoes it again; and a line no longer held, or
+    /// a chain past its bound, leaves both unknown.
+    #[test]
+    fn a_chain_of_undos_leads_to_its_first_change() {
+        let lines = chain();
+        let install = OriginalChange {
+            tx: lines[0].tx,
+            kind: TxKind::Install,
+        };
+        let known = |redo| ChainEnd {
+            original: Some(install),
+            redo: Some(redo),
+        };
+        // (case, the history held, the line reverted, where it leads)
+        let cases: [(&str, &[HistoryEntry], &HistoryEntry, ChainEnd); 6] = [
+            ("the install itself", &lines, &lines[0], known(false)),
+            ("its undo: a redo", &lines, &lines[1], known(true)),
+            ("the redo: undone again", &lines, &lines[2], known(false)),
+            ("the redo's undo: a redo", &lines, &lines[3], known(true)),
+            (
+                "the install gone from the log",
+                &lines[1..],
+                &lines[3],
+                ChainEnd::default(),
+            ),
+            (
+                "the undo it reverts gone from the log",
+                &lines[3..],
+                &lines[3],
+                ChainEnd::default(),
+            ),
+        ];
+        for (case, held, line, want) in cases {
+            assert_eq!(chain_in(held, line), want, "{case}");
+            let text: Vec<String> = held
+                .iter()
+                .map(|e| serde_json::to_string(e).unwrap())
+                .collect();
+            let find = |tx: TxId| {
+                text.iter()
+                    .rev()
+                    .filter_map(|l| line_link(l))
+                    .find(|(at, _)| *at == tx)
+                    .map(|(_, link)| link)
+            };
+            assert_eq!(
+                chain_end(line.tx, (line.kind, line.reverts), find, text.len()),
+                want,
+                "{case}, from the lines' text"
+            );
+        }
+        // A chain that loops (two undos reverting each other) stops at its bound.
+        let mut looped = chain();
+        looped[1].reverts = Some(looped[2].tx);
+        assert_eq!(chain_in(&looped, &looped[2]), ChainEnd::default(), "a loop");
+        // A settings line has no transaction to follow.
+        let setting = r#"{"schema_version":1,"kind":"config_set","at":"2026-10-21T18:00:00Z"}"#;
+        assert_eq!(line_link(setting), None);
     }
 
     /// `line_at` reads the `at` of every line this crate writes, and says nothing of a

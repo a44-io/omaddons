@@ -83,6 +83,11 @@ expression: s.stable(&checked.envelope)
       ],
       "at": "<time>",
       "kind": "install",
+      "original": {
+        "kind": "install",
+        "tx": "<ulid>"
+      },
+      "redo": false,
       "target": {
         "id": "retail",
         "key": "<ulid>"

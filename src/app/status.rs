@@ -71,7 +71,9 @@ use crate::resolve::catalog::{Catalog, FolderRefs};
 use crate::resolve::updates::{AutoClock, StatusKind, UncheckedReason, UpdateStatus};
 use crate::rules::{ClientVersion, Family, InstallKind, ModeName, RulesTable, TargetKind};
 use crate::sources::github_token::{GithubToken, TokenSource};
-use crate::state::history::{self, HistoryEntry, HistoryFilter, HistoryRead, Reach};
+use crate::state::history::{
+    self, ChainEnd, HistoryEntry, HistoryFilter, HistoryRead, OriginalChange, Reach,
+};
 use crate::state::history_tail::{self, Answer, HistoryTail};
 use crate::state::paths::{ClientPaths, Paths};
 use crate::state::records::{TargetRecord, load_record};
@@ -200,6 +202,13 @@ pub struct LastChange {
     pub run: Option<RunId>,
     /// Its newest transaction's kind (`undo` for an undo, which the widget calls a redo).
     pub kind: TxKind,
+    /// The change at the end of its newest transaction's chain of undos (omad-8c50i.83):
+    /// that transaction itself when it is no undo. `null` when the history, or under
+    /// `--cached` its projection, no longer holds a line of the chain.
+    pub original: Option<OriginalChange>,
+    /// Whether `undo` now would redo `original` (an odd number of undo lines in the
+    /// chain) rather than undo it; `null` with `original`.
+    pub redo: Option<bool>,
     #[schemars(schema_with = "crate::contract::schema::timestamp")]
     pub at: Timestamp,
     pub actor: Actor,
@@ -1683,12 +1692,16 @@ fn last_change(
         return (None, LastChangeState::Ok);
     }
     if let Some(tail) = tail {
-        return match tail.as_ref().map(HistoryTail::answer) {
-            Some(Answer::Found(run)) => {
+        return match tail.as_ref().map(|t| (t, t.answer())) {
+            Some((tail, Answer::Found(run))) => {
                 let entries: Vec<&HistoryEntry> = run.iter().collect();
-                (Some(change_of(world, &entries)), LastChangeState::Ok)
+                let chain = entries.first().map(|e| tail.chain_of(e));
+                (
+                    Some(change_of(world, &entries, chain.unwrap_or_default())),
+                    LastChangeState::Ok,
+                )
             }
-            Some(Answer::Nothing { complete: true }) => (None, LastChangeState::Ok),
+            Some((_, Answer::Nothing { complete: true })) => (None, LastChangeState::Ok),
             _ => (None, LastChangeState::Unknown),
         };
     }
@@ -1696,13 +1709,23 @@ fn last_change(
         return (None, LastChangeState::Unknown);
     };
     match history::newest_run(&read.entries, None, None) {
-        Some(found) => (Some(change_of(world, &found.entries)), LastChangeState::Ok),
+        Some(found) => {
+            let chain = found
+                .entries
+                .first()
+                .map(|e| history::chain_in(&read.entries, e));
+            (
+                Some(change_of(world, &found.entries, chain.unwrap_or_default())),
+                LastChangeState::Ok,
+            )
+        }
         None => (None, LastChangeState::Ok),
     }
 }
 
-/// The last change a run's transactions (`entries`, newest first) make up.
-fn change_of(world: &World, entries: &[&HistoryEntry]) -> LastChange {
+/// The last change a run's transactions (`entries`, newest first) make up; `chain` is
+/// where its newest transaction's chain of undos leads.
+fn change_of(world: &World, entries: &[&HistoryEntry], chain: ChainEnd) -> LastChange {
     let mut changes = LastChanges::default();
     let mut targets: Vec<String> = Vec::new();
     for e in entries {
@@ -1744,6 +1767,8 @@ fn change_of(world: &World, entries: &[&HistoryEntry]) -> LastChange {
     LastChange {
         run,
         kind: newest.map_or(TxKind::Undo, |e| e.kind),
+        original: chain.original,
+        redo: chain.redo,
         at: newest.map_or_else(crate::clock::now, |e| e.at),
         actor: newest.map_or(Actor::Human, |e| e.actor),
         reason: newest.and_then(|e| e.reason.clone()),

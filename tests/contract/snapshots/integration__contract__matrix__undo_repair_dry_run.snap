@@ -86,6 +86,11 @@ expression: s.stable(&c.envelope)
       ],
       "at": "<time>",
       "kind": "repair",
+      "original": {
+        "kind": "repair",
+        "tx": "<ulid>"
+      },
+      "redo": false,
       "target": null,
       "targets": [],
       "tx": "<ulid>"

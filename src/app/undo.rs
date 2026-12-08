@@ -38,7 +38,7 @@ use crate::model::{
 };
 use crate::output::{Outcome, Style};
 use crate::state::history::{
-    self, HistoryEntry, HistoryFilter, RepairEntry, RepairOp, SettingEntry,
+    self, HistoryEntry, HistoryFilter, OriginalChange, RepairEntry, RepairOp, SettingEntry,
 };
 use crate::state::plans::NotStored;
 
@@ -199,6 +199,13 @@ pub struct Reverted {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "crate::contract::schema::reason_text")]
     pub reason: Option<String>,
+    /// The change at the end of its chain of undos (omad-8c50i.83): this transaction when
+    /// it is no undo, else the change the first undo of the chain reverted. `null` when
+    /// the history no longer holds a line of the chain.
+    pub original: Option<OriginalChange>,
+    /// Whether this undo redoes `original` (the chain holds an odd number of undo lines)
+    /// rather than undoes it; `null` with `original`.
+    pub redo: Option<bool>,
 }
 
 /// Folders by what the undo did to them, sorted by key.
@@ -310,7 +317,8 @@ enum Attempt {
 /// `undo`'s outcome.
 #[derive(Debug)]
 pub struct UndoOutcome {
-    data: UndoData,
+    /// Boxed, as `preview` is, so that apply's `StorableOutcome` stays small.
+    data: Box<UndoData>,
     preview: Option<Box<Preview>>,
     warnings: Vec<Warning>,
     commands: Vec<CommandHint>,
@@ -860,6 +868,9 @@ struct Selector<'a> {
 struct Selection<'e> {
     entries: Vec<Selected<'e>>,
     reverted_run: Option<RunId>,
+    /// The whole history they were selected from, where each one's chain of undos is
+    /// followed (omad-8c50i.83).
+    history: &'e [HistoryEntry],
 }
 
 /// One transaction to revert, and the client it changed: `None` for a repair-family
@@ -930,6 +941,7 @@ fn select<'e>(entries: &'e [HistoryEntry], s: &Selector<'_>) -> Result<Selection
         return Ok(Selection {
             entries: selected(vec![entry])?,
             reverted_run: None,
+            history: entries,
         });
     }
     if let Some(prefix) = s.run {
@@ -945,6 +957,7 @@ fn select<'e>(entries: &'e [HistoryEntry], s: &Selector<'_>) -> Result<Selection
         return Ok(Selection {
             entries: selected(of_run)?,
             reverted_run: Some(run),
+            history: entries,
         });
     }
     let Some(found) = history::newest_run(entries, s.last_by, s.target) else {
@@ -959,6 +972,7 @@ fn select<'e>(entries: &'e [HistoryEntry], s: &Selector<'_>) -> Result<Selection
     Ok(Selection {
         entries: selected(found.entries)?,
         reverted_run: found.run,
+        history: entries,
     })
 }
 
@@ -1070,7 +1084,7 @@ fn outcome(
     let mut first_error = None;
     for (chosen, result) in done {
         let entry = chosen.entry;
-        let reverted = reverted(world, chosen, verbose);
+        let reverted = reverted(world, chosen, selection.history, verbose);
         match result {
             Ok(undo) => {
                 warnings.extend(undo.outcome.warnings.iter().cloned());
@@ -1187,7 +1201,7 @@ fn outcome(
         None => (UndoKind::Folders, None, None),
     };
     Ok(UndoOutcome {
-        data: UndoData {
+        data: Box::new(UndoData {
             dry_run: ctx.dry_run,
             kind,
             reverted: first.reverted,
@@ -1207,7 +1221,7 @@ fn outcome(
             plan_id: None,
             plan_expires_at: None,
             approval: None,
-        },
+        }),
         preview: None,
         warnings: unique,
         commands,
@@ -1217,9 +1231,16 @@ fn outcome(
     })
 }
 
-/// How the history names the transaction reverted.
-fn reverted(world: &World, chosen: Selected<'_>, verbose: bool) -> Reverted {
+/// How the history names the transaction reverted, and where its chain of undos leads
+/// in `history`.
+fn reverted(
+    world: &World,
+    chosen: Selected<'_>,
+    history: &[HistoryEntry],
+    verbose: bool,
+) -> Reverted {
     let entry = chosen.entry;
+    let chain = history::chain_in(history, entry);
     let named = |key: TargetKey| TargetRef {
         id: world.target_id(key),
         key,
@@ -1237,6 +1258,8 @@ fn reverted(world: &World, chosen: Selected<'_>, verbose: bool) -> Reverted {
         actor: entry.actor,
         argv: entry.argv.clone(),
         reason: entry.reason.clone().filter(|_| verbose),
+        original: chain.original,
+        redo: chain.redo,
     }
 }
 
@@ -1401,6 +1424,8 @@ mod tests {
                 actor: Actor::Human,
                 argv: vec!["omaddons".into()],
                 reason: None,
+                original: None,
+                redo: None,
             },
             tx: tx.map(|tx| tx.parse().unwrap()),
             folders: UndoFolders::default(),
@@ -1513,6 +1538,8 @@ mod tests {
                 actor: Actor::Agent,
                 argv: vec!["omaddons".into(), "install".into(), "Foo".into()],
                 reason: None,
+                original: None,
+                redo: None,
             },
             tx: None,
             folders: UndoFolders::default(),
@@ -2079,6 +2106,8 @@ mod tests {
                     "fm-test-write".into(),
                 ],
                 reason: None,
+                original: None,
+                redo: None,
             }
         }
 

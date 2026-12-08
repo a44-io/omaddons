@@ -47,6 +47,11 @@ expression: s.stable(&c.envelope)
       ],
       "at": "<time>",
       "kind": "update",
+      "original": {
+        "kind": "update",
+        "tx": "<ulid>"
+      },
+      "redo": false,
       "target": {
         "id": "retail",
         "key": "<ulid>"

@@ -536,6 +536,7 @@ enum apply data<applied.command=undo>.result.reload_required none,reload,restart
 enum apply data<applied.command=undo>.result.repairs[].op chmod,rename_noreplace,write_file
 enum apply data<applied.command=undo>.result.reverted.actor agent,human,widget
 enum apply data<applied.command=undo>.result.reverted.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
+enum apply data<applied.command=undo>.result.reverted.original.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
 enum apply data<applied.command=undo>.result.saved_variables.policy auto,keep,restore
 enum apply data<applied.command=undo>.result.transactions[].error.code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
 enum apply data<applied.command=undo>.result.transactions[].saved_variables.policy auto,keep,restore
@@ -1263,6 +1264,7 @@ enum status data.github.source config,env,file,none
 enum status data.issues[].severity P0,P1,P2,P3
 enum status data.last_change.actor agent,human,widget
 enum status data.last_change.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
+enum status data.last_change.original.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
 enum status data.last_change_state ok,unknown
 enum status data.summary.state attention,errors,idle,updates
 enum status data.targets[].attention[] addon_degraded,addon_folder_missing,addon_modified,addons_unreadable,journal_pending,state_version_newer,target_missing
@@ -1315,6 +1317,7 @@ enum undo data.reload_required none,reload,restart
 enum undo data.repairs[].op chmod,rename_noreplace,write_file
 enum undo data.reverted.actor agent,human,widget
 enum undo data.reverted.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
+enum undo data.reverted.original.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
 enum undo data.saved_variables.policy auto,keep,restore
 enum undo data.transactions[].error.code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
 enum undo data.transactions[].saved_variables.policy auto,keep,restore
@@ -6019,7 +6022,11 @@ output apply data<applied.command=undo>.result.reverted.argv array!
 output apply data<applied.command=undo>.result.reverted.argv[] string
 output apply data<applied.command=undo>.result.reverted.at string!
 output apply data<applied.command=undo>.result.reverted.kind string!
+output apply data<applied.command=undo>.result.reverted.original object?!
+output apply data<applied.command=undo>.result.reverted.original.kind string!
+output apply data<applied.command=undo>.result.reverted.original.tx string!
 output apply data<applied.command=undo>.result.reverted.reason string? max_length=200
+output apply data<applied.command=undo>.result.reverted.redo boolean?!
 output apply data<applied.command=undo>.result.reverted.target object?!
 output apply data<applied.command=undo>.result.reverted.target.id string!
 output apply data<applied.command=undo>.result.reverted.target.key string!
@@ -10143,7 +10150,11 @@ output status data.last_change.changes.removed integer! minimum=0
 output status data.last_change.changes.replaced integer! minimum=0
 output status data.last_change.changes.restored integer! minimum=0
 output status data.last_change.kind string!
+output status data.last_change.original object?!
+output status data.last_change.original.kind string!
+output status data.last_change.original.tx string!
 output status data.last_change.reason string?! max_length=200
+output status data.last_change.redo boolean?!
 output status data.last_change.run string?!
 output status data.last_change.targets array!
 output status data.last_change.targets[] string
@@ -10629,7 +10640,11 @@ output undo data.reverted.argv array!
 output undo data.reverted.argv[] string
 output undo data.reverted.at string!
 output undo data.reverted.kind string!
+output undo data.reverted.original object?!
+output undo data.reverted.original.kind string!
+output undo data.reverted.original.tx string!
 output undo data.reverted.reason string? max_length=200
+output undo data.reverted.redo boolean?!
 output undo data.reverted.target object?!
 output undo data.reverted.target.id string!
 output undo data.reverted.target.key string!

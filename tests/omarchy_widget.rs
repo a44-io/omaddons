@@ -3686,8 +3686,48 @@ fn undo_sheet_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     log.step("the install undone, and that undo undone (a redo)");
     log.run(&home, &fill(t, "undo_run", &[("run", &run)])).ok();
     let undo_run = newest_run(&log, &home, t, "undo");
+    // omad-8c50i.83: the redo's own preview says it redoes the install.
+    let original = serde_json::json!({"tx": install["tx"], "kind": "install"});
+    let ran = log.run(
+        &home,
+        &support::preview_of(fill(t, "undo_run", &[("run", &undo_run)])),
+    );
+    let redo_preview = ran.run.expect(0);
+    let reverted = &redo_preview["data"]["reverted"];
+    assert_eq!(
+        (&reverted["redo"], &reverted["original"]),
+        (&serde_json::json!(true), &original),
+        "the redo's preview redoes the install: {redo_preview}"
+    );
+    log.note(format!(
+        "the redo's preview: reverted.redo {}, reverted.original.kind {}",
+        reverted["redo"], reverted["original"]["kind"]
+    ));
     log.run(&home, &fill(t, "undo_run", &[("run", &undo_run)]))
         .ok();
+    log.step("status after the redo: undo now would undo the install again");
+    let status = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "status-after-redo",
+        &fill(t, "status", &[]),
+        0,
+    );
+    let last = &status["data"]["last_change"];
+    assert_eq!(
+        (&last["kind"], &last["redo"], &last["original"]),
+        (
+            &serde_json::json!("undo"),
+            &serde_json::json!(false),
+            &original
+        ),
+        "{status}"
+    );
+    log.note(format!(
+        "status-after-redo: last_change.kind undo, redo {}, original.kind {}",
+        last["redo"], last["original"]["kind"]
+    ));
     log.step("History after the redo");
     let history = plan_fixture(
         &log,
@@ -3732,6 +3772,17 @@ fn undo_sheet_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         serde_json::json!(["Foo"]),
         "it removes Foo again: {preview}"
     );
+    // omad-8c50i.83: no redo, whatever its kind: it undoes the install.
+    let reverted = &preview["data"]["reverted"];
+    assert_eq!(
+        (&reverted["redo"], &reverted["original"]),
+        (&serde_json::json!(false), &original),
+        "the redo's undo undoes the install: {preview}"
+    );
+    log.note(format!(
+        "undo-redo-preview: reverted.redo {}, reverted.original.kind {}",
+        reverted["redo"], reverted["original"]["kind"]
+    ));
     // Applied through its stored plan, as the panel's Yes runs it.
     let id = support::planned(&preview);
     let applied = plan_fixture(
@@ -6773,6 +6824,38 @@ fn write_widget_fixtures() {
         !search["data"]["results"].as_array().unwrap().is_empty(),
         "{search}"
     );
+    // Skada's page from its pasted source (omad-8c50i.75): a repository neither installed
+    // nor in the catalog, so `info` names no addon and says what GitHub calls it.
+    {
+        use common::http::{RepoMeta, gh_repo};
+        const SKADA: &str = "https://github.com/Skada-Damage-Meter/Skada";
+        let toc = "## Interface: 120105\n## Title: Skada\n## Version: 2.0\n";
+        let flavors = [("mainline", 120_105_u32)];
+        gh_release(
+            &home.http,
+            SKADA,
+            "2.0",
+            &[("Skada-2.0.zip", &flavors, vec![("Skada/Skada.toc", toc)])],
+        );
+        gh_repo(
+            &home.http,
+            &RepoMeta {
+                owner: "Skada-Damage-Meter",
+                name: "Skada",
+                description: Some("A modular damage meter for World of Warcraft"),
+                stars: 412,
+                pushed_at: "2026-09-01T00:00:00Z",
+            },
+        );
+        gh_feed(&home.http, SKADA, &[("2.0", "<p>Modules.</p>")], None);
+        let read = fill(&t, "addon_info", &[("ref", "gh:Skada-Damage-Meter/Skada")]);
+        let info = write_fixture(&dir, "info-unnamed", &home.exec(&read), 0);
+        assert_eq!(
+            (&info["data"]["name"], &info["data"]["about"]["title"]),
+            (&Value::Null, &Value::from("Skada")),
+            "named by nobody, titled by GitHub: {info}"
+        );
+    }
 
     // Search under All (1n2p.25): a retail and a Classic Era client. Questie's catalog
     // entry declares vanilla and not mainline, so it is `yes` on era and `no` on retail;

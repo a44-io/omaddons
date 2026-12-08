@@ -35,7 +35,7 @@ use super::store::{self, SchemaVersion, VersionStatus, Versioned};
 use crate::error::Result;
 use crate::fsx::{Content, Op, ScopeTable, WriteSession, Writer, ensure_dir_all, mutate};
 use crate::limits::{HISTORY_TAIL_MAX_BYTES, HISTORY_TAIL_RUNS, SKILL_DIRS_MAX};
-use crate::model::Actor;
+use crate::model::{Actor, TxId};
 
 /// The projection file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -124,6 +124,27 @@ impl HistoryTail {
             return Answer::NeedsOlder;
         }
         Answer::Found(found.entries.into_iter().cloned().collect())
+    }
+
+    /// [`history::chain_end`] of `entry` over the lines held (omad-8c50i.83), each read
+    /// newest first for the three fields a link needs, never its ops. A line of the chain
+    /// older than the projection ends the walk as a line the history lost does: nothing
+    /// known, never a guess.
+    pub fn chain_of(&self, entry: &HistoryEntry) -> history::ChainEnd {
+        let find = |tx: TxId| {
+            self.lines
+                .iter()
+                .rev()
+                .filter_map(|line| history::line_link(line))
+                .find(|(at, _)| *at == tx)
+                .map(|(_, link)| link)
+        };
+        history::chain_end(
+            entry.tx,
+            (entry.kind, entry.reverts),
+            find,
+            self.lines.len(),
+        )
     }
 
     /// The history length it covers when complete: `from` plus every line and its newline.
@@ -745,6 +766,49 @@ mod tests {
         assert_eq!(tail.partial, [straddling.to_string()]);
         assert_eq!(tail.answer(), Answer::NeedsOlder, "never a guess");
         assert_eq!(tail, build(&f.paths).unwrap(), "a rebuild cuts the same");
+    }
+
+    /// omad-8c50i.83: the projection follows the last change's chain of undos (an install,
+    /// its undo, the redo) through the lines it holds, to what the whole history gives;
+    /// an install the byte cap dropped leaves both unknown there, never a guess.
+    #[test]
+    fn a_chain_of_undos_is_followed_through_the_lines_held_and_unknown_past_them() {
+        // (case, the install's folder ops, whether the projection still holds it)
+        for (case, ops, held) in [("held", 1, true), ("dropped by the cap", 8_000, false)] {
+            let f = fixture();
+            f.rebuild();
+            let install = entry(TxKind::Install, RunId::new(), ops);
+            let mut undo = entry(TxKind::Undo, RunId::new(), 1);
+            undo.reverts = Some(install.tx);
+            let mut redo = entry(TxKind::Undo, RunId::new(), 1);
+            redo.reverts = Some(undo.tx);
+            for line in [&install, &undo, &redo] {
+                f.append(line);
+            }
+            let tail = fresh(&f.paths).unwrap();
+            assert_eq!(found(&tail), Some(vec![redo.tx]), "{case}");
+            let entries = history::read(&f.paths, &HistoryFilter::default())
+                .unwrap()
+                .entries;
+            let whole = history::chain_in(&entries, &redo);
+            assert_eq!(
+                whole,
+                history::ChainEnd {
+                    original: Some(history::OriginalChange {
+                        tx: install.tx,
+                        kind: TxKind::Install,
+                    }),
+                    redo: Some(false),
+                },
+                "{case}: the whole history reaches the install"
+            );
+            let want = if held {
+                whole
+            } else {
+                history::ChainEnd::default()
+            };
+            assert_eq!(tail.chain_of(&redo), want, "{case}");
+        }
     }
 
     #[test]
