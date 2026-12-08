@@ -730,6 +730,39 @@ Item {
     return report(svc.runCliArgv(command.argv, label, done))
   }
 
+  // A command the panel has its own way to (Model.panelWay): Check now, a refresh, the
+  // take-over flow, or the view that shows it (reading its data again), scoped to the
+  // client it is for, or to every client. The Issues view's fixes and a failure card's go
+  // this way.
+  function goTo(where) {
+    if (!svc || !where) return false
+    if (where.kind === "check") return checkNow()
+    if (where.kind === "refresh") return svc.refresh()
+    // Taking over folders is the first-run flow's, once it registers (as Addons' Take over).
+    if (where.kind === "adopt" && typeof keyHandlers["adopt"] === "function") {
+      if (canAct && !busy) keyHandlers["adopt"](root, where.target)
+      return true
+    }
+    // The fix's own scope: its client, or every client for a fix that names none ("Show
+    // the backups" is never one client's).
+    setFilter(where.target || "")
+    showView(where.view)
+    if (where.view === "errors" || where.view === "backups") svc.readAgain(where.view)
+    return true
+  }
+
+  // A failure card's or a partial result's fix (omad-8c50i.63): a read the panel has a
+  // place for goes there, and the card goes with it, since the view answers what the
+  // card asked; any other fix runs.
+  function runFix(fix, label) {
+    if (fix && fix.go) {
+      var went = goTo(fix.go)
+      if (went !== false) svc.dismissError()
+      return went
+    }
+    return runCli(fix, label)
+  }
+
   // `d` (and the Issues view's Dismiss): the filtered client's new errors, or each
   // client's, bound to the errors read the panel shows.
   function dismissErrors() {
@@ -1588,6 +1621,8 @@ Item {
                   required property int index
                   readonly property bool isFix: index === 0 && modelData.alternative !== true
                   objectName: "fix_" + index
+                  // A read the panel has no place for draws no button (omad-8c50i.63).
+                  visible: modelData.hidden !== true
                   enabled: root.canAct && !root.busy
                   opacity: enabled ? 1.0 : 0.4
                   // Named for what it does (Model.fixLabel, omad-8c50i.17), never its
@@ -1601,7 +1636,7 @@ Item {
                   fontSize: Style.font.caption
                   // The failure's own fix, not `modelData`: the Repeater's copy turns its
                   // argv into a list the classifier refuses. Its run says the same words.
-                  onClicked: root.runCli(root.lastError.fixes[index], text)
+                  onClicked: root.runFix(root.lastError.fixes[index], text)
                 }
               }
 
@@ -1753,6 +1788,7 @@ Item {
               required property var modelData
               required property int index
               objectName: "itemFix_" + index
+              visible: modelData.hidden !== true
               enabled: root.canAct && !root.busy
               opacity: enabled ? 1.0 : 0.4
               // Named for what it does (Model.fixLabel, omad-8c50i.17).
@@ -1764,7 +1800,7 @@ Item {
               fontFamily: root.fontFamily
               fontSize: Style.font.caption
               // The result's own fix, not `modelData` (see the failure card's).
-              onClicked: root.runCli(root.lastResult.fixes[index], text)
+              onClicked: root.runFix(root.lastResult.fixes[index], text)
             }
           }
 

@@ -1,6 +1,7 @@
 // What the panel's views show (design doc §2, §7): History, the panel frame, the key
 // map, the Updates and Installed rows, colours, the Addons view's row, the addon page,
-// the Errors view with Search's rows, and Backups with the restore chooser. Pure
+// the Errors view with Search's rows, Backups with the restore chooser, and the bar
+// button (its state, tooltip and screen reader's words). Pure
 // functions over reduced envelopes, as in Model.js. Nothing here builds an argv: a
 // request a view builds (`{template, slots}`) goes through Model.buildArgv like every
 // other, and an argv the CLI printed is passed on only as the classifier in Model.js
@@ -11,6 +12,7 @@
 // still reads `Model.addonPage`. Each section came here whole from Model.js
 // (omad-widget-plugin-3bcbh.1), but for three of the key map's: forgetAction,
 // addonsDirArgv and configEditorArgv stay in Model.js, beside the argv rules they use.
+// The bar button's came later, whole but for barStaleAfterMs (omad-8c50i.63).
 //
 // No `.pragma`: each importer gets its own copy. Engine-neutral JavaScript only (no QML
 // globals, ES2017 at most, `var`/`function`), so Qt's V4 and bun behave alike. bun loads
@@ -38,6 +40,7 @@ var stringList = Shared.stringList
 var INSTANT_PATTERN = Shared.INSTANT_PATTERN
 var instantMs = Shared.instantMs
 var sinceText = Shared.sinceText
+var listOf = Shared.listOf
 var isSafeHost = Shared.isSafeHost
 var isSafeUrl = Shared.isSafeUrl
 var dateText = Shared.dateText
@@ -3404,4 +3407,211 @@ function restoreChooser(input) {
     out.direct = enabled[0].run
   }
   return out
+}
+
+// ------------------------------------------------------------ the bar button (1n2p.16)
+//
+// What the bar button shows (design doc §2.5), pure, from `status`'s reduced model and
+// the service's context. `state` is the headline, the most pressing first:
+//   broken     no binary, another build, a status that failed, or no answer ever read;
+//   starting   no answer yet;
+//   stale      no answer for longer than the safety net behind the doorbell;
+//   empty      no client on this computer;
+//   attention  new Lua errors or a P0 or P1 problem;
+//   updates    updates wait;
+//   idle       nothing to do.
+// A check or a change the player waits on spins the glyph in any state but broken, and
+// a client that runs is `playing` on a fresh answer. Each state shows a glyph or a mark
+// besides its colour: the spinner, the badge, dimming, and one mark under the badge,
+// the most pressing of broken, stale, attention and running. decided: the running mark
+// replaces nothing but yields to the attention mark (the tooltip still says which
+// client runs); starting and empty share a look, dimmed with no mark, because neither
+// has anything to show yet and the tooltip says which.
+//
+// The section came here from Model.js (omad-8c50i.63), with the bar's functions from its
+// window events and first run sections; barStaleAfterMs stays there, beside the settings
+// and deadlines it reads.
+
+var BAR_STATES = ["broken", "starting", "stale", "empty", "attention", "updates", "idle"]
+// How often the service recomputes the bar with nothing else changing: the stale mark
+// and the tooltip's ages follow the clock.
+var BAR_TICK_MS = 30000
+// The marks' glyphs (design doc §5.4): md-alert_circle, md-clock_outline, md-alert,
+// md-play.
+var BAR_MARK_GLYPHS = { "broken": 0xF0028, "stale": 0xF0150, "attention": 0xF0026, "running": 0xF040A }
+// The marks drawn in the urgent colour; the others take the bar's foreground.
+var BAR_URGENT_MARKS = ["broken", "attention"]
+
+// What needs the player, counted over `status`'s summary: new local Lua errors, the P0
+// and P1 problems (`urgent` is the two together: the badge's reason for the urgent
+// colour, UX-30), every problem, and updates.
+function barCounts(summary) {
+  var errors = summary && summary.errors ? num(summary.errors["new"]) : 0
+  var urgentIssues = summary ? num(summary.issuesUrgent) : 0
+  return {
+    "errors": errors,
+    "urgentIssues": urgentIssues,
+    "issues": summary ? num(summary.issuesTotal) : 0,
+    "urgent": errors + urgentIssues,
+    "updates": summary && summary.updates ? num(summary.updates.available) : 0
+  }
+}
+
+// The clients a fresh answer says run.
+function barRunning(targets) {
+  return liveTargets(targets).filter(function(t) { return t.running === true })
+}
+
+// barState without its tooltip. `status` is reduceStatus's model (null before an
+// answer); `ctx` is `{phase, working, nowMs, answeredAtMs, staleAfterMs}`: the service's
+// phase ("starting", "ok", "missing", "unreachable", "incompatible"), whether
+// Model.barWorking holds, the clock, when the last status was applied, and
+// barStaleAfterMs. The stale bar keeps what the last answer said, dimmed.
+function barFacts(status, ctx) {
+  var c = ctx && typeof ctx === "object" ? ctx : {}
+  var phase = str(c.phase) || "starting"
+  var failed = !!status && status.failed === true
+  var summary = status && !failed && status.summary ? status.summary : null
+  var targets = summary && Array.isArray(status.targets) ? status.targets : []
+  var counts = barCounts(summary)
+  var level = liveTargets(targets).length === 0 ? "empty"
+    : counts.urgent > 0 ? "attention" : counts.updates > 0 ? "updates" : "idle"
+  var age = typeof c.nowMs === "number" && num(c.answeredAtMs) > 0 ? c.nowMs - c.answeredAtMs : 0
+  var state = level
+  if (phase === "missing" || phase === "incompatible" || failed || (phase === "unreachable" && !summary)) state = "broken"
+  else if (!summary) state = "starting"
+  else if (num(c.staleAfterMs) > 0 && age > c.staleAfterMs) state = "stale"
+  var shown = state === "stale" ? level : state
+  var playing = ["attention", "updates", "idle"].indexOf(state) !== -1 && barRunning(targets).length > 0
+  var spinning = c.working === true && state !== "broken"
+  var mark = ["broken", "stale", "attention"].indexOf(state) !== -1 ? state : playing ? "running" : ""
+  return {
+    "state": state,
+    "badge": shown === "attention" ? counts.urgent : shown === "updates" ? counts.updates : 0,
+    "badgeUrgent": shown === "attention",
+    "urgent": shown === "attention",
+    "dimmed": ["broken", "starting", "stale", "empty"].indexOf(state) !== -1,
+    "spinning": spinning,
+    "playing": playing,
+    "mark": mark,
+    "markUrgent": BAR_URGENT_MARKS.indexOf(mark) !== -1
+  }
+}
+
+// What the bar shows: barFacts with its tooltip and its headline, `{state, badge,
+// badgeUrgent, urgent, dimmed, spinning, playing, mark, markUrgent, tooltip[], headline}`.
+// `headline` is the tooltip's first line, what the bar counts or what keeps it from
+// saying; "" exactly when the state is idle with nothing to count, not even a problem
+// that needs no attention (omad-8c50i.48).
+function barState(status, ctx) {
+  var bar = barFacts(status, ctx)
+  var parts = barTooltipParts(status, ctx)
+  bar.tooltip = parts.lines
+  bar.headline = parts.headline
+  return bar
+}
+
+// The bar's headline, "" for a model with none.
+function barHeadline(bar) {
+  return bar && typeof bar === "object" ? str(bar.headline) : ""
+}
+
+// The bar button's name for a screen reader (1n2p.40, omad-8c50i.48): the widget, then its
+// headline, what the count counts or what keeps the bar from saying ("WoW addons: 2 new
+// Lua errors · 1 update"); the widget alone with nothing to count ("WoW addons").
+function barAccessibleName(bar) {
+  var head = barHeadline(bar)
+  return head === "" ? copy("bar.accessible") : copy("bar.accessible.summary", { "summary": head })
+}
+
+// The bar button's description for a screen reader (omad-8c50i.48): the tooltip's lines
+// other than the headline, joined with ". ", so a bar with nothing to count keeps its
+// first real line ("Updates checked 4 min ago. Left: open · …"). "" for no model.
+function barDescription(bar) {
+  var tip = listOf(bar && typeof bar === "object" ? bar.tooltip : null).map(str)
+  var head = barHeadline(bar)
+  return (head !== "" && tip[0] === head ? tip.slice(1) : tip).join(". ")
+}
+
+// One kind of fact per part, urgent first (design doc §2.5): new Lua errors, problems
+// that need attention, updates, then the other problems when none needs attention.
+function barParts(errors, urgentIssues, issues, updates) {
+  var parts = []
+  if (errors > 0) parts.push(copy("bar.errors", { "n": errors }))
+  if (urgentIssues > 0) parts.push(copy("bar.urgent", { "n": urgentIssues }))
+  if (updates > 0) parts.push(copy("bar.updates", { "n": updates }))
+  if (urgentIssues === 0 && issues > 0) parts.push(copy("bar.problems", { "n": issues }))
+  return parts
+}
+
+// The click hints, the middle click's view named for what it opens now (urgentView).
+function barHints(summary) {
+  return copy("bar.hints", { "view": VIEW_TITLES[urgentView(summary)] })
+}
+
+// The tooltip, a line each (design doc §2.5, §6.3): the headline ("2 new Lua errors · 3
+// updates", or what keeps the bar from saying), one line per client with something to
+// say ("Retail · 3 updates · running") and the computer's own problems, the last
+// check's age, then the click hints. Clients by their player name, never an id.
+function barTooltip(status, ctx) {
+  return barTooltipParts(status, ctx).lines
+}
+
+// The tooltip's lines and its headline, `{headline, lines[]}`: the headline is `lines[0]`,
+// but "" when a fresh answer has nothing to count, where no line says so and the tooltip
+// starts with its next line (omad-8c50i.48: "no errors needs no text").
+function barTooltipParts(status, ctx) {
+  var c = ctx && typeof ctx === "object" ? ctx : {}
+  var facts = barFacts(status, c)
+  var headed = function(lines) { return { "headline": lines[0], "lines": lines } }
+  if (facts.state === "broken") {
+    var phase = str(c.phase)
+    // Another contract: the panel card's own title, which says which of the two is
+    // behind (`ctx.incompatible.kind`, too_new when unknown, as phaseCard; omad-8c50i.29).
+    var behind = c.incompatible && c.incompatible.kind === "too_old" ? "too_old" : "too_new"
+    var head = phase === "missing" ? "bar.missing" : phase === "incompatible" ? "card." + behind + ".title"
+      : status && status.failed === true ? "bar.failed" : "bar.unreachable"
+    return headed([copy(head), copy("bar.hints.broken")])
+  }
+  if (facts.state === "starting") return headed([copy("bar.starting"), barHints(null)])
+  var summary = status.summary
+  var targets = Array.isArray(status.targets) ? status.targets : []
+  var live = liveTargets(targets)
+  var lines = []
+  if (facts.state === "stale") {
+    lines.push(copy("bar.stale", { "age": sinceText(new Date(num(c.answeredAtMs)).toISOString(), c.nowMs) }))
+  }
+  if (live.length === 0) {
+    lines.push(copy("bar.empty"))
+    lines.push(barHints(summary))
+    return headed(lines)
+  }
+  var counts = barCounts(summary)
+  var head = barParts(counts.errors, counts.urgentIssues, counts.issues, counts.updates)
+  // No counts, no counts line: a stale bar keeps its "Last heard" line as the headline.
+  if (head.length) lines.push(head.join(" · "))
+  var headline = lines.length ? lines[0] : ""
+  for (var i = 0; i < targets.length; i++) {
+    var t = targets[i]
+    var issues = Array.isArray(t.issues) ? t.issues : []
+    var urgent = issues.filter(function(issue) { return issue && issue.urgent === true }).length
+    var parts = t.missing === true ? [copy("client.not_found")]
+      : barParts(t.errors ? num(t.errors["new"]) : 0, urgent, issues.length, t.updates ? num(t.updates.available) : 0)
+    if (t.missing !== true && t.running === true) parts.push(copy("client.running"))
+    if (parts.length) lines.push(copy("bar.client", { "client": t.displayName || t.id, "facts": parts.join(" · ") }))
+  }
+  var machine = Array.isArray(status.issues) ? status.issues : []
+  if (machine.length) {
+    var machineUrgent = machine.filter(function(issue) { return issue && issue.urgent === true }).length
+    lines.push(copy("bar.client", { "client": copy("issues.section.machine"),
+      "facts": barParts(0, machineUrgent, machine.length, 0).join(" · ") }))
+  }
+  if (live.some(function(t) { return t.runningUnknown === true })) lines.push(copy("bar.running_unknown"))
+  var oldest = oldestCheck(live, "")
+  var since = oldest ? sinceText(oldest, c.nowMs) : ""
+  if (since) lines.push(copy("bar.checked", { "age": since }))
+  // With no addon managed anywhere there is nothing to check yet (omad-8c50i.4).
+  else if (!oldest) lines.push(copy(managesNone(live, "") ? "bar.no_addons" : "bar.unchecked"))
+  lines.push(barHints(summary))
+  return { "headline": headline, "lines": lines }
 }

@@ -1625,4 +1625,20 @@ describe("the mechanisms behind the scans", () => {
       expect(() => M.buildArgv(name, Object.assign({ query: "q" }, slotsOf(name)), Object.assign({ preview: needsPreview(name) }, opts))).toThrow(/unknown_slot/)
     }
   })
+
+  // omad-8c50i.63: the words read a command past the panel's own flags (panelArgvPath).
+  // Those flags are the widget's alone: an argv the CLI hands over that carries one is
+  // refused whole, so a fix can never hide its command behind them, as a way or a run.
+  test("the parser skips only the panel's own flags, which a CLI argv may never carry", () => {
+    const own = M.STANDARD_FLAGS.map((f) => f[0])
+    expect(own.filter((f) => f !== "--dry-run" && M.WIDGET_FLAGS.indexOf(f) === -1)).toEqual([])
+    for (const flag of own.filter((f) => f !== "--dry-run")) {
+      const argv = ["omaddons", flag, "agent", "backup", "list"]
+      expect([flag, M.classifyCliArgv(argv).reason]).toEqual([flag, "widget_flag"])
+      const failure = { ok: false, error: { code: "not_found", message: "m", fix: argv.join(" "), fix_argv: argv, alternatives: [] } }
+      expect([flag, M.fixButtons(failure, [])]).toEqual([flag, []])
+    }
+    // `--dry-run` before the command is the panel's preview, never a CLI fix's either.
+    expect(M.classifyCliArgv(["omaddons", "--dry-run", "backup", "list"]).ok).toBe(false)
+  })
 })

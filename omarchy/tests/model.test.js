@@ -2795,6 +2795,80 @@ describe("a fix named for what it does", () => {
       retryable: true, details: {} } })
     expect(M.itemFixes(partial, targets).map((f) => [f.label, f.command])).toEqual([["Update Plater", "omaddons update -t era -- Plater"]])
   })
+
+  // omad-8c50i.63: a read the CLI offers as a fix would show its answer nowhere. The
+  // panel goes where it shows that answer instead (`go`, run by PanelView.goTo), and a
+  // read with no such place draws no button (`hidden`), its command still Copy command's.
+  test("a read's fix goes to the view that shows it; a read with no place draws no button", () => {
+    const all = targets.concat([{ id: "forever", displayName: "WoW: Forever" }])
+    const failure = (fix, alternatives) => ({ ok: false, error: { code: "not_found", message: "m", fix: fix.join(" "), fix_argv: fix,
+      alternatives: alternatives || [] } })
+    const button = (argv) => {
+      const f = M.fixButtons(failure(argv), all)[0]
+      return [f.label, f.go || null, f.hidden === true]
+    }
+    const view = (name, target) => ({ kind: "view", view: name, target: target || "" })
+    const rows = [
+      [["omaddons", "backup", "list", "-t", "forever", "-v"], ["Show WoW: Forever's backups", view("backups", "forever"), false]],
+      [["omaddons", "backup", "list"], ["Show the backups", view("backups"), false]],
+      // A backup's id after it is one row of the same view.
+      [["omaddons", "backup", "list", "-t", "era", "01M94ZA7CEY9WBM1X4BAGD8Y5P"], ["Show Classic Era's backups", view("backups", "era"), false]],
+      [["omaddons", "history"], ["Open History", view("history"), false]],
+      [["omaddons", "errors", "-t", "retail"], ["Read Lua errors", view("errors", "retail"), false]],
+      [["omaddons", "list", "-t", "era"], ["Show Classic Era's addons", view("installed", "era"), false]],
+      [["omaddons", "list"], ["Show the addons", view("installed"), false]],
+      [["omaddons", "outdated"], ["Check for updates", { kind: "check", view: "", target: "" }, false]],
+      [["omaddons", "status", "-v"], ["Refresh", { kind: "refresh", view: "", target: "" }, false]],
+      // Explain and Search for it keep their own flows.
+      [["omaddons", "doctor", "explain", "fm-state-corrupt"], ["Explain", null, false]],
+      [["omaddons", "search", "LibNowhere"], ["Search for LibNowhere", null, false]],
+      // A read the panel has no place for, or a form of one it does not show.
+      [["omaddons", "info", "DBM"], ["Try the fix", null, true]],
+      [["omaddons", "targets"], ["Try the fix", null, true]],
+      [["omaddons", "history", "--limit", "5"], ["Open History", null, true]],
+      // A change runs, as before: no way, never hidden.
+      [["omaddons", "update", "-t", "era", "--", "Plater"], ["Update Plater", null, false]],
+      [["omaddons", "backup", "create", "-t", "retail"], ["Back up Retail", null, false]],
+      [["omaddons", "adopt", "-t", "retail"], ["Take over Retail's addons", null, false]],
+    ]
+    for (const [argv, expected] of rows) expect([argv, button(argv)]).toEqual([argv, expected])
+    // Every button, hidden or not, keeps the CLI's command: Copy command copies it.
+    for (const [argv] of rows) expect([argv, M.fixButtons(failure(argv), all)[0].command]).toEqual([argv, argv.join(" ")])
+    // An alternative goes the same way, named as one.
+    const both = M.fixButtons(failure(["omaddons", "backup", "list", "-t", "era"], [{ display: "omaddons history", argv: ["omaddons", "history"] }]), all)
+    expect(both.map((f) => [f.label, f.alternative, f.go])).toEqual([["Show Classic Era's backups", false, view("backups", "era")],
+      ["Open History", true, view("history")]])
+    // Beside Search for it, and on a partial result's items, too.
+    const partial = JSON.parse(JSON.stringify(fixture("update")))
+    partial.partial = true
+    Object.assign(partial.data.targets[0].items[0], { status: "failed", name: "Plater", error: { code: "not_found", message: "m",
+      fix: "omaddons history", fix_argv: ["omaddons", "history"], alternatives: [], retryable: false, details: {} } })
+    expect(M.itemFixes(partial, all).map((f) => [f.label, f.go])).toEqual([["Open History", view("history")]])
+    expect(M.fixButtonsBesideSearch(failure(["omaddons", "history"]), all).map((f) => [f.label, f.go])).toEqual([["Open History", view("history")]])
+  })
+
+  // Every read the CLI's paths hold, offered bare as a fix, decided: the panel's way to it,
+  // its own flow (Explain, Search for it), or no button. A new read path fails here until
+  // it is decided.
+  test("every read path has a way, its own flow, or no button", () => {
+    const decided = {
+      "status": "refresh", "outdated": "check", "list": "view:installed", "errors": "view:errors", "history": "view:history",
+      "backup list": "view:backups", "doctor explain": "own", "search": "own",
+      "info": "hidden", "plans show": "hidden", "net-log": "hidden", "doctor": "hidden", "doctor diagnose": "hidden",
+      "doctor diff": "hidden", "backup": "hidden", "targets": "hidden", "config": "hidden", "config get": "hidden",
+      "config path": "hidden", "omarchy": "hidden", "omarchy status": "hidden", "completions": "hidden", "robot-docs": "hidden",
+      "robot-docs schema": "hidden", "robot-docs errors": "hidden", "robot-docs guide": "hidden", "capabilities": "hidden",
+      "help": "hidden",
+    }
+    const reads = Object.keys(M.CLI_PATHS).filter((p) => !M.CLI_PATHS[p].mutates)
+    expect(reads.slice().sort()).toEqual(Object.keys(decided).sort())
+    for (const path of reads) {
+      const argv = ["omaddons"].concat(path.split(" "))
+      const [fix] = M.fixButtons({ ok: false, error: { code: "x", message: "m", fix: argv.join(" "), fix_argv: argv, alternatives: [] } }, targets)
+      const got = fix.go ? fix.go.kind + (fix.go.view ? ":" + fix.go.view : "") : fix.hidden ? "hidden" : "own"
+      expect([path, got]).toEqual([path, decided[path]])
+    }
+  })
 })
 
 // omad-z5il: an addon page's Install it of a name no source is known for fails not_found,
@@ -5163,9 +5237,18 @@ describe("the other reducers", () => {
     const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
     const ctx = (argv) => ({ targets, argv: argv || [], home: "/home/player" })
     const error = (code, details, extra) => Object.assign({ code, message: "the CLI's own message", fix: "", fix_argv: null, details }, extra || {})
-    const said = (e, argv) => {
+    // A bare argv as the panel runs it (omad-8c50i.63): every standard flag first, its
+    // label one a careless reader would take for the command or a client.
+    const asPanelRuns = (argv) => M.standardFlags(opts({ label: "-t undo" }), true, true, TOKEN, false).concat(argv.slice(1))
+    const wordsOf = (e, argv) => {
       const w = M.errorWords(e, ctx(argv))
       return [w.title, w.sentence, w.buttons.map((b) => b.name)]
+    }
+    // Each row's words, and the same words from its argv as the panel runs it.
+    const said = (e, argv) => {
+      const got = wordsOf(e, argv)
+      if (Array.isArray(argv) && argv.length > 1) expect([argv, wordsOf(e, asPanelRuns(argv))]).toEqual([argv, got])
+      return got
     }
     const update = ["omaddons", "update", "-t", "retail", "--dry-run", "--", "DBM"]
     const install = ["omaddons", "install", "-t", "era", "--dry-run", "--", "gh:DeadlyBossMods/DBM-Retail"]
@@ -5299,6 +5382,108 @@ describe("the other reducers", () => {
       check("backup_gone", said(error("not_found", { backup: "01M94ZA7CEY9WBM1X4BAGD8Y5P" }), restore), ["That backup is gone", "", []])
       check("backup_no_addon", said(error("not_found", { addon: "Foo", target: "retail" }), restore), ["That backup has no settings for Foo", "", []])
       check("not_found_bare", said(error("not_found", {})), ["omaddons couldn't find that", "", []])
+    })
+
+    // omad-8c50i.63: the argv the panel runs starts with its own flags (`--json`, `--actor
+    // widget`, `--reason <label>`, `--dry-run`…), so the words read its command past them,
+    // and a request that keeps no argv says its command another way.
+    test("not_found from the panel's own argv: the command is read past its flags", () => {
+      const id = fixture("restore-gone").error.details.prefix
+      const built = (template, slots) => M.buildArgv(template, slots, opts({ label: "Restore", preview: true })).argv
+      const bugGrabber = built("restore_addon", { target: "retail", addon: "!BugGrabber", backup: id })
+      const whole = built("restore", { target: "retail", backup: id })
+      const undoRun = built("undo_run_target", { target: "retail", run: id })
+      // The argvs as the panel builds them: its flags first, then the command.
+      for (const argv of [bugGrabber, whole, undoRun]) {
+        const at = Math.max(argv.indexOf("backup"), argv.indexOf("undo"))
+        expect([argv.slice(0, 2), at > argv.indexOf("--reason"), at > argv.indexOf("--dry-run")]).toEqual([[BINARY, "--json"], true, true])
+      }
+      // The binary's own answers (tests/omarchy_widget.rs, restore_failure_fixtures).
+      const nothing = fixture("restore-addon-nothing").error
+      expect([nothing.code, nothing.details.addons]).toEqual(["not_found", ["!BugGrabber"]])
+      check("restore_addon_nothing", wordsOf(nothing, bugGrabber), ["That backup has no settings for !BugGrabber", "", []])
+      check("restore_whole_prefix", wordsOf(fixture("restore-gone").error, whole), ["That backup is gone", "", []])
+      check("restore_backup_detail", wordsOf(error("not_found", { backup: id, target: "retail" }), whole), ["That backup is gone", "", []])
+      check("undo_run", wordsOf(error("not_found", {}), undoRun), ["That change can't be undone", "", []])
+      check("undo_a_backup", wordsOf(fixture("undo-a-backup").error, undoRun), ["That change can't be undone", "", []])
+      check("undo_a_setting", wordsOf(fixture("undo-a-setting").error, undoRun), ["That change can't be undone", "", []])
+      const unknown = M.buildArgv("install", { target: "retail", ref: "LibNowhere" }, opts({ label: "Install", preview: true })).argv
+      check("unknown_name_install", wordsOf(fixture("install-unknown-name").error, unknown), ["omaddons doesn't know LibNowhere", "", []])
+      // The result line says the same as the card.
+      const failed = (e, command) => ({ schema_version: "1.0", tool_version: "0.1.0", ok: false, command, exit_code: 3, error: e })
+      expect(M.resultLine(fixture("restore-addon-nothing"), null, targets, { argv: bugGrabber })).toBe("That backup has no settings for !BugGrabber")
+      expect(M.resultLine(fixture("restore-gone"), null, targets, { argv: whole })).toBe("That backup is gone")
+      expect(M.resultLine(failed(error("not_found", {}), "undo"), null, targets, { argv: undoRun })).toBe("That change can't be undone")
+      // planned_restore: a planned change keeps no argv, only the template it was built from.
+      const planned = M.askedOf({ purpose: "planned", argv: ["omaddons", "apply", PLAN_ID],
+        spec: { template: "restore_addon", slots: { target: "retail", addon: "WeakAuras", backup: id } } })
+      expect([planned.argv, planned.path, planned.addon]).toEqual([null, "backup restore", "WeakAuras"])
+      expect(M.errorWords(error("not_found", { addon: "WeakAuras", target: "retail" }), Object.assign(ctx(), planned)).title)
+        .toBe("That backup has no settings for WeakAuras")
+      // no_argv_uses_envelope_command: no argv and no template, a path the panel knows.
+      expect(M.errorWords(error("not_found", {}), Object.assign(ctx(), { command: "undo" })).title).toBe("That change can't be undone")
+      expect(M.errorWords(error("not_found", {}), Object.assign(ctx(), { command: "not a path" })).title).toBe("omaddons couldn't find that")
+      expect(M.resultLine(fixture("undo-a-backup"), null, targets, { argv: null })).toBe("That change can't be undone")
+    })
+
+    test("every template, built as the panel builds it, reads as its own path", () => {
+      let builds = 0
+      for (const name of Object.keys(M.COMMANDS)) {
+        const path = M.templateShape(name).path
+        let built = 0
+        for (const binary of ["omaddons", "/usr/bin/omaddons"]) for (const preview of [false, true]) for (const token of ["", TOKEN]) {
+          // The label is the reason's value: words a reader could take for a command.
+          for (const label of ["Update", "undo", "-t", "--"]) {
+            const o = Object.assign({}, runOpts(name), { binary, label }, preview ? { preview: true } : {}, token ? { token } : {})
+            let argv
+            try {
+              argv = M.buildArgv(name, benignSlots(name), o).argv
+            } catch (e) {
+              continue // a form the template refuses (a preview without its token, say)
+            }
+            built++
+            expect([name, argv, M.panelArgvPath(argv)]).toEqual([name, argv, path])
+          }
+        }
+        expect([name, built > 0]).toEqual([name, true])
+        builds += built
+      }
+      expect(builds).toBeGreaterThan(Object.keys(M.COMMANDS).length * 8)
+    })
+
+    test("panelArgvPath and argvSubject read past the panel's own flags, whatever their values say", () => {
+      const id = "01M94ZA7CEY9WBM1X4BAGD8Y5P"
+      const cases = {
+        flag_equals_value: [[BINARY, "--json", "--reason=Update", "--actor=widget", "update", "-t", "retail"], "update", "retail"],
+        reason_label_is_widget: [[BINARY, "--json", "--actor", "widget", "--reason", "widget", "status"], "status", ""],
+        reason_label_is_dash_t: [[BINARY, "--json", "--actor", "widget", "--reason", "-t", "backup", "list", "-t", "retail"], "backup list", "retail"],
+        reason_label_is_double_dash: [[BINARY, "--json", "--reason", "--", "--dry-run", "undo", "--run=" + id], "undo", ""],
+        reason_label_is_a_command: [[BINARY, "--json", "--reason", "undo", "status"], "status", ""],
+        no_standard_flags: [["omaddons", "backup", "restore", "-t", "retail", "--", id], "backup restore", "retail"],
+        cli_fix_argv: [["omaddons", "backup", "list", "-t", "forever", "-v"], "backup list", "forever"],
+        unknown_command: [[BINARY, "--json", "frobnicate"], "", ""],
+        flags_only: [[BINARY, "--json"], "", ""],
+        empty: [[], "", ""],
+        binary_only: [[BINARY], "", ""],
+        not_a_list: [null, "", ""],
+      }
+      for (const [name, [argv, path, target]] of Object.entries(cases)) {
+        expect([name, M.panelArgvPath(argv), M.argvSubject(argv).target]).toEqual([name, path, target])
+      }
+    })
+
+    test("standardFlags puts only STANDARD_FLAGS' flags, in the table's order, each with its value", () => {
+      const names = M.STANDARD_FLAGS.map((f) => f[0])
+      const full = M.standardFlags(opts({ label: "Update DBM" }), true, true, "tok-1", false)
+      expect(full).toEqual([BINARY, "--json", "--actor", "widget", "--reason", "Update DBM (bar widget)", "--progress", "json", "--dry-run",
+        "--if-match", "tok-1"])
+      for (const progress of [false, true]) for (const preview of [false, true]) for (const anonymous of [false, true]) {
+        const argv = M.standardFlags(opts(), progress, preview, "", anonymous)
+        const flags = argv.filter((a) => a.indexOf("--") === 0)
+        expect(flags.every((f) => names.includes(f))).toBe(true)
+        expect(flags.map((f) => names.indexOf(f))).toEqual(flags.map((f) => names.indexOf(f)).slice().sort((a, b) => a - b))
+        expect([flags.includes("--progress"), flags.includes("--dry-run"), flags.includes("--actor")]).toEqual([progress, preview, !anonymous])
+      }
     })
 
     test("not_managed, plan_not_found, protected_folder, case_collision and wrong_flavor: the folder or the addon", () => {
@@ -5435,7 +5620,8 @@ describe("the other reducers", () => {
     })
 
     test("what a request acted on: its argv, or a planned change's preview", () => {
-      expect(M.askedOf({ purpose: "action", argv: install })).toEqual({ argv: install, target: "", addon: "", ref: "" })
+      // `path` is a template's (omad-8c50i.63): an argv's own path is read from the argv.
+      expect(M.askedOf({ purpose: "action", argv: install })).toEqual({ argv: install, target: "", addon: "", ref: "", path: "" })
       // A planned install from a pasted argv: the spec's argv, whose ref names the source.
       const cli = ["omaddons", "install", "-t", "era", "--", "wowi:12345"]
       const asked = M.askedOf({ purpose: "planned", argv: ["omaddons", "apply", "x"], spec: { cli } })
@@ -5447,7 +5633,8 @@ describe("the other reducers", () => {
       expect(M.errorWords(network, Object.assign(ctx(), slotted)).title).toBe("Couldn't reach Tukui")
       // Not a ref: no source.
       expect(M.errorWords(network, Object.assign(ctx(), { ref: "DBM" })).title).toBe("Couldn't connect")
-      for (const r of [null, undefined, "x", {}]) expect(M.askedOf(r)).toEqual({ argv: null, target: "", addon: "", ref: "" })
+      expect(slotted.path).toBe("install")
+      for (const r of [null, undefined, "x", {}]) expect(M.askedOf(r)).toEqual({ argv: null, target: "", addon: "", ref: "", path: "" })
     })
 
     test("no client id, ref or URL reaches the words, and every button has its words", () => {
@@ -5482,7 +5669,7 @@ describe("the other reducers", () => {
       const loaded = Object.assign({}, failed, { error: error("game_running", { reason: "loaded_toc", target: "retail", ops: [{ folder: "DBM-Core" }] }) })
       const planned = M.askedOf({ purpose: "planned", argv: ["omaddons", "apply", "01M94ZA7CEY9WBM1X4BAGD8Y5P"],
         spec: { template: "remove", slots: { target: "retail", addon: "DBM" } } })
-      expect(planned).toEqual({ argv: null, target: "retail", addon: "DBM", ref: "" })
+      expect(planned).toEqual({ argv: null, target: "retail", addon: "DBM", ref: "", path: "remove" })
       expect(M.resultLine(loaded, null, targets, planned)).toBe("Quit Retail first: DBM is loaded")
       expect(M.resultLine(loaded, null, targets, M.askedOf({ purpose: "planned", argv: ["omaddons", "apply", "x"] })))
         .toBe("Quit Retail first: DBM-Core is loaded")

@@ -13,7 +13,7 @@
 // - Words.js: the words (COPY, ERROR_WORDS, WARNING_WORDS) and copy();
 // - Shared.js: the helpers and patterns the views share with this file;
 // - View.js: what the views show (History, the key map, the Updates and Installed rows,
-//   colours, the addon page, the Errors view, Backups);
+//   colours, the addon page, the Errors view, Backups, the bar button);
 // - Model.js, this file: what the widget runs and every decision about running it (the
 //   settings, the templates, argv and the classifier, the scheduler, the reducers,
 //   activity, the plan runner and the plan sheet, the doctor's repairs), and the views
@@ -57,6 +57,7 @@ var stringList = View.stringList
 var INSTANT_PATTERN = View.INSTANT_PATTERN
 var instantMs = View.instantMs
 var sinceText = View.sinceText
+var listOf = View.listOf
 var isSafeHost = View.isSafeHost
 var isSafeUrl = View.isSafeUrl
 var dateText = View.dateText
@@ -273,6 +274,22 @@ var restoreRequest = View.restoreRequest
 var settingsSavedOn = View.settingsSavedOn
 var restoreOffer = View.restoreOffer
 var restoreChooser = View.restoreChooser
+// the bar button
+var BAR_STATES = View.BAR_STATES
+var BAR_TICK_MS = View.BAR_TICK_MS
+var BAR_MARK_GLYPHS = View.BAR_MARK_GLYPHS
+var BAR_URGENT_MARKS = View.BAR_URGENT_MARKS
+var barCounts = View.barCounts
+var barRunning = View.barRunning
+var barFacts = View.barFacts
+var barState = View.barState
+var barHeadline = View.barHeadline
+var barAccessibleName = View.barAccessibleName
+var barDescription = View.barDescription
+var barParts = View.barParts
+var barHints = View.barHints
+var barTooltip = View.barTooltip
+var barTooltipParts = View.barTooltipParts
 
 // -------------------------------------------------- the widget, and how it finds omaddons
 
@@ -967,6 +984,11 @@ var CLI_PATHS = {
 // The flags the widget owns: it sets them on every run, and a CLI-provided argv that
 // carries one could re-attribute itself or skip a preview.
 var WIDGET_FLAGS = ["--json", "--robot", "--format", "--actor", "--reason", "--progress", "--if-match"]
+// The flags standardFlags puts before the command, in its order, and whether each takes
+// a value: the one table that builds a panel argv and reads it back (panelArgvPath,
+// omad-8c50i.63).
+var STANDARD_FLAGS = [["--json", false], ["--actor", true], ["--reason", true],
+  ["--progress", true], ["--dry-run", false], ["--if-match", true]]
 // Flags whose change no undo brings back: `targets rm --purge` deletes omaddons' backups
 // and undo snapshots for a client. The widget never runs one, not even behind a Yes: the
 // row shows the command to copy, run from a terminal after its preview.
@@ -1224,12 +1246,18 @@ function ifMatchFor(what, row, needsConfirm, needsBinding, opts, preview) {
 // template says `actor: false` names no actor: `history` reads an explicit `--actor` as
 // a filter (README `history`), and History lists every change, not only the panel's.
 function standardFlags(opts, progress, preview, ifMatch, anonymous) {
-  var argv = [binaryOf(opts), "--json"]
-  if (anonymous !== true) argv.push("--actor", "widget")
-  argv.push("--reason", reasonOf(opts))
-  if (progress) argv.push("--progress", "json")
-  if (preview) argv.push("--dry-run")
-  if (ifMatch.length > 0) argv.push("--if-match", ifMatch)
+  // Each flag's value, or true for one that takes none; null leaves the flag out.
+  var given = { "--json": true, "--actor": anonymous === true ? null : "widget", "--reason": reasonOf(opts),
+    "--progress": progress ? "json" : null, "--dry-run": preview ? true : null,
+    "--if-match": ifMatch.length > 0 ? ifMatch : null }
+  var argv = [binaryOf(opts)]
+  for (var i = 0; i < STANDARD_FLAGS.length; i++) {
+    var flag = STANDARD_FLAGS[i]
+    var value = given[flag[0]]
+    if (value === null) continue
+    argv.push(flag[0])
+    if (flag[1]) argv.push(value)
+  }
   return argv
 }
 
@@ -2003,18 +2031,16 @@ function issueFix(action, targets) {
     return p.target ? template("backup_target", { "target": p.target }, "issues.fix.backup_client", { "client": client })
       : template("backup_all", {}, "issues.fix.backup_all")
   }
-  if (p.path === "outdated" && plain && !p.target) return way("go", { "kind": "check", "view": "", "target": "" }, copy("issues.fix.check"))
-  if (p.path === "status" && !p.target && p.operands.length === 0) return way("go", { "kind": "refresh", "view": "", "target": "" }, copy("issues.fix.refresh"))
-  if (p.path === "errors" && plain) return way("go", { "kind": "view", "view": "errors", "target": p.target }, copy("issues.fix.errors"))
-  if (p.path === "backup list" && plain) return way("go", { "kind": "view", "view": "backups", "target": p.target }, copy("issues.fix.backups"))
-  if (p.path === "list" && p.operands.length === 0 && p.flags.every(function(f) { return ["-v", "--verbose", "--unmanaged"].indexOf(f) !== -1 })) {
-    return way("go", { "kind": "view", "view": "installed", "target": p.target },
-      copy(p.target ? "issues.fix.addons" : "issues.fix.addons.all", { "owner": owner }))
-  }
-  // `adopt -t <id>` alone is a report; the take-over flow is the frame's (1n2p.32): its
-  // preview, then the plan sheet.
-  if (p.path === "adopt" && plain && p.target) {
-    return way("go", { "kind": "adopt", "view": "installed", "target": p.target }, copy("issues.fix.take_over", { "owner": owner }))
+  var go = panelWay(p)
+  if (go) {
+    var words = go.kind === "check" ? copy("issues.fix.check")
+      : go.kind === "refresh" ? copy("issues.fix.refresh")
+      : go.kind === "adopt" ? copy("issues.fix.take_over", { "owner": owner })
+      : go.view === "errors" ? copy("issues.fix.errors")
+      : go.view === "backups" ? copy("issues.fix.backups")
+      : go.view === "history" ? copy("card.fix.history")
+      : copy(p.target ? "issues.fix.addons" : "issues.fix.addons.all", { "owner": owner })
+    return way("go", go, words)
   }
   if (p.path === "targets rm" && p.flags.length === 0 && p.operands.length === 1) {
     return way("action", action, copy("state.action.forget", { "client": buttonName(sheetClient(targets, p.operands[0], "")) }))
@@ -2023,6 +2049,28 @@ function issueFix(action, targets) {
     return way("action", action, copy("issues.fix.remove", { "addons": buttonName(joinNames(p.operands)) }))
   }
   return way("action", action, copy("issues.fix.other"))
+}
+
+// The panel's own way to a command the CLI offered (omad-8c50i.63), from its argvParts
+// `p`: Check now, a refresh, the frame's take-over flow, or the view that shows what it
+// reads, on its client: `{kind, view, target}` for PanelView's goTo; null where the panel
+// has no place for it. The Issues view's fixes and a failure card's both go this way.
+function panelWay(p) {
+  var plain = p.flags.length === 0 && p.operands.length === 0
+  var only = function(allowed) { return p.flags.every(function(f) { return allowed.indexOf(f) !== -1 }) }
+  var view = function(name) { return { "kind": "view", "view": name, "target": p.target } }
+  // `--refresh` asks every source now: Check now is the panel's way to that too.
+  if (p.path === "outdated" && p.operands.length === 0 && only(["--refresh"]) && !p.target) return { "kind": "check", "view": "", "target": "" }
+  if (p.path === "status" && !p.target && p.operands.length === 0) return { "kind": "refresh", "view": "", "target": "" }
+  if (p.path === "errors" && plain) return view("errors")
+  // A backup's id after it is one row of the same view.
+  if (p.path === "backup list" && p.operands.length <= 1 && only(["-v", "--verbose"])) return view("backups")
+  if (p.path === "history" && plain) return view("history")
+  if (p.path === "list" && p.operands.length === 0 && only(["-v", "--verbose", "--unmanaged"])) return view("installed")
+  // `adopt -t <id>` alone is a report; the take-over flow is the frame's (1n2p.32): its
+  // preview, then the plan sheet.
+  if (p.path === "adopt" && plain && p.target) return { "kind": "adopt", "view": "installed", "target": p.target }
+  return null
 }
 
 var BUTTON_NAME_MAX_CHARS = 32
@@ -2288,30 +2336,6 @@ function badgeText(count) {
   return n > 99 ? "99+" : String(Math.floor(n))
 }
 
-// ------------------------------------------------------------ the bar button (1n2p.16)
-//
-// What the bar button shows (design doc §2.5), pure, from `status`'s reduced model and
-// the service's context. `state` is the headline, the most pressing first:
-//   broken     no binary, another build, a status that failed, or no answer ever read;
-//   starting   no answer yet;
-//   stale      no answer for longer than the safety net behind the doorbell;
-//   empty      no client on this computer;
-//   attention  new Lua errors or a P0 or P1 problem;
-//   updates    updates wait;
-//   idle       nothing to do.
-// A check or a change the player waits on spins the glyph in any state but broken, and
-// a client that runs is `playing` on a fresh answer. Each state shows a glyph or a mark
-// besides its colour: the spinner, the badge, dimming, and one mark under the badge,
-// the most pressing of broken, stale, attention and running. decided: the running mark
-// replaces nothing but yields to the attention mark (the tooltip still says which
-// client runs); starting and empty share a look, dimmed with no mark, because neither
-// has anything to show yet and the tooltip says which.
-
-var BAR_STATES = ["broken", "starting", "stale", "empty", "attention", "updates", "idle"]
-// How often the service recomputes the bar with nothing else changing: the stale mark
-// and the tooltip's ages follow the clock.
-var BAR_TICK_MS = 30000
-
 // ------------------------------------------------------------ the open (1n2p.38)
 
 // How old the last full `status -v` (discovery's scan) may be before a panel open asks
@@ -2407,107 +2431,12 @@ function windowEventAction(name, data, remembered, anyRunning) {
   }
   return null
 }
-// The marks' glyphs (design doc §5.4): md-alert_circle, md-clock_outline, md-alert,
-// md-play.
-var BAR_MARK_GLYPHS = { "broken": 0xF0028, "stale": 0xF0150, "attention": 0xF0026, "running": 0xF040A }
-// The marks drawn in the urgent colour; the others take the bar's foreground.
-var BAR_URGENT_MARKS = ["broken", "attention"]
 
 // How long an answer counts as fresh: the safety net's interval (`refreshIntervalSec`)
 // plus a status read's own deadline. Past it, the doorbell and the poll both missed.
+// The bar's own functions are View.js's (omad-8c50i.63).
 function barStaleAfterMs(settings) {
   return (intSetting(settings, "refreshIntervalSec", 300, 30, 3600) + WIDGET_LOCAL_DEADLINE_SEC) * 1000
-}
-
-// What needs the player, counted over `status`'s summary: new local Lua errors, the P0
-// and P1 problems (`urgent` is the two together: the badge's reason for the urgent
-// colour, UX-30), every problem, and updates.
-function barCounts(summary) {
-  var errors = summary && summary.errors ? num(summary.errors["new"]) : 0
-  var urgentIssues = summary ? num(summary.issuesUrgent) : 0
-  return {
-    "errors": errors,
-    "urgentIssues": urgentIssues,
-    "issues": summary ? num(summary.issuesTotal) : 0,
-    "urgent": errors + urgentIssues,
-    "updates": summary && summary.updates ? num(summary.updates.available) : 0
-  }
-}
-
-// The clients a fresh answer says run.
-function barRunning(targets) {
-  return liveTargets(targets).filter(function(t) { return t.running === true })
-}
-
-// barState without its tooltip. `status` is reduceStatus's model (null before an
-// answer); `ctx` is `{phase, working, nowMs, answeredAtMs, staleAfterMs}`: the service's
-// phase ("starting", "ok", "missing", "unreachable", "incompatible"), whether
-// Model.barWorking holds, the clock, when the last status was applied, and
-// barStaleAfterMs. The stale bar keeps what the last answer said, dimmed.
-function barFacts(status, ctx) {
-  var c = ctx && typeof ctx === "object" ? ctx : {}
-  var phase = str(c.phase) || "starting"
-  var failed = !!status && status.failed === true
-  var summary = status && !failed && status.summary ? status.summary : null
-  var targets = summary && Array.isArray(status.targets) ? status.targets : []
-  var counts = barCounts(summary)
-  var level = liveTargets(targets).length === 0 ? "empty"
-    : counts.urgent > 0 ? "attention" : counts.updates > 0 ? "updates" : "idle"
-  var age = typeof c.nowMs === "number" && num(c.answeredAtMs) > 0 ? c.nowMs - c.answeredAtMs : 0
-  var state = level
-  if (phase === "missing" || phase === "incompatible" || failed || (phase === "unreachable" && !summary)) state = "broken"
-  else if (!summary) state = "starting"
-  else if (num(c.staleAfterMs) > 0 && age > c.staleAfterMs) state = "stale"
-  var shown = state === "stale" ? level : state
-  var playing = ["attention", "updates", "idle"].indexOf(state) !== -1 && barRunning(targets).length > 0
-  var spinning = c.working === true && state !== "broken"
-  var mark = ["broken", "stale", "attention"].indexOf(state) !== -1 ? state : playing ? "running" : ""
-  return {
-    "state": state,
-    "badge": shown === "attention" ? counts.urgent : shown === "updates" ? counts.updates : 0,
-    "badgeUrgent": shown === "attention",
-    "urgent": shown === "attention",
-    "dimmed": ["broken", "starting", "stale", "empty"].indexOf(state) !== -1,
-    "spinning": spinning,
-    "playing": playing,
-    "mark": mark,
-    "markUrgent": BAR_URGENT_MARKS.indexOf(mark) !== -1
-  }
-}
-
-// What the bar shows: barFacts with its tooltip and its headline, `{state, badge,
-// badgeUrgent, urgent, dimmed, spinning, playing, mark, markUrgent, tooltip[], headline}`.
-// `headline` is the tooltip's first line, what the bar counts or what keeps it from
-// saying; "" exactly when the state is idle with nothing to count, not even a problem
-// that needs no attention (omad-8c50i.48).
-function barState(status, ctx) {
-  var bar = barFacts(status, ctx)
-  var parts = barTooltipParts(status, ctx)
-  bar.tooltip = parts.lines
-  bar.headline = parts.headline
-  return bar
-}
-
-// The bar's headline, "" for a model with none.
-function barHeadline(bar) {
-  return bar && typeof bar === "object" ? str(bar.headline) : ""
-}
-
-// The bar button's name for a screen reader (1n2p.40, omad-8c50i.48): the widget, then its
-// headline, what the count counts or what keeps the bar from saying ("WoW addons: 2 new
-// Lua errors · 1 update"); the widget alone with nothing to count ("WoW addons").
-function barAccessibleName(bar) {
-  var head = barHeadline(bar)
-  return head === "" ? copy("bar.accessible") : copy("bar.accessible.summary", { "summary": head })
-}
-
-// The bar button's description for a screen reader (omad-8c50i.48): the tooltip's lines
-// other than the headline, joined with ". ", so a bar with nothing to count keeps its
-// first real line ("Updates checked 4 min ago. Left: open · …"). "" for no model.
-function barDescription(bar) {
-  var tip = listOf(bar && typeof bar === "object" ? bar.tooltip : null).map(str)
-  var head = barHeadline(bar)
-  return (head !== "" && tip[0] === head ? tip.slice(1) : tip).join(". ")
 }
 
 // ---------------------------------------------- failures and recovery (1n2p.34)
@@ -2519,14 +2448,6 @@ function barDescription(bar) {
 // Retries while the binary is missing or gave no answer: 5 s, 15 s, then every 60 s,
 // with the panel open or closed, until it answers.
 var RETRY_BACKOFF_MS = [5000, 15000, 60000]
-
-// `value` as a JavaScript array: a list QML hands over (a `var` property's array, a
-// Process's command) is array-like, not an Array; anything else is empty.
-function listOf(value) {
-  if (Array.isArray(value)) return value
-  if (value && typeof value === "object" && typeof value.length === "number") return Array.prototype.slice.call(value)
-  return []
-}
 
 // The delay before retry number `step` (0 first), the last one repeating.
 function retryDelayMs(step, delays) {
@@ -2870,89 +2791,6 @@ function clientPath(text, home) {
   if (s.charAt(0) !== "/") return { "path": "", "error": copy("addclient.error.relative") }
   if (!PATH_PATTERN.test(s) || utf8Length(s) > PATH_MAX_BYTES) return { "path": "", "error": copy("addclient.error.bad") }
   return { "path": s, "error": "" }
-}
-
-// One kind of fact per part, urgent first (design doc §2.5): new Lua errors, problems
-// that need attention, updates, then the other problems when none needs attention.
-function barParts(errors, urgentIssues, issues, updates) {
-  var parts = []
-  if (errors > 0) parts.push(copy("bar.errors", { "n": errors }))
-  if (urgentIssues > 0) parts.push(copy("bar.urgent", { "n": urgentIssues }))
-  if (updates > 0) parts.push(copy("bar.updates", { "n": updates }))
-  if (urgentIssues === 0 && issues > 0) parts.push(copy("bar.problems", { "n": issues }))
-  return parts
-}
-
-// The click hints, the middle click's view named for what it opens now (urgentView).
-function barHints(summary) {
-  return copy("bar.hints", { "view": VIEW_TITLES[urgentView(summary)] })
-}
-
-// The tooltip, a line each (design doc §2.5, §6.3): the headline ("2 new Lua errors · 3
-// updates", or what keeps the bar from saying), one line per client with something to
-// say ("Retail · 3 updates · running") and the computer's own problems, the last
-// check's age, then the click hints. Clients by their player name, never an id.
-function barTooltip(status, ctx) {
-  return barTooltipParts(status, ctx).lines
-}
-
-// The tooltip's lines and its headline, `{headline, lines[]}`: the headline is `lines[0]`,
-// but "" when a fresh answer has nothing to count, where no line says so and the tooltip
-// starts with its next line (omad-8c50i.48: "no errors needs no text").
-function barTooltipParts(status, ctx) {
-  var c = ctx && typeof ctx === "object" ? ctx : {}
-  var facts = barFacts(status, c)
-  var headed = function(lines) { return { "headline": lines[0], "lines": lines } }
-  if (facts.state === "broken") {
-    var phase = str(c.phase)
-    // Another contract: the panel card's own title, which says which of the two is
-    // behind (`ctx.incompatible.kind`, too_new when unknown, as phaseCard; omad-8c50i.29).
-    var behind = c.incompatible && c.incompatible.kind === "too_old" ? "too_old" : "too_new"
-    var head = phase === "missing" ? "bar.missing" : phase === "incompatible" ? "card." + behind + ".title"
-      : status && status.failed === true ? "bar.failed" : "bar.unreachable"
-    return headed([copy(head), copy("bar.hints.broken")])
-  }
-  if (facts.state === "starting") return headed([copy("bar.starting"), barHints(null)])
-  var summary = status.summary
-  var targets = Array.isArray(status.targets) ? status.targets : []
-  var live = liveTargets(targets)
-  var lines = []
-  if (facts.state === "stale") {
-    lines.push(copy("bar.stale", { "age": sinceText(new Date(num(c.answeredAtMs)).toISOString(), c.nowMs) }))
-  }
-  if (live.length === 0) {
-    lines.push(copy("bar.empty"))
-    lines.push(barHints(summary))
-    return headed(lines)
-  }
-  var counts = barCounts(summary)
-  var head = barParts(counts.errors, counts.urgentIssues, counts.issues, counts.updates)
-  // No counts, no counts line: a stale bar keeps its "Last heard" line as the headline.
-  if (head.length) lines.push(head.join(" · "))
-  var headline = lines.length ? lines[0] : ""
-  for (var i = 0; i < targets.length; i++) {
-    var t = targets[i]
-    var issues = Array.isArray(t.issues) ? t.issues : []
-    var urgent = issues.filter(function(issue) { return issue && issue.urgent === true }).length
-    var parts = t.missing === true ? [copy("client.not_found")]
-      : barParts(t.errors ? num(t.errors["new"]) : 0, urgent, issues.length, t.updates ? num(t.updates.available) : 0)
-    if (t.missing !== true && t.running === true) parts.push(copy("client.running"))
-    if (parts.length) lines.push(copy("bar.client", { "client": t.displayName || t.id, "facts": parts.join(" · ") }))
-  }
-  var machine = Array.isArray(status.issues) ? status.issues : []
-  if (machine.length) {
-    var machineUrgent = machine.filter(function(issue) { return issue && issue.urgent === true }).length
-    lines.push(copy("bar.client", { "client": copy("issues.section.machine"),
-      "facts": barParts(0, machineUrgent, machine.length, 0).join(" · ") }))
-  }
-  if (live.some(function(t) { return t.runningUnknown === true })) lines.push(copy("bar.running_unknown"))
-  var oldest = oldestCheck(live, "")
-  var since = oldest ? sinceText(oldest, c.nowMs) : ""
-  if (since) lines.push(copy("bar.checked", { "age": since }))
-  // With no addon managed anywhere there is nothing to check yet (omad-8c50i.4).
-  else if (!oldest) lines.push(copy(managesNone(live, "") ? "bar.no_addons" : "bar.unchecked"))
-  lines.push(barHints(summary))
-  return { "headline": headline, "lines": lines }
 }
 
 // `list -v`: one row per managed addon, per target.
@@ -3888,8 +3726,7 @@ function itemFixes(env, targets) {
     var fix = cliAction(error.fix, error.fix_argv, false)
     if (!fix.runnable || seen[fix.command]) continue
     seen[fix.command] = true
-    fix.label = fixLabel(fix, targets, false)
-    out.push(fix)
+    out.push(fixButton(fix, targets, false))
   }
   return out
 }
@@ -3946,6 +3783,14 @@ function fixLabel(action, targets, alternative) {
   if (p.path === "doctor explain") return copy("card.fix.explain")
   if (p.path === "status") return copy("issues.fix.refresh")
   if (p.path === "errors") return copy("issues.fix.errors")
+  // The reads a card goes to, in its view's words (omad-8c50i.63).
+  if (p.path === "backup list") {
+    return p.target ? copy("card.fix.backups", { "owner": possessive(client(p.target)) }) : copy("card.fix.backups.all")
+  }
+  if (p.path === "history") return copy("card.fix.history")
+  if (p.path === "list") {
+    return p.target ? copy("issues.fix.addons", { "owner": possessive(client(p.target)) }) : copy("issues.fix.addons.all")
+  }
   if (p.path === "backup create") {
     return p.target ? copy("issues.fix.backup_client", { "client": client(p.target) }) : copy("issues.fix.backup_all")
   }
@@ -3963,7 +3808,8 @@ function resultLine(env, context, targets, asked, history) {
   // A failure in its code's words, never its message, when the code has words.
   var a = asked && typeof asked === "object" ? asked : {}
   var ctx = { "targets": targets, "home": context && typeof context === "object" ? str(context.HOME) : "",
-    "argv": a.argv, "target": a.target, "addon": a.addon, "ref": a.ref, "history": history || null }
+    "argv": a.argv, "target": a.target, "addon": a.addon, "ref": a.ref, "path": a.path, "command": env.command,
+    "history": history || null }
   if (!env.ok) return env.error && typeof env.error === "object" ? failureTitle(env.error, ctx) || "omaddons failed" : "omaddons failed"
   var data = env.data && typeof env.data === "object" ? env.data : {}
   var targets = Array.isArray(data.targets) ? data.targets : [data]
@@ -4005,11 +3851,7 @@ function fixButtons(env, targets) {
   if (!error) return out
   if (Array.isArray(error.fix_argv)) {
     var fix = cliAction(error.fix, error.fix_argv, false)
-    if (fix.runnable) {
-      fix.alternative = false
-      fix.label = fixLabel(fix, targets, false)
-      out.push(fix)
-    }
+    if (fix.runnable) out.push(fixButton(fix, targets, false))
   }
   if (Array.isArray(error.alternatives)) {
     for (var i = 0; i < error.alternatives.length; i++) {
@@ -4017,13 +3859,26 @@ function fixButtons(env, targets) {
       if (!alt || !Array.isArray(alt.argv)) continue
       // An alternative is a suggestion: `{display, argv}`, its display shell-quoted.
       var action = cliAction(alt.display || alt.argv.join(" "), alt.argv, false)
-      if (!action.runnable) continue
-      action.alternative = true
-      action.label = fixLabel(action, targets, true)
-      out.push(action)
+      if (action.runnable) out.push(fixButton(action, targets, true))
     }
   }
   return out
+}
+
+// A fix the classifier accepts, as its button (omad-8c50i.63), named for what it does
+// (fixLabel). A change runs. A read the panel has a place for goes there (`go`, panelWay:
+// the read's answer would show nowhere), and runs nothing. Explain and Search for it keep
+// their own flows. Any other read is `hidden`: no button, its command still what Copy
+// command copies.
+function fixButton(action, targets, alternative) {
+  action.alternative = alternative
+  action.label = fixLabel(action, targets, alternative)
+  var p = argvParts(action.argv)
+  if (!CLI_PATHS.hasOwnProperty(p.path) || CLI_PATHS[p.path].mutates) return action
+  var go = panelWay(p)
+  if (go) action.go = go
+  else if (p.path !== "doctor explain" && p.path !== "search") action.hidden = true
+  return action
 }
 
 // The word a failure says to search for (omad-z5il): when the CLI answered `not_found`
@@ -4139,13 +3994,37 @@ function staleText(env, targets) {
 
 // ------------------------------------------------ a failure in words (omad-8c50i.18)
 
+// Where a panel argv's command starts: past its binary (`argv[0]`, whatever its path) and
+// the STANDARD_FLAGS before the command, each with its value (or as one `--flag=value`).
+function panelArgvStart(argv) {
+  var a = Array.isArray(argv) ? argv : []
+  var i = 1
+  while (i < a.length) {
+    var name = flagName(str(a[i]))
+    var row = null
+    for (var k = 0; k < STANDARD_FLAGS.length && !row; k++) if (STANDARD_FLAGS[k][0] === name) row = STANDARD_FLAGS[k]
+    if (!row) break
+    i += row[1] && str(a[i]).indexOf("=") === -1 ? 2 : 1
+  }
+  return i
+}
+
+// The command path a panel argv runs, as CLI_PATHS names it ("backup restore", "undo"),
+// whatever flags standardFlags put before it (omad-8c50i.63); "" for none. A flag's
+// value is never read as the command.
+function panelArgvPath(argv) {
+  var a = Array.isArray(argv) ? argv : []
+  return a.length > 1 ? pathOf(a.slice(panelArgvStart(a)).map(str)) : ""
+}
+
 // What a request's argv acted on, as the CLI templates write it: the client after `-t`,
-// and after `--` an addon by name or a ref (`gh:owner/repo`, `wowi:123`).
+// and after `--` an addon by name or a ref (`gh:owner/repo`, `wowi:123`). It reads from
+// the command on, so no flag's value counts.
 function argvSubject(argv) {
   var a = Array.isArray(argv) ? argv : []
   var target = ""
   var subject = ""
-  for (var i = 0; i < a.length; i++) {
+  for (var i = panelArgvStart(a); i < a.length; i++) {
     if ((a[i] === "-t" || a[i] === "--target") && i + 1 < a.length) target = str(a[i + 1])
     if (a[i] === "--") {
       subject = str(a[i + 1])
@@ -4154,17 +4033,6 @@ function argvSubject(argv) {
   }
   var ref = /^[a-z]+:\S/.test(subject) ? subject : ""
   return { "target": target, "addon": ref ? "" : subject, "ref": ref }
-}
-
-// The command an argv ran, its path's first word: "undo", "backup"…; "" for none.
-function argvCommand(argv) {
-  var a = Array.isArray(argv) ? argv : []
-  for (var i = a[0] === "omaddons" ? 1 : 0; i < a.length; i++) {
-    var word = str(a[i])
-    if (word === "--") return ""
-    if (/^[a-z][a-z-]*$/.test(word)) return word
-  }
-  return ""
 }
 
 // Whether `argv` is Use the gh login, `auth github --from-gh` (omad-8c50i.54), whatever
@@ -4183,7 +4051,11 @@ function askedOf(r) {
   var spec = req.spec && typeof req.spec === "object" ? req.spec : {}
   var slots = spec.slots && typeof spec.slots === "object" ? spec.slots : {}
   var argv = req.purpose === "planned" ? (Array.isArray(spec.cli) ? spec.cli : null) : (Array.isArray(req.argv) ? req.argv : null)
-  return { "argv": argv, "target": str(slots.target), "addon": str(slots.addon), "ref": str(slots.ref) }
+  // A template's own command path (omad-8c50i.63): a planned change from a template keeps
+  // no argv, and its `apply` names nothing.
+  var template = typeof spec.template === "string" && COMMANDS.hasOwnProperty(spec.template) ? COMMANDS[spec.template] : null
+  return { "argv": argv, "target": str(slots.target), "addon": str(slots.addon), "ref": str(slots.ref),
+    "path": template ? pathOf(template.argv) : "" }
 }
 
 // A ref's source as a player reads it (§6.3): "GitHub", "WoWInterface"…; "" for none,
@@ -4205,8 +4077,9 @@ function failurePath(path, home) {
 // `details`, never its message (design doc §6.1, §6.5.2): `{title, sentence, buttons}`,
 // or null for a code with no words (a newer CLI's), whose message is all there is.
 // `ctx` is `{targets, argv, target, addon, ref, home}`: the clients, for their player
-// names; what the request it answered acted on (askedOf); the session's home, to
-// shorten a path. (failureWords is a request's that ended with no envelope.)
+// names; what the request it answered acted on (askedOf, `path` its template's); the
+// session's home, to shorten a path; and `command`, the envelope's, for a request with
+// no argv. (failureWords is a request's that ended with no envelope.)
 function errorWords(error, ctx) {
   var e = error && typeof error === "object" ? error : {}
   var words = ERROR_WORDS.hasOwnProperty(str(e.code)) ? ERROR_WORDS[e.code] : null
@@ -4230,7 +4103,10 @@ function errorWords(error, ctx) {
     return t ? str(t.displayName) || str(t.id) : ""
   }
   var client = named(clientId)
-  var command = argvCommand(c.argv)
+  // The command path the request ran (omad-8c50i.63): its argv's, else its template's (a
+  // planned change keeps none), else the envelope's own `command` (a request with no argv).
+  var path = panelArgvPath(c.argv) || str(c.path) || (CLI_PATHS.hasOwnProperty(str(c.command)) ? str(c.command) : "")
+  var command = path.split(" ")[0]
   // A backup command's operand is a backup id, never an addon: the details name the addon.
   var operand = command === "backup" ? "" : subject.addon
   var addon = str(c.addon) || operand || str(d.addon) || (ops.length && ops[0] ? str(ops[0].folder) : "") || refName
@@ -4259,6 +4135,7 @@ function errorWords(error, ctx) {
     "path": failurePath(d.path, c.home),
     "host": str(d.host),
     "command": command,
+    "commandPath": path,
     "measured": bytes && typeof d.measured === "number" ? bytesText(d.measured) : "",
     "limit": bytes && typeof d.limit === "number" ? bytesText(d.limit) : "",
     "retryable": e.retryable === true,
@@ -7032,6 +6909,8 @@ if (typeof module !== "undefined") {
     COMMANDS: COMMANDS,
     CLI_PATHS: CLI_PATHS,
     WIDGET_FLAGS: WIDGET_FLAGS,
+    STANDARD_FLAGS: STANDARD_FLAGS,
+    standardFlags: standardFlags,
     IRREVERSIBLE_FLAGS: IRREVERSIBLE_FLAGS,
     IRREVERSIBLE_NOTE: IRREVERSIBLE_NOTE,
     CONTEXT_KEYS: CONTEXT_KEYS,
@@ -7156,6 +7035,7 @@ if (typeof module !== "undefined") {
     staleText: staleText,
     fixText: fixText,
     argvSubject: argvSubject,
+    panelArgvPath: panelArgvPath,
     askedOf: askedOf,
     argvFromGh: argvFromGh,
     failurePath: failurePath,
@@ -7246,6 +7126,7 @@ if (typeof module !== "undefined") {
     fixFields: fixFields,
     argvParts: argvParts,
     issueFix: issueFix,
+    panelWay: panelWay,
     buttonName: buttonName,
     sameArgv: sameArgv,
     suggestionText: suggestionText,

@@ -2906,6 +2906,48 @@ TestCase {
     compare(Store.get(), null)
   }
 
+  // ---- a restore or an undo the backup can't do (omad-8c50i.63)
+
+  // A one-addon restore whose addon neither side holds settings of: the card in its own
+  // words, read from the panel's argv (its own flags first), and its read fix a way, the
+  // CLI's command kept for Copy command.
+  function test_a_restore_failure_is_worded_from_the_panels_own_argv() {
+    ready(0)
+    var backup = JSON.parse(Fixtures.text("restore-gone")).error.details.prefix
+    compare(service.run("restore_addon", { "target": "retail", "addon": "!BugGrabber", "backup": backup }, "Restore !BugGrabber's settings"), "")
+    var launch = lastRun("backup")
+    compare(words(launch.command).slice(0, 2), ["backup", "restore"])
+    verify(launch.command.indexOf("--dry-run") !== -1, "the restore's preview")
+    launch.process.finish(3, Fixtures.text("restore-addon-nothing"))
+    compare(service.lastError.title, "That backup has no settings for !BugGrabber")
+    var fix = service.lastError.fixes[0]
+    compare(JSON.stringify([fix.label, fix.go, fix.hidden === true, fix.command]), JSON.stringify(["Show retail's backups",
+      { "kind": "view", "view": "backups", "target": "retail" }, false, "omaddons backup list -t retail -v"]))
+  }
+
+  // A backup gone since it was read, and two undos undo cannot do: each card's title, and
+  // its fix the way to the view that answers it.
+  function test_a_gone_backup_and_two_undos() {
+    ready(0)
+    var gone = JSON.parse(Fixtures.text("restore-gone")).error.details.prefix
+    var run = "01M8Q2VA7K3N5P8R1T4W6X9Y0Z"
+    var cases = [
+      ["restore", { "target": "retail", "backup": gone }, "backup", "restore-gone", "That backup is gone", "Show retail's backups", "backups"],
+      ["undo_run", { "run": run }, "undo", "undo-a-backup", "That change can't be undone", "Show the backups", "backups"],
+      ["undo_run", { "run": run }, "undo", "undo-a-setting", "That change can't be undone", "Open History", "history"],
+    ]
+    for (var i = 0; i < cases.length; i++) {
+      var c = cases[i]
+      compare(service.run(c[0], c[1], "Test"), "", c[3])
+      var launch = lastRun(c[2])
+      verify(launch.command.indexOf("--dry-run") !== -1, c[3] + ": the preview")
+      launch.process.finish(3, Fixtures.text(c[3]))
+      var fix = service.lastError.fixes[0]
+      compare(JSON.stringify([service.lastError.title, fix.label, fix.go.view]), JSON.stringify([c[4], c[5], c[6]]), c[3])
+      service.dismissError()
+    }
+  }
+
   // ---- how a change ended, for the view that asked (omad-8c50i.54)
 
   // A `done` that records each answer, `[ok, line, how]`.

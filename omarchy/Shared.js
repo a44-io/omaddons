@@ -1,7 +1,8 @@
 // What the views share with the rest of the model: the slot patterns a view checks
 // before it offers an action (buildArgv checks the same ones again), the envelope check,
-// text helpers (str, num, plural, joinNames, ages, dates and clock times), the safe-link
-// check, and the few helpers of the plan runner and the plan sheet the views use.
+// text helpers (str, num, plural, joinNames, ages, dates and clock times), listOf for a
+// list QML hands over, the safe-link check, and the few helpers of the plan runner and
+// the plan sheet the views use.
 //
 // The second of the model's four files (Model.js says how they fit): it imports
 // Words.js and names its words again, and View.js and Model.js name each of these again
@@ -97,6 +98,16 @@ function sinceText(iso, nowMs) {
   var hours = Math.floor(minutes / 60)
   if (hours < 48) return copy("time.hours_ago", { "n": hours })
   return copy("time.days_ago", { "n": Math.floor(hours / 24) })
+}
+
+// ---------------------------------------------- from failures and recovery (1n2p.34)
+
+// `value` as a JavaScript array: a list QML hands over (a `var` property's array, a
+// Process's command) is array-like, not an Array; anything else is empty.
+function listOf(value) {
+  if (Array.isArray(value)) return value
+  if (value && typeof value === "object" && typeof value.length === "number") return Array.prototype.slice.call(value)
+  return []
 }
 
 // ------------------------------------------------------------ from activity (1n2p.18)

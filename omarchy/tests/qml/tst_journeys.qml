@@ -9,7 +9,7 @@ import "Versions.js" as Versions
 import "Fixtures.js" as Fixtures
 import "JourneyLog.js" as JourneyLog
 
-// Sixteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
+// Eighteen player journeys through the rebuilt widget end to end (1n2p.41, design doc §1.1),
 // on the real Service and frame over envelopes the binary wrote (pipeline step 1), by
 // keys and by mouse, at 540 and at 400 px wide, and by keys again with the text zoomed.
 // Each step asserts what the player sees, in the copy table's words, and what the
@@ -61,6 +61,12 @@ import "JourneyLog.js" as JourneyLog
 //      a backup says there is nothing to undo and how to remove it; its page says nothing
 //      about undo and links the backup it made, whose page it opens; a setting's page and
 //      its Ctrl+Z say where a setting is changed back.
+//   J18 a restore the backup can't do (omad-8c50i.63): WeakAuras's settings from Retail's
+//      backup, pruned since it was read: the card says the backup is gone, Copy command
+//      copies the CLI's command, and its one button, Show Retail's backups, opens Backups on
+//      Retail and takes the card with it, running only the view's own read; an undo of a
+//      backup the binary refuses says the change can't be undone, and Show the backups
+//      opens every client's.
 //   J5 the first run: the welcome card, a client added by its folder, its addons taken
 //      over from Issues, where Updates' sentence leads (its two buttons naming their keys
 //      in tooltips, no key cap beside them: omad-8c50i.46; its take-over row with no mark
@@ -196,7 +202,7 @@ TestCase {
       function() { journeyAddClientFromSettings(400, false) }, function() { journeyVersionsWhereTheyHoldSomething(400, false) },
       function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) },
       function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) },
-      function() { journeyInstallFromAPageOverSearch(400, false) }]
+      function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -1963,6 +1969,112 @@ TestCase {
   function test_j17_install_from_a_page_over_search_by_keys_400() { journeyInstallFromAPageOverSearch(400, false) }
   function test_j17_install_from_a_page_over_search_by_mouse_540() { journeyInstallFromAPageOverSearch(540, true) }
   function test_j17_install_from_a_page_over_search_by_mouse_400() { journeyInstallFromAPageOverSearch(400, true) }
+
+  // ---- J18 a restore the backup can't do (omad-8c50i.63)
+
+  // The failure card as the player sees it: its title, and each fix button's words.
+  function cardSeen() {
+    waitFor(function() { return !!service.lastError && child("errorCard").visible }, 2000, "the failure card shows")
+    var title = child("errorTitle").text
+    noCommandLine(title)
+    var fixes = service.lastError.fixes.filter(function(f) { return f.hidden !== true }).map(function(f) { return f.label })
+    return [title, fixes]
+  }
+
+  // The card's way: its first button clicked (a card has no key of its own), which opens
+  // `view` on `filter` and takes the card with it. Every omaddons launch it makes is the
+  // view's own read, never the card's command run as is.
+  function cardsWay(view, filter) {
+    var before = ProcessRegistry.launches.length
+    var label = service.lastError.fixes[0].label
+    click(child("fix_0"))
+    waitFor(function() { return frame.view === view }, 2000, "the way opens " + view)
+    log.compare([frame.filter, service.lastError, child("errorCard").visible], [filter, null, false], "on " + (filter || "every client") + ", no card")
+    var since = function() { return ProcessRegistry.launches.slice(before).filter(function(l) { return l.command[1] === "--json" }) }
+    waitFor(function() { return since().length > 0 }, 2000, view + " is read again")
+    var reads = since()
+    for (var i = 0; i < reads.length; i++) {
+      var w = words(reads[i].command)
+      var reason = reads[i].command[reads[i].command.indexOf("--reason") + 1]
+      log.verify(w[0] === "backup" && w[1] === "list" && w.indexOf("-v") === -1 && reason.indexOf(label) === -1,
+        "only the view's own read: " + w.join(" ") + " (" + reason + ")")
+    }
+  }
+
+  function journeyRestoreTheBackupCantDo(width, mouse) {
+    journal("J18 a restore the backup can't do", width, mouse)
+    log.step("Backups")
+    var answers = quiet("chooser-status")
+    answers.backup = the("chooser-backups")
+    begin(width, answers)
+    if (mouse) click(child("tab_backups"))
+    else key("6")
+    settle(answers)
+    var held = JSON.parse(Fixtures.text("chooser-backups")).data.targets.filter(function(t) { return t.target.id === "retail" })[0].backups[0]
+    var retail = backupRowAt(held.id)
+    log.verify(retail >= 0, "Retail's backup is listed")
+    log.sees("Backups")
+
+    log.step("one addon's settings, from a backup pruned since it was read")
+    restoreFromRow(retail, mouse)
+    var chooser = child("chooser")
+    waitFor(function() { return chooser.opened }, 2000, "the chooser opens on the backup")
+    answerDetail("retail", "chooser-backups-detail")
+    if (mouse) click(child("restoreChoice_0", chooser))
+    else key(Qt.Key_Return)
+    log.compare(chooser.choiceTexts, ["Foo", "WeakAuras 5.19.2"], "whose settings")
+    if (mouse) click(child("restoreChoice_1", chooser))
+    else {
+      key("j")
+      key(Qt.Key_Return)
+    }
+    var restore = answerChange("backup", "restore-gone", 3)
+    log.compare(words(restore.command), ["backup", "restore", "-t", "retail", "--addon=WeakAuras", "--", held.id], "WeakAuras's restore, previewed")
+    log.compare(cardSeen(), ["That backup is gone", ["Show Retail's backups"]], "the card's words: no Try the fix")
+    log.verify(child("copyFixCommand").visible, "Copy command beside it")
+    log.sees("the failure card")
+
+    log.step("Copy command")
+    var runs = ran("backup").length
+    click(child("copyFixCommand"))
+    var copied = ProcessRegistry.launches.filter(function(l) { return l.command[0] === "wl-copy" })
+    log.compare(copied.length, 1, "one wl-copy")
+    log.tryVerify(function() { return copied[0].process.stdinClosed }, 1000, "its standard input closed")
+    log.compare(copied[0].process.written, "omaddons backup list -t retail", "the CLI's command on the clipboard")
+    log.note("wl-copy exits 0")
+    copied[0].process.exit(0)
+    log.tryCompare(child("errorCopied"), "text", Model.copy("card.copied"), 1000, "Copied flashes on the card")
+    log.compare(ran("backup").length, runs, "nothing runs")
+    log.sees("Copied, on the card")
+
+    log.step("Show Retail's backups")
+    cardsWay("backups", "retail")
+    settle(answers)
+    log.sees("Retail's backups, no card")
+
+    log.step("History: an undo of a backup")
+    if (mouse) click(child("tab_history"))
+    else key("7")
+    settle(answers)
+    // History's Ctrl+Z on a backup's row says why itself and runs nothing (omad-8c50i.64):
+    // the undo the binary refuses is run directly, as an older panel would.
+    var tx = /transaction (\S+)/.exec(JSON.parse(Fixtures.text("undo-a-backup")).error.message)[1]
+    log.note("service.run(undo_run) of a backup's transaction, " + tx)
+    log.compare(service.run("undo_run", { "run": tx }, "Undo the backup"), "", "the undo starts")
+    answerChange("undo", "undo-a-backup", 3)
+    log.compare(cardSeen(), ["That change can't be undone", ["Show the backups"]], "the card's words")
+    log.sees("the undo's failure card")
+
+    log.step("Show the backups")
+    cardsWay("backups", "")
+    settle(answers)
+    log.sees("every client's backups, no card")
+  }
+
+  function test_j18_restore_the_backup_cant_do_by_keys_540() { journeyRestoreTheBackupCantDo(540, false) }
+  function test_j18_restore_the_backup_cant_do_by_keys_400() { journeyRestoreTheBackupCantDo(400, false) }
+  function test_j18_restore_the_backup_cant_do_by_mouse_540() { journeyRestoreTheBackupCantDo(540, true) }
+  function test_j18_restore_the_backup_cant_do_by_mouse_400() { journeyRestoreTheBackupCantDo(400, true) }
 
   // ---- J6 an undone update stays away (RG-36)
 

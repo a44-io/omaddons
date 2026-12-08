@@ -1205,6 +1205,11 @@ var COPY = {
   "card.fix.explain": "Explain",
   "card.fix.try": "Try the fix",
   "card.fix.try_another": "Try another way",
+  // A read the CLI offered as a fix, where the panel shows it (omad-8c50i.63): the
+  // button goes to that view, and the card goes.
+  "card.fix.backups": "Show {owner} backups",
+  "card.fix.backups.all": "Show the backups",
+  "card.fix.history": "Open History",
 
   // A failure's details, for a bug report (Copy details).
   "details.what": "What: {what}",
@@ -1714,7 +1719,8 @@ var COPY = {
 // ambiguous name is on, joined), `host`,
 // `command` (the request's command: "undo", "backup"…) and `measured` and `limit` (a
 // byte limit's sizes); and (omad-8c50i.54) `fromGh`, whether the request was Use the gh
-// login (`auth github --from-gh`). A slot can be empty, and the words never show it blank. Its buttons are the card's own
+// login (`auth github --from-gh`); and (omad-8c50i.63) `commandPath`, the request's
+// whole command path ("backup restore"), whose first word `command` is. A slot can be empty, and the words never show it blank. Its buttons are the card's own
 // (`retry` runs the failed change again, `rescan` scans for clients, `settings` opens the
 // settings sheet, on the row its `key` names when it has one); a fix with an argv stays
 // the failure's fix button.
@@ -1872,17 +1878,25 @@ var ERROR_WORDS = {
       "buttons": []
     }
   },
-  // By what was not found: an undo snapshot retention pruned, a backup, an addon a
-  // backup does not hold, a change undo cannot find, or a name nothing knows.
+  // By what was not found: an undo snapshot retention pruned, a backup (by its id, or
+  // by a `prefix` no backup's id starts with: pruned or deleted since the panel read
+  // it), an addon a backup does not hold, a change undo cannot find, or a name nothing
+  // knows. `commandPath` is the command the panel ran, past its own flags
+  // (omad-8c50i.63).
   "not_found": function (details, s) {
     if (details.reason === "snapshot_pruned") {
       return { "title": "This change is too old to undo", "sentence": "Its undo data was cleaned up.", "buttons": [] }
     }
-    if (typeof details.backup === "string" && details.backup !== "") {
+    var given = function (id) { return typeof id === "string" && id !== "" }
+    if (given(details.backup) || given(details.prefix)) {
       return { "title": "That backup is gone", "sentence": "", "buttons": [] }
     }
-    if (s.command === "backup") {
-      return { "title": s.addon ? "That backup has no settings for " + s.addon : "That backup doesn't have that", "sentence": "", "buttons": [] }
+    if (s.commandPath === "backup restore") {
+      // The addon the request named, else the one the details do: `addon`, or `addons`
+      // when neither side holds settings of one.
+      var one = Array.isArray(details.addons) && details.addons.length === 1 && given(details.addons[0]) ? details.addons[0] : ""
+      var addon = s.addon || one
+      return { "title": addon ? "That backup has no settings for " + addon : "That backup doesn't have that", "sentence": "", "buttons": [] }
     }
     if (s.command === "undo") {
       return { "title": "That change can't be undone", "sentence": "", "buttons": [] }

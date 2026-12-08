@@ -1095,11 +1095,17 @@ TestCase {
     compare(child("errorMessage").text, "no release of Foo loads on era")
     compare([child("fix_0").text, child("fix_1").text], ["Check for updates", "Install Bar-2.1.0.zip"])
     verify(child("fix_0").bordered && !child("fix_1").bordered, "the fix first, an alternative after it")
-    child("fix_0").clicked()
-    compare(json(svc.cliRuns[1]), json([["omaddons", "outdated", "--refresh"], "Check for updates"]))
+    // A read's fix is the panel's own way to it (omad-8c50i.63): Check now, never the
+    // read run as is, and the card goes. Copy command still copies the CLI's command.
+    verify(child("fix_0").visible && child("fix_1").visible, "both fixes drawn")
     child("copyFixCommand").clicked()
     compare(svc.copies[svc.copies.length - 1], "omaddons outdated --refresh")
     compare(child("errorCopied").text, "Copied")
+    var checks = svc.checks
+    var dismissals = svc.dismissals
+    child("fix_0").clicked()
+    compare([svc.checks, svc.dismissals, svc.cliRuns.length, svc.lastError], [checks + 1, dismissals + 1, 1, null])
+    svc.lastError = { "message": "no release of Foo loads on era", "code": "no_compatible_release", "fixes": [], "fixText": "" }
     svc.lastError = { "message": "Omarchy is not installed here", "code": "not_found", "fixes": [],
       "fixText": "this needs the Omarchy desktop (omarchy.org); everything else works without it" }
     compare(child("fixText").text, "this needs the Omarchy desktop (omarchy.org); everything else works without it")
@@ -1109,9 +1115,9 @@ TestCase {
     verify(!child("errorCard").visible, "no earlier error while a change runs")
     svc.action = null
     verify(child("errorCard").visible)
-    // A failure stays until it is dismissed.
+    // A failure stays until it is dismissed (the way above took one card with it).
     child("errorDismiss").clicked()
-    compare(svc.dismissals, 1)
+    compare(svc.dismissals, dismissals + 2)
     verify(!child("errorCard").visible)
   }
 

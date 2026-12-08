@@ -829,6 +829,30 @@ TestCase {
     shoot("failure-no-compatible-release-400")
   }
 
+  // A restore of a backup pruned since the panel read it (omad-8c50i.63), as the binary
+  // answers it: the card in its own words, and its fix the way to Retail's backups,
+  // bordered beside Copy command. No "Try the fix".
+  function restoreGone() {
+    var gone = JSON.parse(Fixtures.text("restore-gone")).error
+    refused(["omaddons", "backup", "restore", "-t", "retail", "--", gone.details.prefix], gone, 3)
+    compare(findChild(frame, "errorTitle").text, "That backup is gone")
+    var fix = findChild(frame, "fix_0")
+    compare([fix.text, fix.visible, fix.bordered], ["Show Retail's backups", true, true])
+    verify(findChild(frame, "copyFixCommand").visible)
+  }
+
+  function test_failure_restore_gone() {
+    restoreGone()
+    shoot("failure-restore-gone")
+  }
+
+  // At 400 px: the buttons wrap, none clipped.
+  function test_failure_restore_gone_400() {
+    panelWidth = 400
+    restoreGone()
+    shoot("failure-restore-gone-400")
+  }
+
   function test_phase_no_clients() {
     var scene = { "status": statusFrom("status-idle", function(env) {
       env.data.targets = []

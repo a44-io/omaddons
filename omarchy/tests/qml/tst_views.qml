@@ -236,6 +236,9 @@ TestCase {
       property int checks: 0
       property var readAgains: []
       function readAgain(view) { readAgains = readAgains.concat([view]); return true }
+      // A failure card dismissed (a fix's way takes it with it, omad-8c50i.63).
+      property int errorDismissals: 0
+      function dismissError() { errorDismissals++; lastError = null }
       function check() { checks++ }
       function refresh() {}
       function confirmYes() { confirm = null; return "" }
@@ -4852,6 +4855,68 @@ TestCase {
       "counts": { "unmanaged": 0 }, "addons": addons }])))
     tryVerify(function() { return frame.rowCount === addons.length })
     return { "service": service, "frame": frame }
+  }
+
+  // The value of `flag` in a launch's argv ("" for none).
+  function flagValue(launch, flag) {
+    var at = launch.command.indexOf(flag)
+    return at >= 0 && at + 1 < launch.command.length ? launch.command[at + 1] : ""
+  }
+
+  // omad-8c50i.63: a failure card's read fix is the panel's way to it. A one-addon restore
+  // whose addon neither the backup nor the client holds settings of fails not_found, its
+  // fix the CLI's `backup list -t retail -v`. The card's button opens Backups on that
+  // client and reads it again, the card goes, and nothing runs the CLI's argv.
+  function test_a_cards_way_opens_its_view_and_launches_nothing() {
+    var real = realFrame([addon("Baz", "v1", "v1", "current")])
+    var frame = real.frame
+    var service = real.service
+    var backup = JSON.parse(Fixtures.text("restore-gone")).error.details.prefix
+    compare(service.run("restore_addon", { "target": "retail", "addon": "!BugGrabber", "backup": backup }, "Restore !BugGrabber's settings"), "")
+    var restore = launches("restore")
+    compare(restore.length, 1)
+    restore[0].process.finish(3, Fixtures.text("restore-addon-nothing"))
+    tryVerify(function() { return service.lastError !== null })
+    compare(findChild(frame, "errorTitle").text, "That backup has no settings for !BugGrabber")
+    var fix = findChild(frame, "fix_0")
+    verify(fix.visible)
+    compare(fix.text, "Show retail's backups")
+    compare(frame.view, "installed")
+    var before = ProcessRegistry.launches.length
+    fix.clicked()
+    compare([frame.view, frame.filter, service.lastError], ["backups", "retail", null])
+    // The local lane's read in flight first: Installed's list, read again after the failure.
+    var lists = launches("list").filter(function(l) { return l.process.running && l.command.indexOf("backup") < 0 })
+    for (var k = 0; k < lists.length; k++) {
+      lists[k].process.finish(0, JSON.stringify(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail",
+        "counts": { "unmanaged": 0 }, "addons": [addon("Baz", "v1", "v1", "current")] }])))
+    }
+    var since = function() { return ProcessRegistry.launches.slice(before).filter(function(l) { return l.command[1] === "--json" }) }
+    tryVerify(function() { return since().some(function(l) { return l.command.indexOf("backup") >= 0 }) }, 2000, "Backups read again")
+    var after = since()
+    for (var i = 0; i < after.length; i++) {
+      var reason = flagValue(after[i], "--reason")
+      verify(after[i].command.indexOf("backup") >= 0 && after[i].command.indexOf("list") >= 0, "a backups read: " + after[i].command.join(" "))
+      verify(reason.indexOf("Show ") !== 0, "the view's own read, never the card's fix run as is: " + reason)
+    }
+  }
+
+  // A read the panel has no place for draws no button (omad-8c50i.63); Copy command still
+  // copies the CLI's command, and a change beside it still runs.
+  function test_a_read_fix_with_no_place_draws_no_button() {
+    var env = { "ok": false, "error": { "code": "not_found", "message": "no such addon", "fix": "omaddons info -- gh:o/x",
+      "fix_argv": ["omaddons", "info", "--", "gh:o/x"], "alternatives": [{ "display": "omaddons update -t retail -- Foo",
+        "argv": ["omaddons", "update", "-t", "retail", "--", "Foo"] }], "details": {} } }
+    svc.lastError = { "message": env.error.message, "code": env.error.code, "retry": null, "fixes": Model.fixButtons(env, svc.targets), "fixText": "" }
+    laidOut()
+    verify(!findChild(view, "fix_0").visible, "info has no place in the panel")
+    verify(findChild(view, "fix_1").visible)
+    compare(findChild(view, "fix_1").text, "Update Foo")
+    findChild(view, "copyFixCommand").clicked()
+    compare(svc.copies[svc.copies.length - 1], "omaddons info -- gh:o/x")
+    findChild(view, "fix_1").clicked()
+    compare(json(svc.cliRuns[svc.cliRuns.length - 1]), json([["omaddons", "update", "-t", "retail", "--", "Foo"], "Update Foo"]))
+    compare(svc.errorDismissals, 0, "a change's card stays until it runs")
   }
 
   // `x` on an Installed row: the dry run first, its text and effects in the dialog, Yes

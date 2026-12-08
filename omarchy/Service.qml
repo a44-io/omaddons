@@ -1603,8 +1603,14 @@ Item {
       // Its code's words, when it has some: a title, a sentence and the card's own buttons;
       // the message then shows only under Details (omad-8c50i.18, design doc §6.1).
       var asked = Model.askedOf(r)
+      // An argv the words cannot read a command from (omad-8c50i.63): a generic title in a
+      // field report then comes with the argv's first 8 elements, where the panel's own
+      // flags and its label are.
+      if (Array.isArray(asked.argv) && asked.argv.length > 0 && Model.panelArgvPath(asked.argv) === "")
+        console.warn("omaddons: failure words without a command path:", JSON.stringify(asked.argv.slice(0, 8)))
       var words = Model.errorWords(env.error, { "targets": targets, "argv": asked.argv, "target": asked.target,
-        "addon": asked.addon, "ref": asked.ref, "home": context ? context.HOME : "" })
+        "addon": asked.addon, "ref": asked.ref, "path": asked.path, "command": String(env.command || ""),
+        "home": context ? context.HOME : "" })
       // Use the gh login that got no token (omad-8c50i.54): the shell line that sets one
       // by hand is no fix for gh, so the card shows none.
       var fromGh = Model.argvFromGh(asked.argv) && ["auth_required", "usage"].indexOf(String(env.error.code)) !== -1

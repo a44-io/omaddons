@@ -132,24 +132,10 @@ Item {
       frame.runCli(row.action, row.fixLabel)
       return true
     }
-    if (row.go) return go(row.go)
+    // A fix the panel has its own way to (Model.panelWay): the frame's, as a failure
+    // card's (omad-8c50i.63).
+    if (row.go) return frame.goTo(row.go)
     return false
-  }
-
-  // A fix the panel has its own way to: Check now, a refresh, or the view that shows it
-  // (reading its data again), scoped to the client it is for.
-  function go(where) {
-    if (where.kind === "check") return frame.checkNow()
-    if (where.kind === "refresh") return svc.refresh()
-    // Taking over folders is the first-run flow's, once it registers (as Addons' Take over).
-    if (where.kind === "adopt" && frame.keyHandlers && typeof frame.keyHandlers["adopt"] === "function") {
-      if (canChange) frame.keyHandlers["adopt"](frame, where.target)
-      return true
-    }
-    if (where.target) frame.setFilter(where.target)
-    frame.showView(where.view)
-    if (where.view === "errors" || where.view === "backups") svc.readAgain(where.view)
-    return true
   }
 
   // The problem's page, on the navigation stack (§2.4): what the doctor says of it.
