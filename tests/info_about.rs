@@ -58,6 +58,7 @@ fn about(envelope: &Value) -> (Value, Value) {
 /// `about` with only the page the ref gives.
 fn page_only(homepage: &str) -> Value {
     json!({
+        "title": null,
         "summary": null,
         "author": null,
         "homepage": homepage,
@@ -78,6 +79,7 @@ fn github_says_what_the_repository_is_once_a_day() {
     log.step("the first info asks GitHub's API once");
     let envelope = info(&log, &home, &["info", "weakauras"]);
     let want = json!({
+        "title": "WeakAuras2",
         "summary": "World of Warcraft addon that displays auras",
         "author": "WeakAuras",
         "homepage": "https://github.com/WeakAuras/WeakAuras2",
@@ -198,6 +200,50 @@ fn unknown_spent_and_failing_sources_say_why() {
     );
 }
 
+/// A GitHub repository neither installed nor in the catalog (omad-8c50i.75): `about`
+/// says what GitHub calls it, and `name` stays `null`, since only an installed record or
+/// the catalog names an addon.
+#[test]
+fn a_repository_nobody_named_is_titled_by_github_alone() {
+    let log = tlog!();
+    let home = Home::new(&["wow"]);
+    let assets: [Asset<'_>; 1] = [(
+        "Skada-1.0.zip",
+        &[("mainline", 120_105)],
+        vec![("Skada/Skada.toc", "## Interface: 120105\n## Title: Skada\n")],
+    )];
+    gh_release(
+        &home.http,
+        "https://github.com/bkader/Skada-WoTLK",
+        "1.0",
+        &assets,
+    );
+    gh_repo(
+        &home.http,
+        &RepoMeta {
+            owner: "bkader",
+            name: "Skada-WoTLK",
+            description: Some("Skada for WoTLK"),
+            stars: 146,
+            pushed_at: "2024-03-24T09:30:00Z",
+        },
+    );
+    let envelope = info(&log, &home, &["info", "gh:bkader/Skada-WoTLK"]);
+    log.assert_eq(
+        "titled by GitHub, named by nobody",
+        &(
+            &envelope["data"]["about"]["title"],
+            &envelope["data"]["name"],
+            &envelope["data"]["ref"],
+        ),
+        &(
+            &json!("Skada-WoTLK"),
+            &Value::Null,
+            &json!("gh:bkader/Skada-WoTLK"),
+        ),
+    );
+}
+
 /// WoWInterface: the author, downloads and date its file details give, and its page;
 /// its BBCode description makes no summary.
 #[test]
@@ -208,6 +254,7 @@ fn wowinterface_gives_author_downloads_and_date() {
     common::wowi::wowi_details(&home.http, &[7032], &[details]);
     let envelope = info(&log, &home, &["info", "wowi:7032"]);
     let want = json!({
+        "title": "TomTom",
         "summary": null,
         "author": "someone",
         "homepage": "https://www.wowinterface.com/downloads/info7032",
@@ -226,6 +273,7 @@ fn tukui_answers_from_the_list_the_release_fetch_read() {
     common::tukui::tukui_list(&home.http, &[common::tukui::elvui()]);
     let envelope = info(&log, &home, &["info", "elvui"]);
     let want = json!({
+        "title": "ElvUI",
         "summary": "ElvUI does things.",
         "author": "someone",
         "homepage": "https://tukui.org/elvui",

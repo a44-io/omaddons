@@ -13,6 +13,7 @@ expression: s.stable(&checked.envelope)
         "stars": 1234
       },
       "summary": "World of Warcraft addon that displays auras",
+      "title": "WeakAuras2",
       "updated_at": "<time>"
     },
     "about_unavailable": null,

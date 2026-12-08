@@ -1474,7 +1474,7 @@ exit general 4 refused retryable=false
 exit general 5 locked retryable=true
 exit general 6 check_failed retryable=false
 file about_memo . object
-file about_memo 1.0
+file about_memo 1.1
 file about_memo entries object!
 file about_memo entries{} object
 file about_memo entries{}.fetched_at string!
@@ -1486,6 +1486,7 @@ file about_memo entries{}.found.popularity<untagged=downloads>.downloads integer
 file about_memo entries{}.found.popularity<untagged=stars> variant
 file about_memo entries{}.found.popularity<untagged=stars>.stars integer! minimum=0
 file about_memo entries{}.found.summary string?!
+file about_memo entries{}.found.title string?!
 file about_memo entries{}.found.updated_at string?!
 file about_memo schema_version string!
 file backup . object
@@ -9049,6 +9050,7 @@ output info data.about.popularity<untagged=downloads>.downloads integer! minimum
 output info data.about.popularity<untagged=stars> variant
 output info data.about.popularity<untagged=stars>.stars integer! minimum=0
 output info data.about.summary string?!
+output info data.about.title string?!
 output info data.about.updated_at string?!
 output info data.about_unavailable object?!
 output info data.about_unavailable.reason string!

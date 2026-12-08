@@ -215,6 +215,11 @@ impl ReleasesUnavailableReason {
 /// What an addon is, as its source describes it (`sources::about`), made safe to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct About {
+    /// What its source calls the project: GitHub's repository name, WoWInterface's
+    /// title, Tukui's name; `null` when it says none, and for WowAce, which describes no
+    /// project. Display text from a third party, never the addon's `name`: an install
+    /// and a match go by `name` and `ref` alone, and a TOC's title may differ.
+    pub title: Option<String>,
     /// One line about it: GitHub's description, Tukui's `small_desc`. WoWInterface's
     /// description is a page, not a line, so it gives none.
     pub summary: Option<String>,
@@ -1543,6 +1548,7 @@ fn about_of(
         );
     };
     let page_only = About {
+        title: None,
         summary: None,
         author: None,
         homepage: project.homepage(),
@@ -1607,6 +1613,7 @@ fn about_of(
     match entry.found {
         Some(facts) => (
             Some(About {
+                title: facts.title,
                 summary: facts.summary,
                 author: facts.author,
                 updated_at: facts.updated_at,

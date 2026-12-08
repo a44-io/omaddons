@@ -52,7 +52,9 @@ impl AboutEntry {
 
 impl Versioned for AboutMemo {
     const KIND: &'static str = "about_memo";
-    const CURRENT: SchemaVersion = SchemaVersion::new(1, 0);
+    /// 1.1: each answer's `title` (omad-8c50i.75). A 1.0 file reads as it is, every
+    /// answer with no title until its next recheck (`ABOUT_RECHECK_INTERVAL`).
+    const CURRENT: SchemaVersion = SchemaVersion::new(1, 1);
 }
 
 impl AboutMemo {
@@ -178,6 +180,39 @@ mod tests {
         );
     }
 
+    /// A 1.0 memo, kept before answers had titles (omad-8c50i.75), still reads: each
+    /// answer with no title until its next recheck, and the next write is 1.1.
+    #[test]
+    fn an_answer_kept_before_titles_reads_with_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let paths = Paths::with_roots(root, root.join("c"), root.join("s"), root.join("k"));
+        std::fs::create_dir_all(paths.cache_dir()).unwrap();
+        let before = br#"{"schema_version":"1.0","entries":{"github:o/r":{"fetched_at":"2026-11-08T00:00:00Z","found":{"summary":"Raid alerts","author":"o","updated_at":null,"popularity":{"stars":3}}}}}"#;
+        std::fs::write(paths.about_memo(), before).unwrap();
+        let (memo, note) = load(&paths);
+        let facts = memo.entries.get("github:o/r").and_then(|e| e.found.clone());
+        assert_eq!(note, None);
+        assert_eq!(
+            facts.map(|f| (f.title, f.summary)),
+            Some((None, Some("Raid alerts".to_owned())))
+        );
+        assert_eq!(
+            record(&paths, "wowi:1", entry("2026-11-09T00:00:00Z"), 8),
+            None
+        );
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(paths.about_memo()).unwrap()).unwrap();
+        assert_eq!(
+            (
+                &written["schema_version"],
+                &written["entries"]["github:o/r"]["found"]["title"],
+            ),
+            (&serde_json::json!("1.1"), &serde_json::Value::Null),
+            "rewritten at 1.1, the old answer kept with a null title"
+        );
+    }
+
     #[test]
     fn a_record_round_trips_and_a_newer_file_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
@@ -186,6 +221,7 @@ mod tests {
         let found = AboutEntry {
             fetched_at: "2026-11-08T00:00:00Z".parse().unwrap(),
             found: Some(AboutFacts {
+                title: Some("Raid".into()),
                 summary: Some("Raid alerts".into()),
                 author: Some("o".into()),
                 updated_at: None,

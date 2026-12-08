@@ -112,6 +112,12 @@ impl<'a> Project<'a> {
 /// What a source says of a project, made safe to show; what the about memo keeps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AboutFacts {
+    /// What its source calls the project: GitHub's repository name, WoWInterface's
+    /// `UIName`, Tukui's `name` (omad-8c50i.75). Display text only, never a name to
+    /// install or match by. An answer a 1.0 memo kept reads `None` until its next
+    /// recheck.
+    #[serde(default)]
+    pub title: Option<String>,
     /// One line about it, at most `SEARCH_SUMMARY_MAX_CHARS`.
     pub summary: Option<String>,
     pub author: Option<String>,
@@ -139,6 +145,7 @@ pub fn fetch(
                 .github_rest()
                 .ok_or_else(|| registry.unavailable(SourceId::Github, &subject()))?;
             Ok(rest.repository(owner, repo, http)?.map(|hit| AboutFacts {
+                title: title(&hit.name),
                 summary: hit.description.as_deref().map(cap_summary),
                 author: Some(hit.owner).filter(|o| !o.is_empty()),
                 updated_at: hit.pushed_at,
@@ -150,6 +157,7 @@ pub fn fetch(
                 return Err(registry.unavailable(SourceId::Wowi, &subject()));
             }
             Ok(wowi::details(id, http)?.map(|d| AboutFacts {
+                title: title(&d.name),
                 summary: None,
                 author: Some(d.author).filter(|a| !a.is_empty()),
                 updated_at: d
@@ -169,6 +177,7 @@ pub fn fetch(
                 .iter()
                 .find(|a| a.slug.eq_ignore_ascii_case(slug))
                 .map(|a| AboutFacts {
+                    title: title(&a.name),
                     summary: Some(a.summary.clone()).filter(|s| !s.is_empty()),
                     author: Some(a.author.clone()).filter(|s| !s.is_empty()),
                     updated_at: tukui::updated_at(a),
@@ -180,6 +189,14 @@ pub fn fetch(
             subject()
         ))),
     }
+}
+
+/// A source's name for a project, already made safe by its decoder: trimmed, and `None`
+/// when nothing is left.
+fn title(name: &str) -> Option<String> {
+    Some(name.trim())
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -270,6 +287,21 @@ mod tests {
             Project::WowAce { slug: "" },
         ] {
             assert_eq!(p.homepage(), None, "{p:?}");
+        }
+    }
+
+    /// A source's name is the title, trimmed; an empty or blank one is none.
+    #[test]
+    fn a_title_is_the_sources_name_or_none() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("Skada-WoTLK", Some("Skada-WoTLK")),
+            ("  TomTom \t", Some("TomTom")),
+            ("Deadly Boss Mods", Some("Deadly Boss Mods")),
+            ("", None),
+            (" \t ", None),
+        ];
+        for (name, want) in cases {
+            assert_eq!(title(name).as_deref(), *want, "{name:?}");
         }
     }
 
