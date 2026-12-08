@@ -3,6 +3,9 @@
 //! resolver, so `install`, `info`, `sync` and `adopt --ref` mean the same thing by the
 //! same string.
 
+// The arguments are outside input: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -258,7 +261,11 @@ pub(crate) fn misplaced_error(
     if !crate::cli::parses(&Suggestion::command(fix.clone())) {
         return None;
     }
-    let words: Vec<String> = indices.iter().map(|&i| format!("'{}'", argv[i])).collect();
+    let words: Vec<String> = indices
+        .iter()
+        .filter_map(|&i| argv.get(i))
+        .map(|word| format!("'{word}'"))
+        .collect();
     let message = match words.as_slice() {
         [one] => format!("{one} is a client, not an addon; the client goes in -t"),
         [rest @ .., last] => format!(
@@ -268,7 +275,7 @@ pub(crate) fn misplaced_error(
         [] => return None,
     };
     let path = crate::cli::command_path(argv);
-    let mut error = crate::cli::misplaced_client_error(message, fix, &path, &argv[first]);
+    let mut error = crate::cli::misplaced_client_error(message, fix, &path, argv.get(first)?);
     for &other in others {
         let alternative = Suggestion::command(moved_alone(argv, &indices, other));
         if crate::cli::parses(&alternative) {

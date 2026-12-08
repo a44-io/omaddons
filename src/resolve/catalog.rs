@@ -23,6 +23,10 @@
 //! a variant replaces or removes that one; one naming only the name replaces or removes
 //! them all. `folders` feeds the folder index used by adoption and dependencies.
 
+// The catalog may come from an override file: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
@@ -432,7 +436,7 @@ impl Catalog {
                 ));
             }
             for (i, a) in group.iter().enumerate() {
-                for b in &group[i + 1..] {
+                for b in group.iter().skip(i + 1) {
                     if b.is_variant(a.variant.as_deref()) {
                         return Err(format!("{} is defined twice", a.identity()));
                     }
@@ -539,7 +543,7 @@ fn parse(text: &str, overrides: bool) -> Result<Vec<Change>, String> {
         })
         .collect();
     for (i, a) in upserts.iter().enumerate() {
-        let twice = upserts[i + 1..].iter().find(|b| {
+        let twice = upserts.iter().skip(i + 1).find(|b| {
             b.named(&a.name)
                 && (a.variant.is_none()
                     || b.variant.is_none()

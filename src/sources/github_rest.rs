@@ -13,6 +13,9 @@
 //! - `OMADDONS_GITHUB_TOKEN`, when set, is sent as a bearer token to the API host only;
 //!   `GITHUB_TOKEN` is never read (D12). The net layer logs no headers.
 
+// GitHub's answers are outside input: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -121,11 +124,12 @@ fn api_get(path: &str, purpose: &'static str) -> Request {
 /// a body that is not JSON or lacks a number it needs.
 pub fn parse_rate_limit(body: &[u8]) -> Option<RateLimit> {
     let json: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let core = &json["resources"]["core"];
+    let core = json.get("resources")?.get("core")?;
+    let number = |key: &str| core.get(key).and_then(serde_json::Value::as_u64);
     Some(RateLimit {
-        limit: core["limit"].as_u64()?,
-        remaining: core["remaining"].as_u64()?,
-        reset_at: Timestamp::from_second(core["reset"].as_i64()?).ok()?,
+        limit: number("limit")?,
+        remaining: number("remaining")?,
+        reset_at: Timestamp::from_second(core.get("reset")?.as_i64()?).ok()?,
     })
 }
 
@@ -230,8 +234,10 @@ impl GithubRest {
             Err(error) if error.code == ErrorCode::RateLimited => {
                 if let Ok(mut b) = self.budget.lock() {
                     b.remaining = Some(0);
-                    b.reset = error.details["reset_at"]
-                        .as_str()
+                    b.reset = error
+                        .details
+                        .get("reset_at")
+                        .and_then(serde_json::Value::as_str)
                         .and_then(|t| t.parse().ok())
                         .or(b.reset);
                 }

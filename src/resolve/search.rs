@@ -13,6 +13,9 @@
 //!   at least one of the entry's folders, merges into the catalog hit, which keeps its
 //!   name, ref and compatibility and takes the hit's popularity and date.
 
+// Search ranks what the sources answered: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
@@ -195,9 +198,13 @@ pub fn rank(query: &str, hits: Vec<Hit>) -> Vec<Ranked> {
     let mut kept: Vec<(Hit, Option<u8>)> = Vec::new();
     let mut merged_tiers: Vec<Option<u8>> = vec![None; catalog.len()];
     for hit in others {
-        match catalog.iter().position(|entry| duplicates(entry, &hit)) {
-            Some(i) => {
-                let entry = &mut catalog[i];
+        // Each catalog entry beside the best tier its duplicates reached.
+        let found = catalog
+            .iter_mut()
+            .zip(merged_tiers.iter_mut())
+            .find(|(entry, _)| duplicates(entry, &hit));
+        match found {
+            Some((entry, merged)) => {
                 // The best popularity and the newest date of its duplicates.
                 if hit.popularity.map(Popularity::count) > entry.popularity.map(Popularity::count) {
                     entry.popularity = hit.popularity;
@@ -206,7 +213,7 @@ pub fn rank(query: &str, hits: Vec<Hit>) -> Vec<Ranked> {
                     entry.updated_at = hit.updated_at;
                 }
                 let t = tier(&query, &hit);
-                merged_tiers[i] = best(merged_tiers[i], t);
+                *merged = best(*merged, t);
             }
             None => {
                 let t = tier(&query, &hit);

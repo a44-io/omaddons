@@ -30,6 +30,9 @@
 //! target's layers, and [`render`] writes the canonical file. User files are inputs:
 //! never migrated or rewritten in place.
 
+// A person writes this file: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
@@ -334,9 +337,10 @@ struct Parser<'t> {
 impl Parser<'_> {
     /// The 1-based line holding byte `offset`.
     fn line(&self, offset: usize) -> usize {
-        let end = offset.min(self.text.len());
-        self.text.as_bytes()[..end]
+        self.text
+            .as_bytes()
             .iter()
+            .take(offset)
             .filter(|b| **b == b'\n')
             .count()
             + 1
@@ -523,8 +527,10 @@ impl Parser<'_> {
         section.entries.sort_by_key(|e| e.line);
         for (i, later) in section.entries.iter().enumerate() {
             let keys = later.keys();
-            if let Some(first) = section.entries[..i]
+            if let Some(first) = section
+                .entries
                 .iter()
+                .take(i)
                 .find(|e| e.keys().iter().any(|k| keys.contains(k)))
             {
                 let what = format!("{:?}", later.request());
