@@ -23,10 +23,6 @@
 //! a variant replaces or removes that one; one naming only the name replaces or removes
 //! them all. `folders` feeds the folder index used by adoption and dependencies.
 
-// The catalog may come from an override file: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;

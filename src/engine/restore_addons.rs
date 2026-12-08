@@ -14,10 +14,6 @@
 //! restore reads, so undoing it needs no code of its own. It never runs while the client
 //! runs, or may (M3-D29), and names no account, realm or character in any message.
 
-// It restores what a backup and the game's WTF hold: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

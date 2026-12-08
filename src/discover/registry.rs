@@ -12,10 +12,6 @@
 //! (`product.db`, launcher configs, processes, extra roots, the scan; then by path), so
 //! the first-discovered target previews the bare id.
 
-// Discovery reads what launchers and the disk hold: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;

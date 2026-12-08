@@ -8,6 +8,11 @@
 //! these module names. The modules every suite shares are declared here once: `common`,
 //! the doctor's fixtures (`fixture`) and the contract's schema validator (`validate`).
 
+#![allow(
+    clippy::indexing_slicing,
+    reason = "test code, helpers included: an index out of range fails the test"
+)]
+
 mod common;
 // Test-only, as in the suites that included it (`#![cfg(test)]`), so clippy's
 // unwrap-in-tests allowance covers the fixtures.

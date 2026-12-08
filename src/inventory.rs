@@ -11,10 +11,6 @@
 //! duplicates; it never decides what may be mutated, and it never writes (not even
 //! `AddOns/`).
 
-// The inventory reads whatever AddOns holds: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

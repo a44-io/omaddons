@@ -31,10 +31,6 @@
 //! the doctor's scopes and every rename stays on one mount; no client whose files move is
 //! running.
 
-// A repair's undo reads the history and paths back from disk: no index or slice here
-// may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

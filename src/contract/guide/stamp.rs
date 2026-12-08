@@ -4,10 +4,6 @@
 //! doctor's skill-drift check, so this file uses only `std` and `sha2`: `build.rs`
 //! compiles it with `#[path]`, outside the crate.
 
-// A skill on disk may have been edited by any tool: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use sha2::{Digest, Sha256};
 
 pub const PREFIX: &str = "<!-- omaddons guide sha256:";

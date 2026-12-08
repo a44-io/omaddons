@@ -22,9 +22,6 @@
 //! any failure the stage is removed and nothing is listed. Messages name a path only
 //! below `Account/`, through a redactor learned from the archive's own names.
 
-// An imported archive is outside input: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

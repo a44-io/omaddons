@@ -13,9 +13,6 @@
 //!   at least one of the entry's folders, merges into the catalog hit, which keeps its
 //!   name, ref and compatibility and takes the hit's popularity and date.
 
-// Search ranks what the sources answered: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;

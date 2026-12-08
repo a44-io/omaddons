@@ -418,7 +418,9 @@ impl<'a, 'b> Walker<'a, 'b> {
                         if shape.prefix_items.len() <= i {
                             shape.prefix_items.resize_with(i + 1, Vec::new);
                         }
-                        shape.prefix_items[i].push(schema);
+                        if let Some(item) = shape.prefix_items.get_mut(i) {
+                            item.push(schema);
+                        }
                     }
                 }
                 "additionalProperties" => match value {
@@ -672,14 +674,16 @@ impl<'a, 'b> Walker<'a, 'b> {
             candidates.push(shape.map_values.clone());
         }
         let at = ids::push_map(position);
-        let first = self.subtree(&at, &candidates[0], Role::Element, route);
-        let same = candidates[1..]
+        // Not empty: the pattern properties are not.
+        let (head, rest) = candidates.split_first()?;
+        let first = self.subtree(&at, head, Role::Element, route);
+        let same = rest
             .iter()
             .all(|schemas| self.subtree(&at, schemas, Role::Element, route) == first);
         if same {
             Some((
                 shape.pattern_properties.keys().cloned().collect(),
-                candidates[0].clone(),
+                head.clone(),
             ))
         } else {
             keywords.insert("patternProperties".to_owned());
@@ -697,8 +701,7 @@ impl<'a, 'b> Walker<'a, 'b> {
             .map_or(id, |rest| rest.trim_start())
             .to_owned();
         let mut next = 0;
-        while next < shape.unions.len() {
-            let union = shape.unions[next].clone();
+        while let Some(union) = shape.unions.get(next).cloned() {
             next += 1;
             let here: Route<'a> = route.iter().chain(&shape.entered).cloned().collect();
             let branches = self.branches(&union, &here, id);
@@ -741,9 +744,10 @@ impl<'a, 'b> Walker<'a, 'b> {
         let mut out = Vec::new();
         for source in union {
             let shape = self.shape(&[source], route, id);
-            if shape.only_a_union() {
-                let inner = shape.unions[0].clone();
-                out.extend(self.branches(&inner, route, id));
+            if shape.only_a_union()
+                && let Some(inner) = shape.unions.first()
+            {
+                out.extend(self.branches(inner, route, id));
             } else {
                 out.push(Branch {
                     sources: vec![source],
@@ -890,20 +894,31 @@ impl<'a, 'b> Walker<'a, 'b> {
             .unwrap_or_default();
         let distinct =
             |values: &[String]| values.iter().collect::<BTreeSet<_>>().len() == values.len();
+        // Each key in common is a property of every branch, and each nested key of every
+        // inner shape: a missing one gives none.
         for key in &common {
             let values: Option<Vec<String>> = objects
                 .iter()
-                .map(|branch| self.single_string(&branch.shape.properties[*key], route, &id))
+                .map(|branch| {
+                    let schemas = branch.shape.properties.get(*key)?;
+                    self.single_string(schemas, route, &id)
+                })
                 .collect();
             if let Some(values) = values.filter(|v| distinct(v)) {
                 return Some((vec![(*key).clone()], values));
             }
         }
         for key in &common {
-            let inner: Vec<Shape<'a>> = objects
+            let inner: Option<Vec<Shape<'a>>> = objects
                 .iter()
-                .map(|branch| self.shape(&branch.shape.properties[*key], route, &id))
+                .map(|branch| {
+                    let schemas = branch.shape.properties.get(*key)?;
+                    Some(self.shape(schemas, route, &id))
+                })
                 .collect();
+            let Some(inner) = inner else {
+                continue;
+            };
             let nested: BTreeSet<&String> = inner
                 .iter()
                 .map(|shape| {
@@ -918,7 +933,7 @@ impl<'a, 'b> Walker<'a, 'b> {
             for sub in nested {
                 let values: Option<Vec<String>> = inner
                     .iter()
-                    .map(|shape| self.single_string(&shape.properties[sub], route, &id))
+                    .map(|shape| self.single_string(shape.properties.get(sub)?, route, &id))
                     .collect();
                 if let Some(values) = values.filter(|v| distinct(v)) {
                     return Some((vec![(*key).clone(), sub.clone()], values));

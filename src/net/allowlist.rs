@@ -2,9 +2,6 @@
 //! with no host shared by construction. Hosts match exactly and ASCII-case-insensitively;
 //! subdomains are never implied.
 
-// No index here may panic at run time (omad-36lxn); the two in constants say why.
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeSet;
 
 use crate::sources::SourceId;

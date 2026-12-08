@@ -19,9 +19,6 @@
 //!
 //! This module reads and decides; it never writes.
 
-// It reads journals that may be torn: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

@@ -4,9 +4,6 @@
 //! candidate as an exact command, never a guess. The only side effect is checking
 //! whether a path exists and what it is.
 
-// A ref is typed or pasted: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;

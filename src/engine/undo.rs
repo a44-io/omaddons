@@ -22,9 +22,6 @@
 //! the client runs by then or the restore fails. Account, realm and character names
 //! never reach the output: only counts do.
 
-// Undo reads the history back from disk: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 

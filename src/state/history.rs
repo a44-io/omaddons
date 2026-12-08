@@ -11,10 +11,6 @@
 //! A repair (M4) and the undo of one name no single target: `target` is `null`,
 //! `targets` lists the clients they touched, and `repairs` their filesystem operations.
 
-// The history is read back from disk, torn lines and all: no index or slice here may
-// panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io::{Read, Seek, SeekFrom};

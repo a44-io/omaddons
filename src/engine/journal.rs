@@ -22,10 +22,6 @@
 //! "nothing ran", it would be pruned with the only record of the change. Only a torn
 //! last line, a crash mid-append, is ignored.
 
-// A journal is read back from disk after a crash: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};

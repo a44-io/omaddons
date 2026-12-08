@@ -13,9 +13,6 @@
 //! - `OMADDONS_GITHUB_TOKEN`, when set, is sent as a bearer token to the API host only;
 //!   `GITHUB_TOKEN` is never read (D12). The net layer logs no headers.
 
-// GitHub's answers are outside input: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 

@@ -3,9 +3,6 @@
 //! resolver, so `install`, `info`, `sync` and `adopt --ref` mean the same thing by the
 //! same string.
 
-// The arguments are outside input: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 use std::path::Path;
 

@@ -47,7 +47,9 @@ rustix = { version = "1.1.5", features = ["fs", "process", "termios"] }
 # derive that emits nothing. The binary prints schemas it embedded, never generates one.
 schemars = { package = "omaddons-schema-facade", version = "0.1.0", path = "crates/schema-facade" }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+# 1.0.157 at least: RUSTSEC-2026-0650 (input nested under serde_json's private RawValue
+# token passed the 128-level depth limit and could overflow the stack).
+serde_json = "1.0.157"
 sha2 = "0.11.1"
 shell-words = "1.1.1"
 tar = { version = "0.4.46", default-features = false }
@@ -96,6 +98,10 @@ expect_used = "deny"
 dbg_macro = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
+# Outside input reaches most of the code (the disk, the game's files, sources' answers, the
+# command line), so no index or slice may panic: `get`, a pattern or a checked iterator
+# instead, or an `#[allow]` that says what proves the index in range (omad-36lxn).
+indexing_slicing = "deny"
 
 # Debug and test builds keep line tables (file:line in panics and backtraces) but no full
 # DWARF, and dependencies none: full debuginfo was most of every test binary's size. For a

@@ -180,7 +180,7 @@ impl Locator<'_> {
                     // A tag is consumed by the variant it selected.
                     if scopes
                         .iter()
-                        .any(|(_, skip)| skip.len() == 1 && skip[0] == *key)
+                        .any(|(_, skip)| matches!(skip.as_slice(), [only] if only == key))
                     {
                         continue;
                     }

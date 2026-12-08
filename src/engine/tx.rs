@@ -14,10 +14,6 @@
 //! after it rolls forward. One target's failure is a per-item failure; committed targets
 //! stay committed.
 
-// A transaction runs over plans read back from disk: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

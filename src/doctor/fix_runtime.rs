@@ -11,10 +11,6 @@
 //! `doctor diff` plans as a default `doctor fix --dry-run` does, with no run directory,
 //! no lock and no write.
 
-// A fix runs over state that may be damaged: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;

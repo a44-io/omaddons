@@ -18,9 +18,6 @@
 //!   is `{"games": [{"install": {"executable": …}}]}` (`sideload/library.ts:19-49`): how
 //!   Battle.net or a private-server client is added. Its WoW exes are kept.
 
-// Heroic's configs are outside input: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;

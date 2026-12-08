@@ -31,10 +31,6 @@
 //! most serious one: protected > linked > case_collision > ownership_conflict >
 //! unmanaged.
 
-// The folders judged are what the AddOns directory holds: no index or slice here may
-// panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};

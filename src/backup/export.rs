@@ -15,10 +15,6 @@
 //! reservation for the whole stream (M3-D48), so a prune reports it busy. Progress is the
 //! `copy` phase under a fixed label, never a path (M3-D21).
 
-// An export streams whatever the folders hold: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};

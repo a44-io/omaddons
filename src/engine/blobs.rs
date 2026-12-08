@@ -16,10 +16,6 @@
 //! directory when missing or corrupt. CurseForge and Wago archives (M5) must never be
 //! cached: [`Storage::Uncached`] writes them to the transaction's stage instead.
 
-// Blobs come from the network and the disk: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;

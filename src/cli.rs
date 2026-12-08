@@ -6,9 +6,6 @@
 //! holds even when parsing fails (vision §5.9, D17). Each command bead adds its own
 //! subcommand (DEC-1).
 
-// The command line is outside input: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::io::IsTerminal;

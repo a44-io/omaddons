@@ -10,10 +10,6 @@
 //! `character ?`, never to itself. The names never leave the type: its `Debug` prints
 //! counts, and it does not implement `Serialize`.
 
-// It redacts text the game and the disk hold: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 

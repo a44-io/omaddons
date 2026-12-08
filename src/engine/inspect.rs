@@ -15,9 +15,6 @@
 //! [`FolderView`], so [`verify`] applies the client's own TOC load rules to the
 //! archive's contents (D5): upstream metadata is a hint, the TOCs decide.
 
-// Archives are outside input: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};

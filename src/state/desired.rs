@@ -30,9 +30,6 @@
 //! target's layers, and [`render`] writes the canonical file. User files are inputs:
 //! never migrated or rewritten in place.
 
-// A person writes this file: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;

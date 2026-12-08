@@ -3,10 +3,6 @@
 //! Published schemas are open for forward compatibility. The reference matcher
 //! rejects undeclared keys so tests can detect changes to the contract.
 
-// It checks every error's details as they are sent: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeSet;
 use std::fmt;
 

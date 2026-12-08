@@ -10,10 +10,6 @@
 //! [`StoredIntent::validate`] checks the rules decoding cannot express. `display_argv`
 //! is derived from the intent, for people and history; nothing parses or dispatches it.
 
-// An intent is read back from stored plans: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 #[cfg(feature = "schemas")]
 use std::borrow::Cow;
 use std::fmt;

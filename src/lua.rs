@@ -20,10 +20,8 @@
 //! Strings stay bytes ([`Value::Str`]): WoW strings are bytes, and they become text only
 //! where they are rendered (M3-D21). Issues carry offsets and kinds, never content.
 
-// A SavedVariables file is outside input: no index or slice here may panic (omad-36lxn).
 // The cursor never passes the input's end (`bump` clamps it), so every `get` below finds
 // its bytes.
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};

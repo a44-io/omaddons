@@ -11,10 +11,6 @@
 //! is an update that keeps the pin and marks the release it leaves (`origin: rollback`)
 //! in the same commit, and the engine checks both again under the lock (RG-34b).
 
-// `--back` reads the history back from disk: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::BTreeMap;
 use std::io::Write;
 

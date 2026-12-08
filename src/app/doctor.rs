@@ -2,10 +2,6 @@
 //! the exact fix. Every refusal comes before the run starts and creates nothing; a run
 //! records itself in `<state>/doctor/runs/<run>/` and changes nothing else.
 
-// The doctor reads state that may be damaged: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fs;

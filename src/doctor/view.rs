@@ -6,10 +6,6 @@
 //! layer built from an unavailable one is unavailable too, with that one as its cause.
 //! Nothing here writes, the discovery cache included.
 
-// The doctor reads state and config that may be damaged: no index or slice here may
-// panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read};

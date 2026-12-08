@@ -22,9 +22,6 @@
 //! (M4-D50): a skill line leaves `lines` like any other, so the list is kept apart, and
 //! every installed skill stays known however old its line.
 
-// History is read back from disk: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;

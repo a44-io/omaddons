@@ -9,10 +9,6 @@
 //! needs that the source cannot do without the packager is reported by name, so it is
 //! refused, never installed half-built.
 
-// WowAce's listings and `.pkgmeta` are outside input: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 

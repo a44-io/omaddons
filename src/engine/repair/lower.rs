@@ -19,9 +19,6 @@
 //!   doctor's write scopes; a chmod of anything but a file; any symlink but a temporary
 //!   one omaddons left; a flatten onto an existing name.
 
-// A repair lowers paths it found on disk: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;

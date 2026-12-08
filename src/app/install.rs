@@ -9,10 +9,6 @@
 //! independently: some failing is `partial` (exit 0, or 6 with `--strict`); all failing
 //! is the first item's error.
 
-// Install reads sources' answers and the disk: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;

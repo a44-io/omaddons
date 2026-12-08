@@ -10,10 +10,6 @@
 //! M3-D22). Default and `-v` output hold only code-derived text; free text needs
 //! `--raw-details` (M3-D21).
 
-// The errors the game wrote are outside input: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::io::Write;
 
 use jiff::Timestamp;

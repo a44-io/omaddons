@@ -7,10 +7,6 @@
 //! escape, so a template holds no literal `{{`; text a generator returns is never scanned
 //! again; a carriage return or a tab in the template is an error.
 
-// It renders the guide on a person's machine: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use crate::app::COMMANDS;
 use crate::build_info::BUILD_ID;
 use crate::contract::actions::Action;

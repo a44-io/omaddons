@@ -246,8 +246,7 @@ fn segment_starts(position: &str) -> Vec<usize> {
     let mut starts = vec![0];
     let (mut quoted, mut variant) = (false, false);
     let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    while let Some(&b) = bytes.get(i) {
         if quoted {
             match b {
                 b'\\' => i += 1,

@@ -10,10 +10,6 @@
 //! at all. Links are only ever text. Output is at most `max_chars + 1` characters:
 //! longer text is cut on a character boundary and ends with `…`.
 
-// Release notes and a source's lines are outside input: no index or slice here may
-// panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 /// The BBCode tags WoWInterface's editor knows, matched ignoring case: these are
 /// dropped (their content kept); any other bracketed word (`[Fixed]`) is prose.
 pub const BBCODE_TAGS: &[&str] = &[

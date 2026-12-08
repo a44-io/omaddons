@@ -15,10 +15,6 @@
 //!   precondition, lowering (a mount, or a step a repair may never make), the size bound
 //!   ([`DOCTOR_FIX_MAX_ACTIONS`]), a journal directory that does not list, a conflict.
 
-// The doctor plans fixes from what it found on disk: no index or slice here may panic
-// (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;

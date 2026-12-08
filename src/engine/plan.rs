@@ -13,10 +13,6 @@
 //! A failure for one change on one target is recorded in `failures` and the rest still
 //! plans; the command layer turns that into `partial` (or `--strict` exit 6).
 
-// Plans are built from records, sources' answers and the disk: no index or slice here
-// may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

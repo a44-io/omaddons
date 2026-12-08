@@ -6,9 +6,6 @@
 //! exits 0. It neither stores a plan nor binds (M4-D22): its bound form is `omaddons undo
 //! <tx> --dry-run`, then `apply`, which its dry run offers.
 
-// It reads the history back from disk: no index or slice here may panic (omad-36lxn).
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
-
 use std::fs;
 use std::io::{Read, Write};
 
