@@ -260,10 +260,10 @@ pub(super) fn choose(
             let mut found = vec![false; folders.len()];
             for work in works.iter_mut() {
                 let record = records.get(&work.discovered.target.id);
-                for (i, folder) in folders.iter().enumerate() {
+                for (folder, found) in folders.iter().zip(found.iter_mut()) {
                     if let Some(act) = choose_folder(work, folder, record, None, argv) {
                         work.acts.push(act);
-                        found[i] = true;
+                        *found = true;
                     }
                 }
             }

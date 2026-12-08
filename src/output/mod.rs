@@ -491,7 +491,7 @@ fn report_warnings<W: Write>(
 ) {
     let found = warnings.len();
     for warning in outcome {
-        if !warnings[..found].contains(warning) {
+        if !warnings.iter().take(found).any(|seen| seen == warning) {
             warnings.push(warning.clone());
         }
     }

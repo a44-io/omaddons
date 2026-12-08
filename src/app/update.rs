@@ -926,14 +926,22 @@ fn blocked(error: &ErrorBody) -> bool {
         |code: &str| matches!(code, "wrong_flavor" | "older_than_installed" | "look_back");
     match error.code {
         ErrorCode::WrongFlavor => true,
-        ErrorCode::NoCompatibleRelease => error.details["tried"].as_array().is_some_and(|tried| {
-            let judged: Vec<&serde_json::Value> =
-                tried.iter().filter(|t| t["asset"] != "look_back").collect();
-            !judged.is_empty()
-                && judged
-                    .iter()
-                    .all(|t| t["code"].as_str().is_some_and(refusal))
-        }),
+        ErrorCode::NoCompatibleRelease => error
+            .details
+            .get("tried")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|tried| {
+                let asset = |t: &&serde_json::Value| {
+                    t.get("asset").and_then(serde_json::Value::as_str) != Some("look_back")
+                };
+                let judged: Vec<&serde_json::Value> = tried.iter().filter(asset).collect();
+                !judged.is_empty()
+                    && judged.iter().all(|t| {
+                        t.get("code")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(refusal)
+                    })
+            }),
         _ => false,
     }
 }

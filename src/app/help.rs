@@ -1000,8 +1000,8 @@ fn last_column(line: &str) -> Option<usize> {
     let start = chars.iter().position(|c| *c != ' ')?;
     let mut column = None;
     let mut at = start;
-    while at < chars.len() {
-        if chars[at] == ' ' && chars.get(at + 1) == Some(&' ') {
+    while let Some(&here) = chars.get(at) {
+        if here == ' ' && chars.get(at + 1) == Some(&' ') {
             let mut end = at;
             while chars.get(end) == Some(&' ') {
                 end += 1;

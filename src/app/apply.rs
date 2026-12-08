@@ -469,24 +469,23 @@ impl ResultData for UndoData {
         let mut facts: Vec<Facts> = Vec::new();
         for t in &self.transactions {
             let key = t.target.as_ref().map(|target| target.key);
-            let at = match facts.iter().position(|f| f.key == key) {
-                Some(at) => at,
-                None => {
-                    facts.push(Facts {
-                        target: t
-                            .target
-                            .as_ref()
-                            .map(|target| target.id.clone())
-                            .unwrap_or_default(),
-                        key,
-                        tx: None,
-                        error: None,
-                        done: false,
-                    });
-                    facts.len() - 1
-                }
+            if !facts.iter().any(|f| f.key == key) {
+                facts.push(Facts {
+                    target: t
+                        .target
+                        .as_ref()
+                        .map(|target| target.id.clone())
+                        .unwrap_or_default(),
+                    key,
+                    tx: None,
+                    error: None,
+                    done: false,
+                });
+            }
+            // There is one now, pushed above if it was not.
+            let Some(entry) = facts.iter_mut().find(|f| f.key == key) else {
+                continue;
             };
-            let entry = &mut facts[at];
             match (t.status, t.tx) {
                 (UndoTxStatus::Undone, Some(tx)) => entry.tx = Some(tx),
                 (UndoTxStatus::Undone, None) => {}

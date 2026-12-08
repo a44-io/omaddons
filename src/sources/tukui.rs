@@ -325,8 +325,9 @@ pub fn decode_addon(body: &[u8]) -> Result<(TukuiAddon, Option<String>)> {
     let value: Value =
         serde_json::from_slice(body).map_err(|e| not_json("addon", e.to_string()))?;
     let found = addon(&value).ok_or_else(|| not_json("addon", "no project".into()))?;
-    let url = value["url"]
-        .as_str()
+    let url = value
+        .get("url")
+        .and_then(Value::as_str)
         .filter(|u| u.starts_with("https://"))
         .map(str::to_owned);
     Ok((found, url))

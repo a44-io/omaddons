@@ -1015,7 +1015,11 @@ impl Checks<'_> {
                     out.notes.push(format!("adopt: {}", error.message));
                     work.failed.push(FailedFolder {
                         folder: folder.as_str().to_owned(),
-                        reason: match error.details["reason"].as_str() {
+                        reason: match error
+                            .details
+                            .get("reason")
+                            .and_then(serde_json::Value::as_str)
+                        {
                             Some("limit_exceeded") => FailReason::LimitExceeded,
                             _ => FailReason::Unindexable,
                         },

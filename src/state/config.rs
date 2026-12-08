@@ -529,8 +529,10 @@ pub fn closest_key(key: &str) -> Option<String> {
         }
         if spec.kind == KeyKind::RulesField {
             for field in RULES_FIELDS {
-                let mut c: Vec<String> = pattern[..pattern.len() - 1]
+                // Every segment but the last, which is the field.
+                let mut c: Vec<String> = pattern
                     .iter()
+                    .take(pattern.len().saturating_sub(1))
                     .zip(&parts)
                     .map(fill)
                     .collect();

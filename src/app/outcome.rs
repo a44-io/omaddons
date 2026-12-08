@@ -1164,8 +1164,11 @@ fn failed_item(
 /// A dependency that resolved but failed to plan, as the item of the `folder` its
 /// requesters required (`details.required_by` names them).
 fn dependency_failed(folder: &FolderName, f: &PlanFailure) -> ItemResult {
-    let required_by: Vec<String> = f.error.details["required_by"]
-        .as_array()
+    let required_by: Vec<String> = f
+        .error
+        .details
+        .get("required_by")
+        .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|v| v.as_str().map(str::to_owned))

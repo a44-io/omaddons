@@ -297,7 +297,8 @@ fn last_lines(ran: &Ran) -> String {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    lines[lines.len().saturating_sub(SAID_LINES)..].join(" / ")
+    let last = lines.get(lines.len().saturating_sub(SAID_LINES)..);
+    last.unwrap_or_default().join(" / ")
 }
 
 /// How placing the widget went.

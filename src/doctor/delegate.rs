@@ -286,7 +286,10 @@ pub fn outcome_for(
         None => {
             let reason = call_error.map_or_else(
                 || Some(NOT_REACHED.to_owned()),
-                |error| reason_of(error.code, error.details["reason"].as_str()),
+                |error| {
+                    let reason = error.details.get("reason");
+                    reason_of(error.code, reason.and_then(serde_json::Value::as_str))
+                },
             );
             (RecoveryOutcome::Failed, reason)
         }

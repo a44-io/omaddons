@@ -62,8 +62,10 @@ impl SourceSkipped {
         Self {
             source,
             reason,
-            reset_at: error.details["reset_at"]
-                .as_str()
+            reset_at: error
+                .details
+                .get("reset_at")
+                .and_then(serde_json::Value::as_str)
                 .and_then(|t| t.parse().ok()),
         }
     }

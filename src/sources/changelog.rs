@@ -274,7 +274,7 @@ pub fn newer_than(changelog: &Changelog, since: Option<&str>) -> Changelog {
         .position(|e| same_version(&e.version, since))
     {
         Some(at) => Changelog {
-            entries: changelog.entries[..at].to_vec(),
+            entries: changelog.entries.iter().take(at).cloned().collect(),
             truncated: false,
             ..changelog.clone()
         },

@@ -482,9 +482,9 @@ pub fn add(ctx: &Context, path: &Path, name: Option<&str>) -> Result<Done<AddDat
         // The preview refuses and names what the run would: `--name` takes one client,
         // and becomes its id, registered yet or not.
         if let Some(name) = name
-            && found.len() > 1
+            && let [first, _, ..] = found.as_slice()
         {
-            let root = found[0].target.install_root.clone();
+            let root = first.target.install_root.clone();
             return Err(name_needs_one_target(&root, &found, name));
         }
         let mut shown = known;

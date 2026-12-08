@@ -341,12 +341,12 @@ impl ErrorCode {
     /// [`Self::CONDITIONALLY_RETRYABLE`], else `Fixed` at the code's default. An error
     /// instance keeps its own boolean `retryable`.
     pub const fn retryability(self) -> Retryability {
-        let mut index = 0;
-        while index < Self::CONDITIONALLY_RETRYABLE.len() {
-            if Self::CONDITIONALLY_RETRYABLE[index] as u8 == self as u8 {
+        let mut rest: &[Self] = Self::CONDITIONALLY_RETRYABLE;
+        while let [code, later @ ..] = rest {
+            if *code as u8 == self as u8 {
                 return Retryability::Conditional(ConditionalTag::Conditional);
             }
-            index += 1;
+            rest = later;
         }
         Retryability::Fixed(self.default_retryable())
     }

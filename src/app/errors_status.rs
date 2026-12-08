@@ -499,25 +499,21 @@ fn recount(memo: &TargetMemo, ack: Option<&TargetAck>, now: Timestamp) -> Recoun
             .collect();
         out.new += entries_in(&db.sessions, &fresh);
         for a in &db.addons {
-            let at = match out
-                .tallies
-                .iter()
-                .position(|t| t.addon.eq_ignore_ascii_case(&a.addon) && t.kind == a.kind)
-            {
-                Some(at) => at,
-                None => {
-                    out.tallies.push(Tally {
-                        addon: a.addon.clone(),
-                        kind: a.kind,
-                        folders: Vec::new(),
-                        new: 0,
-                        count: 0,
-                        after_change: None,
-                    });
-                    out.tallies.len() - 1
-                }
+            let same = |t: &Tally| t.addon.eq_ignore_ascii_case(&a.addon) && t.kind == a.kind;
+            if !out.tallies.iter().any(same) {
+                out.tallies.push(Tally {
+                    addon: a.addon.clone(),
+                    kind: a.kind,
+                    folders: Vec::new(),
+                    new: 0,
+                    count: 0,
+                    after_change: None,
+                });
+            }
+            // There is one now, pushed above if it was not.
+            let Some(t) = out.tallies.iter_mut().find(|t| same(t)) else {
+                continue;
             };
-            let t = &mut out.tallies[at];
             t.new += entries_in(&a.sessions, &fresh);
             t.count += a.sessions.values().map(|m| m.occurrences).sum::<u64>();
             for folder in &a.folders {

@@ -165,8 +165,10 @@ impl GithubSearch {
             Err(error) if matches!(error.code, ErrorCode::RateLimited) => {
                 if let Ok(mut b) = self.budget.lock() {
                     b.remaining = Some(0);
-                    b.reset = error.details["reset_at"]
-                        .as_str()
+                    b.reset = error
+                        .details
+                        .get("reset_at")
+                        .and_then(serde_json::Value::as_str)
                         .and_then(|t| t.parse().ok());
                 }
                 return Err(error);

@@ -529,8 +529,10 @@ fn side<'w>(
         if !matches!(error.code, ErrorCode::TargetAmbiguous) {
             return error;
         }
-        let candidates: Vec<String> = error.details["candidates"]
-            .as_array()
+        let candidates: Vec<String> = error
+            .details
+            .get("candidates")
+            .and_then(serde_json::Value::as_array)
             .map(|c| {
                 c.iter()
                     .filter_map(|id| id.as_str().map(str::to_owned))

@@ -784,8 +784,11 @@ pub(super) fn details_schema(code: ErrorCode) -> Value {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    if !required.is_empty() {
-        schema["required"] = Value::Array(required.into_iter().map(Value::String).collect());
+    if !required.is_empty()
+        && let Some(fields) = schema.as_object_mut()
+    {
+        let required = required.into_iter().map(Value::String).collect();
+        fields.insert("required".to_owned(), Value::Array(required));
     }
     schema
 }

@@ -123,11 +123,11 @@ impl<'a> Remedies<'a> {
         let Some(entries) = self.history() else {
             return (false, Vec::new());
         };
-        let Some(at) = entries.iter().position(|e| e.tx == tx) else {
+        let Some((at, entry)) = entries.iter().enumerate().find(|(_, e)| e.tx == tx) else {
             return (false, Vec::new());
         };
         let undoable = crate::engine::undo::undoable_now(self.paths, self.client_dir, entries, at);
-        let mut others: Vec<String> = entries[at]
+        let mut others: Vec<String> = entry
             .ops
             .iter()
             .map(|o| o.addon.clone())

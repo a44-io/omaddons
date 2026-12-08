@@ -1529,7 +1529,7 @@ impl fmt::Display for WowAceRev {
 pub fn is_wowace_tree_path(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').collect();
     (1..=8).contains(&segments.len())
-        && !matches!(segments[0], "trunk" | "tags")
+        && !matches!(segments.first().copied(), Some("trunk" | "tags"))
         && segments.iter().all(|s| {
             (1..=64).contains(&s.len())
                 && *s != "."

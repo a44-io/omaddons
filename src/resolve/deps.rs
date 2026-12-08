@@ -512,8 +512,7 @@ pub fn resolve(missing: &FolderName, target: &Target, lookups: &DepLookups<'_>) 
     let wowi = lookups
         .wowi
         .map(|wowi| wowi.by_dir(missing))
-        .filter(|projects| !projects.is_empty())
-        .map(|projects| from_wowi(missing, target, lookups.now, projects));
+        .and_then(|projects| from_wowi(missing, target, lookups.now, projects));
     if let Some(resolved @ DepResolution::Resolved { .. }) = wowi {
         return resolved;
     }
@@ -594,19 +593,20 @@ fn rank(
 
 /// The best project when it beats the next on being single-folder or named like the
 /// folder (a sole project must be one of those itself) and is recent; else why not.
+/// `None` when there is no project.
 fn from_wowi(
     missing: &FolderName,
     target: &Target,
     now: Timestamp,
     mut projects: Vec<WowiProject>,
-) -> DepResolution {
+) -> Option<DepResolution> {
     // Best first.
     projects.sort_by_key(|p| std::cmp::Reverse(rank(missing, target.family, p)));
     let decisive = |p: &WowiProject| {
         let (single, named, ..) = rank(missing, target.family, p);
         (single, named)
     };
-    let top = &projects[0];
+    let top = projects.first()?;
     let beats = match projects.get(1) {
         Some(second) => decisive(top) > decisive(second),
         None => decisive(top) != (false, false),
@@ -615,14 +615,14 @@ fn from_wowi(
         SignedDuration::try_from(DEPENDENCY_SOURCE_MAX_AGE).unwrap_or(SignedDuration::MAX);
     let recent = top.date.is_some_and(|d| now.duration_since(d) <= max_age);
     if beats && recent {
-        return DepResolution::Resolved {
+        return Some(DepResolution::Resolved {
             r#ref: Ref::Wowi { id: top.uid },
             via: DepVia::Wowi,
             name: Some(top.name.clone()),
             undeclared: false,
-        };
+        });
     }
-    DepResolution::Ambiguous {
+    Some(DepResolution::Ambiguous {
         candidates: projects
             .iter()
             .take(3)
@@ -638,7 +638,7 @@ fn from_wowi(
         } else {
             AmbiguityReason::WowiAmbiguous
         },
-    }
+    })
 }
 
 #[cfg(test)]
