@@ -9,6 +9,10 @@
 //! independently: some failing is `partial` (exit 0, or 6 with `--strict`); all failing
 //! is the first item's error.
 
+// Install reads sources' answers and the disk: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
@@ -788,8 +792,11 @@ pub fn run(ctx: &Context, args: &InstallArgs) -> Result<InstallOutcome> {
         let Some(cause) = &f.cause else {
             continue;
         };
-        let by: Vec<&str> = f.error.details["required_by"]
-            .as_array()
+        let by: Vec<&str> = f
+            .error
+            .details
+            .get("required_by")
+            .and_then(serde_json::Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(serde_json::Value::as_str)
@@ -1138,7 +1145,7 @@ fn choose_target<'w>(
     match compatible.as_slice() {
         [] => Err(no_compatible(&requests, &live)),
         [one] => Ok(one),
-        many => {
+        many @ [first, rest @ ..] => {
             let ids: Vec<&str> = many.iter().map(|d| d.target.id.as_str()).collect();
             let mut error = Error::new(
                 ErrorCode::TargetAmbiguous,
@@ -1147,11 +1154,12 @@ fn choose_target<'w>(
                     ids.len(),
                     ids.join(", ")
                 ),
-                Suggestion::command(with_target(&ctx.argv, ids[0])),
+                Suggestion::command(with_target(&ctx.argv, &first.target.id)),
             )
             .details(json!({ "candidates": ids }));
-            for id in &ids[1..] {
-                error = error.alternative(Suggestion::command(with_target(&ctx.argv, id)));
+            for d in rest {
+                error =
+                    error.alternative(Suggestion::command(with_target(&ctx.argv, &d.target.id)));
             }
             Err(error)
         }
@@ -1419,8 +1427,11 @@ fn with_dependency_items(
                     .failures
                     .iter()
                     .find(|f| f.r#ref.as_ref() == Some(&r#ref))?;
-                let required_by = f.error.details["required_by"]
-                    .as_array()
+                let required_by = f
+                    .error
+                    .details
+                    .get("required_by")
+                    .and_then(serde_json::Value::as_array)
                     .into_iter()
                     .flatten()
                     .filter_map(|v| v.as_str().map(str::to_owned))

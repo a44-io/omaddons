@@ -15,6 +15,10 @@
 //! reservation for the whole stream (M3-D48), so a prune reports it busy. Progress is the
 //! `copy` phase under a fixed label, never a path (M3-D21).
 
+// An export streams whatever the folders hold: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -437,7 +441,8 @@ impl<R: Read> Hashing<R> {
 impl<R: Read> Read for Hashing<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(buf)?;
-        self.hasher.update(&buf[..n]);
+        // A reader returns at most the buffer's length.
+        self.hasher.update(buf.get(..n).unwrap_or_default());
         self.read += n as u64;
         Ok(n)
     }
@@ -540,10 +545,14 @@ impl Read for ChannelReader {
                 Err(_) => return Err(io::Error::other("the export stopped before its end")),
             }
         }
-        let n = (self.chunk.len() - self.at).min(buf.len());
-        buf[..n].copy_from_slice(&self.chunk[self.at..self.at + n]);
+        let rest = self.chunk.get(self.at..).unwrap_or_default();
+        let n = rest.len().min(buf.len());
+        let (Some(to), Some(from)) = (buf.get_mut(..n), rest.get(..n)) else {
+            return Err(io::Error::other("the export's chunk ran short"));
+        };
+        to.copy_from_slice(from);
         self.at += n;
-        self.hasher.update(&buf[..n]);
+        self.hasher.update(to);
         self.len += n as u64;
         Ok(n)
     }

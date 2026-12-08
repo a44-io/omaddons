@@ -10,6 +10,10 @@
 //! M3-D22). Default and `-v` output hold only code-derived text; free text needs
 //! `--raw-details` (M3-D21).
 
+// The errors the game wrote are outside input: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::io::Write;
 
 use jiff::Timestamp;
@@ -404,7 +408,12 @@ fn dismissal(s: &Seen<'_>) -> DismissTarget {
         errors: s
             .observation
             .local()
-            .filter(|e| e.new && databases[e.database].state.complete())
+            .filter(|e| {
+                e.new
+                    && databases
+                        .get(e.database)
+                        .is_some_and(|db| db.state.complete())
+            })
             .count(),
     }
 }
@@ -1905,9 +1914,13 @@ impl View<'_> {
         }
         // A dismissal acknowledges only databases read whole: offered when it would clear
         // something.
-        let dismissable = local
-            .iter()
-            .any(|e| e.new && observation.databases[e.database].state.complete());
+        let dismissable = local.iter().any(|e| {
+            e.new
+                && observation
+                    .databases
+                    .get(e.database)
+                    .is_some_and(|db| db.state.complete())
+        });
         if dismissable {
             self.commands.push(CommandHint::new(
                 Action::DismissErrors,
@@ -2104,10 +2117,12 @@ impl View<'_> {
         };
         // The change before a local error, only through its exact fingerprint (7.1.2).
         let link_of = |e: &Observed| match e.entry.origin {
-            Origin::Local => known.after_change(
-                &db_key(&observation.databases[e.database].path),
-                &e.fingerprint,
-            ),
+            Origin::Local => observation
+                .databases
+                .get(e.database)
+                .map_or((None, None), |db| {
+                    known.after_change(&db_key(&db.path), &e.fingerprint)
+                }),
             Origin::Received => (None, None),
         };
         // Among all of the addon's new errors, shown or not: the higher grade, then the
@@ -2135,9 +2150,11 @@ impl View<'_> {
                 .errors
                 .iter()
                 .take(ERRORS_SHOWN_PER_ADDON)
-                .map(|e| {
+                .filter_map(|e| {
                     let entry = &e.shown.entry;
-                    let db = &observation.databases[e.shown.database];
+                    // Observing gives each error the index of the database it read it
+                    // from, so one is always there.
+                    let db = observation.databases.get(e.shown.database)?;
                     // A taint report's text shows only when it named a folder installed
                     // here: attribution looked it up, and blamed it by that report.
                     let attribution = &e.shown.attribution;
@@ -2168,7 +2185,7 @@ impl View<'_> {
                             .split_once("|cffffd200Stack:|r")
                             .map_or("", |(_, rest)| rest),
                     };
-                    ErrorInfo {
+                    Some(ErrorInfo {
                         fingerprint: e.shown.fingerprint.clone(),
                         database: db.id.clone(),
                         origin: entry.origin,
@@ -2210,7 +2227,7 @@ impl View<'_> {
                         },
                         after_change: link.0,
                         judgment: link.1,
-                    }
+                    })
                 })
                 .collect(),
             after_change: brief,

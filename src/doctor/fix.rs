@@ -15,6 +15,10 @@
 //!   precondition, lowering (a mount, or a step a repair may never make), the size bound
 //!   ([`DOCTOR_FIX_MAX_ACTIONS`]), a journal directory that does not list, a conflict.
 
+// The doctor plans fixes from what it found on disk: no index or slice here may panic
+// (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -369,13 +373,19 @@ pub fn plan_fix_in(
     let settled: BTreeSet<TxId> = inputs.iter().filter_map(|i| named_tx(&i.fix)).collect();
 
     // Conflicts: every pair of fixes, then every fix against every journal it leaves.
-    let foreign: Vec<ResourceSet> = per_fix.iter().map(|(set, _)| names.foreign(set)).collect();
-    for (i, ours) in foreign.iter().enumerate() {
-        for (j, theirs) in foreign.iter().enumerate().skip(i + 1) {
+    // Each fix's foreign resources beside the finding that proposed it (`per_fix` is in
+    // `inputs`' order, as `owners` is).
+    let foreign: Vec<(ResourceSet, &Proposed<'_>)> = per_fix
+        .iter()
+        .zip(&owners)
+        .map(|((set, _), owner)| (names.foreign(set), *owner))
+        .collect();
+    for (i, (ours, owner)) in foreign.iter().enumerate() {
+        for (theirs, other) in foreign.iter().skip(i + 1) {
             if ours.conflicts_with(theirs) {
                 return Err(conflict(
-                    owners[i].finding,
-                    (owners[j].finding.id, instance_of(owners[j].finding)),
+                    owner.finding,
+                    (other.finding.id, instance_of(other.finding)),
                     false,
                     ours,
                     theirs,
@@ -383,11 +393,11 @@ pub fn plan_fix_in(
             }
         }
     }
-    for (i, ours) in foreign.iter().enumerate() {
+    for (ours, owner) in &foreign {
         for journal in journals.iter().filter(|j| !settled.contains(&j.tx)) {
             if ours.conflicts_with(&journal.protected) {
                 return Err(conflict(
-                    owners[i].finding,
+                    owner.finding,
                     (ids::JOURNAL_PENDING, format!("tx={}", journal.tx)),
                     true,
                     ours,
