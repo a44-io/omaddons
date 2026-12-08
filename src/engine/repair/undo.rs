@@ -31,6 +31,10 @@
 //! the doctor's scopes and every rename stays on one mount; no client whose files move is
 //! running.
 
+// A repair's undo reads the history and paths back from disk: no index or slice here
+// may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -850,13 +854,14 @@ impl Bases {
 fn client_parts(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let parts: Vec<Component<'_>> = path.components().collect();
     let named = |c: &Component<'_>, want: &str| matches!(c, Component::Normal(name) if name.eq_ignore_ascii_case(want));
-    let at = (0..parts.len().saturating_sub(1)).rev().find(|&i| {
-        named(&parts[i], "Interface")
-            && (named(&parts[i + 1], "AddOns") || named(&parts[i + 1], ".omaddons"))
+    let at = parts.windows(2).rposition(|pair| match pair {
+        [interface, next] => {
+            named(interface, "Interface") && (named(next, "AddOns") || named(next, ".omaddons"))
+        }
+        _ => false,
     })?;
-    let client = parts[..at].iter().collect();
-    let rel = parts[at..].iter().collect();
-    Some((client, rel))
+    let (client, rel) = parts.split_at_checked(at)?;
+    Some((client.iter().collect(), rel.iter().collect()))
 }
 
 /// The client directory whose `Interface/AddOns` holds `path` as an entry or below one.
@@ -1032,7 +1037,8 @@ fn check_guards(
         })
     });
     let target = first
-        .and_then(|index| guard::target(&plan.guards[index], clients))
+        .and_then(|index| plan.guards.get(index))
+        .and_then(|g| guard::target(g, clients))
         .or_else(|| owner.and_then(|entry| entry.target));
     let fm = owner.map_or_else(
         || plan.fixes.first().map(|f| f.fm.to_string()),

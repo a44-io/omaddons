@@ -19,6 +19,9 @@
 //!   doctor's write scopes; a chmod of anything but a file; any symlink but a temporary
 //!   one omaddons left; a flatten onto an existing name.
 
+// A repair lowers paths it found on disk: no index or slice here may panic (omad-36lxn).
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -344,7 +347,7 @@ impl Bases {
         let run = self.run.join("quarantine");
         Some(match place {
             Place::Client(i) => {
-                let dir = &self.clients[i].0;
+                let dir = &self.clients.get(i)?.0;
                 (
                     ClientPaths::new(dir)
                         .snapshots_repair(tx)
@@ -377,9 +380,10 @@ impl Bases {
             | (QuarantineRoot::Config, Place::Config)
             | (QuarantineRoot::Cache, Place::Cache)
             | (QuarantineRoot::Skill, Place::Skill) => true,
-            (QuarantineRoot::Client { client_dir }, Place::Client(i)) => {
-                canonical_lenient(client_dir).as_ref() == Some(&self.clients[i].0)
-            }
+            (QuarantineRoot::Client { client_dir }, Place::Client(i)) => self
+                .clients
+                .get(i)
+                .is_some_and(|(dir, _)| canonical_lenient(client_dir).as_ref() == Some(dir)),
             _ => false,
         };
         let Some((base, relative_to)) = self.quarantine(place, tx).filter(|_| own) else {
@@ -502,7 +506,7 @@ impl View {
     /// The origin of `path` as the first `n` events leave it.
     fn origin_at(&self, path: &Path, n: usize) -> Origin {
         let mut path = path.to_path_buf();
-        for event in self.events[..n].iter().rev() {
+        for event in self.events.iter().take(n).rev() {
             match event {
                 Event::Move { from, to } => {
                     if let Ok(rest) = path.strip_prefix(to) {
@@ -535,7 +539,7 @@ impl View {
     /// them ran.
     fn forward(&self, path: &Path, start: usize) -> PathBuf {
         let mut path = path.to_path_buf();
-        for event in &self.events[start..] {
+        for event in self.events.iter().skip(start) {
             if let Event::Move { from, to } = event
                 && let Ok(rest) = path.strip_prefix(from)
             {
@@ -714,11 +718,19 @@ impl Lowering<'_, '_> {
         for lowered in &self.steps {
             resources.extend(&lowered.resources);
         }
-        let mut client_dirs: Vec<(PathBuf, TargetKey)> = self
+        // Each touched index is one `bases.clients` gave a step: past its end is a bug.
+        let mut client_dirs = self
             .touched
             .iter()
-            .map(|&i| self.bases.clients[i].clone())
-            .collect();
+            .map(|&i| {
+                self.bases.clients.get(i).cloned().ok_or_else(|| {
+                    internal(format!(
+                        "a step touched client {i} of {}",
+                        self.bases.clients.len()
+                    ))
+                })
+            })
+            .collect::<Result<Vec<(PathBuf, TargetKey)>, _>>()?;
         client_dirs.sort_by_key(|(_, key)| *key);
         client_dirs.dedup_by_key(|(_, key)| *key);
         Ok(Lowered {
@@ -1351,7 +1363,12 @@ impl Lowering<'_, '_> {
         if let Some(taken) = self.case_variant(&addons, name, own_name.then_some(wrapper))? {
             return Err(exists(&taken));
         }
-        let (client_dir, _) = &self.bases.clients[client];
+        let Some((client_dir, _)) = self.bases.clients.get(client) else {
+            return Err(internal(format!(
+                "a flatten on client {client} of {}",
+                self.bases.clients.len()
+            )));
+        };
         let base = ClientPaths::new(client_dir)
             .snapshots_repair(&self.ctx.tx)
             .join("quarantine");
