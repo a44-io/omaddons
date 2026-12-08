@@ -6084,19 +6084,24 @@ function undoDetails(env, approval, items, targets, redo) {
     reasonEffects({ "reasons": [reason], "selection": a.selection, "scope": scope }, items, targets, data).forEach(function(e) { out.push(e) })
   })
   if (!saidFolders) folderLines()
-  // `data.folders` and `data.saved_variables` describe the first transaction: its facts,
-  // under its client's name when there are several.
-  var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
-  var sv = data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {}
-  var first = []
-  stringList(folders.restored).forEach(function(f) { first.push(sheetEffect("note", copy("sheet.detail.folder_restored", { "folder": f }))) })
-  if (num(sv.restored) > 0) first.push(sheetEffect("note", copy("sheet.detail.sv_restored", { "n": num(sv.restored) })))
-  if (num(sv.deferred) > 0) first.push(sheetEffect("note", copy("sheet.detail.sv_deferred", { "n": num(sv.deferred) })))
+  // Each transaction's own folders and addon settings, under its client's name when there
+  // are several (omad-8c50i.82). An older binary's envelope has them for the first alone,
+  // in `data.folders` and `data.saved_variables`.
+  var factLines = function(folders, sv) {
+    var lines = []
+    stringList(folders.restored).forEach(function(f) { lines.push(sheetEffect("note", copy("sheet.detail.folder_restored", { "folder": f }))) })
+    if (num(sv.restored) > 0) lines.push(sheetEffect("note", copy("sheet.detail.sv_restored", { "n": num(sv.restored) })))
+    if (num(sv.deferred) > 0) lines.push(sheetEffect("note", copy("sheet.detail.sv_deferred", { "n": num(sv.deferred) })))
+    return lines
+  }
+  var own = undoTxFacts(data)
+  var first = own ? [] : factLines(data.folders && typeof data.folders === "object" ? data.folders : {},
+    data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {})
   if (codes.indexOf("saved_variables_out_of_scope") !== -1) out.push(sheetEffect("note", copy("sheet.detail.sv_out_of_scope")))
-  var txs = (Array.isArray(data.transactions) ? data.transactions : []).filter(function(t) { return t && typeof t === "object" })
+  var txs = undoTransactions(data)
   if (!txs.length) first.forEach(function(l) { out.push(l) })
   txs.forEach(function(t, at) {
-    var lines = at === 0 ? first.slice() : []
+    var lines = own ? factLines(own[at].folders, own[at].sv) : at === 0 ? first.slice() : []
     var note = function(key, id) {
       ;(Array.isArray(t[key]) ? t[key] : []).forEach(function(n) {
         if (!n || typeof n !== "object" || !str(n.addon)) return
@@ -6105,7 +6110,9 @@ function undoDetails(env, approval, items, targets, redo) {
     }
     note("skips_marked", "sheet.detail.skip_marked")
     note("skips_cleared", "sheet.detail.skip_cleared")
-    if (!lines.length) return
+    // A client whose transaction failed keeps its heading, with nothing under it: the
+    // result says why (omad-8c50i.82).
+    if (!lines.length && !(own && txs.length > 1 && str(t.status) === "failed")) return
     if (txs.length > 1) {
       var target = t.target && typeof t.target === "object" ? t.target : {}
       var heading = sheetEffect("note", copy("sheet.detail.on_client", { "client": sheetClient(targets, str(target.id), str(target.key)) }))
@@ -6117,17 +6124,57 @@ function undoDetails(env, approval, items, targets, redo) {
   return out
 }
 
-// The folders an undo removes: the approval's (every transaction), else, for an undo of
-// one transaction, its data's (`data.folders` describes the first only).
+// The folders an undo removes: the approval's (every transaction), else its data's.
 function undoRemovedFolders(data, approval) {
   var scope = approval && approval.scope && typeof approval.scope === "object" ? approval.scope : {}
   var named = Array.isArray(scope.folders_removed)
     ? scope.folders_removed.map(function(f) { return typeof f === "string" ? f : f && typeof f === "object" ? str(f.folder) : "" }).filter(function(f) { return f !== "" })
     : []
   if (named.length) return named
-  var txs = Array.isArray(data.transactions) ? data.transactions : []
-  var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
-  return txs.length <= 1 ? stringList(folders.removed) : []
+  return undoFolders(data, "removed")
+}
+
+// An undo's transactions, each an object.
+function undoTransactions(data) {
+  return (Array.isArray(data.transactions) ? data.transactions : []).filter(function(t) { return t && typeof t === "object" })
+}
+
+// Each transaction's own folders and addon settings counts, `[{folders, sv}]` in the
+// order of `transactions` (omad-8c50i.82); null for an older binary's envelope, whose
+// `data.folders` and `data.saved_variables` describe the first transaction only.
+function undoTxFacts(data) {
+  var txs = undoTransactions(data)
+  var own = txs.length > 0 && txs.every(function(t) {
+    return !!t.folders && typeof t.folders === "object" && !!t.saved_variables && typeof t.saved_variables === "object"
+  })
+  return own ? txs.map(function(t) { return { "folders": t.folders, "sv": t.saved_variables } }) : null
+}
+
+// The folders the undo `restored` or `removed`, each once, over every transaction; from
+// an older binary, the first's, and only when it is the one.
+function undoFolders(data, key) {
+  var own = undoTxFacts(data)
+  if (!own) {
+    var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
+    return undoTransactions(data).length <= 1 ? stringList(folders[key]) : []
+  }
+  var out = []
+  own.forEach(function(f) { stringList(f.folders[key]).forEach(function(name) { if (out.indexOf(name) === -1) out.push(name) }) })
+  return out
+}
+
+// The addon settings files the undo restores and defers, `{restored, deferred, counted}`:
+// summed over every transaction; from an older binary, the first's, `counted` only when
+// it is the one.
+function undoSettingsCounts(data) {
+  var own = undoTxFacts(data)
+  if (own) {
+    return own.reduce(function(n, f) {
+      return { "restored": n.restored + num(f.sv.restored), "deferred": n.deferred + num(f.sv.deferred), "counted": true }
+    }, { "restored": 0, "deferred": 0, "counted": true })
+  }
+  var sv = data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {}
+  return { "restored": num(sv.restored), "deferred": num(sv.deferred), "counted": undoTransactions(data).length <= 1 }
 }
 
 // The undo of a whole restore reverts every play since it too: `changed_since` counts the
@@ -6185,7 +6232,7 @@ function undoSheet(env, context, targets, history) {
   found.items.forEach(function(it) { if (used.indexOf(it.effect.effect) === -1) used.push(it.effect.effect) })
   var mixed = used.length > 1
   var before = undoBefore(redo ? "undo" : kind, found.lineItems, redo)
-  var sv = data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {}
+  var settings = undoSettingsCounts(data)
   var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
   // The change it undoes or makes again: an undo's own kind, else the chain's original.
   var originalKind = kind === "undo" ? (found.original ? found.whatKind : "") : kind
@@ -6213,33 +6260,31 @@ function undoSheet(env, context, targets, history) {
     sheet.lead = names.length ? copy("sheet.undo.lead.fallback", { "n": names.length, "clients": namedOrCounted(names, "client"), "before": before }) : ""
     var items = []
     undoRemovedFolders(data, approval).forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.undo.item.folder_removed", { "folder": f }) })) })
-    var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
-    if (txs.length <= 1) {
-      stringList(folders.restored).forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.undo.item.folder_restored", { "folder": f }) })) })
-    }
+    undoFolders(data, "restored").forEach(function(f) { items.push(sheetItem({ "op": "undo", "name": copy("sheet.undo.item.folder_restored", { "folder": f }) })) })
     sheet.items = items
   }
-  // The addon settings the game changed since, which go back too (urgent): counted for
-  // one transaction (`data.saved_variables` describes the first only). A restore's
-  // and a repair's undo say it in their changed-since line.
-  if (num(sv.restored) > 0 && originalKind !== "restore" && originalKind !== "repair") {
-    if (txs.length <= 1) {
-      var owner =addons.length === 1 ? possessive(addons[0]) : copy("sheet.undo.owner.several")
-      effects.push(sheetEffect("played", copy("sheet.undo.played", { "n": num(sv.restored), "owner": owner, "before": before })))
+  // The addon settings the game changed since, which go back too (urgent): counted over
+  // every transaction (omad-8c50i.82), or from an older binary for one transaction only.
+  // A restore's and a repair's undo say it in their changed-since line.
+  if (settings.restored > 0 && originalKind !== "restore" && originalKind !== "repair") {
+    if (settings.counted) {
+      var owner = addons.length === 1 ? possessive(addons[0]) : copy("sheet.undo.owner.several")
+      effects.push(sheetEffect("played", copy("sheet.undo.played", { "n": settings.restored, "owner": owner, "before": before })))
     } else {
       effects.push(sheetEffect("played", copy("sheet.undo.played.uncounted", { "before": before })))
     }
   }
-  if (codes.indexOf("saved_variables_deferred") !== -1 || num(sv.deferred) > 0) effects.push(sheetEffect("note", copy("sheet.undo.deferred")))
+  if (codes.indexOf("saved_variables_deferred") !== -1 || settings.deferred > 0) effects.push(sheetEffect("note", copy("sheet.undo.deferred")))
   if (codes.indexOf("saved_variables_out_of_scope") !== -1) effects.push(sheetEffect("note", copy("sheet.undo.out_of_scope")))
   // The releases updates then pass over, or offer again, where the lead does not say so.
   var marked = undoReleases(txs, "skips_marked", found.items, "skip")
   if (marked.length) effects.push(sheetEffect("note", copy("sheet.undo.skips", { "n": marked.length, "releases": namedOrCounted(marked, "release") })))
   var cleared = undoReleases(txs, "skips_cleared", found.items, "unskip")
   if (cleared.length) effects.push(sheetEffect("note", copy("sheet.undo.unskips", { "releases": namedOrCounted(cleared, "release") })))
-  // An install made over a folder omaddons did not manage puts that folder back.
-  var restoredFolders = stringList((data.folders && typeof data.folders === "object" ? data.folders : {}).restored)
-  if (found.read && txs.length <= 1 && used.length === 1 && used[0] === "remove" && restoredFolders.length) {
+  // An install made over a folder omaddons did not manage puts that folder back: on every
+  // client (omad-8c50i.82), or from an older binary on its one.
+  var restoredFolders = undoFolders(data, "restored")
+  if (found.read && used.length === 1 && used[0] === "remove" && restoredFolders.length) {
     effects.push(sheetEffect("note", copy("sheet.undo.unmanaged_back", { "n": restoredFolders.length, "folders": joinNames(restoredFolders) })))
   }
   // The button: what happens, when every addon has one effect.

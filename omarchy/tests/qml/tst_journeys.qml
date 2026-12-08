@@ -572,9 +572,11 @@ TestCase {
     noCommandLine(Model.dialogText(s))
     var skips = "Updates, automatic ones too, then pass over Bar v2 and Foo v2 until a newer release comes out, or until you choose Offer again on their rows in Updates."
     if (historyFails) {
-      log.compare([s.title, child("planLead", planSheet).text, s.items.length, s.effects.map(function(e) { return e.text })],
-        ["Undo the update on Classic Era and Retail?", "This puts Classic Era and Retail back as they were before the update.", 0, [skips]],
-        "the fallback words: no folder line in the summary")
+      log.compare([s.title, child("planLead", planSheet).text, s.items.map(function(i) { return i.text }),
+        s.effects.map(function(e) { return e.text })],
+        ["Undo the update on Classic Era and Retail?", "This puts Classic Era and Retail back as they were before the update.",
+          ["Puts back the folder Bar as it was.", "Puts back the folder Foo as it was."], [skips]],
+        "the fallback words: each folder either client gets back, once, from each client's own (omad-8c50i.82)")
       log.compare(child("sheetConfirm", planSheet).text, String.fromCodePoint(0xF054C) + " Undo the update", "its button")
       log.compare(service.lastError, card, "no failure card")
     } else {
@@ -1158,8 +1160,9 @@ TestCase {
     }
     log.compare(lines, ["Undoes the change. Redo, in History, makes it again.", "On Classic Era: its part of the change.",
       "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.", "Updates then pass over Bar v2.",
-      "Updates then pass over Foo v2.", "On Retail: its part of the change.", "Updates then pass over Bar v2.",
-      "Updates then pass over Foo v2."], "every effect the CLI names, as what the click does")
+      "Updates then pass over Foo v2.", "On Retail: its part of the change.", "Puts back the folder Bar as it was.",
+      "Puts back the folder Foo as it was.", "Updates then pass over Bar v2.", "Updates then pass over Foo v2."],
+      "every effect the CLI names, as what the click does, each client's folders under its name (omad-8c50i.82)")
     log.compare([toggle.text, child("planLead", planSheet).text, s.effects.map(function(e) { return e.text }),
       child("sheetConfirm", planSheet).text, planSheet.selectedIndex], ["Hide details",
       "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.", summary, verb, 0],

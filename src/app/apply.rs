@@ -1249,6 +1249,8 @@ mod tests {
                     UndoTxStatus::Undone
                 },
                 error: failed.map(item_error),
+                folders: Default::default(),
+                saved_variables: SavedVariables::none(SvPolicy::Auto),
                 skips_marked: Vec::new(),
                 skips_cleared: Vec::new(),
             })

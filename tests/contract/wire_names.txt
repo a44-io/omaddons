@@ -538,6 +538,7 @@ enum apply data<applied.command=undo>.result.reverted.actor agent,human,widget
 enum apply data<applied.command=undo>.result.reverted.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
 enum apply data<applied.command=undo>.result.saved_variables.policy auto,keep,restore
 enum apply data<applied.command=undo>.result.transactions[].error.code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
+enum apply data<applied.command=undo>.result.transactions[].saved_variables.policy auto,keep,restore
 enum apply data<applied.command=undo>.result.transactions[].status failed,undone
 enum apply data<applied.command=unpin>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=unpin>.approved.selection[].channel alpha,beta,stable
@@ -1316,6 +1317,7 @@ enum undo data.reverted.actor agent,human,widget
 enum undo data.reverted.kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
 enum undo data.saved_variables.policy auto,keep,restore
 enum undo data.transactions[].error.code archive_too_large,auth_rejected,auth_required,bad_archive,case_collision,check_failed,desired_state_invalid,distribution_disabled,doctor_refused,download_failed,file_exists,filesystem_unsupported,game_running,hash_mismatch,host_blocked,http_status,internal,io,locked,network,no_compatible_release,not_found,not_managed,offline,online_required,ownership_conflict,plan_not_found,plan_stale,protected_folder,rate_limited,ref_ambiguous,ref_invalid,scope_denied,source_disabled,state_corrupt,state_too_new,target_ambiguous,target_not_found,undo_conflict,unmanaged_folder,unsafe_archive,usage,wrong_flavor
+enum undo data.transactions[].saved_variables.policy auto,keep,restore
 enum undo data.transactions[].status failed,undone
 enum unpin data.approval.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum unpin data.approval.selection[].channel alpha,beta,stable
@@ -6042,7 +6044,18 @@ output apply data<applied.command=undo>.result.transactions[].error.fix string!
 output apply data<applied.command=undo>.result.transactions[].error.fix_argv array?!
 output apply data<applied.command=undo>.result.transactions[].error.fix_argv[] string
 output apply data<applied.command=undo>.result.transactions[].error.message string!
+output apply data<applied.command=undo>.result.transactions[].folders object!
+output apply data<applied.command=undo>.result.transactions[].folders.removed array!
+output apply data<applied.command=undo>.result.transactions[].folders.removed[] string
+output apply data<applied.command=undo>.result.transactions[].folders.restored array!
+output apply data<applied.command=undo>.result.transactions[].folders.restored[] string
 output apply data<applied.command=undo>.result.transactions[].reverted string!
+output apply data<applied.command=undo>.result.transactions[].saved_variables object!
+output apply data<applied.command=undo>.result.transactions[].saved_variables.deferred integer! minimum=0
+output apply data<applied.command=undo>.result.transactions[].saved_variables.kept integer! minimum=0
+output apply data<applied.command=undo>.result.transactions[].saved_variables.policy string!
+output apply data<applied.command=undo>.result.transactions[].saved_variables.restored integer! minimum=0
+output apply data<applied.command=undo>.result.transactions[].saved_variables.unchanged integer! minimum=0
 output apply data<applied.command=undo>.result.transactions[].skips_cleared array!
 output apply data<applied.command=undo>.result.transactions[].skips_cleared[] object
 output apply data<applied.command=undo>.result.transactions[].skips_cleared[].addon string!
@@ -10640,7 +10653,18 @@ output undo data.transactions[].error.fix string!
 output undo data.transactions[].error.fix_argv array?!
 output undo data.transactions[].error.fix_argv[] string
 output undo data.transactions[].error.message string!
+output undo data.transactions[].folders object!
+output undo data.transactions[].folders.removed array!
+output undo data.transactions[].folders.removed[] string
+output undo data.transactions[].folders.restored array!
+output undo data.transactions[].folders.restored[] string
 output undo data.transactions[].reverted string!
+output undo data.transactions[].saved_variables object!
+output undo data.transactions[].saved_variables.deferred integer! minimum=0
+output undo data.transactions[].saved_variables.kept integer! minimum=0
+output undo data.transactions[].saved_variables.policy string!
+output undo data.transactions[].saved_variables.restored integer! minimum=0
+output undo data.transactions[].saved_variables.unchanged integer! minimum=0
 output undo data.transactions[].skips_cleared array!
 output undo data.transactions[].skips_cleared[] object
 output undo data.transactions[].skips_cleared[].addon string!

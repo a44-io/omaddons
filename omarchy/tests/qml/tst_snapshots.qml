@@ -2419,6 +2419,24 @@ TestCase {
     shoot("confirm-undo-update-two-clients")
   }
 
+  // Its Details: each client's folders under its own name (omad-8c50i.82), where they
+  // were all under the first.
+  function test_confirm_undo_update_on_two_clients_details() {
+    var sheet = undoSheet(540, the("history-undo-preview"), the("history"), 0, true)
+    var details = findChild(sheet, "planDetails")
+    var lines = []
+    for (var d = 0; d < details.children.length; d++) {
+      var text = findChild(details.children[d], "planDetailText")
+      if (text) lines.push(text.text)
+    }
+    compare(lines, ["Undoes the change. Redo, in History, makes it again.",
+      "On Classic Era: its part of the change.", "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.",
+      "Updates then pass over Bar v2.", "Updates then pass over Foo v2.",
+      "On Retail: its part of the change.", "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.",
+      "Updates then pass over Bar v2.", "Updates then pass over Foo v2."])
+    shoot("confirm-undo-update-two-clients-details")
+  }
+
   // A matched addon list that installed Foo and updated Bar, whose undo also puts back 2
   // settings files the game wrote since: the real install undo's envelope and History,
   // made a sync's.

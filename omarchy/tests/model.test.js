@@ -5519,10 +5519,26 @@ describe("the other reducers", () => {
     expect(M.dialogText(M.confirmSheet("undo", fixture("undo-preview"), CONTEXT, targets))).toBe([
       "Undo the update on Classic Era and Retail?",
       "This puts Classic Era and Retail back as they were before the update.",
+      // Each folder it puts back on any client, once (omad-8c50i.82).
+      "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.",
       "Updates, automatic ones too, then pass over Bar v2 and Foo v2 until a newer release comes out, or until you choose Offer again on their rows in Updates.",
       "Details:",
       "Undoes the change. Redo, in History, makes it again.",
-      // `data.folders` is the first transaction's: under its client.
+      // Each transaction's own folders, under its client (omad-8c50i.82).
+      "On Classic Era: its part of the change.", "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.",
+      "Updates then pass over Bar v2.", "Updates then pass over Foo v2.",
+      "On Retail: its part of the change.", "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.",
+      "Updates then pass over Bar v2.", "Updates then pass over Foo v2."].join("\n"))
+    // An older binary's envelope names the first transaction's folders alone: under its
+    // client, and none in the summary, as before.
+    const older = JSON.parse(JSON.stringify(fixture("undo-preview")))
+    older.data.transactions.forEach((t) => { delete t.folders; delete t.saved_variables })
+    expect(M.dialogText(M.confirmSheet("undo", older, CONTEXT, targets))).toBe([
+      "Undo the update on Classic Era and Retail?",
+      "This puts Classic Era and Retail back as they were before the update.",
+      "Updates, automatic ones too, then pass over Bar v2 and Foo v2 until a newer release comes out, or until you choose Offer again on their rows in Updates.",
+      "Details:",
+      "Undoes the change. Redo, in History, makes it again.",
       "On Classic Era: its part of the change.", "Puts back the folder Bar as it was.", "Puts back the folder Foo as it was.",
       "Updates then pass over Bar v2.", "Updates then pass over Foo v2.",
       "On Retail: its part of the change.", "Updates then pass over Bar v2.", "Updates then pass over Foo v2."].join("\n"))
@@ -6487,12 +6503,12 @@ describe("plans from the binary", () => {
       .toEqual(["plan-remove", "dialog", "Remove Bar from retail?\nBar v1 (1 folder)\nRemoves the folder Bar. Undo brings it back.",
         "Remove Bar", true, true])
     const undo = decide({ mode: "confirm", shown: [], path: "undo" }, "plan-undo")
-    // Without History, the fallback: the change and its clients; two transactions move
-    // folders `data.folders` does not list (omad-8c50i.65).
+    // Without History, the fallback: the change and its clients (omad-8c50i.65), and each
+    // folder its two transactions put back, from their own folders (omad-8c50i.82).
     expect(["plan-undo", undo.kind, undo.sheet.title, undo.sheet.lead, undo.sheet.confirmLabel,
       undo.sheet.items.map((i) => i.text), undo.sheet.destructive, undo.plan.destructive])
       .toEqual(["plan-undo", "dialog", "Undo the update on era and retail?", "This puts era and retail back as they were before the update.",
-        "Undo the update", [], true, true])
+        "Undo the update", ["Puts back the folder Bar as it was.", "Puts back the folder Foo as it was."], true, true])
     // With History read right after the change, the addons it takes back, by client.
     const named = decide({ mode: "confirm", shown: [], path: "undo", history: M.reduceHistory(fixture("plan-history")) }, "plan-undo")
     expect([named.sheet.title, named.sheet.lead, named.sheet.items.map((i) => [i.header, i.text]), named.sheet.confirmLabel]).toEqual([
@@ -8745,6 +8761,9 @@ describe("the undo sheet (omad-8c50i.65)", () => {
   const tx = (reverted, target, extra) => Object.assign({ target: { id: target, key: "_" + target + "_" }, reverted, status: "planned", error: null,
     skips_marked: [], skips_cleared: [] }, extra || {})
   const skip = (addon, version) => ({ addon, version, release: { source: "gh:o/" + addon.toLowerCase(), tag: version } })
+  // A transaction's own folders and settings counts (omad-8c50i.82), for `tx`'s extra.
+  const ownFacts = (sv, folders) => ({ folders: Object.assign({ restored: [], removed: [] }, folders || {}),
+    saved_variables: Object.assign({ policy: "auto", restored: 0, unchanged: 0, deferred: 0, kept: 0 }, sv) })
   // A folder undo's preview (src/app/undo.rs UndoData) that stored a plan, its approval's
   // reasons in the CLI's order (src/app/approval.rs).
   const folderUndo = (f) => {
@@ -9028,9 +9047,11 @@ describe("the undo sheet (omad-8c50i.65)", () => {
         title: "Undo updating 2 addons?", lead: "This takes Bar and Foo on Classic Era and Retail back to the versions they had before the update.",
         items: [["Classic Era", "Bar", "v2 → v1"], ["", "Foo", "v2 → v1"], ["Retail", "Bar", "v2 → v1"]],
         effects: [skipNote("Bar v2 and Foo v2", 2)], confirm: "Take 2 addons back" }],
+      // Each folder either client gets back, once (omad-8c50i.82).
       ["history-undo-preview without History", ["history-undo-preview", null, BOTH], {
         title: "Undo the update on Classic Era and Retail?", lead: "This puts Classic Era and Retail back as they were before the update.",
-        items: [], effects: [skipNote("Bar v2 and Foo v2", 2)], confirm: "Undo the update" }],
+        items: [["", "Puts back the folder Bar as it was.", ""], ["", "Puts back the folder Foo as it was.", ""]],
+        effects: [skipNote("Bar v2 and Foo v2", 2)], confirm: "Undo the update" }],
       ["history-undo-remove-preview without History", ["history-undo-remove-preview", M.reduceHistory(fixture("history-empty")), BOTH], {
         title: "Undo the removal on Classic Era?", lead: "This puts Classic Era back as it was before the removal.",
         items: [["", "Puts back the folder Foo as it was.", ""]], effects: [], confirm: "Undo the removal" }],
@@ -9213,6 +9234,31 @@ describe("the undo sheet (omad-8c50i.65)", () => {
     expect([removal.effects.map((e) => e.text), removal.details]).toEqual([["Removes the folder Bar. Undo brings it back."], []])
   })
 
+  test("Details: each client's folders and settings under its own name, a failed one's with none (omad-8c50i.82)", () => {
+    const history = historyOf(line("T1", "update", "era", [{ addon: "Bar", change: "updated", from: "v1", to: "v2" }]),
+      line("T2", "update", "retail", [{ addon: "Foo", change: "updated", from: "v1", to: "v2" }]))
+    const details = (env) => sheetOf({ env, history, targets: BOTH }).details.map((e) => e.text)
+    const of = (transactions, f) => folderUndo(Object.assign({ reverted: { kind: "update" }, transactions }, f || {}))
+    const headings = ["On Classic Era: its part of the change.", "On Retail: its part of the change."]
+    table([
+      ["each_its_own", of([tx("T1", "era", ownFacts({ restored: 1 }, { restored: ["Bar"] })),
+        tx("T2", "retail", ownFacts({ deferred: 2 }, { restored: ["Foo"] }))]),
+        [UNDOES[1], headings[0], "Puts back the folder Bar as it was.",
+          "Puts back 1 addon settings file the game changed since (undo data keeps the current one).",
+          headings[1], "Puts back the folder Foo as it was.", "Leaves 2 addon settings files as they are, because the game is running."]],
+      // The failed client keeps its heading; the result says why.
+      ["one_failed", of([tx("T1", "era", ownFacts({}, { restored: ["Bar"] })), tx("T2", "retail", Object.assign(ownFacts({}), { status: "failed" }))]),
+        [UNDOES[1], headings[0], "Puts back the folder Bar as it was.", headings[1]]],
+      // An older binary's: the first's facts under its heading, and a client with nothing
+      // to say left out.
+      ["older", of([tx("T1", "era"), tx("T2", "retail", { status: "failed" })], { folders: { restored: ["Bar"] }, saved_variables: { restored: 1 } }),
+        [UNDOES[1], headings[0], "Puts back the folder Bar as it was.",
+          "Puts back 1 addon settings file the game changed since (undo data keeps the current one)."]],
+      // One client: no heading, as before.
+      ["one_client", of([tx("T1", "era", ownFacts({}, { restored: ["Bar"] }))]), [UNDOES[1], "Puts back the folder Bar as it was."]],
+    ], details)
+  })
+
   test("the settings, skip and running lines", () => {
     const update = (f) => folderUndo(Object.assign({ reverted: { kind: "update" }, transactions: [tx("T1", "retail")] }, f))
     const one = historyOf(line("T1", "update", "retail", [{ addon: "WeakAuras", change: "updated", from: "5.19.1", to: "5.19.2" }]))
@@ -9231,6 +9277,13 @@ describe("the undo sheet (omad-8c50i.65)", () => {
         [["urgent", "Also puts these addons' settings back as they were before the update: 2 files the game changed since (undo data keeps them)."]]],
       ["two_transactions", [update({ saved_variables: { restored: 2 }, transactions: [tx("T1", "era"), tx("T2", "retail")] }), twoClients, BOTH],
         [["urgent", "Also puts these addons' settings back as they were before the update, where the game changed them since (undo data keeps them)."]]],
+      // Each transaction's own counts, summed over its clients (omad-8c50i.82), where
+      // `data.saved_variables` holds the first's.
+      ["two_transactions_each_counted", [update({ saved_variables: { restored: 1 },
+        transactions: [tx("T1", "era", ownFacts({ restored: 1 })), tx("T2", "retail", ownFacts({ restored: 2 }))] }), twoClients, BOTH],
+        [["urgent", "Also puts WeakAuras' settings back as they were before the update: 3 files the game changed since (undo data keeps them)."]]],
+      ["deferred_on_the_second_client", [update({ transactions: [tx("T1", "era", ownFacts({})), tx("T2", "retail", ownFacts({ deferred: 1 }))] }),
+        twoClients, BOTH], [["normal", "Addon settings stay as they are, because the game is running. Quit it first to put them back too."]]],
       ["deferred_with_the_warning", [update({ saved_variables: { deferred: 2 }, warnings: ["saved_variables_deferred"] }), one],
         [["normal", "Addon settings stay as they are, because the game is running. Quit it first to put them back too."]]],
       ["deferred_without_it", [update({ saved_variables: { deferred: 1 } }), one],
@@ -9262,15 +9315,24 @@ describe("the undo sheet (omad-8c50i.65)", () => {
       for (const reason of data.approval.reasons) {
         if (!REASON_WORDS[reason] || !texts.some((t) => REASON_WORDS[reason].test(t))) missing.push("reason " + reason)
       }
-      const removed = data.approval.scope.folders_removed || []
-      const restored = data.folders ? data.folders.restored : []
-      for (const folder of removed.concat(restored)) {
+      // Each transaction's own folders and settings counts (omad-8c50i.82); an envelope
+      // without them (the synthetic ones, as an older binary's) has the first's alone.
+      const txs = data.transactions || []
+      const facts = txs.length && txs.every((t) => t.folders && t.saved_variables)
+        ? txs.map((t, at) => ({ at, folders: t.folders, sv: t.saved_variables }))
+        : [{ at: 0, folders: data.folders || { restored: [] }, sv: data.saved_variables || {} }]
+      // Each folder removed once, and each restored once per transaction that restores it.
+      const lines = {}
+      for (const folder of data.approval.scope.folders_removed || []) lines[folder] = (lines[folder] || 0) + 1
+      for (const f of facts) for (const folder of f.folders.restored) lines[folder] = (lines[folder] || 0) + 1
+      for (const [folder, n] of Object.entries(lines)) {
         const naming = texts.filter((t) => t.includes("folder " + folder + "."  ) || t.includes("folder " + folder + " "))
-        if (naming.length !== 1) missing.push("folder " + folder + " in " + naming.length + " lines")
+        if (naming.length !== n) missing.push("folder " + folder + " in " + naming.length + " lines, not " + n)
       }
-      const sv = data.saved_variables || {}
-      if (sv.restored > 0 && !texts.some((t) => t.startsWith("Puts back " + sv.restored + " addon settings"))) missing.push("saved_variables.restored")
-      if (sv.deferred > 0 && !texts.some((t) => t.startsWith("Leaves " + sv.deferred + " addon settings"))) missing.push("saved_variables.deferred")
+      for (const { at, sv } of facts) {
+        if (sv.restored > 0 && !texts.some((l) => l.startsWith("Puts back " + sv.restored + " addon settings"))) missing.push("saved_variables.restored of " + at)
+        if (sv.deferred > 0 && !texts.some((l) => l.startsWith("Leaves " + sv.deferred + " addon settings"))) missing.push("saved_variables.deferred of " + at)
+      }
       for (const t of data.transactions || []) {
         for (const n of t.skips_marked || []) if (!texts.includes("Updates then pass over " + n.addon + " " + n.version + ".")) missing.push("skips_marked " + n.addon)
         for (const n of t.skips_cleared || []) if (!texts.includes("Updates offer " + n.addon + " " + n.version + " again.")) missing.push("skips_cleared " + n.addon)

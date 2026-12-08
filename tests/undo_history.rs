@@ -1386,6 +1386,99 @@ mod runs {
         assert_eq!(undo["commands"].as_array().unwrap().len(), 1);
     }
 
+    /// Each transaction of `undo`'s data by its client: `[status, folders,
+    /// saved_variables]`.
+    fn per_client(data: &Value) -> Value {
+        let mut by_client = serde_json::Map::new();
+        for t in data["transactions"].as_array().into_iter().flatten() {
+            by_client.insert(
+                t["target"]["id"].as_str().unwrap_or("-").to_owned(),
+                serde_json::json!([t["status"], t["folders"], t["saved_variables"]]),
+            );
+        }
+        Value::Object(by_client)
+    }
+
+    /// omad-8c50i.82: each transaction of an undo over several clients names its own
+    /// folders and SavedVariables counts, under `--dry-run` and when it runs; a failed one
+    /// names none; the top-level fields stay the first transaction's (M1's shape).
+    #[test]
+    fn each_transaction_of_a_run_s_undo_names_its_own_folders_and_settings() {
+        use super::tlog;
+        use serde_json::json;
+
+        let log = tlog!();
+        log.step("Foo on retail, classic and era as one run");
+        let c = Clients::new();
+        let run = c.run_everywhere(omaddons::model::Actor::Agent).to_string();
+        let none =
+            json!({"policy": "auto", "restored": 0, "unchanged": 0, "deferred": 0, "kept": 0});
+        let removes = json!(["undone", {"restored": [], "removed": ["Foo"]}, none]);
+        let everywhere = |each: &Value| json!({"classic": each, "era": each, "retail": each});
+
+        log.step("undo --run, previewed: each client's Foo removed");
+        let preview = log.run(&c.home, &["undo", "--run", &run, "--dry-run", "--json"]);
+        preview.ok();
+        log.json("transactions", &preview.data()["transactions"]);
+        log.assert_eq(
+            "each client's own",
+            &per_client(preview.data()),
+            &everywhere(&removes),
+        );
+        let first = &preview.data()["transactions"][0];
+        log.assert_eq(
+            "the top-level fields, the first transaction's",
+            &json!([
+                &preview.data()["folders"],
+                &preview.data()["saved_variables"]
+            ]),
+            &json!([&first["folders"], &first["saved_variables"]]),
+        );
+
+        log.step("undo --run: the same, as done");
+        let undone = log.run(&c.home, &["undo", "--run", &run, "--json"]);
+        undone.ok();
+        log.json("transactions", &undone.data()["transactions"]);
+        log.assert_eq(
+            "each client's own",
+            &per_client(undone.data()),
+            &everywhere(&removes),
+        );
+        log.assert_eq("Foo gone everywhere", &c.present("Foo"), &[false; 3]);
+
+        log.step("its redo, previewed: each client's Foo put back");
+        let undo_run = undone.data()["run"].as_str().unwrap().to_owned();
+        let redo = log.run(
+            &c.home,
+            &["undo", "--run", &undo_run, "--dry-run", "--json"],
+        );
+        redo.ok();
+        log.assert_eq(
+            "each client's own",
+            &per_client(redo.data()),
+            &everywhere(&json!(["undone", {"restored": ["Foo"], "removed": []}, none])),
+        );
+
+        log.step("a run changed since on classic: its transaction fails and names nothing");
+        let c = Clients::new();
+        let run = c.run_everywhere(omaddons::model::Actor::Agent).to_string();
+        let foo2 = c.zip("foo2");
+        c.home
+            .run(&["install", "gh:o/foo", "--file", &foo2, "-t", "classic"])
+            .expect(0);
+        let partial = log.run(&c.home, &["undo", "--run", &run, "--json"]);
+        partial.ok();
+        log.assert_eq(
+            "classic failed with nothing; retail and era undone",
+            &per_client(partial.data()),
+            &json!({
+                "classic": ["failed", {"restored": [], "removed": []}, none],
+                "era": removes,
+                "retail": removes,
+            }),
+        );
+    }
+
     #[test]
     fn a_run_with_a_later_change_on_one_target_is_undone_partially() {
         let c = Clients::new();

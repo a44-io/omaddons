@@ -5071,6 +5071,24 @@ fn history_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         &[("run", &update), ("target", "era")],
     );
     let plan = preview("history-undo-preview", "undo_run", &[("run", &update)]);
+    // Each client's own folders (omad-8c50i.82): Bar and Foo go back on both, where
+    // data.folders names the first client's alone.
+    let undo_preview: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("history-undo-preview.json")).unwrap())
+            .unwrap();
+    let own: Vec<(&str, &Value)> = undo_preview["data"]["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["target"]["id"].as_str().unwrap(),
+                &t["folders"]["restored"],
+            )
+        })
+        .collect();
+    let both = serde_json::json!(["Bar", "Foo"]);
+    assert_eq!(own, [("era", &both), ("retail", &both)], "{undo_preview}");
     let applied = write_fixture(
         dir,
         "history-undo-apply",

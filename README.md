@@ -822,6 +822,7 @@ Revert what a command did, as new transactions, SavedVariables included (`revert
 - **A repair.** A `doctor fix` repair (`kind: repair`) is undone like any change, or by [`doctor undo <run>`](#doctor-diff-doctor-undo-and-doctor-gc). It is strict. A path not exactly as the repair left it is `undo_conflict` (`details.reason: "changed_since_repair"`) before anything moves, and a set-aside journal comes back only while nothing it depends on has changed (`changed_since_suspension`).
 - **Unreadable history.** A newer history line this omaddons cannot read counts as touching whatever it may have, so undoing that is `undo_conflict` (`details.reason: "history_unreadable"`).
 - **Bound to a preview.** `--dry-run` stores a plan naming the full transaction or run it resolved, even for bare `undo` or `--last-by`.
+- **Each client's own.** `data.transactions[]` lists every transaction undone, or tried, with its own `folders` (`{restored, removed}`) and `saved_variables` counts. A preview and the run say the same, and a failed transaction names none. The top-level `folders` and `saved_variables` describe the first transaction undone, as they always have.
 
 More in [Undo](#undo) under the safety model.
 

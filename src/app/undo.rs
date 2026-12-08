@@ -220,6 +220,19 @@ pub struct SavedVariables {
     pub kept: usize,
 }
 
+impl SavedVariables {
+    /// No file under `policy`: a transaction that was not undone.
+    pub const fn none(policy: SvPolicy) -> Self {
+        Self {
+            policy,
+            restored: 0,
+            unchanged: 0,
+            deferred: 0,
+            kept: 0,
+        }
+    }
+}
+
 /// One transaction of the undo.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct UndoTx {
@@ -231,6 +244,13 @@ pub struct UndoTx {
     pub tx: Option<TxId>,
     pub status: UndoTxStatus,
     pub error: Option<ItemError>,
+    /// Its own folders by what the undo did (under `--dry-run`, would do) to them, as
+    /// the top-level `folders` gives the first transaction's (omad-8c50i.82); empty when
+    /// it failed, and for a repair.
+    pub folders: UndoFolders,
+    /// Its own SavedVariables files, by count, as the top-level `saved_variables` gives
+    /// the first transaction's; every count 0 when it failed.
+    pub saved_variables: SavedVariables,
     /// The skip marks it made (under `--dry-run`, would make): each release it moves an
     /// addon back from, so `update` passes over it (`{addon, version, release}`,
     /// sorted); empty when it failed.
@@ -1057,21 +1077,20 @@ fn outcome(
                 if let (Some(tx), Some(ms)) = (undo.outcome.tx, undo.outcome.lock_held_ms) {
                     locks.push((tx, ms));
                 }
+                let target = reverted.target.clone();
+                let done = undone(reverted, entry.reverts, policy, &undo);
                 transactions.push(UndoTx {
-                    target: reverted.target.clone(),
+                    target,
                     reverted: entry.tx,
                     tx: undo.outcome.tx,
                     status: UndoTxStatus::Undone,
                     error: None,
+                    folders: done.folders.clone(),
+                    saved_variables: done.sv,
                     skips_marked: undo.skips_marked.clone(),
                     skips_cleared: undo.skips_cleared.clone(),
                 });
-                attempts.push(Attempt::Undone(Box::new(undone(
-                    reverted,
-                    entry.reverts,
-                    policy,
-                    &undo,
-                ))));
+                attempts.push(Attempt::Undone(Box::new(done)));
             }
             Err(error) => {
                 let mut warning = Warning::item(&error);
@@ -1088,6 +1107,8 @@ fn outcome(
                     tx: None,
                     status: UndoTxStatus::Failed,
                     error: Some(ItemError::from(&error)),
+                    folders: UndoFolders::default(),
+                    saved_variables: SavedVariables::none(policy),
                     skips_marked: Vec::new(),
                     skips_cleared: Vec::new(),
                 });
@@ -1516,6 +1537,8 @@ mod tests {
                 tx: None,
                 status: UndoTxStatus::Undone,
                 error: None,
+                folders: UndoFolders::default(),
+                saved_variables: SavedVariables::none(SvPolicy::Auto),
                 skips_marked: Vec::new(),
                 skips_cleared: Vec::new(),
             }],
@@ -1575,6 +1598,67 @@ mod tests {
                 "an incomplete preview cannot retarget a stored undo: narrowed={narrowed}, {data:?}"
             );
         }
+    }
+
+    /// omad-8c50i.82: each transaction names its own folders and SavedVariables counts;
+    /// a failed one names no folder and counts nothing, under the undo's policy.
+    #[test]
+    fn a_transaction_carries_its_own_folders_and_settings_counts() {
+        let target = TargetRef {
+            id: "era".into(),
+            key: TargetKey::new(),
+        };
+        let tx = "01JB8Q2VA00000000000000001".parse::<TxId>().unwrap();
+        let undone = UndoTx {
+            target: Some(target.clone()),
+            reverted: tx,
+            tx: None,
+            status: UndoTxStatus::Undone,
+            error: None,
+            folders: UndoFolders {
+                restored: vec![FolderName::new("Bar").unwrap()],
+                removed: vec![FolderName::new("Foo").unwrap()],
+            },
+            saved_variables: SavedVariables {
+                policy: SvPolicy::Auto,
+                restored: 2,
+                unchanged: 1,
+                deferred: 0,
+                kept: 0,
+            },
+            skips_marked: Vec::new(),
+            skips_cleared: Vec::new(),
+        };
+        let value = serde_json::to_value(&undone).unwrap();
+        assert_eq!(
+            (&value["folders"], &value["saved_variables"]),
+            (
+                &serde_json::json!({"restored": ["Bar"], "removed": ["Foo"]}),
+                &serde_json::json!({"policy": "auto", "restored": 2, "unchanged": 1, "deferred": 0, "kept": 0})
+            ),
+            "{value}"
+        );
+        let failed = UndoTx {
+            status: UndoTxStatus::Failed,
+            error: Some(ItemError::from(&Error::internal("planted"))),
+            folders: UndoFolders::default(),
+            saved_variables: SavedVariables::none(SvPolicy::Keep),
+            ..undone
+        };
+        let value = serde_json::to_value(&failed).unwrap();
+        assert_eq!(
+            (
+                &value["status"],
+                &value["folders"],
+                &value["saved_variables"]
+            ),
+            (
+                &serde_json::json!("failed"),
+                &serde_json::json!({"restored": [], "removed": []}),
+                &serde_json::json!({"policy": "keep", "restored": 0, "unchanged": 0, "deferred": 0, "kept": 0})
+            ),
+            "{value}"
+        );
     }
 
     /// A prefix is matched against settings changes and transactions together: unique

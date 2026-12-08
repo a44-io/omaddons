@@ -107,7 +107,21 @@ expression: s.stable(&checked.envelope)
     "transactions": [
       {
         "error": null,
+        "folders": {
+          "removed": [
+            "BigWigs",
+            "LittleWigs"
+          ],
+          "restored": []
+        },
         "reverted": "<ulid>",
+        "saved_variables": {
+          "deferred": 0,
+          "kept": 0,
+          "policy": "auto",
+          "restored": 0,
+          "unchanged": 0
+        },
         "skips_cleared": [],
         "skips_marked": [],
         "status": "undone",
