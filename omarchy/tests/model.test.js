@@ -8794,9 +8794,20 @@ describe("sharing an addon set", () => {
     expect(retail.sheet.title).toBe("Use the pasted addon list on Retail?")
     expect(retail.sheet.items.map((i) => i.header).filter((h) => h !== "")).toEqual(["Conflicts", "New", "Unchanged"])
     expect(retail.sheet.confirmLabel).toBe("Make 2 changes")
-    // Nothing to change: no plan, and nothing said (omad-vqkd).
+    // Nothing to change: no plan, and nothing said (omad-vqkd), for a sync that is no paste.
     expect(decide("share-sync-nothing")).toEqual({ kind: "refresh", plan: null, heading: "", sheet: null,
       line: "", fixText: "" })
+    // A pasted list says its clients already match it, by the client it was pasted on, or
+    // for All (omad-8c50i.86); a list that changes something still asks, with no line.
+    const pasted = (name, scope) => M.previewDecision({ mode: "confirm", path: "sync", targets: targets(), paste: { scope } }, fixture(name))
+    table([
+      ["all_clients", ["share-sync-nothing", ""], ["refresh", "Clients already match the list provided."]],
+      ["one_client", ["share-sync-nothing", "retail"], ["refresh", "Retail already matches the list provided."]],
+      ["a_change", ["share-sync-preview", ""], ["dialog", ""]],
+    ], ([name, scope]) => {
+      const d = pasted(name, scope)
+      return [d.kind, d.line]
+    })
   })
 
   test("what a list leaves out says why, and other changes say what they do", () => {

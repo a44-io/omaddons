@@ -693,9 +693,12 @@ Item {
   // every client, the text on its standard input: the plan sheet says what it would
   // change before anything does, and its Yes applies the stored plan. `done(refusal)`
   // hears "" once the preview is asked, or why nothing ran, in the player's words.
+  // `matched(line)` hears, once the preview answers, that the clients already match the
+  // list, when they do: nothing ran and no sheet opened (omad-8c50i.86).
   // Whether the clipboard is being read.
-  function pasteAddonList(filter, done) {
+  function pasteAddonList(filter, done, matched) {
     var answer = typeof done === "function" ? done : function(refusal) {}
+    var heard = typeof matched === "function" ? function(ok, line, how) { if (how === "unchanged" && line !== "") matched(line) } : null
     if (!canAct) {
       answer(incompatibleText || Model.copy("service.not_ready"))
       return false
@@ -712,7 +715,7 @@ Item {
         return
       }
       var asked = Model.syncRequest(scope, targets)
-      answer(run(asked.template, asked.slots, asked.label, [], list.text))
+      answer(run(asked.template, asked.slots, asked.label, [], list.text, heard))
     } })
     if (!reader) {
       answer(Model.pasteRefusal("unreadable"))
@@ -1285,8 +1288,12 @@ Item {
     }
     // The session's directories and the clients shorten the paths a repair's undo lists
     // (`<config>/…`); History names what an undo reverts (omad-8c50i.65).
+    // A pasted list (omad-8c50i.86) is previewed on the client it was pasted on, or All.
+    var pasted = typeof r.stdin === "string"
+      ? { "scope": r.spec && r.spec.slots && typeof r.spec.slots.target === "string" ? r.spec.slots.target : "" } : null
     var decision = Model.previewDecision({ "mode": r.mode, "shown": r.shown, "again": r.again === true, "path": path,
-      "context": root.context, "targets": targets, "pins": r.template === "install_version", "history": root.history }, env)
+      "context": root.context, "targets": targets, "pins": r.template === "install_version", "history": root.history,
+      "paste": pasted }, env)
     lastPreview = { "resource": r.resource, "decision": decision.kind, "planId": decision.plan ? decision.plan.planId : null }
     // An undo's sheet without History's lines names the change, not the addons: the log
     // says why (a read that failed, a change older than History reads, no transaction id).
@@ -1301,9 +1308,11 @@ Item {
       confirm = { "sheet": Model.withStale(decision.sheet, r.stale), "heading": decision.heading, "stale": r.stale }
       pendingConfirm = { "spec": r.spec, "plan": decision.plan, "contextGeneration": r.contextGeneration }
     } else if (decision.kind === "refresh") {
-      // Nothing to do: the view refreshes, saying nothing (omad-vqkd).
+      // Nothing to do: the view refreshes, saying nothing (omad-vqkd), but for a pasted
+      // list, whose line says its clients already match it (omad-8c50i.86), answered as
+      // "unchanged", so it is never taken for a change's result.
       changed()
-      answerDone(r, true, "", "ok")
+      answerDone(r, true, decision.line, decision.line !== "" ? "unchanged" : "ok")
     } else {
       lastError = { "message": decision.line || Model.copy("service.failed", { "label": r.label, "why": Model.copy("service.no_answer") }),
         "code": "not_previewed", "fixes": [], "fixText": decision.fixText || "" }
@@ -1332,10 +1341,11 @@ Item {
 
   // A change's answer to whoever asked for it (omad-8c50i.54): `done(ok, line, how)` on
   // request `r`, or on the spec it carries on (its preview's, its plan's), called once and
-  // never again. `how` is "ok", "failed" or "cancelled"; `line` is what the toast says of
-  // a change that worked, the failure's words (Model.changeFailedLine) of one that did not,
-  // and "" for one cancelled. The view that asked may be gone by then, so a throw is
-  // logged, as a copy's answer is.
+  // never again. `how` is "ok", "failed", "cancelled" or "unchanged"; `line` is what the
+  // toast says of a change that worked, the failure's words (Model.changeFailedLine) of
+  // one that did not, "" for one cancelled, and for "unchanged" (a pasted list its clients
+  // already match, omad-8c50i.86) that they match it. The view that asked may be gone by
+  // then, so a throw is logged, as a copy's answer is.
   function answerDone(r, ok, line, how) {
     var holder = r && typeof r.done === "function" ? r : (r && r.spec && typeof r.spec.done === "function" ? r.spec : null)
     if (!holder) return

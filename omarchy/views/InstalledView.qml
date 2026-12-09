@@ -145,10 +145,12 @@ Item {
   }
 
   // Ctrl+V: a shared list from the clipboard, previewed on the scope; the plan sheet asks
-  // before anything changes. Why it ran nothing is the panel's notice.
+  // before anything changes. Why it ran nothing is the panel's notice; a list the clients
+  // already match says so in the corner, as Copy list does (omad-8c50i.86).
   function pasteList() {
     if (!canShare || !canChange) return false
-    return svc.pasteAddonList(filter, function(refusal) { if (root.frame) root.frame.report(refusal) })
+    return svc.pasteAddonList(filter, function(refusal) { if (root.frame) root.frame.report(refusal) },
+      function(line) { if (root.frame) root.frame.flash(line, true) })
   }
 
   function run(action) {

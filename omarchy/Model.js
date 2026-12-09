@@ -6602,11 +6602,13 @@ function warningFix(env, code) {
 // command's, `context` and `targets` name clients and shorten paths, and `pins` says the
 // change pins what it installs (`install --version`, 1n2p.24), which the plan does not
 // name: the sheet says so. `history` (reduceHistory's, or null) names what an undo
-// reverts (omad-8c50i.65). The decision
+// reverts (omad-8c50i.65). `paste` is `{scope}` for a pasted addon list's `sync` (the
+// client id it was pasted on, "" under All), else absent. The decision
 // is `{kind, plan, heading, sheet, line, fixText}`, its kind one of "failed", "refuse"
-// (nothing ran, `line` says why), "refresh" (nothing to do: no line), "dialog" (ask, with the
-// plan `sheet`) and "direct" (apply `plan` with no sheet: a routine plan that is exactly
-// what the view showed).
+// (nothing ran, `line` says why), "refresh" (nothing to do: no line, but for a paste, whose
+// line says its clients already match it, omad-8c50i.86), "dialog" (ask, with the plan
+// `sheet`) and "direct" (apply `plan` with no sheet: a routine plan that is exactly what
+// the view showed).
 function previewDecision(spec, env) {
   var s = spec && typeof spec === "object" ? spec : {}
   var decision = { "kind": "failed", "plan": null, "heading": "", "sheet": null, "line": "", "fixText": "" }
@@ -6620,8 +6622,14 @@ function previewDecision(spec, env) {
   }
   if (data.plan_id === null && approval.selection.length === 0) {
     // Nothing to do: the view refreshes and nothing is said (omad-vqkd); the refreshed
-    // view shows the state.
+    // view shows the state. A pasted list is the one press whose whole purpose is the
+    // preview, so it says its clients already match it (omad-8c50i.86).
     decision.kind = "refresh"
+    if (s.paste && typeof s.paste === "object") {
+      var scope = str(s.paste.scope)
+      decision.line = copy(scope === "" ? "share.paste.nothing" : "share.paste.nothing.client",
+        { "client": scope === "" ? "" : sheetClient(s.targets, scope, "") })
+    }
     return decision
   }
   if (data.plan_id === null) {

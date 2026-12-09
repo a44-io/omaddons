@@ -300,16 +300,39 @@ TestCase {
   }
 
   // Nothing to change: the view refreshes and nothing is said (omad-vqkd).
+  // A list the clients already match runs nothing and opens no sheet, and its answer says
+  // they match it, by the client it was pasted on, or for All (omad-8c50i.86).
   function test_a_list_everything_matches_refreshes_and_runs_nothing() {
-    service.pasteAddonList("retail", function(refusal) {})
+    for (var scope of [["retail", "Retail already matches the list provided."], ["", "Clients already match the list provided."]]) {
+      var matched = []
+      service.pasteAddonList(scope[0], function(refusal) {}, function(line) { matched.push(line) })
+      clipboard(list)
+      started(lastRun("sync"))
+      var statuses = runs("status").length
+      answer(lastRun("sync"), "share-sync-nothing")
+      tryVerify(function() { return runs("status").length > statuses }, 1000, "the view is refreshed")
+      compare(service.lastResult, null)
+      compare(service.confirm, null)
+      compare(runs("apply").length, 0)
+      compare(JSON.stringify(matched), JSON.stringify([scope[1]]), "said once, for " + (scope[0] || "All"))
+    }
+  }
+
+  // A list that changes something opens its sheet and says nothing in the corner, before
+  // or after its Yes: the applied change's own result is the panel's (omad-8c50i.86).
+  function test_a_list_that_changes_something_says_no_match() {
+    var matched = []
+    service.pasteAddonList("", function(refusal) {}, function(line) { matched.push(line) })
     clipboard(list)
     started(lastRun("sync"))
-    var statuses = runs("status").length
-    answer(lastRun("sync"), "share-sync-nothing")
-    tryVerify(function() { return runs("status").length > statuses }, 1000, "the view is refreshed")
-    compare(service.lastResult, null)
-    compare(service.confirm, null)
-    compare(runs("apply").length, 0)
+    answer(lastRun("sync"), "share-sync-preview")
+    verify(service.confirm !== null, "the plan sheet asks")
+    compare(service.confirmYes(), "")
+    var applied = lastRun("apply")
+    started(applied)
+    answer(applied, "share-sync-apply")
+    tryVerify(function() { return service.lastResult !== null }, 1000, "the change's own result")
+    compare(JSON.stringify(matched), "[]")
   }
 
   function test_a_stale_plan_previews_the_same_list_again() {

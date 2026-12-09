@@ -997,6 +997,11 @@ var COPY = {
   "share.copy.too_large": "This addon list is longer than a paste can take ({kb} KB at most), so it isn't copied",
   "share.paste.label": "Use a pasted addon list",
   "share.paste.label.client": "Use a pasted addon list on {client}",
+  // A pasted list the clients already match (omad-8c50i.86): the corner says so, in the
+  // present tense, since nothing ran. The paste is the one preview whose press is the
+  // preview itself, so it alone says that it found nothing to do.
+  "share.paste.nothing": "Clients already match the list provided.",
+  "share.paste.nothing.client": "{client} already matches the list provided.",
   "share.paste.unreadable": "Couldn't read the clipboard: wl-paste is missing, or it holds no text",
   "share.paste.empty": "The clipboard is empty. Copy an addon list first, then paste it here.",
   "share.paste.too_large": "The clipboard holds more than an addon list can ({kb} KB at most)",
@@ -1717,7 +1722,7 @@ var COPY = {
   "toast.auto_update.stopped.on": "An automatic update on {clients} failed. Turn them on again in Settings.",
   // A confirmation that ran nothing (previewDecision, doctorPreviewDecision): the
   // glossary's "what will happen", never its CLI words. Finding nothing to do says
-  // nothing (omad-vqkd).
+  // nothing (omad-vqkd), but for a pasted list (share.paste.nothing, omad-8c50i.86).
   "decision.unknown": "omaddons didn't say what this would change; nothing ran",
   "decision.not_kept": "omaddons couldn't keep this change for you to confirm; nothing ran",
   "decision.no_offer": "omaddons couldn't offer to run exactly this; nothing ran",

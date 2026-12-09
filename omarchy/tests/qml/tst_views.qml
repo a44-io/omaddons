@@ -221,8 +221,15 @@ TestCase {
       property var shareCopies: []
       property var sharePastes: []
       property var shareDone: null
+      // A paste's `matched(line)`: its clients already match the list (omad-8c50i.86).
+      property var shareMatched: null
       function copyAddonList(filter, done) { shareCopies = shareCopies.concat([filter]); shareDone = done; return true }
-      function pasteAddonList(filter, done) { sharePastes = sharePastes.concat([filter]); shareDone = done; return true }
+      function pasteAddonList(filter, done, matched) {
+        sharePastes = sharePastes.concat([filter])
+        shareDone = done
+        shareMatched = matched
+        return true
+      }
       property var copies: []
       property bool copyOk: true
       function copyCommand(text, done) {
@@ -1225,6 +1232,38 @@ TestCase {
     keyClick(Qt.Key_V, Qt.ControlModifier)
     compare(findChild(view, "toastLine").text, "Addon lists paste in Addons (2)")
     compare(svc.sharePastes.length, 3)
+  }
+
+  // omad-8c50i.86: a pasted list the clients already match says so in the corner, as Copy
+  // list's flash does (no alert glyph, no notice), by the button and by Ctrl+V, whole at
+  // 600 and at 400 px.
+  function test_a_pasted_list_the_clients_already_match_says_so_in_the_corner() {
+    keyClick("2")
+    var pasteButton = findChild(findChild(content(), "shareHeader"), "pasteList")
+    var toast = findChild(view, "toast")
+    var line = findChild(view, "toastLine")
+    var words = findChild(line, "alertText")
+    var cases = [[600, "", "Clients already match the list provided."], [400, "", "Clients already match the list provided."],
+      [600, "era", "Classic Era already matches the list provided."], [400, "era", "Classic Era already matches the list provided."]]
+    for (var c of cases) {
+      view.width = c[0]
+      view.setFilter(c[1])
+      for (var how of ["button", "keys"]) {
+        var what = c[0] + " px, " + (c[1] || "All") + ", by the " + how
+        if (how === "button") pasteButton.clicked()
+        else keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(svc.sharePastes[svc.sharePastes.length - 1], c[1], what)
+        svc.shareDone("")
+        svc.shareMatched(c[2])
+        verify(toast.showing, what)
+        compare(line.text, c[2], what)
+        verify(!findChild(toast, "alertGlyph").visible, what + ": no alert")
+        verify(waitForPolish(testCase.Window.window), "the window's layout settles")
+        verify(!words.truncated, what + ": whole, not cut")
+        verify(words.implicitWidth <= words.width + 0.5, what + ": on one line in the corner (" + words.implicitWidth + " of " + words.width + ")")
+        compare(view.notice, "", what + ": no notice")
+      }
+    }
   }
 
   // With nothing managed, the header holds Paste list alone, at the right: Copy list is
