@@ -3932,6 +3932,49 @@ TestCase {
     compare(svc.picks, 4, "and Ctrl+O does nothing")
   }
 
+  // omad-8c50i.94: in the bar's panel, zoomed (`z`), Browse in Settings, by its click and
+  // by what Ctrl+O runs, steps the panel down to its own size while the chooser is open,
+  // the sheet and its box kept; once a folder is picked the panel fills the screen again
+  // and the folder is added, as when not zoomed.
+  function test_browse_while_zoomed_steps_the_panel_down_and_zooms_it_again() {
+    var bar = openInBar()
+    var frame = findChild(bar, "view")
+    var panel = findChild(bar, "panel")
+    verify(frame.shellYields && frame.canPick, "this shell's panel can step aside")
+    var zoomedWidth = function() { return panel.fittedContentWidth(999999) }
+    for (var how of ["click", "keys"]) {
+      frame.zoomed = true
+      compare(panel.contentWidth, zoomedWidth(), how + ": zoomed")
+      frame.settingsOpen = true
+      var sheet = findChild(frame, "settings")
+      tryVerify(function() { return sheet.opened }, 1000)
+      sheet.choice = settingsAt(sheet, "add")
+      sheet.choose(sheet.choice)
+      compare(sheet.editing, "add", how + ": the box open")
+      var row = findChild(sheet, "setting_add")
+      var field = findChild(row, "settingEdit")
+      if (how === "click") {
+        laidOut()
+        mouseClick(findChild(row, "settingBrowse"))
+      } else {
+        // What Ctrl+O in the box runs (its key is test_browse_picks_the_folder_and_adds_it's:
+        // the stub panel here hands the keys to the sheet, not the box).
+        verify(sheet.browse(sheet.editRow))
+      }
+      compare(svc.picks, how === "click" ? 1 : 2, how + ": the chooser asked")
+      compare([frame.zoomed, panel.yielding, sheet.opened, sheet.editing], [false, true, true, "add"],
+        how + ": its own size while the chooser is open, the box kept")
+      verify(panel.contentWidth < zoomedWidth(), how + ": the panel no wider than its own width")
+      var runs = svc.runs.length
+      svc.answerPick("/home/fixture/pserver" + how, "")
+      compare([frame.zoomed, panel.yielding, panel.contentWidth], [true, false, zoomedWidth()], how + ": zoomed again")
+      compare(json(svc.runs.slice(runs)), json([["targets_add", { "path": "/home/fixture/pserver" + how }, "Add a client"]]),
+        how + ": the folder added")
+      svc.runDone(true, "Added a client", "ok")
+      frame.settingsOpen = false
+    }
+  }
+
   // At 540 and 400 px, Browse sits after Add on Add's line, nothing cut or overlapped:
   // beside a box still wide enough to type in, or both under it where it would not be.
   function test_browse_sits_after_add_at_540_and_400() {

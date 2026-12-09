@@ -208,11 +208,26 @@ Panel {
   // on it does not close the panel, and the keys come back once it answers. Set, never
   // bound: a shell whose panel has no `yielding` would refuse a binding to it, and there
   // Browse is not offered (PanelView's shellYields).
+  // Zoomed, the panel would still cover the chooser, which opens in the middle of the
+  // screen, and `z` would reach the chooser, not the panel (omad-8c50i.94): so the panel
+  // steps down to its own size while the chooser is open, and fills the screen again once
+  // it answered, whatever the answer. `unzoomedForPick` is that restore's one owner: true
+  // only while a pick that stepped this panel down is open, so a second pick, a panel
+  // closed meanwhile or a zoom by its button meanwhile never leaves it wrong.
+  property bool unzoomedForPick: false
   Connections {
     target: root.svc
     ignoreUnknownSignals: true
     function onPickingFolderChanged() {
-      if ("yielding" in panel) panel.yielding = !!root.svc && root.svc.pickingFolder === true
+      var picking = !!root.svc && root.svc.pickingFolder === true
+      if (picking && view.zoomed) {
+        root.unzoomedForPick = true
+        view.zoomed = false
+      } else if (!picking && root.unzoomedForPick) {
+        root.unzoomedForPick = false
+        view.zoomed = true
+      }
+      if ("yielding" in panel) panel.yielding = picking
     }
   }
 

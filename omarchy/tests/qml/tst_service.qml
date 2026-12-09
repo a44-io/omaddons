@@ -2967,6 +2967,88 @@ TestCase {
     }
   }
 
+  // omad-8c50i.94: zoomed (`z`), the panel would cover the chooser, which opens in the
+  // middle of the screen, and `z` would reach the chooser: so the panel steps down to its
+  // own size while the chooser is open, and fills the screen again after every kind of
+  // answer (a folder, a cancel, a failure, the deadline, the tool missing), before the box
+  // that asked hears it. Not zoomed, it stays so.
+  function test_a_zoomed_panel_steps_down_while_the_chooser_is_open() {
+    var answers = [
+      ["a folder", function(p) { p.finish(0, "/srv/World of Warcraft\n") }, ["/srv/World of Warcraft", ""]],
+      ["closed with none", function(p) { p.finish(1, "") }, ["", "none"]],
+      ["exit 2", function(p) { p.finish(2, "") }, ["", "failed"]],
+      // The deadline: no answer in time, the chooser stopped.
+      ["no answer in time", function(p) {}, ["", "failed"]],
+    ]
+    for (var i = 0; i < answers.length; i++) {
+      for (var zoomed of [true, false]) {
+        var what = answers[i][0] + (zoomed ? ", zoomed" : ", not zoomed")
+        make({ "copyDeadlineMs": 80, "pickDeadlineMs": 120 })
+        ready(0)
+        if (answers[i][2][1] === "failed") ignoreWarning(/^omaddons: the folder chooser failed: /)
+        var widget = barWidgetComponent.createObject(testCase, { "svc": service })
+        try {
+          var panel = findChild(widget, "panel")
+          var view = findChild(widget, "view")
+          view.zoomed = zoomed
+          var heard = []
+          service.pickFolder(function(path, how) { heard.push([path, how, view.zoomed]) })
+          compare([view.zoomed, panel.yielding], [false, true], what + ": its own size while the chooser is open")
+          answers[i][1](pickerLaunches()[pickerLaunches().length - 1].process)
+          tryVerify(function() { return heard.length === 1 }, 1000, what + ": answered")
+          compare(JSON.stringify(heard[0]), JSON.stringify(answers[i][2].concat([zoomed])), what + ": the zoom back before the box hears it")
+          compare([view.zoomed, panel.yielding, widget.unzoomedForPick], [zoomed, false, false], what + ": as it was")
+        } finally {
+          widget.destroy()
+        }
+      }
+    }
+    // The chooser missing: its start deadline answers, and the zoom comes back then too.
+    make({ "copyDeadlineMs": 80 }, ["omarchy-file-select"])
+    ready(0)
+    ignoreWarning(/^omaddons: the folder chooser failed: didn't start$/)
+    widget = barWidgetComponent.createObject(testCase, { "svc": service })
+    try {
+      view = findChild(widget, "view")
+      view.zoomed = true
+      heard = []
+      service.pickFolder(function(path, how) { heard.push(how) })
+      tryVerify(function() { return heard.length === 1 }, 1000, "the tool missing: answered")
+      compare([heard[0], view.zoomed, widget.unzoomedForPick], ["failed", true, false], "the tool missing: zoomed again")
+    } finally {
+      widget.destroy()
+    }
+  }
+
+  // omad-8c50i.94: the panel closed while the chooser is open, then opened again, is as
+  // the answer left it: zoomed again, its zoom kept over a close as before (memory only).
+  // A zoom by the panel's own button while the chooser is open stands.
+  function test_the_zoom_given_back_survives_a_close_and_a_zoom_meanwhile() {
+    ready(0)
+    var widget = barWidgetComponent.createObject(testCase, { "svc": service })
+    try {
+      var view = findChild(widget, "view")
+      widget.opened = true
+      view.zoomed = true
+      service.pickFolder(function() {})
+      compare(view.zoomed, false)
+      widget.opened = false
+      pickerLaunches()[0].process.finish(1, "")
+      tryVerify(function() { return !service.pickingFolder }, 1000)
+      widget.opened = true
+      compare([view.zoomed, widget.unzoomedForPick], [true, false], "zoomed again, reopened")
+      // Not zoomed when asked, zoomed by its button meanwhile: it stays zoomed.
+      view.zoomed = false
+      service.pickFolder(function() {})
+      view.zoomed = true
+      pickerLaunches()[pickerLaunches().length - 1].process.finish(1, "")
+      tryVerify(function() { return !service.pickingFolder }, 1000)
+      compare(view.zoomed, true, "the player's own zoom stands")
+    } finally {
+      widget.destroy()
+    }
+  }
+
   function test_the_editor_opens_nothing_but_an_absolute_path() {
     var answers = []
     var cases = [["empty", ""], ["relative", "config.toml"], ["a newline", "/a\nb"], ["a flag", "-x"], ["not a string", 7], ["null", null]]
