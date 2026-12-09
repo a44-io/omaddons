@@ -4640,6 +4640,61 @@ TestCase {
     tryVerify(function() { return inSheetView(sheet, findChild(sheet, "setting_github:from_gh")) }, 1000, "its row in view, line and all")
   }
 
+  // omad-8c50i.93 (the owner's rc.5 QA, finding 2): the settings sheet's Width steps the
+  // panel wider, and the kit keeps its right edge, so the sheet slides under a pointer
+  // resting over it, and Qt hands the rows that hover again at the same place on screen.
+  // That is no motion: the cursor stays on Width at every step, so the next key steps
+  // Width again, never the row under the pointer, and the list stays where it was. Seen
+  // on the lab station's live bar before the fix: the second step put the cursor on
+  // Automatic backups, and the third stepped it.
+  function test_a_still_pointer_never_takes_the_settings_cursor_as_the_panel_widens() {
+    sevenClients()
+    var requested = []
+    view.settingRequested.connect(function(key, value) {
+      requested.push(key)
+      var next = Object.assign({}, svc.settings)
+      next[key] = value
+      svc.settings = next
+      if (key === "panelWidth") {
+        view.x -= value - view.width
+        view.width = value
+      }
+    })
+    var sheet = openSheet()
+    var body = findChild(sheet, "sheetBody")
+    laidOut()
+    tryVerify(function() { return body.contentHeight > body.height + 100 }, 1000, "the body scrolls")
+    // Width's help says what Width does; `z` is the key table's.
+    compare(findChild(findChild(sheet, "setting_panelWidth"), "settingAbout").text, "How wide the panel opens, from 400 to 800 px.")
+    // The pointer comes to rest over a row below Width, moving there for real: the cursor
+    // follows it; the keys take it back to Width.
+    var under = findChild(sheet, "setting_notifyUpdates")
+    var spot = under.mapToItem(null, under.width / 2, under.height / 2)
+    var rest = function() {
+      var at = testCase.mapFromItem(null, spot.x, spot.y)
+      mouseMove(testCase, at.x, at.y)
+    }
+    var at = testCase.mapFromItem(null, spot.x, spot.y - 4)
+    mouseMove(testCase, at.x, at.y)
+    rest()
+    compare(sheet.rows[sheet.choice].key, "notifyUpdates", "real motion moves the cursor")
+    while (sheet.choice > 0) keyClick("k")
+    var top = body.contentY
+    var steps = [Qt.Key_Right, Qt.Key_Right, Qt.Key_L, Qt.Key_Right, Qt.Key_Left, Qt.Key_H]
+    for (var i = 0; i < steps.length; i++) {
+      keyClick(steps[i])
+      laidOut()
+      rest()
+      compare([sheet.rows[sheet.choice].key, body.contentY], ["panelWidth", top], "step " + (i + 1) + ": Width keeps the cursor and the list")
+    }
+    compare(json(requested), json(steps.map(function() { return "panelWidth" })), "every key stepped Width")
+    compare([view.width, view.x + view.width], [svc.settings.panelWidth, 540], "the panel widened, its right edge kept")
+    // The pointer that moves again still moves the cursor.
+    at = testCase.mapFromItem(null, spot.x, spot.y + 4)
+    mouseMove(testCase, at.x, at.y)
+    verify(sheet.choice > 0, "real motion still moves it")
+  }
+
   // A GitHub token's failure card: its button, and `,`, open the sheet on the token's row,
   // in view.
   function test_a_token_failure_card_opens_the_sheet_on_the_token_row() {

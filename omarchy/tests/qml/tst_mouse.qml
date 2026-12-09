@@ -298,6 +298,37 @@ TestCase {
     compare(frame.cursor, 0, "rows moving under a still pointer do not take the cursor")
   }
 
+  // omad-8c50i.93: the panel widened (a Width step) or zoomed moves the frame on screen,
+  // its right edge kept as the kit anchors it, and so its rows under a still pointer,
+  // which Qt hovers again at the same place: no motion, so the keys keep the cursor.
+  function test_a_panel_moved_under_a_still_pointer_keeps_the_cursor() {
+    var answers = quiet("status-updates")
+    answers.list = the("plan-list-after")
+    begin(answers)
+    show("updates", answers)
+    var second = rowTarget(1)
+    var at = second.mapToItem(testCase, 40, 10)
+    mouseMove(testCase, at.x - 6, at.y)
+    mouseMove(testCase, at.x, at.y)
+    compare(frame.cursor, 1, "the pointer moved over the second row")
+    keyClick("j")
+    compare(frame.cursor, 2)
+    // A few pixels at a time, past the gate's threshold, so the pointer stays over the
+    // row's own area rather than a control in it.
+    var right = frame.x + frame.width
+    for (var wider of [4, 8, 12]) {
+      frame.width += 4
+      frame.x = right - frame.width
+      laidOut()
+      mouseMove(testCase, at.x, at.y)
+      compare(frame.cursor, 2, "the frame " + wider + " px wider under a still pointer")
+    }
+    var first = rowTarget(0)
+    mouseMove(first, 40, 10)
+    mouseMove(first, 50, 10)
+    compare(frame.cursor, 0, "a moving pointer still takes it")
+  }
+
   // ---- the cursored row's actions
 
   function test_the_cursored_rows_action_runs_its_verb_on_one_click() {

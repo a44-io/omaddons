@@ -67,12 +67,14 @@ Item {
   // The settings sheet (`,`, 1n2p.31) is open over the views, under a dialog.
   property bool settingsOpen: false
   // Hover moves the cursor only on real pointer motion (design doc §4, 1n2p.15): rows
-  // that move under a still pointer (a scroll, a re-read, a key) never take it. Rows ask
-  // it from their onPositionChanged; the keys and every change of view or page reset it.
+  // that move under a still pointer (a scroll, a re-read, a key, the panel widened or
+  // zoomed and so moved under it, omad-8c50i.93) never take it. It measures against the
+  // window, which never moves (out of one yet, against the frame). Rows ask it from
+  // their onPositionChanged; the keys and every change of view or page reset it.
   readonly property var pointerGate: gate
   PointerMoveGate {
     id: gate
-    referenceItem: root
+    referenceItem: root.Window.contentItem || root
   }
   // The views opened once: each is created on its first visit and kept.
   property var visitedViews: []

@@ -352,7 +352,9 @@ var COPY = {
   "settings.edit.save.named": "Save {label}",
   "settings.section.panel": "Panel",
   "settings.panel.panelWidth": "Width",
-  "settings.panel.panelWidth.about": "How wide the panel opens, from 400 to 800 px. z fills the screen.",
+  // `z` fills the screen whatever the width: it is the key table's, not this row's
+  // (omad-8c50i.93).
+  "settings.panel.panelWidth.about": "How wide the panel opens, from 400 to 800 px.",
   "settings.panel.refreshIntervalSec": "Refresh when nothing changed",
   "settings.panel.refreshIntervalSec.about": "omaddons tells the panel about every change, so this is only a safety net. Every 15 s while the panel is open.",
   "settings.panel.autoCheck": "Check for updates when due",

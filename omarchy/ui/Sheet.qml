@@ -40,12 +40,14 @@ Item {
   property var choiceItem: function(i) { return null }
   // Hover moves the choice only on real pointer motion (design doc §4, 1n2p.15): a
   // choice's MouseArea calls hoverChoice(i, area, mouse) from onPositionChanged. The gate
-  // measures the pointer against the sheet, which never scrolls, so a choice scrolled
-  // under a still pointer never takes it; the keys and a new content reset it.
+  // measures the pointer against the window, which neither scrolls nor moves, so neither a
+  // choice scrolled under a still pointer nor the sheet sliding under it as the panel
+  // widens (a Width step, omad-8c50i.93) or zooms takes it; the keys and a new content
+  // reset it. Out of a window yet, against the sheet.
   readonly property var pointerGate: gate
   PointerMoveGate {
     id: gate
-    referenceItem: root
+    referenceItem: root.Window.contentItem || root
   }
   property string title: ""
   property string cancelText: Model.copy("sheet.cancel")

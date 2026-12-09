@@ -403,6 +403,9 @@ TestCase {
     sheet.stepped(0, 1)
     sheet.stepped(0, -1)
     compare(JSON.stringify(saved.map(function(s) { return s[1].panelWidth })), JSON.stringify([560, 580, 560]))
+    // Through the round trip (saved, handed back, applied, the rows built again) the
+    // cursor stays on Width (omad-8c50i.93).
+    compare(sheet.rows[sheet.choice].key, "panelWidth")
     // A switch flips, and the other settings stay as they were.
     sheet.choose(2)
     compare([saved[saved.length - 1][1].autoCheck, saved[saved.length - 1][1].keyHint, svc.settings.autoCheck], ["Off", "Off", "Off"])
