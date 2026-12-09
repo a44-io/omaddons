@@ -2,7 +2,8 @@
 // before it offers an action (buildArgv checks the same ones again), the envelope check,
 // text helpers (str, num, plural, joinNames, ages, dates and clock times), listOf for a
 // list QML hands over, the safe-link check, and the few helpers of the plan runner and
-// the plan sheet the views use.
+// the plan sheet the views use (with an effect's glyph and colour, and a source's words,
+// omad-xro11).
 //
 // The second of the model's four files (Model.js says how they fit): it imports
 // Words.js and names its words again, and View.js and Model.js name each of these again
@@ -223,6 +224,33 @@ function clientNames(targets, ids) {
 function changeWord(kind) {
   var id = "sheet.change." + str(kind)
   return str(kind) !== "" && COPY.hasOwnProperty(id) ? copy(id) : copy("sheet.change.other")
+}
+
+// The glyph of each effect kind (design doc §5.4), and the kinds that cost the player
+// something they have now: those show first, in the urgent colour.
+var SHEET_GLYPHS = {
+  "dependency_added": 0xF0431, "folders_removed": 0xF0258, "local_changes_replaced": 0xF0DC9,
+  "source_changed": 0xF059F, "channel_changed": 0xF0093, "while_running": 0xF040A, "reinstall": 0xF006F,
+  "force": 0xF0026, "downgrade": 0xF02DA, "still_required": 0xF0026, "changed_since": 0xF02DA,
+  "restore_scope": 0xF006F, "kept_backup": 0xF003C, "verified": 0xF05E0, "undo_last": 0xF054C,
+  "delegated": 0xF04E6, "unpinned": 0xF0404, "note": 0xF02FD, "played": 0xF02DA, "any_flavor": 0xF0026
+}
+// `played`: an undo puts back addon settings the game changed since (omad-8c50i.65).
+// `any_flavor`: an install its client's rules refuse, made anyway (omad-8c50i.71).
+var SHEET_URGENT = ["folders_removed", "local_changes_replaced", "force", "still_required", "changed_since", "restore_scope", "played",
+  "any_flavor"]
+
+function sheetEffect(kind, text) {
+  return { "kind": kind, "severity": SHEET_URGENT.indexOf(kind) !== -1 ? "urgent" : "normal",
+    "glyph": SHEET_GLYPHS.hasOwnProperty(kind) ? SHEET_GLYPHS[kind] : SHEET_GLYPHS.note, "text": text }
+}
+
+// A source as a player reads it.
+function sourceWords(source) {
+  var s = str(source)
+  if (s === "github" || s === "gh") return copy("source.github")
+  if (s === "wowi" || s === "tukui" || s === "wowace" || s === "git") return copy("source." + s)
+  return copy("source.file")
 }
 
 // ---------------------------------------------------------- from an install's answer

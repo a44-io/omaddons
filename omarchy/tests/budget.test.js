@@ -63,6 +63,16 @@ describe("the plugin stays inside the marketplace scan's limits", () => {
     expect(overBudget(REAL)).toEqual([])
   })
 
+  // How much each of the model's files can still grow, nearest its budget first, said in
+  // every run (bun shows a passing test's name only on a terminal), so a split comes
+  // before a change has to make one (omad-xro11).
+  test("the model's files say how much each can still grow", () => {
+    const spare = ["Words.js", "Shared.js", "View.js", "Model.js"].map((name) => [name, FILE_BUDGET - REAL[name]])
+      .sort((a, b) => a[1] - b[1])
+    console.log("room under the 384 KiB budget: " + spare.map(([name, bytes]) => name + " " + bytes + " bytes").join(", "))
+    for (const [name, bytes] of spare) expect([name, bytes >= 0]).toEqual([name, true])
+  })
+
   test("the walk reads the model's four files, the QML and the manifest", () => {
     for (const name of ["Words.js", "Shared.js", "View.js", "Model.js", "Service.qml", "manifest.json", "views/AddonPage.qml"]) {
       expect([name, typeof REAL[name]]).toEqual([name, "number"])

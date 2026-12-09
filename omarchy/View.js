@@ -1,7 +1,8 @@
 // What the panel's views show (design doc §2, §7): History, the panel frame, the key
 // map, the Updates and Installed rows, colours, the Addons view's row, the addon page,
-// the Errors view with Search's rows, Backups with the restore chooser, and the bar
-// button (its state, tooltip and screen reader's words). Pure
+// the Errors view with Search's rows, Backups with the restore chooser, the bar
+// button (its state, tooltip and screen reader's words), the activity bar, the views'
+// states with the Addons view's rows, and an undo's sheet's words. Pure
 // functions over reduced envelopes, as in Model.js. Nothing here builds an argv: a
 // request a view builds (`{template, slots}`) goes through Model.buildArgv like every
 // other, and an argv the CLI printed is passed on only as the classifier in Model.js
@@ -12,7 +13,11 @@
 // still reads `Model.addonPage`. Each section came here whole from Model.js
 // (omad-widget-plugin-3bcbh.1), but for three of the key map's: forgetAction,
 // addonsDirArgv and configEditorArgv stay in Model.js, beside the argv rules they use.
-// The bar button's came later, whole but for barStaleAfterMs (omad-8c50i.63).
+// The bar button's came later, whole but for barStaleAfterMs (omad-8c50i.63). The
+// last three came to give Model.js room under its budget (omad-xro11), each but for
+// what reads Model.js's own rules: the activity's request and start, viewState, and the
+// undo sheet itself; and notesFor, whose words the copy guard's allowlist names in
+// Model.js.
 //
 // No `.pragma`: each importer gets its own copy. Engine-neutral JavaScript only (no QML
 // globals, ES2017 at most, `var`/`function`), so Qt's V4 and bun behave alike. bun loads
@@ -56,6 +61,10 @@ var possessive = Shared.possessive
 var sheetClient = Shared.sheetClient
 var clientNames = Shared.clientNames
 var changeWord = Shared.changeWord
+var SHEET_GLYPHS = Shared.SHEET_GLYPHS
+var SHEET_URGENT = Shared.SHEET_URGENT
+var sheetEffect = Shared.sheetEffect
+var sourceWords = Shared.sourceWords
 var placedOf = Shared.placedOf
 
 // ------------------------------------------------------------------ History (1n2p.30)
@@ -3661,4 +3670,789 @@ function barTooltipParts(status, ctx) {
   else if (!oldest) lines.push(copy(managesNone(live, "") ? "bar.no_addons" : "bar.unchecked"))
   lines.push(barHints(summary))
   return { "headline": headline, "lines": lines }
+}
+
+// ---------------------------------------------------------- the activity bar (1n2p.18)
+//
+// Which request has an activity, and its start, are Model.js's (activityKind,
+// activityStart); what follows is the activity itself, as events move it, and what the
+// pinned bar and the rows say of it. Moved whole from Model.js's activity section
+// (omad-xro11).
+
+// What the pinned activity bar says while something the player waits on runs (design
+// doc §2.1, §6.4). Each lane's running request may have one activity:
+// `{kind, lane, id, resource, template, label, op, preview, mode, phase, current, total,
+// target, ref, startedAt, lastEventAt, events, cancellable, rows}`.
+// - `kind`: `change` (a change the player asked for), `check` (an update check, asked or
+//   automatic), `read` (a read the player asked for that asks the sources: a search,
+//   release notes). Background work the player did not ask for (settings checkpoints,
+//   Lua error reads, `status`) has none (M3-D11).
+// - `phase`, `current`, `total`, `target`, `ref`: the last progress event. What an event
+//   is about is its typed `target` and `ref`, never its free-text `message` (UX-32).
+// - `rows`: the rows a change moves, by key (`<target id>/<addon>`): `{target, addon,
+//   ref, phase, current, total}`, `phase` "" until an event reaches the row.
+
+// A run quiet this long says it is still working; one this long says how long it has
+// run; a row that changed says so this long (design doc §2.1).
+var ACTIVITY_STALL_MS = 30000
+var ACTIVITY_ELAPSED_MS = 5000
+var ACTIVITY_ROW_DONE_MS = 4000
+
+var PROGRESS_PHASES = ["fetch", "download", "verify", "stage", "commit", "copy"]
+
+// What a change does, by its template (a change without a plan to name it).
+var TEMPLATE_OPS = {
+  "update_all": "update", "update_all_auto": "update", "update_target": "update", "update_addon": "update", "install": "install",
+  "reinstall": "reinstall", "remove": "remove", "pin": "pin", "unpin": "unpin", "dismiss_errors": "dismiss",
+  "backup_target": "backup", "backup_all": "backup", "restore": "restore", "restore_addon": "restore",
+  "prune_backup": "prune", "doctor_fix": "repair", "doctor_fix_target": "repair"
+}
+
+// The changes whose own work is copying settings: their `copy` phase is the job, never
+// the day's checkpoint taken before a change.
+var SETTINGS_OPS = ["backup", "restore"]
+
+// The ref `list` records for `addon` on `target` (ignoring ASCII case), or "".
+function listedRef(lists, target, addon) {
+  var ts = lists && Array.isArray(lists.targets) ? lists.targets : []
+  var wanted = asciiLower(str(addon))
+  for (var i = 0; i < ts.length; i++) {
+    if (!ts[i] || ts[i].id !== target || !Array.isArray(ts[i].addons)) continue
+    for (var j = 0; j < ts[i].addons.length; j++) {
+      var a = ts[i].addons[j]
+      if (a && asciiLower(str(a.name)) === wanted) return str(a.ref)
+    }
+  }
+  return ""
+}
+
+// The rows change `r` moves: its plan's items, else the one addon its slots name. A
+// preview moves none: it only asks what it would do.
+function activityRows(r, lists) {
+  var rows = {}
+  if (r.preview === true) return rows
+  var add = function(target, addon) {
+    if (!target || !addon) return
+    rows[target + "/" + addon] = { "target": target, "addon": addon, "ref": listedRef(lists, target, addon),
+      "phase": "", "current": 0, "total": 0 }
+  }
+  var selection = r.plan && r.plan.approval && Array.isArray(r.plan.approval.selection) ? r.plan.approval.selection : []
+  for (var i = 0; i < selection.length; i++) {
+    if (selection[i]) add(str(selection[i].target_id), str(selection[i].addon))
+  }
+  var slots = r.slots && typeof r.slots === "object" ? r.slots : {}
+  if (selection.length === 0 && TEMPLATE_OPS.hasOwnProperty(str(r.template))) add(str(slots.target), str(slots.addon))
+  return rows
+}
+
+// Whether a row's ref is the event's: GitHub refs compare without case, as the CLI's
+// do; every other ref is compared the same way, a near miss being harmless here.
+function sameRef(a, b) {
+  return a !== "" && b !== "" && asciiLower(a) === asciiLower(b)
+}
+
+// Activity `a` after one NDJSON line's `event` at `nowMs`: its phase and counts, what it
+// is about, and the rows the event names (a client's rows for a stage or commit, a
+// ref's rows for a fetch, the one row of a ref on a client for a download or verify).
+// Anything but a progress event leaves it as it was.
+function activityProgress(a, event, nowMs) {
+  if (!a || !event || typeof event !== "object" || event.event !== "progress") return a
+  var phase = PROGRESS_PHASES.indexOf(event.phase) !== -1 ? event.phase : ""
+  var next = {}
+  for (var key in a) if (a.hasOwnProperty(key)) next[key] = a[key]
+  next.phase = phase
+  next.current = num(event.current)
+  next.total = num(event.total)
+  next.target = str(event.target)
+  next.ref = str(event.ref)
+  next.lastEventAt = num(nowMs)
+  next.events = num(a.events) + 1
+  var rows = {}
+  for (var k in a.rows) {
+    if (!a.rows.hasOwnProperty(k)) continue
+    var row = a.rows[k]
+    var named = (next.target !== "" || next.ref !== "") && (next.target === "" || row.target === next.target)
+      && (next.ref === "" || sameRef(row.ref, next.ref))
+    rows[k] = !named ? row : { "target": row.target, "addon": row.addon, "ref": row.ref, "phase": phase,
+      "current": next.current, "total": next.total }
+  }
+  next.rows = rows
+  return next
+}
+
+// The changes whose commit puts addons in place: theirs is "installing", every other
+// change's "finishing" (a remove installs nothing).
+var INSTALLING_OPS = ["update", "install", "reinstall"]
+
+// A phase in words (design doc §6.4). `copy` during a change is the day's settings
+// checkpoint taken before it; in a backup or restore it is the job.
+function phaseWord(phase, op) {
+  if (PROGRESS_PHASES.indexOf(phase) === -1) return ""
+  if (phase === "copy" && SETTINGS_OPS.indexOf(op) === -1) return copy("activity.phase.checkpoint")
+  if (phase === "commit" && INSTALLING_OPS.indexOf(op) === -1) return copy("activity.phase.commit.other")
+  return copy("activity.phase." + phase)
+}
+
+// " (2 of 5)", or "" without a count (an announcement counts nothing yet).
+function countText(current, total) {
+  return num(total) > 0 && num(current) > 0 ? " " + copy("activity.count", { "current": current, "total": total }) : ""
+}
+
+// "12 s", "1 min 5 s".
+function durationText(ms) {
+  var s = Math.max(0, Math.floor(num(ms) / 1000))
+  return s < 60 ? copy("activity.seconds", { "s": s }) : copy("activity.minutes", { "m": Math.floor(s / 60), "s": s % 60 })
+}
+
+// The keys of a change's rows, in order.
+function activityRowKeys(a) {
+  return a && a.rows ? Object.keys(a.rows).sort() : []
+}
+
+// The clients a change's rows are on, by id, in order.
+function activityClients(a) {
+  var out = []
+  var keys = activityRowKeys(a)
+  for (var i = 0; i < keys.length; i++) if (out.indexOf(a.rows[keys[i]].target) === -1) out.push(a.rows[keys[i]].target)
+  return out
+}
+
+// The activity bar's first words: what runs, by name. A read says its label, which the
+// service takes from Words.js and which names the addon or client it reads
+// (omad-8c50i.23); one with none, its resource's words.
+function activityHeadline(a, targets) {
+  if (a.kind === "check") return copy("activity.check")
+  if (a.kind === "read") {
+    if (str(a.label) !== "") return a.label
+    var read = a.resource === "search" ? "activity.search" : (a.resource === "changelog" ? "activity.changelog"
+      : (a.resource === "addon_info" ? "activity.addon_info" : ""))
+    return copy(read || "activity.verb.generic")
+  }
+  var keys = activityRowKeys(a)
+  var verb = a.op && COPY.hasOwnProperty("activity.verb." + a.op) ? copy("activity.verb." + a.op) : ""
+  if (a.preview || !verb || keys.length === 0) return a.label
+  var clients = activityClients(a)
+  var client = clients.length === 1 ? sheetClient(targets, clients[0], "") : ""
+  if (keys.length === 1) return copy("activity.change.one", { "verb": verb, "addon": a.rows[keys[0]].addon, "client": client })
+  if (clients.length === 1) return copy("activity.change.client", { "verb": verb, "n": keys.length, "client": client })
+  return copy("activity.change.clients", { "verb": verb, "n": keys.length, "m": clients.length })
+}
+
+// The activity bar's detail: the last event in words ("DBM, downloading (2 of 3)"), or
+// what a preview is doing before any; "" when there is nothing to add.
+function activityDetail(a, targets) {
+  if (a.events === 0) {
+    if (!a.preview) return ""
+    return copy(a.mode === "match" ? "activity.preview.match" : (a.mode === "bind" ? "activity.preview.bind" : "activity.preview.confirm"))
+  }
+  var word = phaseWord(a.phase, a.op)
+  if (!word) return ""
+  var count = countText(a.current, a.total)
+  if (a.kind !== "change") return word + count
+  // The one row the event names, else the client it names when the change has several.
+  var named = []
+  var keys = activityRowKeys(a)
+  if (a.ref !== "") {
+    for (var i = 0; i < keys.length; i++) {
+      var row = a.rows[keys[i]]
+      if (sameRef(row.ref, a.ref) && (a.target === "" || row.target === a.target)) named.push(row)
+    }
+  }
+  var subject = named.length === 1 ? named[0].addon
+    : (a.target !== "" && activityClients(a).length > 1 ? sheetClient(targets, a.target, "") : "")
+  return (subject ? subject + ", " : "") + word + count
+}
+
+// What the activity bar shows for activity `a` at `nowMs`, or null when nothing runs:
+// `{kind, text, fraction, elapsed, stalled, cancellable}`. A check and a read say only
+// their count ("Checking for updates (12 of 42)"); a change says what it changes and
+// the last step ("Updating 3 addons on Retail: DBM, downloading (2 of 3)"). `fraction`
+// is -1 without a count (indeterminate). `elapsed` is how long it has run, after 5 s;
+// `stalled` says it is still working after 30 s without news. A count reaching its
+// total is not the end: the answer is (cached downloads report nothing).
+function activityView(a, targets, nowMs) {
+  if (!a || typeof a !== "object") return null
+  var headline = activityHeadline(a, targets)
+  var detail = activityDetail(a, targets)
+  var text = a.kind !== "change"
+    ? headline + (a.events > 0 && num(a.total) > 0 && num(a.current) > 0 ? countText(a.current, a.total) : "…")
+    : headline + (detail ? ": " + detail : "…")
+  var now = num(nowMs)
+  var ran = now - num(a.startedAt)
+  var quiet = now - num(a.lastEventAt)
+  return {
+    "kind": a.kind,
+    "text": text,
+    "fraction": num(a.total) > 0 ? Math.max(0, Math.min(1, num(a.current) / num(a.total))) : -1,
+    "elapsed": ran >= ACTIVITY_ELAPSED_MS ? durationText(ran) : "",
+    "stalled": quiet >= ACTIVITY_STALL_MS ? copy("activity.stalled", { "time": durationText(quiet) }) : "",
+    "cancellable": a.cancellable === true
+  }
+}
+
+// The activity the bar shows of the lanes' `{mutation, network, local}`: a change
+// first, then a check or read; null when the player waits on nothing.
+function shownActivity(lanes) {
+  var l = lanes && typeof lanes === "object" ? lanes : {}
+  return l.mutation || l.network || l.local || null
+}
+
+// What a row says while a change runs on it, or just after: `{pending, text}`, or null
+// when it is neither. `done` is the service's `{<key>: word}` of rows that changed.
+function activityRow(a, key, done) {
+  var k = str(key)
+  if (a && a.kind === "change" && a.rows && a.rows.hasOwnProperty(k)) {
+    var row = a.rows[k]
+    var verb = a.op && COPY.hasOwnProperty("activity.verb." + a.op) ? copy("activity.verb." + a.op) : copy("activity.verb.generic")
+    var word = phaseWord(row.phase, a.op)
+    return { "pending": true, "text": verb + "…" + (word ? " " + word + countText(row.current, row.total) : "") }
+  }
+  if (done && typeof done === "object" && done.hasOwnProperty(k)) return { "pending": false, "text": str(done[k]) }
+  return null
+}
+
+// "Next: Update Retail": the change that waits for this one, else a check that waits
+// for the network lane; "" when nothing waits.
+function queuedText(queues) {
+  var q = queues && typeof queues === "object" ? queues : {}
+  var mutation = Array.isArray(q.mutation) ? q.mutation : []
+  for (var i = 0; i < mutation.length; i++) {
+    if (mutation[i] && mutation[i].priority === "user") return copy("activity.next", { "label": str(mutation[i].label) })
+  }
+  var network = Array.isArray(q.network) ? q.network : []
+  for (var j = 0; j < network.length; j++) {
+    if (network[j] && network[j].resource === "check") return copy("activity.next", { "label": copy("activity.check") })
+  }
+  return ""
+}
+
+// Whether the bar spins (design doc §2.5, 1n2p.16's `working`): a change the player
+// asked for runs, or a check runs or waits to.
+function barWorking(lanes, queues) {
+  var l = lanes && typeof lanes === "object" ? lanes : {}
+  if (l.mutation && l.mutation.kind === "change") return true
+  if (l.network && l.network.kind === "check") return true
+  var network = queues && Array.isArray(queues.network) ? queues.network : []
+  for (var i = 0; i < network.length; i++) if (network[i] && network[i].resource === "check") return true
+  return false
+}
+
+// --------------------------------------------------------- the views' states (1n2p.19)
+//
+// What Model.viewState reads to say what a view shows around its rows (its section there
+// says what, and when), and the Addons view's rows: their orders, the rows, their count
+// and a row's action. Moved whole from Model.js's section, but for viewState, which
+// reads the argv rules (forgetAction), and notesFor, whose words the copy guard's
+// allowlist names in Model.js (omad-xro11).
+
+// The resource each view reads.
+// Issues lists `status`'s problems and its warnings: the frame's own read.
+var VIEW_RESOURCES = { "updates": "list", "installed": "list", "search": "search", "errors": "errors", "issues": "status", "backups": "backups",
+  "history": "history" }
+// The codes that mean a source did not answer: on the last check's warnings (the check
+// then showed what it remembered) or its failed items.
+var SOURCE_TROUBLE = ["network", "http_status", "rate_limited", "offline", "stale_check"]
+// A state's glyph (design doc §5.4): loading spins, a failure alerts, an empty view shows
+// its own (all good is a check), and so does one client's empty view while another
+// client has rows (`filteredEmpty`): its sentence is the same good news, naming the
+// client (omad-prpj). An Updates view with nothing managed in scope is no good news:
+// it says what the Addons view says empty, under the Addons view's glyph
+// (omad-8c50i.7).
+var STATE_GLYPHS = { "firstLoad": 0xF04E6, "failed": 0xF0028 }
+var EMPTY_GLYPHS = { "updates": 0xF05E0, "installed": 0xF0431, "search": 0xF0349, "errors": 0xF05E0, "issues": 0xF05E0, "backups": 0xF003C,
+  "history": 0xF02DA }
+
+// The last `outdated` run (Check now, or the background check), as the Updates view
+// qualifies its rows: when it ran, and whether a source did not answer, from the codes
+// of its warnings, its failed items and its error. `sources` are the source kinds
+// (`sourceKind`) whose answers it showed from memory because they did not answer, and
+// `staleAt` the oldest of those answers' fetch times, from its typed `stale_answers`
+// (omad-vsi8); an older omaddons gives none, and the notice then names no source.
+function reduceCheck(env, outcome) {
+  var out = { "at": "", "trouble": false, "failed": 0, "outcome": str(outcome), "sources": [], "staleAt": "" }
+  if (!envelopeOk(env)) {
+    out.trouble = outcome !== "ok"
+    return out
+  }
+  var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
+  if (env.ok && env.data && typeof env.data === "object") {
+    out.at = str(env.data.checked_at)
+    var targets = Array.isArray(env.data.targets) ? env.data.targets : []
+    for (var i = 0; i < targets.length; i++) {
+      var items = targets[i] && Array.isArray(targets[i].items) ? targets[i].items : []
+      for (var j = 0; j < items.length; j++) if (items[j] && items[j].status === "failed") out.failed++
+    }
+    var stale = Array.isArray(env.data.stale_answers) ? env.data.stale_answers : []
+    for (var k = 0; k < stale.length; k++) {
+      var answer = stale[k] && typeof stale[k] === "object" ? stale[k] : {}
+      var kind = sourceKind(answer.ref)
+      if (out.sources.indexOf(kind) === -1) out.sources.push(kind)
+      var at = str(answer.fetched_at)
+      if (!isNaN(instantMs(at)) && (!out.staleAt || instantMs(at) < instantMs(out.staleAt))) out.staleAt = at
+    }
+  } else if (env.error && typeof env.error === "object") {
+    codes.push(str(env.error.code))
+  }
+  out.trouble = out.failed > 0 || codes.some(function(c) { return SOURCE_TROUBLE.indexOf(c) !== -1 })
+  return out
+}
+
+// The Updates view's offline notice for a check with trouble: how many addons could not
+// be checked; else which sources did not answer and how old the answer shown is
+// ("Couldn't reach GitHub; showing what it said 2 hours ago."); else, without typed
+// sources (an older omaddons, or the check itself failed), that some did not answer.
+function checkTroubleText(check, nowMs) {
+  if (num(check.failed) > 0) return copy("state.notice.check_failed", { "n": num(check.failed) })
+  var sources = Array.isArray(check.sources) ? check.sources : []
+  var age = sinceText(str(check.staleAt), nowMs)
+  if (sources.length === 0 || !age) return copy("state.notice.check_unreachable")
+  var names = []
+  sources.forEach(function(kind) {
+    var name = sourceWords(kind)
+    if (names.indexOf(name) === -1) names.push(name)
+  })
+  return copy("state.notice.check_unreachable_named", { "n": names.length, "sources": joinNames(names), "age": age })
+}
+
+// The resources the lanes read now or will next (`running`, the local and network lanes'
+// requests; `queues`, theirs), for viewState's `refreshing`.
+function readingResources(running, queues) {
+  var out = []
+  var add = function(r) { if (r && typeof r.resource === "string" && out.indexOf(r.resource) === -1) out.push(r.resource) }
+  var q = queues && typeof queues === "object" ? queues : {}
+  var requests = (Array.isArray(running) ? running : [])
+    .concat(Array.isArray(q.local) ? q.local : [], Array.isArray(q.network) ? q.network : [])
+  requests.forEach(add)
+  return out
+}
+
+// The KEYMAP action whose key presses each state action's button (PanelView.stateAction
+// runs the same as the key): a view's own KEYMAP decides the key, so a remapped key
+// follows. An action no key presses has none here.
+var STATE_ACTION_KEYS = { "see_take_over": "enter", "not_now": "not_now", "search": "search", "check": "check", "backup": "backup" }
+
+// A state's button: its words, and a tooltip naming the key that presses it in `view`
+// ("Check for updates (c)"), else "" (omad-8c50i.46: never a key drawn beside it).
+function stateAction(name, view) {
+  var text = copy("state.action." + name)
+  var key = STATE_ACTION_KEYS.hasOwnProperty(name) ? STATE_ACTION_KEYS[name] : ""
+  var hint = key && view ? keyHint(key, view) : ""
+  return { "name": name, "text": text, "tooltip": hint ? withKey(text, key, view) : "" }
+}
+
+function stateNotice(kind, sentence, action) {
+  return { "kind": kind, "sentence": sentence, "action": action || null }
+}
+
+// The quiet line over rows a read is replacing (design doc §7.2): "Searching…" while a
+// newer query runs over the last one's results (1n2p.25), else "Refreshing…": never
+// "Updating…", the verb of a pending update (omad-8c50i.33).
+function refreshingText(view) {
+  return copy(view === "search" ? "state.refreshing.search" : "state.refreshing")
+}
+
+// Whether the service holds the view's data: the search's only for the query and client
+// it was asked with.
+function viewHas(view, s, query, filter) {
+  if (view === "updates" || view === "installed") return !!s.lists
+  if (view === "errors") return !!s.errors
+  // Issues reads nothing of its own: `status`'s answer is its data.
+  if (view === "issues") return !!s.summary
+  if (view === "backups") return !!s.backups
+  if (view === "history") return !!s.history
+  if (view === "search") {
+    var selection = s.search && s.search.selection && typeof s.search.selection === "object" ? s.search.selection : null
+    return !!selection && selection.query === query && selection.target === filter
+  }
+  return false
+}
+
+// When the view's data was read, as an age ("25 min ago"), or "earlier".
+function readAge(view, s, nowMs) {
+  var at = view === "errors" ? num(s.errorsAt) : view === "backups" ? num(s.backupsAt) : view === "history" ? num(s.historyAt)
+    : view === "search" || view === "issues" ? 0 : num(s.listsAt)
+  return at > 0 ? sinceText(new Date(at).toISOString(), nowMs) : copy("state.age.unknown")
+}
+
+// The search's skipped sources as notices, one per reason: "GitHub and Tukui couldn't be
+// searched: offline." A source that did not answer (`no_index`) has Try again; offline,
+// a rate limit with its time and a source turned off say why asking again now would not
+// help, and offer nothing (1n2p.25).
+function skippedNotices(skipped) {
+  var list = Array.isArray(skipped) ? skipped : []
+  var reasons = []
+  var byReason = {}
+  for (var i = 0; i < list.length; i++) {
+    var entry = list[i] && typeof list[i] === "object" ? list[i] : {}
+    var reason = ["offline", "rate_limited", "disabled"].indexOf(entry.reason) !== -1 ? entry.reason : "other"
+    if (!byReason.hasOwnProperty(reason)) {
+      byReason[reason] = { "sources": [], "resetAt": "" }
+      reasons.push(reason)
+    }
+    var source = str(entry.source)
+    var name = COPY.hasOwnProperty("source." + source) ? copy("source." + source) : source
+    if (name && byReason[reason].sources.indexOf(name) === -1) byReason[reason].sources.push(name)
+    if (!byReason[reason].resetAt && entry.reset_at) byReason[reason].resetAt = str(entry.reset_at)
+  }
+  return reasons.map(function(reason) {
+    var group = byReason[reason]
+    var sources = joinNames(group.sources)
+    var time = clockText(group.resetAt)
+    var id = reason === "rate_limited" && !time ? "state.notice.skipped.rate_limited.untimed" : "state.notice.skipped." + reason
+    return stateNotice(reason === "offline" ? "offline" : "partial", copy(id, { "sources": sources, "time": time }),
+      reason === "other" ? stateAction("retry", "search") : null)
+  })
+}
+
+// The Addons view's orders (`S` cycles them, 1n2p.22): by name, recently updated (the
+// newest install first), by source. Problems and waiting updates come first in each.
+var INSTALLED_SORTS = ["name", "recent", "source"]
+
+// The sort after `sort`, in a ring.
+function nextSort(sort) {
+  var at = INSTALLED_SORTS.indexOf(str(sort))
+  return INSTALLED_SORTS[(at + 1) % INSTALLED_SORTS.length]
+}
+
+// The Addons view's rows, in the filter (1n2p.22, design doc §2.3): each client's
+// managed addons, problems first (files changed, folder gone), then the ones with an
+// update waiting, then the rest, each part in `view.sort`'s order (by name, the
+// newest install first, or by source); a dependency with no problem of its own sits
+// right under the first addon here that needs it (`depth` 1), once. `view.query`
+// keeps the rows it matches (filterMatches over the name, the source and the state
+// words), flat where a dependency's requester did not match. Under All, each client's
+// first row carries its header (`group`, `groupCount`), named from `statusTargets`
+// (`status`'s clients; the id without them). Enter on a row repairs a problem, else
+// updates, else nothing (`primary`): what the addon page's Enter does on its client line;
+// Enter on the row opens that page (1n2p.23).
+function installedRows(lists, filter, statusTargets, view) {
+  var options = view && typeof view === "object" ? view : {}
+  var sort = INSTALLED_SORTS.indexOf(str(options.sort)) >= 0 ? str(options.sort) : "name"
+  var query = str(options.query).trim()
+  var byName = function(x, y) {
+    var a = x.name.toLowerCase(), b = y.name.toLowerCase()
+    return a < b ? -1 : a > b ? 1 : 0
+  }
+  var order = function(x, y) {
+    var rank = function(r) { return r.problem ? 0 : (r.updateAvailable ? 1 : 2) }
+    var ranked = rank(x) - rank(y)
+    if (ranked) return ranked
+    if (sort === "recent" && x.installedAt !== y.installedAt) return x.installedAt > y.installedAt ? -1 : 1
+    if (sort === "source" && x.sourceWord !== y.sourceWord) return x.sourceWord < y.sourceWord ? -1 : 1
+    return byName(x, y)
+  }
+  var out = []
+  var targets = listTargets(lists, filter)
+  for (var i = 0; i < targets.length; i++) {
+    var t = targets[i]
+    var client = sheetClient(statusTargets, t.id, "")
+    var rows = stableSort(t.addons.map(function(a) { return installedRow(t, a, client) }), order)
+    // A dependency without a problem nests under the first addon here that needs it.
+    var names = rows.map(function(r) { return r.name })
+    var parentOf = function(r) {
+      if (!r.dependency || r.problem) return ""
+      for (var k = 0; k < r.requiredBy.length; k++) {
+        var p = r.requiredBy[k]
+        if (p !== r.name && names.indexOf(p) >= 0) return p
+      }
+      return ""
+    }
+    var top = rows.filter(function(r) { return parentOf(r) === "" })
+    var nested = []
+    for (var j = 0; j < top.length; j++) {
+      nested.push(top[j])
+      for (var c = 0; c < rows.length; c++) {
+        if (parentOf(rows[c]) !== top[j].name) continue
+        rows[c].depth = 1
+        nested.push(rows[c])
+      }
+    }
+    // A child whose parent is itself nested (a chain) stays where it sorted, flat.
+    for (var m = 0; m < rows.length; m++) if (nested.indexOf(rows[m]) < 0) nested.push(rows[m])
+    var shown = query === "" ? nested : nested.filter(function(r) {
+      return filterMatches(query, [r.name, r.sourceWord, r.meta].concat(r.chips.map(function(ch) { return ch.text })))
+    })
+    for (var s = 0; s < shown.length; s++) {
+      if (shown[s].depth === 1 && shown.filter(function(r) { return r.name === parentOf(shown[s]) }).length === 0) shown[s].depth = 0
+    }
+    if (!filter && shown.length > 0) {
+      var group = clientGroup(statusTargets, t.id, plural(shown.length, "addon"))
+      shown[0].group = group.title
+      shown[0].groupCount = group.count
+    }
+    out = out.concat(shown)
+  }
+  return out
+}
+
+// How many addons the Addons view shows of how many in the filter: the filter box's
+// "2 of 42", urgent at none.
+function installedCount(lists, filter, query) {
+  var total = 0
+  var targets = listTargets(lists, filter)
+  for (var i = 0; i < targets.length; i++) total += targets[i].addons.length
+  var shown = str(query).trim() === "" ? total : installedRows(lists, filter, [], { "query": query }).length
+  return { "shown": shown, "total": total, "text": copy("installed.count", { "shown": shown, "total": total }), "none": total > 0 && shown === 0 }
+}
+
+// A row's action, as a template run: Enter's, and `p`'s pin or unpin.
+function rowAction(row, which) {
+  var slots = { "target": row.target, "addon": row.name }
+  var named = { "addon": row.name }
+  if (which === "pin") return row.pinned ? { "template": "unpin", "slots": slots, "label": copy("activity.label.unpin", named) }
+    : { "template": "pin", "slots": slots, "label": copy("activity.label.pin", named) }
+  if (which === "update") return { "template": "update_addon", "slots": slots, "label": copy("activity.label.update", named), "shown": [shownOf(row)] }
+  // Skip this release on an update row, Offer again on a skipped one (RG-36): the row's
+  // own release by its id, and its revision where it has one; nothing otherwise.
+  if (which === "skip" && (row.kind === "update" || row.kind === "skipped")) {
+    var release = rowRelease(row)
+    if (!release) return null
+    var verb = row.kind === "update" ? "skip_release" : "unskip_release"
+    for (var slot in release) slots[slot] = release[slot]
+    var id = row.kind === "update" ? "updates.reason.skip" : "updates.reason.offer"
+    var label = copy(id, { "addon": row.name, "version": str(row.latest) })
+    return { "template": release.revision ? verb + "_rev" : verb, "slots": slots,
+      "label": label.length <= LABEL_MAX_CHARS ? label : copy(id, { "addon": row.name, "version": "" }).replace(/ +/g, " ").trim() }
+  }
+  if (which === "reinstall") return { "template": "reinstall", "slots": slots, "label": copy("activity.label.reinstall", named) }
+  if (which === "remove") return { "template": "remove", "slots": slots, "label": copy("activity.label.remove", named) }
+  return null
+}
+
+// ------------------------------------------------------- an undo's sheet (omad-8c50i.65)
+//
+// What Model.undoSheet and undoDetails read to word an undo: its addons from History's
+// record of the transactions it reverts (through historyLine, undoOrigin and undoEffect,
+// History's own undo words above), each addon's lead and detail, and what the preview
+// says the undo moves (folders, addon settings, the play since). Moved whole from
+// Model.js's plan sheet (omad-xro11).
+
+// The effects of an undo's addons, in the order a mixed undo lists them.
+var UNDO_EFFECTS = ["remove", "put_back", "back", "unmanage", "manage", "unpin", "pin", "unskip", "skip", "files", "settings", "as_was"]
+// The one-addon and several-addon buttons of the effects that name the action; the rest
+// read "Undo the {change}" (or "Redo the {change}").
+var UNDO_CONFIRMS = {
+  "remove": "sheet.undo.confirm.remove", "put_back": "sheet.undo.confirm.put_back", "back": "sheet.undo.confirm.back",
+  "unmanage": "sheet.undo.confirm.unmanage"
+}
+var UNDO_COUNTED_CONFIRMS = { "manage": "sheet.confirm.adopt", "unpin": "sheet.confirm.unpin", "pin": "sheet.confirm.pin",
+  "unskip": "sheet.confirm.unskip", "skip": "sheet.confirm.skip" }
+
+// The transactions an undo reverts, by id: `data.transactions[].reverted`, else the
+// reverted line's own `tx`; none from an envelope that names none.
+function undoTxIds(data) {
+  var d = data && typeof data === "object" ? data : {}
+  var txs = Array.isArray(d.transactions) ? d.transactions : []
+  var ids = []
+  txs.forEach(function(t) {
+    var id = t && typeof t === "object" ? str(t.reverted) : ""
+    if (id !== "" && ids.indexOf(id) === -1) ids.push(id)
+  })
+  var reverted = d.reverted && typeof d.reverted === "object" ? d.reverted : {}
+  if (!ids.length && str(reverted.tx) !== "") ids.push(str(reverted.tx))
+  return ids
+}
+
+// The kind of the change the undo of a redo undoes again (History's chain, undoOrigin),
+// "" when `history` does not hold the chain's end; null for any other undo, or one whose
+// reverted line `history` does not hold.
+function undoneAgain(history, data) {
+  var ids = undoTxIds(data)
+  var line = ids.length ? historyLine(history, ids[0]) : null
+  if (!line || line.kind !== "undo") return null
+  var origin = undoOrigin(history, line)
+  return origin.redo ? null : origin.original ? origin.original.kind : ""
+}
+
+// Whether an undo's preview waits for History before its sheet opens: a folder undo
+// naming a reverted transaction `history` does not hold. Never a repair's, nor one that
+// names no transaction; a redo whose reverted undo is held does not wait for its
+// original, which a fresh read would not hold either.
+function undoNeedsHistory(env, history) {
+  if (!envelopeOk(env) || !env.ok || env.command !== "undo") return false
+  var data = env.data && typeof env.data === "object" ? env.data : {}
+  if (data.kind !== "folders") return false
+  var ids = undoTxIds(data)
+  return ids.length > 0 && ids.some(function(id) { return historyLine(history, id) === null })
+}
+
+// Why an undo's sheet reads the fallback words, as the code the shell's log says: ""
+// when History holds every line it reverts, else "no_transaction_id" (the envelope names
+// none), "read_failed" (History's read failed, timed out, or never answered) or
+// "beyond_history" (older than the HISTORY_LIMIT lines History reads).
+function undoFallbackWhy(env, history) {
+  var data = env && env.data && typeof env.data === "object" ? env.data : {}
+  if (data.kind === "repair") return ""
+  var ids = undoTxIds(data)
+  if (!ids.length) return "no_transaction_id"
+  if (ids.every(function(id) { return historyLine(history, id) !== null })) return ""
+  return !history || history.failed === true ? "read_failed" : "beyond_history"
+}
+
+// Names up to three, else counted: "Bar and Foo", "4 addons".
+function namedOrCounted(names, word) {
+  return names.length <= 3 ? joinNames(names) : plural(names.length, word)
+}
+
+// The undo's addons from History's lines of the transactions it reverts, each
+// `{addon, client, clientKey, effect}`, sorted by client, effect, then addon; `whatKind`
+// and `whatItems` name the change it undoes or makes again (through a chain of undos,
+// the original's: undoOrigin), and `redo` whether it makes it again; `original` false
+// when a line of that chain is not read; `read` false when History lacks a line of the
+// undo, or the lines name nothing. `redo` is what to assume until History says.
+function undoAddons(ids, history, targets, redo) {
+  var out = { "read": false, "items": [], "whatKind": "", "whatItems": [], "lineItems": [], "original": !redo, "redo": redo }
+  var lines = ids.map(function(id) { return historyLine(history, id) })
+  if (!ids.length || lines.some(function(l) { return l === null })) return out
+  var originals = 0
+  lines.forEach(function(line, at) {
+    var t = line.targets[0] || { "id": "", "key": "" }
+    var client = sheetClient(targets, t.id, t.key)
+    // A redo makes the original change again; the undo of a redo undoes it again.
+    var origin = undoOrigin(history, line)
+    var original = origin.original
+    if (at === 0) out.redo = origin.redo
+    if (original) {
+      originals++
+      if (!out.whatKind) out.whatKind = original.kind
+      out.whatItems = out.whatItems.concat(original.items)
+    }
+    out.lineItems = out.lineItems.concat(line.items)
+    line.items.forEach(function(item) {
+      var match = original === line ? item
+        : original ? original.items.filter(function(o) { return asciiLower(str(o.addon)) === asciiLower(str(item.addon)) })[0] : null
+      // A line of the chain not read: the opposite of what the reverted undo did.
+      var effect = match ? undoEffect(match, origin.redo) : undoInverse(undoDirection(item))
+      out.items.push({ "addon": str(item.addon), "client": client, "clientKey": str(t.key) || str(t.id), "effect": effect })
+    })
+  })
+  out.original = originals === lines.length
+  out.read = out.items.length > 0
+  out.items.sort(function(a, b) {
+    if (a.client !== b.client) return a.client < b.client ? -1 : 1
+    var ea = UNDO_EFFECTS.indexOf(a.effect.effect)
+    var eb = UNDO_EFFECTS.indexOf(b.effect.effect)
+    if (ea !== eb) return ea - eb
+    return asciiLower(a.addon) < asciiLower(b.addon) ? -1 : asciiLower(a.addon) > asciiLower(b.addon) ? 1 : 0
+  })
+  return out
+}
+
+// What redoing an undo does, from what the undo did: a removal puts back, a putting back
+// removes, a version taken back goes forward again; anything else as it was.
+function undoInverse(effect) {
+  var e = effect && typeof effect === "object" ? effect : { "effect": "as_was" }
+  var of = function(name, fields) {
+    var f = fields || {}
+    return { "effect": name, "version": str(f.version), "now": str(f.now), "then": str(f.then), "versions": [] }
+  }
+  if (e.effect === "remove") return of("put_back", { "version": e.version })
+  if (e.effect === "put_back") return of("remove", { "version": e.version })
+  if (e.effect === "back") return of("back", { "now": e.then, "then": e.now })
+  return of("as_was")
+}
+
+// One addon's lead: "This removes BugSack v12.1.10 from WoW: Forever."
+function undoLeadOne(item, before) {
+  var e = item.effect
+  var withVersion = function(version) { return item.addon + (version ? " " + version : "") }
+  var slots = { "addon": item.addon, "client": item.client, "before": before, "owner": possessive(item.addon),
+    "now": e.now, "then": e.then, "version": e.version }
+  if (e.effect === "remove" || e.effect === "put_back") slots.addon = withVersion(e.version)
+  if (e.effect === "skip" || e.effect === "unskip") slots.addon = withVersion(joinNames(e.versions))
+  if (e.effect === "pin" && !e.version) return copy("sheet.undo.lead.pin.unversioned", slots)
+  if (e.effect === "settings" && !item.addon) return copy("sheet.undo.lead.settings.whole", slots)
+  return copy("sheet.undo.lead." + e.effect, slots)
+}
+
+// One addon's detail beside its name: its version, "12.1.15 → 12.1.14", a skip's releases.
+function undoDetail(effect) {
+  var e = effect
+  if (e.effect === "remove" || e.effect === "put_back" || e.effect === "pin") return e.version
+  if (e.effect === "back") return e.now + " → " + e.then
+  if (e.effect === "skip" || e.effect === "unskip") return joinNames(e.versions)
+  return ""
+}
+
+// The releases of `key` ("skips_marked" or "skips_cleared") of every transaction, as
+// "DBM 12.1.15", each once, but an addon's whose own effect says it (`except`).
+function undoReleases(txs, key, items, except) {
+  var said = {}
+  items.forEach(function(it) { if (it.effect.effect === except) said[asciiLower(it.addon)] = true })
+  var out = []
+  txs.forEach(function(t) {
+    var notes = t && typeof t === "object" && Array.isArray(t[key]) ? t[key] : []
+    notes.forEach(function(n) {
+      if (!n || typeof n !== "object" || !str(n.addon) || said[asciiLower(str(n.addon))]) return
+      var text = str(n.addon) + (str(n.version) ? " " + str(n.version) : "")
+      if (out.indexOf(text) === -1) out.push(text)
+    })
+  })
+  return out
+}
+
+// The folders an undo removes: the approval's (every transaction), else its data's.
+function undoRemovedFolders(data, approval) {
+  var scope = approval && approval.scope && typeof approval.scope === "object" ? approval.scope : {}
+  var named = Array.isArray(scope.folders_removed)
+    ? scope.folders_removed.map(function(f) { return typeof f === "string" ? f : f && typeof f === "object" ? str(f.folder) : "" }).filter(function(f) { return f !== "" })
+    : []
+  if (named.length) return named
+  return undoFolders(data, "removed")
+}
+
+// An undo's transactions, each an object.
+function undoTransactions(data) {
+  return (Array.isArray(data.transactions) ? data.transactions : []).filter(function(t) { return t && typeof t === "object" })
+}
+
+// Each transaction's own folders and addon settings counts, `[{folders, sv}]` in the
+// order of `transactions` (omad-8c50i.82); null for an older binary's envelope, whose
+// `data.folders` and `data.saved_variables` describe the first transaction only.
+function undoTxFacts(data) {
+  var txs = undoTransactions(data)
+  var own = txs.length > 0 && txs.every(function(t) {
+    return !!t.folders && typeof t.folders === "object" && !!t.saved_variables && typeof t.saved_variables === "object"
+  })
+  return own ? txs.map(function(t) { return { "folders": t.folders, "sv": t.saved_variables } }) : null
+}
+
+// The folders the undo `restored` or `removed`, each once, over every transaction; from
+// an older binary, the first's, and only when it is the one.
+function undoFolders(data, key) {
+  var own = undoTxFacts(data)
+  if (!own) {
+    var folders = data.folders && typeof data.folders === "object" ? data.folders : {}
+    return undoTransactions(data).length <= 1 ? stringList(folders[key]) : []
+  }
+  var out = []
+  own.forEach(function(f) { stringList(f.folders[key]).forEach(function(name) { if (out.indexOf(name) === -1) out.push(name) }) })
+  return out
+}
+
+// The addon settings files the undo restores and defers, `{restored, deferred, counted}`:
+// summed over every transaction; from an older binary, the first's, `counted` only when
+// it is the one.
+function undoSettingsCounts(data) {
+  var own = undoTxFacts(data)
+  if (own) {
+    return own.reduce(function(n, f) {
+      return { "restored": n.restored + num(f.sv.restored), "deferred": n.deferred + num(f.sv.deferred), "counted": true }
+    }, { "restored": 0, "deferred": 0, "counted": true })
+  }
+  var sv = data.saved_variables && typeof data.saved_variables === "object" ? data.saved_variables : {}
+  return { "restored": num(sv.restored), "deferred": num(sv.deferred), "counted": undoTransactions(data).length <= 1 }
+}
+
+// The undo of a whole restore reverts every play since it too: `changed_since` counts the
+// files the game changed (kept in the undo's snapshot), `null` when it cannot. A redo's
+// is the play since the undo; the undo of a redo's (an undo, `kind`, undone the other
+// way), the play since the redo.
+function undoChangedSince(effects, data, kind, redo) {
+  var id = redo ? "sheet.effect.changed_since.redo" : kind === "undo" ? "sheet.effect.changed_since.again" : "sheet.effect.changed_since"
+  if (typeof data.changed_since === "number" && data.changed_since > 0) {
+    effects.push(sheetEffect("changed_since", copy(id, { "n": data.changed_since })))
+  } else if (data.changed_since === null && kind === "restore") {
+    effects.push(sheetEffect("changed_since", copy("sheet.effect.changed_since.uncounted")))
+  }
 }
