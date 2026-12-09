@@ -91,7 +91,7 @@ TestCase {
   function the(name) { return { "text": Fixtures.text(name), "code": 0 } }
 
   function envelope(command, data) {
-    return { "text": JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    return { "text": JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] }) }
   }
 

@@ -56,6 +56,7 @@ var possessive = Shared.possessive
 var sheetClient = Shared.sheetClient
 var clientNames = Shared.clientNames
 var changeWord = Shared.changeWord
+var placedOf = Shared.placedOf
 
 // ------------------------------------------------------------------ History (1n2p.30)
 
@@ -2197,7 +2198,8 @@ function standingUndo(runs, target, name) {
 //     a channel other than stable it follows, and stable, the way back (omad-8c50i.49);
 //   - each release listed, newest first, with its age, channel and how likely it loads
 //     there; the installed one marked, and its pin with why; any other offers
-//     `install --version`, which pins it, previewed.
+//     `install --version --no-pin`, previewed, the panel asking after whether to pin it
+//     (omad-8c50i.87).
 // Each offered line has `request` ({template, slots, label}) for Enter. `called` is what a
 // change's label calls the addon: its name, else the page's title (omad-8c50i.80). With
 // no name (a pasted source no one names), only the releases, read and installed by `ref`:
@@ -2280,8 +2282,12 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first, c
     })
   }
 
-  // The releases, newest first.
-  releases.forEach(function(r) {
+  // The releases, newest first. One installed from here goes in unpinned (omad-8c50i.87);
+  // once it is in, the panel asks whether to pin it (`pinAsk`, AddonPage.run and
+  // Service.askPin, which names it as the install's answer does), when a newer release
+  // on the channel it follows would come back with the next update.
+  var follows = CHANNELS.indexOf(record && record.channel ? record.channel : "stable")
+  releases.forEach(function(r, at) {
     var here = !!record && record.version === r.version
     var meta = []
     // When it came out, in a player's words (design doc §6.9): "yesterday 21:40", "9 Nov".
@@ -2296,12 +2302,17 @@ function addonVersions(input, name, ref, records, statusTargets, nowMs, first, c
     if (here) chips.push({ "text": copy("page.versions.installed") })
     if (here && record.pinned) chips.push({ "text": pinWhy || copy("page.versions.pinned") })
     var offered = passable && !here && ref !== ""
+    var newer = releases.slice(0, at).some(function(o) {
+      var c = CHANNELS.indexOf(o.channel)
+      return c !== -1 && c <= follows
+    })
     push({ "kind": "release", "key": "r/" + r.version, "title": r.version, "meta": meta.join(" · "), "chips": chips,
       "band": here ? "accent" : "",
       // `addon`: the page's name for its failure's words, never a slot (omad-8c50i.85).
       "request": offered ? { "template": "install_version", "slots": { "target": target, "version": r.version, "ref": ref },
         "label": labelOf(copy("page.versions.install.label", { "addon": str(called) || name, "version": r.version, "client": client })),
-        "addon": str(called) || str(name) } : null,
+        "addon": str(called) || str(name),
+        "pinAsk": newer ? { "target": target, "ref": ref, "version": r.version } : null } : null,
       "actions": offered ? offer(copy("page.versions.install"), 0xF0415) : [] })
   })
   return { "open": true, "target": target, "client": client, "state": state, "failed": failed, "why": why, "lines": lines }

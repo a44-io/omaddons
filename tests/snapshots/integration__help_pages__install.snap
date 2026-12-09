@@ -15,6 +15,7 @@ Options:
       --channel <CHANNEL>  The release channel to install from [possible values: stable, beta,
                            alpha]
       --version <VERSION>  Install exactly this release: a tag for gh: refs, a rev for git: refs
+      --no-pin             Leave the release --version names unpinned
       --file <ZIP>         Install this downloaded archive as the release of the one given ref
       --reinstall          Install the recorded release again, replacing its folders
       --no-deps            Install only the named addons, not the ones their TOCs require
@@ -57,6 +58,13 @@ Options:
 
       --version <VERSION>
           Install exactly this release: a tag for gh: refs, a rev for git: refs
+
+      --no-pin
+          Leave the release --version names unpinned
+          
+          --version (or a release link's tag) pins the release by default. With --no-pin it installs
+          that release unpinned, so the next update brings back the newest; an addon pinned before
+          ends unpinned.
 
       --file <ZIP>
           Install this downloaded archive as the release of the one given ref

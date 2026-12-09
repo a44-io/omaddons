@@ -115,6 +115,7 @@ _arguments "${_arguments_options[@]}" : \
 '--reason=[Why, recorded verbatim in history]:TEXT:_default' \
 '--if-match=[Run only what the preview that returned this token showed]:TOKEN:_default' \
 '--progress=[Progress events on stderr]:MODE:(json human none)' \
+'--no-pin[Leave the release --version names unpinned]' \
 '--reinstall[Install the recorded release again, replacing its folders]' \
 '--no-deps[Install only the named addons, not the ones their TOCs require]' \
 '--force[Take over another addon'\''s folder, or replace an unmanaged one]' \
@@ -150,6 +151,7 @@ _arguments "${_arguments_options[@]}" : \
 '--reason=[Why, recorded verbatim in history]:TEXT:_default' \
 '--if-match=[Run only what the preview that returned this token showed]:TOKEN:_default' \
 '--progress=[Progress events on stderr]:MODE:(json human none)' \
+'--no-pin[Leave the release --version names unpinned]' \
 '--reinstall[Install the recorded release again, replacing its folders]' \
 '--no-deps[Install only the named addons, not the ones their TOCs require]' \
 '--force[Take over another addon'\''s folder, or replace an unmanaged one]' \

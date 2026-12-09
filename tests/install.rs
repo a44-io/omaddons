@@ -1390,6 +1390,172 @@ fn a_pinned_addon_stays_until_a_version_moves_it() {
     assert_eq!(core, "v2.0.0");
 }
 
+/// `--version V --no-pin` installs V and leaves it unpinned, so `outdated` reports the
+/// newer release; a pinned addon ends unpinned, with no file moved when V is the release
+/// it holds, and an update to V unpins it too; without the flag `--version` still pins
+/// (M2-D29). `--no-pin` with no release named is a usage error that changes nothing
+/// (omad-8c50i.87).
+#[test]
+fn no_pin_installs_the_named_release_unpinned() {
+    let home = Home::new(&["wow"]);
+    foo_release(&home.http, "v1.0.0", mainline(), "120105");
+    foo_release(&home.http, "v2.0.0", mainline(), "120105");
+    let pinned = || support::addon_record(&home, "foo")["pinned"].clone();
+
+    // No release named: refused, nothing written.
+    let before = tree_hash(&home.client("_retail_"));
+    let r = home.run(&["install", "gh:o/foo", "--no-pin", "-t", "retail"]);
+    let envelope = r.expect(2);
+    assert_eq!(envelope["error"]["code"], "usage", "{}", r.context());
+    assert_eq!(
+        envelope["error"]["message"],
+        "--no-pin leaves the release --version names unpinned, and gh:o/foo names none: add --version, or drop --no-pin",
+        "{}",
+        r.context()
+    );
+    assert_eq!(
+        argv_of(&envelope["error"]["fix_argv"]),
+        ["omaddons", "help", "install"]
+    );
+    assert_eq!(
+        tree_hash(&home.client("_retail_")),
+        before,
+        "nothing written"
+    );
+
+    // A new addon at the older release, unpinned: outdated offers the newer one.
+    let r = home.run(&[
+        "install",
+        "gh:o/foo",
+        "--version",
+        "v1.0.0",
+        "--no-pin",
+        "-t",
+        "retail",
+    ]);
+    let envelope = r.expect(0);
+    let item = &items(&envelope)[0];
+    assert_eq!(
+        (&item["status"], &item["to_version"]),
+        (&Value::from("installed"), &Value::from("v1.0.0")),
+        "{}",
+        r.context()
+    );
+    assert_eq!(pinned(), false, "{}", r.context());
+    let r = home.run(&["outdated", "-t", "retail"]);
+    let outdated = r.expect(0);
+    let item = &outdated["data"]["targets"][0]["items"][0];
+    assert_eq!(
+        (
+            &item["status"],
+            &item["installed"]["version"],
+            &item["latest"]["version"]
+        ),
+        (
+            &Value::from("update_available"),
+            &Value::from("v1.0.0"),
+            &Value::from("v2.0.0")
+        ),
+        "{}",
+        r.context()
+    );
+
+    // Without the flag, --version still pins.
+    let r = home.run(&["install", "Foo", "--version", "v1.0.0", "-t", "retail"]);
+    let envelope = r.expect(0);
+    assert_eq!(items(&envelope)[0]["status"], "pinned", "{}", r.context());
+    assert_eq!(pinned(), true);
+
+    // The release it is pinned at, with --no-pin: a records-only unpin, no file moved.
+    let tree = tree_hash(&home.addons("_retail_"));
+    let r = home.run(&[
+        "install",
+        "Foo",
+        "--version",
+        "v1.0.0",
+        "--no-pin",
+        "-t",
+        "retail",
+    ]);
+    let envelope = r.expect(0);
+    assert_eq!(
+        (&envelope["data"]["kind"], &items(&envelope)[0]["status"]),
+        (&Value::from("pin"), &Value::from("unpinned")),
+        "{}",
+        r.context()
+    );
+    assert_eq!(pinned(), false);
+    assert_eq!(tree_hash(&home.addons("_retail_")), tree, "byte-identical");
+
+    // Pinned again, then moved to another release with --no-pin: updated and unpinned.
+    home.run(&["install", "Foo", "--version", "v1.0.0", "-t", "retail"])
+        .expect(0);
+    assert_eq!(pinned(), true);
+    let r = home.run(&[
+        "install",
+        "Foo",
+        "--version",
+        "v2.0.0",
+        "--no-pin",
+        "-t",
+        "retail",
+    ]);
+    let envelope = r.expect(0);
+    let item = &items(&envelope)[0];
+    assert_eq!(
+        (&item["status"], &item["from_version"], &item["to_version"]),
+        (
+            &Value::from("updated"),
+            &Value::from("v1.0.0"),
+            &Value::from("v2.0.0")
+        ),
+        "{}",
+        r.context()
+    );
+    let record = support::addon_record(&home, "foo");
+    assert_eq!(
+        (&record["pinned"], &record["version"]),
+        (&Value::Bool(false), &Value::from("v2.0.0"))
+    );
+
+    // A stored preview of --no-pin applies unpinned: the plan carries the flag.
+    let r = home.run(&[
+        "install",
+        "Foo",
+        "--version",
+        "v1.0.0",
+        "--no-pin",
+        "-t",
+        "retail",
+        "--dry-run",
+    ]);
+    let preview = r.expect(0);
+    assert_eq!(pinned(), false, "a preview changes nothing");
+    let id = preview["data"]["plan_id"].as_str().unwrap().to_owned();
+    let r = home.run(&["plans", "show", &id]);
+    let shown = r.expect(0);
+    assert!(
+        argv_of(&shown["data"]["intent"]["display_argv"])
+            .iter()
+            .any(|a| a == "--no-pin"),
+        "{}",
+        r.context()
+    );
+    let r = home.run(&["apply", &id]);
+    let applied = r.expect(0);
+    assert_eq!(
+        applied["data"]["result"]["items"][0]["to_version"],
+        "v1.0.0",
+        "{}",
+        r.context()
+    );
+    let record = support::addon_record(&home, "foo");
+    assert_eq!(
+        (&record["pinned"], &record["version"]),
+        (&Value::Bool(false), &Value::from("v1.0.0"))
+    );
+}
+
 #[test]
 fn the_recorded_channel_survives_an_update() {
     let home = Home::new(&["wow"]);

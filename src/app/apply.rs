@@ -1379,6 +1379,7 @@ mod tests {
             target_id: "retail".into(),
             channel: None,
             version: None,
+            no_pin: false,
             file: None,
             reinstall: false,
             no_deps: false,

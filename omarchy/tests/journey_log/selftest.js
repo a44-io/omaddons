@@ -129,6 +129,9 @@ const J19 = ["open Search", "find Baz: it works on Classic Era, the catalog says
 // omad-8c50i.70.
 const J20 = ["Add a client by its folder: Browse after Add", "Browse: the folder window opens, the row waits",
   "the window closed with no folder: the box as it was", "Browse again: the private server's folder, added"]
+// omad-8c50i.87.
+const J21 = ["Addons: Foo, on its betas at v3", "its page: Versions on Retail", "v1: previewed, the sheet says it stays unpinned; Yes",
+  "the question: Pin Foo at v1? Not now", "Updates after a check: Foo's v3 waiting"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")
@@ -416,8 +419,9 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j18_/, 4, [J18]],
     [/^Journeys\.test_j19_/, 4, [J19]],
     [/^Journeys\.test_j20_/, 4, [J20]],
+    [/^Journeys\.test_j21_/, 4, [J21]],
     [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1,
-      [J1, J1F, J2, J3, J3U, J3B, J3C, J4, J4B, J5, J6, J7, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17, J18, J19, J20]],
+      [J1, J1F, J2, J3, J3U, J3B, J3C, J4, J4B, J5, J6, J7, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17, J18, J19, J20, J21]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

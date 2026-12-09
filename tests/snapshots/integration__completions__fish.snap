@@ -148,6 +148,7 @@ complete -c omaddons -n "__fish_omaddons_using_subcommand install" -l if-match -
 complete -c omaddons -n "__fish_omaddons_using_subcommand install" -l progress -d 'Progress events on stderr' -r -f -a "json\t''
 human\t''
 none\t''"
+complete -c omaddons -n "__fish_omaddons_using_subcommand install" -l no-pin -d 'Leave the release --version names unpinned'
 complete -c omaddons -n "__fish_omaddons_using_subcommand install" -l reinstall -d 'Install the recorded release again, replacing its folders'
 complete -c omaddons -n "__fish_omaddons_using_subcommand install" -l no-deps -d 'Install only the named addons, not the ones their TOCs require'
 complete -c omaddons -n "__fish_omaddons_using_subcommand install" -l force -d 'Take over another addon\'s folder, or replace an unmanaged one'
@@ -179,6 +180,7 @@ complete -c omaddons -n "__fish_omaddons_using_subcommand add" -l if-match -d 'R
 complete -c omaddons -n "__fish_omaddons_using_subcommand add" -l progress -d 'Progress events on stderr' -r -f -a "json\t''
 human\t''
 none\t''"
+complete -c omaddons -n "__fish_omaddons_using_subcommand add" -l no-pin -d 'Leave the release --version names unpinned'
 complete -c omaddons -n "__fish_omaddons_using_subcommand add" -l reinstall -d 'Install the recorded release again, replacing its folders'
 complete -c omaddons -n "__fish_omaddons_using_subcommand add" -l no-deps -d 'Install only the named addons, not the ones their TOCs require'
 complete -c omaddons -n "__fish_omaddons_using_subcommand add" -l force -d 'Take over another addon\'s folder, or replace an unmanaged one'

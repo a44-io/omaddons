@@ -89,7 +89,7 @@ TestCase {
   }
 
   function envelope(command, data) {
-    return JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    return JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] })
   }
 
@@ -409,7 +409,7 @@ TestCase {
 
   // A refused `apply` of a change, as the binary writes one (exit 4 for game_running).
   function applyRefused(code, message, details, retryable) {
-    return JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "apply",
+    return JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "apply",
       "exit_code": 4, "partial": false, "data": null, "warnings": [], "commands": [],
       "error": { "code": code, "message": message, "fix": null, "fix_argv": null, "alternatives": [],
         "retryable": retryable === true, "details": details } })
@@ -772,7 +772,7 @@ TestCase {
     var check = lastRun("outdated")
     verify(check !== null && check.process.running, "the check runs: " + launchLog())
     compare(service.activities.network.label, "Check for updates")
-    check.process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    check.process.finish(1, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": "outdated", "exit_code": 1, "partial": false, "warnings": [], "commands": [],
       "error": { "code": "network", "message": "could not reach the sources", "fix": null } }))
     verify(service.lastError !== null, "the player's check failed: the card says so")
@@ -867,7 +867,7 @@ TestCase {
 
   // The CLI's refusal of a preview, as its envelope.
   function refusal(command, words) {
-    return JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    return JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": command, "exit_code": 1, "partial": false, "warnings": [], "commands": [],
       "error": { "code": "conflict", "message": words, "fix": null } })
   }

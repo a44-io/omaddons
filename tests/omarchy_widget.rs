@@ -753,8 +753,9 @@ fn the_manifest_is_the_planned_one() {
         ]
       },
       // The oldest contract the widget reads (omad-widget-plugin-3bcbh.4): Model.js's
-      // CONTRACT_MIN, which this may raise and never lower.
-      "omaddons": { "contract_min": "1.2" }
+      // CONTRACT_MIN, which this may raise and never lower. 1.3: Versions installs with
+      // install --no-pin (omad-8c50i.87).
+      "omaddons": { "contract_min": "1.3" }
     });
     assert_eq!(manifest, expected);
 }
@@ -6472,7 +6473,8 @@ fn versions_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         "{list}"
     );
 
-    log.step("v1 installed as a fixed version: a downgrade, pinned");
+    // Versions installs a version unpinned, then asks whether to pin it (omad-8c50i.87).
+    log.step("v1 installed from Versions: a downgrade, unpinned (--no-pin)");
     let version = plan_fixture(
         &log,
         &home,
@@ -6499,6 +6501,63 @@ fn versions_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
     let list = write_fixture(
         dir,
+        "versions-list-unpinned",
+        &home.exec(&fill(t, "list", &[])),
+        0,
+    );
+    let foo = list_row(&list, "retail", "Foo");
+    assert_eq!(
+        (&foo["version"], &foo["pinned"]),
+        (&Value::from("v1"), &Value::Bool(false)),
+        "{list}"
+    );
+    // History with that update last: read beside versions-list-fixed, it is also what
+    // the CLI's own pinned `install --version` leaves ("installed as a fixed version").
+    write_fixture(
+        dir,
+        "versions-history",
+        &home.exec(&fill(t, "history", &[])),
+        0,
+    );
+
+    // Not now: unpinned, the next check finds the newest on its channel (beta: v3)
+    // waiting, which a plain update would bring back.
+    log.step("Not now: the next check finds v3 waiting");
+    let checked = write_fixture(dir, "versions-check", &home.exec(&fill(t, "check", &[])), 0);
+    let status = write_fixture(
+        dir,
+        "versions-status-behind",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    assert_eq!(
+        status["data"]["summary"]["updates"]["available"], 1,
+        "{status}\n{checked}"
+    );
+    // Updates' rows: the list after that check.
+    let list = write_fixture(
+        dir,
+        "versions-list-behind",
+        &home.exec(&fill(t, "list", &[])),
+        0,
+    );
+    let foo = list_row(&list, "retail", "Foo");
+    assert_eq!(
+        (&foo["version"], &foo["pinned"]),
+        (&Value::from("v1"), &Value::Bool(false)),
+        "{list}"
+    );
+
+    log.step("Pin it, the question after the install: v1 pinned");
+    let pinned = write_fixture(
+        dir,
+        "versions-pin",
+        &home.exec(&fill(t, "pin", &[("target", "retail"), ("addon", "Foo")])),
+        0,
+    );
+    assert_eq!(pinned["data"]["summary"]["changed"], 1, "{pinned}");
+    let list = write_fixture(
+        dir,
         "versions-list-fixed",
         &home.exec(&fill(t, "list", &[])),
         0,
@@ -6509,9 +6568,10 @@ fn versions_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         (&Value::from("v1"), &Value::Bool(true)),
         "{list}"
     );
+    // History with that pin last: the page says "pinned by you".
     write_fixture(
         dir,
-        "versions-history",
+        "versions-history-pinned",
         &home.exec(&fill(t, "history", &[])),
         0,
     );

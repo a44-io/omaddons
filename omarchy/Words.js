@@ -568,8 +568,14 @@ var COPY = {
   "sheet.effect.force": "Takes over folders another addon owns.",
   "sheet.effect.downgrade": "Goes back to an older version ({from} → {to}).",
   "sheet.effect.downgrade.unnamed": "Goes back to an older version.",
-  // `install --version` (an addon page's Versions, 1n2p.24): the version chosen stays.
-  "sheet.effect.pins": "Pins it: it stays at this version until you unpin it.",
+  // `install --version --no-pin` (an addon page's Versions, 1n2p.24): the version chosen
+  // goes in unpinned, and the panel asks after whether to pin it (omad-8c50i.87).
+  "sheet.effect.unpinned": "Not pinned: the next update brings back the newest version.",
+  // That question, once the version is in: Yes pins it there; Not now leaves it unpinned.
+  "sheet.pin_ask.title": "Pin {addon} at {version}?",
+  "sheet.pin_ask.lead": "Pinned, it stays at this version until you unpin it.",
+  "sheet.pin_ask.confirm": "Pin it",
+  "sheet.pin_ask.cancel": "Not now",
   "sheet.effect.unknown": "Also: {words}.",
   "sheet.effect.still_required": "Other addons still need {addon} and won't load without it.",
   "sheet.effect.adopt_in_place": "Nothing is reinstalled or moved: omaddons starts keeping track of these folders as they are, and can undo that.",

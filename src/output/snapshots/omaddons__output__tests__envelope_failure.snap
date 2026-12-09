@@ -4,7 +4,7 @@ expression: stable(failure)
 ---
 {
   "ok": false,
-  "schema_version": "1.2",
+  "schema_version": "1.3",
   "tool_version": "<version>",
   "command": "install",
   "exit_code": 3,

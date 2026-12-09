@@ -101,7 +101,7 @@ TestCase {
   }
 
   function envelope(command, data, extra) {
-    var e = { "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    var e = { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] }
     if (extra) for (var key in extra) e[key] = extra[key]
     return JSON.stringify(e)
@@ -290,7 +290,7 @@ TestCase {
   function test_a_silent_checkpoint_shows_nothing_unless_it_fails() {
     start({ "retail": {} })
     var auto = pending("backup")[0]
-    ProcessRegistry.launches[auto].process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2",
+    ProcessRegistry.launches[auto].process.finish(1, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT,
       "tool_version": Versions.TOOL_VERSION, "command": "backup create", "exit_code": 1, "warnings": [], "commands": [],
       "error": { "code": "space_low", "message": "not enough free space for a backup", "fix": null, "fix_argv": null,
         "alternatives": [], "retryable": false, "details": {} } }))

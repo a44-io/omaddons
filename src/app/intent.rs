@@ -573,6 +573,11 @@ pub struct InstallIntent {
     pub target_id: String,
     pub channel: Option<Channel>,
     pub version: Option<String>,
+    /// `--no-pin`: the release `version` (or a release link's tag) names installs
+    /// unpinned (omad-8c50i.87). A plan stored before the flag holds none: it pins, as it
+    /// did.
+    #[serde(default)]
+    pub no_pin: bool,
     pub file: Option<AbsPath>,
     pub reinstall: bool,
     pub no_deps: bool,
@@ -1063,6 +1068,7 @@ impl StoredIntent {
                 f.value("-t", Some(&i.target_id));
                 f.value("--channel", i.channel.map(channel_word));
                 f.value("--version", i.version.as_deref());
+                f.switch("--no-pin", i.no_pin);
                 f.value("--file", i.file.as_ref().map(AbsPath::as_str));
                 f.switch("--reinstall", i.reinstall);
                 f.switch("--no-deps", i.no_deps);
@@ -1198,6 +1204,7 @@ impl StoredIntent {
                 target_id: target.target_id.clone(),
                 channel: channel(args.channel.as_deref()),
                 version: args.version.clone(),
+                no_pin: args.no_pin,
                 file: file.clone(),
                 reinstall: args.reinstall,
                 no_deps: args.no_deps,
@@ -1377,6 +1384,7 @@ impl From<&InstallIntent> for InstallArgs {
             refs: i.refs.iter().map(ToString::to_string).collect(),
             channel: i.channel.map(|c| channel_word(c).to_owned()),
             version: i.version.clone(),
+            no_pin: i.no_pin,
             file: i.file.as_ref().map(|f| f.as_path().to_path_buf()),
             reinstall: i.reinstall,
             no_deps: i.no_deps,
@@ -1848,6 +1856,7 @@ mod tests {
             target_id: "retail".into(),
             channel: Some(Channel::Beta),
             version: Some("1.2".into()),
+            no_pin: true,
             file: Some(abs("/home/u/dl/foo.zip")),
             reinstall: true,
             no_deps: true,
@@ -1862,6 +1871,7 @@ mod tests {
             refs,
             channel,
             version,
+            no_pin,
             file,
             reinstall,
             no_deps,
@@ -1876,8 +1886,8 @@ mod tests {
         assert_eq!(version.as_deref(), Some("1.2"));
         assert_eq!(file, Some(PathBuf::from("/home/u/dl/foo.zip")));
         assert_eq!(
-            (reinstall, no_deps, force, any_flavor, no_any_flavor),
-            (true, true, true, true, false),
+            (no_pin, reinstall, no_deps, force, any_flavor, no_any_flavor),
+            (true, true, true, true, true, false),
             "copied"
         );
         assert_eq!((strict, refresh), (false, false), "defaulted");
@@ -2221,6 +2231,7 @@ mod tests {
                     target_id: "retail".into(),
                     channel: None,
                     version: None,
+                    no_pin: false,
                     file: Some(abs("/home/u/Foo.zip")),
                     reinstall: false,
                     no_deps: false,
@@ -2687,6 +2698,7 @@ mod tests {
             target_id: id.to_owned(),
             channel: None,
             version: None,
+            no_pin: false,
             file: None,
             reinstall: false,
             no_deps: false,
@@ -2718,6 +2730,7 @@ mod tests {
                     refs: strings(&["gh:o/foo"]),
                     channel: Some("beta".to_owned()),
                     version: Some("v2".to_owned()),
+                    no_pin: true,
                     file: Some("../dl/foo.zip".into()),
                     reinstall: true,
                     no_deps: true,
@@ -2731,6 +2744,7 @@ mod tests {
                 intent: StoredIntent::Install(InstallIntent {
                     channel: Some(Channel::Beta),
                     version: Some("v2".to_owned()),
+                    no_pin: true,
                     file: Some(abs("/w/dl/foo.zip")),
                     reinstall: true,
                     no_deps: true,
@@ -2755,6 +2769,7 @@ mod tests {
                     "beta",
                     "--version",
                     "v2",
+                    "--no-pin",
                     "--file",
                     "/w/dl/foo.zip",
                     "--reinstall",
@@ -3342,15 +3357,27 @@ mod tests {
             serde_json::to_value(&install).unwrap(),
             json!({
                 "command": "install", "refs": ["weakauras", "dbm"], "target": ERA,
-                "target_id": "era", "channel": null, "version": null, "file": null,
-                "reinstall": false, "no_deps": false, "force": false, "strict": false,
-                "refresh": false, "any_flavor": false, "no_any_flavor": false,
-                "while_running": false
+                "target_id": "era", "channel": null, "version": null, "no_pin": false,
+                "file": null, "reinstall": false, "no_deps": false, "force": false,
+                "strict": false, "refresh": false, "any_flavor": false,
+                "no_any_flavor": false, "while_running": false
             })
         );
         let text = serde_json::to_string(&install).unwrap();
         let head = format!(r#"{{"command":"install","refs":["weakauras","dbm"],"target":"{ERA}","#);
         assert!(text.starts_with(&head), "the tag first: {text}");
+        // An install stored before --no-pin (plan 1.2) holds no `no_pin`: it pins, as it
+        // did (omad-8c50i.87).
+        let mut stored = serde_json::to_value(row("install with every option")).unwrap();
+        assert_eq!(stored["no_pin"], true);
+        stored.as_object_mut().unwrap().remove("no_pin");
+        let decoded: StoredIntent = serde_json::from_value(stored).unwrap();
+        let StoredIntent::Install(old) = &decoded else {
+            panic!("{decoded:?}")
+        };
+        assert_eq!((old.version.as_deref(), old.no_pin), (Some("v2"), false));
+        assert_eq!(decoded.validate(), Ok(()));
+        assert!(!InstallArgs::from(old).no_pin, "applied as it was: pinned");
     }
 
     /// An edit of a stored intent's JSON.

@@ -125,7 +125,7 @@ TestCase {
         var key = w[0] === "status" ? (w.indexOf("--cached") !== -1 ? "status" : "status_full")
           : (w[0] === "backup" && w[1] === "create" ? "auto" : w[0])
         if (key === "auto") {
-          running[i].process.finish(0, JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+          running[i].process.finish(0, JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
             "command": "backup create", "exit_code": 0, "partial": false, "data": { "dry_run": false, "run": null, "targets": [] },
             "warnings": [], "commands": [] }), "streamFirst")
           answered++

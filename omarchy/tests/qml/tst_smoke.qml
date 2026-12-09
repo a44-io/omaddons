@@ -27,7 +27,7 @@ TestCase {
   }
 
   function test_reducers_run() {
-    var env = { "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "status",
+    var env = { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "status",
       "data": { "summary": { "state": "updates", "updates": { "available": 2, "targets": ["retail"] } },
         "targets": [{ "id": "retail", "updates": { "available": 2 }, "issues": [] }] } }
     var model = Model.reduceStatus(env)

@@ -29,5 +29,5 @@
       { "key": "takeOverHint", "type": "enum", "label": "Offer the addons already there", "options": ["On", "Off"], "defaultValue": "On", "description": "While no client manages an addon, the Updates and Addons views offer the addons already there to take over and lead to the Issues view, which lists each client's take-over. Their Not now turns this Off; Issues keeps its take-overs." }
     ]
   },
-  "omaddons": { "contract_min": "1.2" }
+  "omaddons": { "contract_min": "1.3" }
 }

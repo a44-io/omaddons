@@ -1018,25 +1018,26 @@ describe("compatibility", () => {
     expect(M.envelopeOk(env)).toBe(true)
     expect(env.schema_version).toBe(M.CONTRACT_MIN)
     expect(M.compatible(env, M.CONTRACT_MIN)).toBe(true)
-    expect(M.compatible(at("1.2", { tool_version: "9.9.9" }), M.CONTRACT_MIN)).toBe(true)
+    expect(M.compatible(at("1.3", { tool_version: "9.9.9" }), M.CONTRACT_MIN)).toBe(true)
     // An outdated widget is status's business now, not the widget's.
     const outdated = JSON.parse(JSON.stringify(env))
     outdated.data.widget = { outdated: true }
     expect(M.compatible(outdated, M.CONTRACT_MIN)).toBe(true)
   })
 
-  test("1.1 is too old, 1.2 and 1.9 are read, 2.0 is too new", () => {
+  // 1.3: Versions installs with install --no-pin (omad-8c50i.87), which 1.2 lacks.
+  test("1.2 is too old, 1.3 and 1.9 are read, 2.0 is too new", () => {
     const min = M.contractMin(manifest)
-    expect(min).toBe("1.2")
-    expect(["1.1", "1.2", "1.9", "2.0", "0.9", "1.10"].map((v) => [v, M.compatible(at(v), min)])).toEqual([
-      ["1.1", false], ["1.2", true], ["1.9", true], ["2.0", false], ["0.9", false], ["1.10", true]])
-    expect(M.incompatibleOf(at("1.1"), min)).toEqual({ kind: "too_old", theirs: "1.1", needs: "1.2" })
-    expect(M.incompatibleOf(at("2.0"), min)).toEqual({ kind: "too_new", theirs: "2.0", needs: "1.2" })
+    expect(min).toBe("1.3")
+    expect(["1.2", "1.3", "1.9", "2.0", "0.9", "1.10"].map((v) => [v, M.compatible(at(v), min)])).toEqual([
+      ["1.2", false], ["1.3", true], ["1.9", true], ["2.0", false], ["0.9", false], ["1.10", true]])
+    expect(M.incompatibleOf(at("1.2"), min)).toEqual({ kind: "too_old", theirs: "1.2", needs: "1.3" })
+    expect(M.incompatibleOf(at("2.0"), min)).toEqual({ kind: "too_new", theirs: "2.0", needs: "1.3" })
     expect(M.incompatibleOf(at("0.9"), min).kind).toBe("too_old")
     // No contract this panel can read at all: the panel is the older one.
-    for (const odd of ["", "1", "v1.2", "1.2.3", 12]) expect(M.incompatibleOf(at(odd), min)).toEqual({ kind: "too_new", theirs: "", needs: "1.2" })
+    for (const odd of ["", "1", "v1.2", "1.2.3", 12]) expect(M.incompatibleOf(at(odd), min)).toEqual({ kind: "too_new", theirs: "", needs: "1.3" })
     expect(M.incompatibleOf(at("1.9"), min)).toBeNull()
-    expect(M.incompatibleText(at("1.1"), min)).toBe("omaddons is older than this panel needs")
+    expect(M.incompatibleText(at("1.2"), min)).toBe("omaddons is older than this panel needs")
     expect(M.incompatibleText(at("2.0"), min)).toBe("This panel is older than omaddons")
     expect(M.incompatibleText(env, min)).toBe("")
     expect(M.compatible({ ok: true }, min)).toBe(false)
@@ -1044,14 +1045,14 @@ describe("compatibility", () => {
 
   test("the manifest's minimum raises the compiled one, never lowers it", () => {
     const named = (v) => ({ omaddons: { contract_min: v } })
-    expect([M.contractMin(null), M.contractMin({}), M.contractMin({ omaddons: null }), M.contractMin(named("1.2"))]).toEqual(["1.2", "1.2", "1.2", "1.2"])
+    expect([M.contractMin(null), M.contractMin({}), M.contractMin({ omaddons: null }), M.contractMin(named("1.3"))]).toEqual(["1.3", "1.3", "1.3", "1.3"])
     expect(M.contractMin(named("1.5"))).toBe("1.5")
     // Lower, another major, or no version: the code's own minimum.
-    for (const v of ["1.1", "1.0", "0.9", "2.0", "x", 1.5, null]) expect([v, M.contractMin(named(v))]).toEqual([v, "1.2"])
+    for (const v of ["1.2", "1.1", "1.0", "0.9", "2.0", "x", 1.5, null]) expect([v, M.contractMin(named(v))]).toEqual([v, "1.3"])
     expect(M.compatible(at("1.4"), M.contractMin(named("1.5")))).toBe(false)
     expect(M.incompatibleOf(at("1.4"), M.contractMin(named("1.5")))).toEqual({ kind: "too_old", theirs: "1.4", needs: "1.5" })
     // A minimum that is no version is the compiled one.
-    expect(M.incompatibleOf(at("1.1"), "nonsense").needs).toBe("1.2")
+    expect(M.incompatibleOf(at("1.1"), "nonsense").needs).toBe("1.3")
   })
 })
 
@@ -1060,7 +1061,7 @@ describe("compatibility", () => {
 describe("finding omaddons", () => {
   const SHIM = "/home/fixture/.local/share/mise/installs/github-a44-io-omaddons/latest/omaddons"
   const MOVED = "/home/fixture/.local/share/mise/installs/github-a44-io-omaddons/0.4.0/omaddons"
-  const answer = (version, widget) => ({ ok: true, schema_version: "1.2", tool_version: version, command: "status",
+  const answer = (version, widget) => ({ ok: true, schema_version: M.CONTRACT_MIN, tool_version: version, command: "status",
     data: { widget: widget === undefined ? { binary: SHIM, doorbell_dir: "/home/fixture/.cache/omaddons" } : widget } })
 
   test("the setting first, then the path an answer named, then omaddons through PATH", () => {
@@ -1777,7 +1778,7 @@ describe("failures and recovery", () => {
     const other = JSON.parse(JSON.stringify(fixture("status-idle")))
     other.tool_version = "9.9.9"
     expect(M.incompatibleOf(other, M.CONTRACT_MIN)).toBeNull()
-    expect(M.incompatibleOf({ nonsense: true }, M.CONTRACT_MIN)).toEqual({ kind: "too_new", theirs: "", needs: "1.2" })
+    expect(M.incompatibleOf({ nonsense: true }, M.CONTRACT_MIN)).toEqual({ kind: "too_new", theirs: "", needs: M.CONTRACT_MIN })
     const major = JSON.parse(JSON.stringify(fixture("status-idle")))
     major.schema_version = "2.0"
     expect(M.incompatibleOf(major, M.CONTRACT_MIN).kind).toBe("too_new")
@@ -7330,14 +7331,37 @@ describe("an addon page's Versions", () => {
       label: "Follow stable releases of Foo on Retail" })
     const v1 = p.versions.lines[5].request
     // `addon`: the page's name for its failure's words, never a slot (omad-8c50i.85).
+    // `pinAsk` (omad-8c50i.87): installed unpinned, then asked whether to pin it there,
+    // v3 (a beta, which this beta-following Foo takes) being newer. It names the client,
+    // the ref and the version the install's answer is matched on (Service.askPin).
     expect(v1).toEqual({ template: "install_version", slots: { target: "retail", version: "v1", ref: "gh:o/foo" },
-      label: "Install Foo v1 on Retail", addon: "Foo" })
-    // Each builds as its preview, the version and the channel one element each.
+      label: "Install Foo v1 on Retail", addon: "Foo", pinAsk: { target: "retail", ref: "gh:o/foo", version: "v1" } })
+    expect(p.versions.lines[4].request.pinAsk).toEqual({ target: "retail", ref: "gh:o/foo", version: "v2" })
+    // Each builds as its preview, the version and the channel one element each; the
+    // version unpinned.
     for (const r of [stable, v1]) {
       const argv = M.buildArgv(r.template, r.slots, opts({ preview: true, label: r.label })).argv
       expect(argv.slice(argv.indexOf("--dry-run") + 1)).toEqual(r.template === "install_version"
-        ? ["install", "-t", "retail", "--version=v1", "--", "gh:o/foo"] : ["update", "-t", "retail", "--channel=stable", "--", "Foo"])
+        ? ["install", "-t", "retail", "--version=v1", "--no-pin", "--", "gh:o/foo"] : ["update", "-t", "retail", "--channel=stable", "--", "Foo"])
     }
+  })
+
+  // omad-8c50i.87: the question after a version's install is asked only when a newer
+  // release on the channel it follows would come back with the next update.
+  test("a version asks whether to pin it only when a newer release would come back", () => {
+    const asks = (p) => p.versions.lines.filter((l) => l.kind === "release" && l.request)
+      .map((l) => [l.title, l.request.pinAsk ? l.request.pinAsk.version : null])
+    // Following stable at v2: v3 is a beta, which an update on stable never takes, so
+    // nothing is held back by a pin there; v1 has v2 newer.
+    expect(asks(versions("versions-list-stable"))).toEqual([["v3", null], ["v1", "v1"]])
+    // Following betas at v3: v3, a beta, comes back over v2 and v1.
+    expect(asks(versions("versions-list-beta"))).toEqual([["v2", "v2"], ["v1", "v1"]])
+    // Not installed here (no record): followed as stable; v3, a beta, holds nothing.
+    const absent = M.reduceList(fixture("versions-list-stable"))
+    for (const t of absent.targets) t.addons = t.addons.filter((a) => a.name !== "Foo")
+    const none = M.addonPage({ name: "Foo", ref: "gh:o/foo", lists: absent, info: null, errors: null,
+      statusTargets: targets(), nowMs: NOW, versionsFor: "retail", releasesRead: read(fixture("versions-releases")) })
+    expect(asks(none)).toEqual([["v3", null], ["v2", null], ["v1", "v1"]])
   })
 
   test("a fixed version: its pin with why, and the undo of that update first", () => {
@@ -7356,6 +7380,16 @@ describe("an addon page's Versions", () => {
     // what they are in their titles, as do the client lines.
     expect(p.versions.lines.concat(p.clients).filter((l) => "glyph" in l).map((l) => l.key)).toEqual([])
     expect(all.filter((l) => l[0] === "channel").map((l) => l[1])).toEqual(["Follow stable releases", "Follow betas", "Follow alphas"])
+  })
+
+  // omad-8c50i.87: a version from Versions went in unpinned, and Pin it, the question
+  // after, pinned it: the pin is the player's.
+  test("a version pinned by the question after its install: pinned by you", () => {
+    const unpinned = versions("versions-list-unpinned", { history: M.reduceHistory(fixture("versions-history")) })
+    expect(unpinned.versions.lines.filter((l) => l.title === "v1").map((l) => l.chips.map((c) => c.text))).toEqual([["installed"]])
+    const p = versions("versions-list-fixed", { history: M.reduceHistory(fixture("versions-history-pinned")) })
+    expect(lines(p).filter((l) => l[0] === "release").map((l) => [l[1], l[3]])).toEqual([
+      ["v3", []], ["v2", []], ["v1", ["installed", "pinned by you"]]])
   })
 
   test("closed, reading, failed, for another addon, or listing none", () => {
@@ -7422,17 +7456,46 @@ describe("an addon page's Versions", () => {
       .toBe("bad_channel")
   })
 
-  test("the sheets: a channel switch, and a downgrade that says it pins", () => {
+  // omad-8c50i.87: a version installs unpinned, and its sheet says the next update brings
+  // back the newest; no sheet says it pins.
+  test("the sheets: a channel switch, and a downgrade that says it stays unpinned", () => {
     const targets = [{ id: "retail", key: "", displayName: "Retail" }]
-    const spec = (pins) => ({ mode: "confirm", shown: [], again: false, path: pins ? "install" : "update", context: CONTEXT, targets, pins })
+    const spec = (unpinned) => ({ mode: "confirm", shown: [], again: false, path: unpinned ? "install" : "update", context: CONTEXT, targets, unpinned })
     const channel = M.previewDecision(spec(false), fixture("versions-channel-preview"))
     expect(channel.kind).toBe("dialog")
     expect(channel.sheet.effects.map((e) => e.text)).toEqual(["Foo switches to beta releases."])
-    const fixed = M.previewDecision(spec(true), fixture("versions-install-preview"))
-    expect(fixed.sheet.effects.map((e) => e.text)).toEqual(["Goes back to an older version (v3 → v1).",
-      "Pins it: it stays at this version until you unpin it."])
-    // An install of no fixed version says nothing of a pin.
+    const version = M.previewDecision(spec(true), fixture("versions-install-preview"))
+    expect(version.sheet.effects.map((e) => [e.kind, e.severity, e.text])).toEqual([
+      ["downgrade", "normal", "Goes back to an older version (v3 → v1)."],
+      ["unpinned", "normal", "Not pinned: the next update brings back the newest version."]])
+    expect(JSON.stringify(version.sheet).indexOf("Pins it")).toBe(-1)
+    // Any other install says nothing of a pin.
     expect(M.previewDecision(spec(false), fixture("versions-install-preview")).sheet.effects.map((e) => e.kind)).toEqual(["downgrade"])
+  })
+
+  // omad-8c50i.87: once the version is in, the panel asks whether to pin it there: its
+  // own words for Yes and No, the lead what a pin does, nothing listed.
+  test("the question after a version's install: Pin it or Not now", () => {
+    const s = M.pinAskSheet("BugSack", "v12.1.10")
+    expect([s.title, s.lead, s.confirmLabel, s.cancelLabel, s.destructive]).toEqual(["Pin BugSack at v12.1.10?",
+      "Pinned, it stays at this version until you unpin it.", "Pin it", "Not now", false])
+    expect([s.items, s.effects, s.details]).toEqual([[], [], []])
+    // Every other sheet keeps Cancel.
+    expect(M.finishSheet({ "title": "x" }).cancelLabel).toBe("Cancel")
+  })
+
+  // omad-8c50i.87: what the install's apply put in place, by the name the CLI recorded,
+  // which the question pins by; its preview put nothing in place.
+  test("what an install put in place, by the name the CLI recorded", () => {
+    const applied = M.applyResult(fixture("versions-install-apply"))
+    expect(M.placedOf(applied)).toEqual([{ target: "retail", request: "gh:o/foo", name: "Foo", version: "v1" }])
+    expect(M.placedOf(fixture("versions-install-preview"))).toEqual([])
+    // Only what went in: an item unchanged, failed or with no name is no answer to pin by.
+    const items = (statuses) => ({ data: { target: { id: "retail" }, items: statuses.map((s, i) => ({ status: s, name: i === 2 ? "" : "A" + i,
+      request: "r" + i, to_version: "v1" })) } })
+    expect(M.placedOf(items(["installed", "updated", "installed", "unchanged", "failed"])).map((p) => p.name)).toEqual(["A0", "A1"])
+    for (const odd of [null, {}, { data: [] }, { data: { items: [] } }, { data: { target: {}, items: [{ status: "installed", name: "A", to_version: "v1" }] } }])
+      expect(M.placedOf(odd)).toEqual([])
   })
 
   // omad-8c50i.80: a pasted GitHub source the binary names no one (`name` null, the real
@@ -7479,7 +7542,10 @@ describe("an addon page's Versions", () => {
     expect([v2.slots, v2.label]).toEqual([{ target: "cata", version: "v2", ref: "gh:o/vuh" },
       "Install vuh v2 on Cataclysm 4.3.4 private server"])
     const argv = M.buildArgv(v2.template, v2.slots, opts({ preview: true, label: v2.label })).argv
-    expect(argv.slice(argv.indexOf("--dry-run") + 1)).toEqual(["install", "-t", "cata", "--version=v2", "--", "gh:o/vuh"])
+    expect(argv.slice(argv.indexOf("--dry-run") + 1)).toEqual(["install", "-t", "cata", "--version=v2", "--no-pin", "--", "gh:o/vuh"])
+    // v1 asks after (omad-8c50i.87), v2 being newer: no name on the page, so the
+    // question names it as the install's answer does (Service.askPin).
+    expect(versions.lines.map((l) => l.request.pinAsk)).toEqual([null, { target: "cata", ref: "gh:o/vuh", version: "v1" }])
 
     // The label's name, as the page's title: its source's title, else the pasted text;
     // a name first, where the page has one.

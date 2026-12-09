@@ -288,7 +288,7 @@ TestCase {
   function fixture(name) { return JSON.parse(Fixtures.text(name)) }
   function text(env) { return JSON.stringify(env) }
   function ok(command, data) {
-    return text({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    return text({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] })
   }
 
@@ -781,7 +781,7 @@ TestCase {
   function refused(argv, error, code) {
     var scene = everyday()
     open(scene, "updates")
-    scene[argv[1]] = { "code": code, "text": text({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    scene[argv[1]] = { "code": code, "text": text({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": argv[1], "exit_code": code, "partial": false, "data": null, "warnings": [], "commands": [],
       "error": Object.assign({ "fix": null, "fix_argv": null, "alternatives": [], "retryable": false }, error) }) }
     compare(service.runCliArgv(argv, "Update"), "")
@@ -2727,7 +2727,7 @@ TestCase {
   // The -v read failed: all of the client's settings, under why only they are offered.
   function test_restore_chooser_for_a_backup_read_failed() {
     var scene = everyday()
-    scene.backupsDetail = { "code": 1, "text": text({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    scene.backupsDetail = { "code": 1, "text": text({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": "backup list", "exit_code": 1, "partial": false, "data": null, "warnings": [], "commands": [],
       "error": { "code": "io", "message": "the backups folder could not be read", "fix": null, "fix_argv": null, "alternatives": [],
         "retryable": false } }) }

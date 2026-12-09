@@ -224,3 +224,23 @@ function changeWord(kind) {
   var id = "sheet.change." + str(kind)
   return str(kind) !== "" && COPY.hasOwnProperty(id) ? copy(id) : copy("sheet.change.other")
 }
+
+// ---------------------------------------------------------- from an install's answer
+
+// What an install's answer (or the apply of its plan, Model.applyResult) put in place
+// (omad-8c50i.87): each item installed or updated, as `{target, request, name, version}`,
+// `name` as the CLI recorded it, so the question after a version's install pins it by
+// that name whatever the page that asked called it. A dry run put nothing in place.
+function placedOf(env) {
+  var data = env && env.data && typeof env.data === "object" && !Array.isArray(env.data) ? env.data : null
+  if (!data || data.dry_run === true || !Array.isArray(data.items)) return []
+  var target = data.target && typeof data.target === "object" ? str(data.target.id) : ""
+  if (target === "") return []
+  var out = []
+  data.items.forEach(function(item) {
+    if (!item || typeof item !== "object" || (item.status !== "installed" && item.status !== "updated")) return
+    if (str(item.name) === "" || str(item.to_version) === "") return
+    out.push({ "target": target, "request": str(item.request), "name": str(item.name), "version": str(item.to_version) })
+  })
+  return out
+}

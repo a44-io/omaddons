@@ -1292,7 +1292,7 @@ Item {
     var pasted = typeof r.stdin === "string"
       ? { "scope": r.spec && r.spec.slots && typeof r.spec.slots.target === "string" ? r.spec.slots.target : "" } : null
     var decision = Model.previewDecision({ "mode": r.mode, "shown": r.shown, "again": r.again === true, "path": path,
-      "context": root.context, "targets": targets, "pins": r.template === "install_version", "history": root.history,
+      "context": root.context, "targets": targets, "unpinned": r.template === "install_version", "history": root.history,
       "paste": pasted }, env)
     lastPreview = { "resource": r.resource, "decision": decision.kind, "planId": decision.plan ? decision.plan.planId : null }
     // An undo's sheet without History's lines names the change, not the addons: the log
@@ -1486,6 +1486,30 @@ Item {
 
   function confirmNo() {
     dropConfirm("cancelled", "")
+  }
+
+  // After a version from Versions went in unpinned (omad-8c50i.87): asks whether to pin
+  // it there, `ask` being `{target, ref, version}`, as its install's `done` hears it
+  // worked. The addon is named as the install's answer recorded it (`lastResult.placed`:
+  // the item on that client from that ref at that version), never as the page called it,
+  // and with no such item there is nothing to ask. Its Yes runs `pin` (records only,
+  // undoable, as `p` does); "Not now" and Esc leave it unpinned and say nothing. Never
+  // over another sheet, with the panel closed, or when the panel cannot act. Whether it
+  // asked.
+  function askPin(ask) {
+    if (!ask || typeof ask !== "object" || !panelOpen || confirm || pendingConfirm || !canAct) return false
+    var placed = lastResult && Array.isArray(lastResult.placed) ? lastResult.placed : []
+    var hit = null
+    for (var i = 0; i < placed.length && !hit; i++) {
+      var p = placed[i]
+      if (p.target === String(ask.target || "") && p.request === String(ask.ref || "") && p.version === String(ask.version || "")) hit = p
+    }
+    if (!hit) return false
+    confirm = { "sheet": Model.pinAskSheet(hit.name, hit.version), "heading": "", "stale": "" }
+    pendingConfirm = { "spec": { "template": "pin", "slots": { "target": hit.target, "addon": hit.name },
+      "label": Model.copy("activity.label.pin", { "addon": hit.name }) }, "token": "", "binds": false, "plan": null,
+      "contextGeneration": contextGeneration }
+    return true
   }
 
   function trialBuild(spec) {
@@ -2091,8 +2115,9 @@ Item {
       } else {
         // A plan's apply reads as the command it ran ("Updated 1 addon").
         var view = r.purpose === "planned" ? (Model.applyResult(env) || env) : env
+        // `placed`: what an install put in place, by the names the CLI recorded (askPin).
         lastResult = { "ok": outcome === "ok", "line": Model.resultLine(view, root.context, targets, Model.askedOf(r), root.history), "partial": !!env && env.partial === true,
-          "commands": commandsOf, "fixes": Model.itemFixes(view, targets) }
+          "commands": commandsOf, "fixes": Model.itemFixes(view, targets), "placed": Model.placedOf(view) }
         lastError = outcome === "ok" ? null : errorOf(env, Model.copy("failure.failed", { "label": r.label }), r)
         // A client added by its folder (1n2p.32): the clients read with their scan, which
         // also puts the new client into the discovery cache the cached reads start from.

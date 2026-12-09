@@ -6,3 +6,8 @@
 // its manifest's minimum, and has no Build.js to compare a version with.
 
 var TOOL_VERSION = "0.0.0-fixture"
+
+// The contract the QML tests' own envelopes carry: the binary's, which is the widget's
+// minimum (Model.CONTRACT_MIN; model.test.js holds the two equal), so a raise of the
+// minimum changes this line, not every test's envelope.
+var CONTRACT = "1.3"

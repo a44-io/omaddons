@@ -11,8 +11,9 @@ import "Fixtures.js" as Fixtures
 // An addon page's Versions (1n2p.24) on the real Service and frame, over the binary's
 // Versions scene (versions_fixtures): Foo v1, v2 and the beta v3 on Retail. `v` on the
 // client line lists its releases (its own `info --releases` read, asked only then); an
-// older release previews a downgrade that pins it and applies only through the plan
-// sheet; a channel previews and applies the same way, and the page then follows it;
+// older release previews a downgrade that leaves it unpinned and applies only through
+// the plan sheet, which then asks whether to pin it (omad-8c50i.87); a channel previews
+// and applies the same way, and the page then follows it;
 // `v` again closes them; the undo of its last update comes first.
 TestCase {
   id: testCase
@@ -83,7 +84,7 @@ TestCase {
   function the(name) { return { "text": Fixtures.text(name), "code": 0 } }
 
   function envelope(command, data) {
-    return { "text": JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    return { "text": JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] }) }
   }
 
@@ -213,22 +214,75 @@ TestCase {
 
   // ---- an older release
 
-  function test_an_older_release_previews_a_pinned_downgrade_and_applies_through_the_sheet() {
-    olderRelease("")
+  function test_an_older_release_previews_an_unpinned_downgrade_then_asks_to_pin_it() {
+    olderRelease("", true)
   }
 
   // The same over Search, which owns no data, and over History's change page: the
   // service reads the list, the Lua errors and History again after the apply by itself,
-  // so the page shows v1 installed and pinned (omad-8c50i.50).
+  // so the page shows v1 installed, then pinned (omad-8c50i.50).
   function test_an_older_release_from_a_page_over_search_shows_on_the_page() {
-    olderRelease("search")
+    olderRelease("search", true)
   }
 
   function test_an_older_release_from_a_page_over_a_change_shows_on_the_page() {
-    olderRelease("change")
+    olderRelease("change", true)
   }
 
-  function olderRelease(under) {
+  // omad-8c50i.87: Not now leaves it unpinned, runs nothing and says nothing; the next
+  // update would bring back the newest.
+  function test_not_now_leaves_the_older_release_unpinned() {
+    olderRelease("", false)
+  }
+
+  // Esc is Not now.
+  function test_esc_on_the_question_leaves_it_unpinned() {
+    olderRelease("", "esc")
+  }
+
+  // No question when the install did not go in, or when no panel is there to ask in
+  // (omad-8c50i.87): `how` "refused" answers the apply as the binary refuses one while
+  // a game runs, "closed" closes the panel before the apply's answer.
+  function test_no_question_after_a_refused_install() {
+    noQuestion("refused")
+  }
+
+  function test_no_question_with_the_panel_closed() {
+    noQuestion("closed")
+  }
+
+  function noQuestion(how) {
+    var answers = scene("versions-list-beta")
+    var page = openFoo(answers)
+    openVersions(page, answers)
+    var v1 = page.page.versions.lines.filter(function(l) { return l.title === "v1" })[0]
+    while (frame.cursor < v1.index) keyClick("j")
+    keyClick(Qt.Key_Return)
+    answerChange("install", "versions-install-preview")
+    sheet()
+    tryVerify(function() { return child("planSheet").keyItem.activeFocus })
+    keyClick("y")
+    var apply = null
+    tryVerify(function() { apply = runningOf("apply"); return apply !== null }, 2000, "the apply runs")
+    if (how === "closed") {
+      service.setPanelOpen("versions", false)
+      frame.opened = false
+      apply.process.finish(0, Fixtures.text("versions-install-apply"), "streamFirst")
+    } else {
+      apply.process.finish(4, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
+        "command": "apply", "exit_code": 4, "partial": false, "data": null, "warnings": [], "commands": [],
+        "error": { "code": "game_running", "message": "World of Warcraft is running on Retail", "fix": null, "fix_argv": null,
+          "alternatives": [], "retryable": true, "details": null } }), "streamFirst")
+    }
+    settle(answers)
+    compare(service.confirm, null, "no question")
+    compare(ran("pin").length, 0, "nothing pins it")
+    if (how === "refused") verify(service.lastError !== null, "the refusal is said, as any failure is")
+  }
+
+  // `pin`: true answers the question after the install by `y`, false by a click on Not
+  // now, "esc" by Esc.
+  function olderRelease(under, pin) {
     var answers = scene("versions-list-beta")
     if (under === "change") answers.history = the("versions-history")
     var page = openFoo(answers, under)
@@ -249,10 +303,11 @@ TestCase {
     keyClick(Qt.Key_Return)
     var preview = answerChange("install", "versions-install-preview")
     verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
-    compare(words(preview.command), ["install", "-t", "retail", "--version=v1", "--", "gh:o/foo"])
+    // Unpinned (omad-8c50i.87): the sheet says the next update brings back the newest.
+    compare(words(preview.command), ["install", "-t", "retail", "--version=v1", "--no-pin", "--", "gh:o/foo"])
     var s = sheet()
     compare(s.effects.map(function(e) { return e.text }), ["Goes back to an older version (v3 → v1).",
-      "Pins it: it stays at this version until you unpin it."])
+      "Not pinned: the next update brings back the newest version."])
     compare(ran("apply").length, 0, "nothing runs before Yes")
     tryVerify(function() { return child("planSheet").keyItem.activeFocus })
     keyClick("y")
@@ -261,9 +316,17 @@ TestCase {
     var infos = ran("info").filter(function(l) { return l.command.indexOf("--changelog") !== -1 }).length
     var apply = answerChange("apply", "versions-install-apply")
     compare(words(apply.command), ["apply", JSON.parse(Fixtures.text("versions-install-preview")).data.plan_id])
-    // The page reads its addon again: v1 installed, pinned. The reads are the service's
-    // own after the change, whatever the view under the page.
-    var after = scene("versions-list-fixed")
+    // Once it is in, the question: pin it there?
+    var ask = sheet()
+    compare([ask.title, ask.lead, ask.confirmLabel, ask.cancelLabel], ["Pin Foo at v1?",
+      "Pinned, it stays at this version until you unpin it.", "Pin it", "Not now"])
+    compare([ask.items.length, ask.effects.length], [0, 0])
+    var planSheet = child("planSheet")
+    compare([child("sheetConfirm", planSheet).text, child("sheetCancel", planSheet).text], ["Pin it", "Not now"])
+    // The page reads its addon again: v1 installed, unpinned. The reads are the service's
+    // own after the change, whatever the view under the page, and go on under the
+    // question.
+    var after = scene("versions-list-unpinned")
     after.history = the("versions-history")
     settle(after)
     var launched = ProcessRegistry.launches.map(function(l) { return words(l.command).slice(0, 2).join(" ") }).join(", ")
@@ -271,10 +334,39 @@ TestCase {
     verify(ran("history").length > histories, "History read again: " + launched)
     verify(ran("info").filter(function(l) { return l.command.indexOf("--changelog") !== -1 }).length > infos,
       "the page's addon read again: " + launched)
-    tryVerify(function() {
+    var v1Chips = function() {
       var v1 = page.page.versions.lines.filter(function(l) { return l.title === "v1" })[0]
-      return !!v1 && v1.chips.length === 2 && v1.chips[0].text === "installed"
-    }, 2000, "v1 shows installed and pinned")
+      return v1 ? v1.chips.map(function(c) { return c.text }).join(", ") : "no v1"
+    }
+    tryVerify(function() { return v1Chips() === "installed" }, 2000, "v1 shows installed, unpinned: " + v1Chips())
+    verify(!!service.confirm, "the question stays open over the page read again")
+    tryVerify(function() { return planSheet.keyItem.activeFocus })
+    if (pin === true) {
+      keyClick("y")
+      // `pin`, as `p` runs it: no preview, records only.
+      var pinned = answerChange("pin", "versions-pin")
+      verify(pinned.command.indexOf("--dry-run") === -1, "a pin runs without a preview")
+      compare(words(pinned.command), ["pin", "-t", "retail", "--", "Foo"])
+      var fixed = scene("versions-list-fixed")
+      fixed.history = the("versions-history-pinned")
+      settle(fixed)
+      tryVerify(function() { return v1Chips() === "installed, pinned by you" }, 2000, "v1 shows pinned by you: " + v1Chips())
+    } else {
+      if (pin === "esc") {
+        keyClick(Qt.Key_Escape)
+      } else {
+        laidOut()
+        var notNow = child("sheetCancel", planSheet)
+        mouseClick(notNow, notNow.width / 2, notNow.height / 2)
+      }
+      tryVerify(function() { return !service.confirm }, 2000, "the question closes")
+      settle(after)
+      compare(ran("pin").length, 0, "nothing pins it")
+      compare(v1Chips(), "installed")
+      // Nothing said of a question let go: no failure, and the frame stays on the page.
+      compare(service.lastError, null)
+      compare(frame.current, page)
+    }
   }
 
   // ---- a channel, by mouse
@@ -522,7 +614,7 @@ TestCase {
     var preview = null
     tryVerify(function() { preview = runningOf("install"); return preview !== null }, 2000, "the release's install previews")
     verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
-    compare(json(words(preview.command)), json(["install", "-t", "cata", "--version=v2", "--", "gh:o/vuh"]), "installed by ref")
+    compare(json(words(preview.command)), json(["install", "-t", "cata", "--version=v2", "--no-pin", "--", "gh:o/vuh"]), "installed by ref")
     compare(reasonOf(preview), "Install vuh v2 on Cataclysm 4.3.4 private server (bar widget)")
   }
 

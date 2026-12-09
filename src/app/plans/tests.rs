@@ -265,6 +265,7 @@ fn records_history_is_false_only_for_backup_prune() {
             target_id: "retail".into(),
             channel: None,
             version: None,
+            no_pin: false,
             file: None,
             reinstall: false,
             no_deps: false,

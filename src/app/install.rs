@@ -72,6 +72,13 @@ pub struct InstallArgs {
     /// Install exactly this release: a tag for gh: refs, a rev for git: refs
     #[arg(long, value_name = "VERSION")]
     pub version: Option<String>,
+    /// Leave the release --version names unpinned
+    ///
+    /// --version (or a release link's tag) pins the release by default. With --no-pin it
+    /// installs that release unpinned, so the next update brings back the newest; an
+    /// addon pinned before ends unpinned.
+    #[arg(long)]
+    pub no_pin: bool,
     /// Install this downloaded archive as the release of the one given ref
     #[arg(long, value_name = "ZIP")]
     pub file: Option<PathBuf>,
@@ -542,6 +549,20 @@ pub fn run(ctx: &Context, args: &InstallArgs) -> Result<InstallOutcome> {
         }
     }
 
+    // --no-pin leaves a named release unpinned: every ref names one, by --version or its
+    // release link's tag.
+    if args.no_pin
+        && args.version.is_none()
+        && let Some(item) = items
+            .iter()
+            .find(|i| matches!(&i.parsed, Ok(p) if p.version_hint.is_none()))
+    {
+        return Err(usage(&format!(
+            "--no-pin leaves the release --version names unpinned, and {} names none: add --version, or drop --no-pin",
+            item.request
+        )));
+    }
+
     let engine = Engine::new(ctx, &world, "install")?;
     let change_for = |p: &ParsedRef, target: &DiscoveredTarget| {
         let version = args.version.clone().or_else(|| p.version_hint.clone());
@@ -553,12 +574,7 @@ pub fn run(ctx: &Context, args: &InstallArgs) -> Result<InstallOutcome> {
                 .or(world.config.default_channel)
                 .unwrap_or_default(),
             channel_explicit: channel.is_some(),
-            // A version (or a release link's tag) pins; otherwise a pin stays (M2-D29).
-            pin: if version.is_some() {
-                PinIntent::Pin
-            } else {
-                PinIntent::Keep
-            },
+            pin: pin_intent(version.is_some(), args.no_pin),
             version,
             file: file.clone(),
             name: catalog_name(&catalog, &p.r#ref),
@@ -1573,6 +1589,17 @@ fn usage(message: &str) -> Error {
     )
 }
 
+/// What an install does to the pin: a named release (`--version` or a release link's
+/// tag) pins it (M2-D29) unless `--no-pin` leaves it unpinned (omad-8c50i.87); with no
+/// release named, a pin stays as recorded. `run` refuses `--no-pin` with no release named.
+fn pin_intent(names_release: bool, no_pin: bool) -> PinIntent {
+    match (names_release, no_pin) {
+        (true, false) => PinIntent::Pin,
+        (true, true) => PinIntent::Unpin,
+        (false, _) => PinIntent::Keep,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1655,6 +1682,21 @@ mod tests {
     /// A well-formed token, as a dry run returns one.
     fn token() -> String {
         format!("pc1:{}", "0123456789abcdef".repeat(4))
+    }
+
+    /// A named release pins unless --no-pin; none named keeps the pin (omad-8c50i.87).
+    /// `--no-pin` with no release named never reaches here: `run` refuses it.
+    #[test]
+    fn a_named_release_pins_unless_no_pin() {
+        let cases = [
+            ("--version", true, false, PinIntent::Pin),
+            ("--version --no-pin", true, true, PinIntent::Unpin),
+            ("no release named", false, false, PinIntent::Keep),
+            ("no release, --no-pin", false, true, PinIntent::Keep),
+        ];
+        for (case, names_release, no_pin, want) in cases {
+            assert_eq!(pin_intent(names_release, no_pin), want, "{case}");
+        }
     }
 
     #[test]

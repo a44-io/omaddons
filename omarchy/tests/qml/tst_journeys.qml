@@ -123,6 +123,12 @@ import "JourneyLog.js" as JourneyLog
 //      is the way out); the note folds and shows all again; read as
 //      when Foo was behind, the newer notes alone; BugGrabber's page from WowAce says its
 //      source has no release notes, with no link.
+//   J21 a version for a quick test, left unpinned (omad-8c50i.87): Foo on its betas at v3,
+//      its page's Versions on Retail; v1 previewed, the sheet saying the next update
+//      brings back the newest, and Yes; once it is in, the question "Pin Foo at v1?",
+//      answered Not now, pins nothing and says nothing; back on Updates, a check finds
+//      v3 waiting, from v1 (Versions by `v` at 400 px by mouse, where the line shows Pin
+//      alone).
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
@@ -216,7 +222,8 @@ TestCase {
       function() { journeyWhatsNew(400, false) }, function() { journeyFromABackup(400, false) },
       function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) },
       function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) },
-      function() { journeyInstallAnyway(400, false) }, function() { journeyAddClientByBrowsing(400, false) }]
+      function() { journeyInstallAnyway(400, false) }, function() { journeyAddClientByBrowsing(400, false) },
+      function() { journeyQuickTestOfAVersion(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -329,7 +336,7 @@ TestCase {
   function the(name, code) { return { "text": Fixtures.text(name), "code": code || 0, "name": name } }
 
   function envelope(command, data) {
-    return { "text": JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    return { "text": JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] }), "name": "inline " + command }
   }
 
@@ -600,7 +607,7 @@ TestCase {
       log.step("History fails: the sheet says what it can")
       ignoreWarning(/omaddons: Reading history: failed/)
       ignoreWarning(/omaddons: the undo sheet has no History lines for 01\w+, 01\w+ \(read_failed\)/)
-      var failed = { "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "history", "exit_code": 1,
+      var failed = { "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "history", "exit_code": 1,
         "error": { "code": "io", "message": "the history file could not be read", "fix": null, "fix_argv": null, "alternatives": [],
           "retryable": false, "details": {} }, "warnings": [], "commands": [] }
       read.process.finish(1, JSON.stringify(failed), "streamFirst")
@@ -3608,7 +3615,7 @@ TestCase {
     }
     var preview = answerChange("install", "per-client-install-preview")
     log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
-    log.compare(words(preview.command), ["install", "-t", "era", "--version=v1", "--", "gh:o/vuh"], "v1, on Classic Era")
+    log.compare(words(preview.command), ["install", "-t", "era", "--version=v1", "--no-pin", "--", "gh:o/vuh"], "v1, on Classic Era, unpinned")
     waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks")
     log.sees("the plan sheet")
     if (mouse) click(child("sheetCancel", planSheet))
@@ -3798,4 +3805,134 @@ TestCase {
   function test_j13_whats_new_by_keys_400() { journeyWhatsNew(400, false) }
   function test_j13_whats_new_by_mouse_540() { journeyWhatsNew(540, true) }
   function test_j13_whats_new_by_mouse_400() { journeyWhatsNew(400, true) }
+
+  // ---- J21: a version for a quick test, left unpinned (omad-8c50i.87)
+
+  // Foo's Versions scene (versions_fixtures) as `status` and `list` name it: its page's
+  // read, its releases, and History as `history` names it.
+  function versionsScene(status, list, history) {
+    var answers = quiet(status)
+    answers.list = the(list)
+    answers.history = the(history || "history-empty")
+    answers.info = the("changelog")
+    answers.releases = the("versions-releases")
+    return answers
+  }
+
+  // The chips of the open Versions' release line `version`, or null with no such line.
+  function releaseChips(page, version) {
+    var line = page.page.versions.lines.filter(function(l) { return l.kind === "release" && l.title === version })[0]
+    return line ? line.chips.map(function(c) { return c.text }) : null
+  }
+
+  function journeyQuickTestOfAVersion(width, mouse) {
+    journal("J21 a version for a quick test, left unpinned", width, mouse)
+    log.step("Addons: Foo, on its betas at v3")
+    var answers = versionsScene("versions-status", "versions-list-beta")
+    begin(width, answers)
+    if (mouse) click(child("tab_installed"))
+    else key("2")
+    settle(answers)
+    var foo = frame.currentView.rows.filter(function(r) { return r.name === "Foo" })
+    log.compare(foo.length, 1, "Foo's one row")
+    log.note("Foo's row: " + foo[0].meta)
+    log.sees("the Addons view")
+
+    log.step("its page: Versions on Retail")
+    var page = openAddon("Foo", mouse)
+    settle(answers)
+    waitFor(function() { return page.page.state === "" }, 2000, "the page's read lands")
+    var retail = child("clientLine_retail", page)
+    if (mouse) pointAt(retail)
+    else walkTo(0)
+    log.note("Retail's buttons: " + shownOn(retail).join(", "))
+    // At 400 px a cursored line shows its first button alone (AddonRow's shownActions),
+    // here Pin: Versions by mouse is clicked at 540, and opened by `v` at 400, as in J12.
+    if (mouse && !retail.narrow) click(child("action_versions", retail))
+    else key("v")
+    var read = null
+    waitFor(function() {
+      read = runningOf("info")
+      return read !== null && words(read.command).indexOf("--releases") !== -1
+    }, 2000, "its releases are read")
+    log.compare(words(read.command), ["info", "--releases", "--", "gh:o/foo"], "the releases read")
+    settle(answers)
+    waitFor(function() { return page.page.versions.open && page.page.versions.state === "" }, 2000, "its releases land")
+    log.compare(["v3", "v2", "v1"].map(function(v) { return releaseChips(page, v) }), [["installed"], [], []],
+      "v3 installed, v2 and v1 to choose")
+    log.sees("Foo's Versions on Retail")
+
+    log.step("v1: previewed, the sheet says it stays unpinned; Yes")
+    var v1 = child("versionLine_r/v1", page)
+    if (mouse) {
+      wheelTo(v1)
+      pointAt(v1)
+      click(child("action_enter", v1))
+    } else {
+      walkTo(page.page.versions.lines.filter(function(l) { return l.title === "v1" })[0].index)
+      key(Qt.Key_Return)
+    }
+    var preview = answerChange("install", "versions-install-preview")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), ["install", "-t", "retail", "--version=v1", "--no-pin", "--", "gh:o/foo"], "v1, unpinned")
+    var s = sheet()
+    noCommandLine(Model.dialogText(s))
+    log.compare(s.effects.map(function(e) { return e.text }), ["Goes back to an older version (v3 → v1).",
+      "Not pinned: the next update brings back the newest version."], "what the install does, and that it stays unpinned")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.sees("the plan sheet")
+    confirmSheet(mouse)
+    answerChange("apply", "versions-install-apply")
+
+    log.step("the question: Pin Foo at v1? Not now")
+    var ask = sheet()
+    var planSheet = child("planSheet")
+    log.compare([ask.title, child("planLead", planSheet).text, child("sheetConfirm", planSheet).text, child("sheetCancel", planSheet).text],
+      ["Pin Foo at v1?", "Pinned, it stays at this version until you unpin it.", "Pin it", "Not now"], "the question, and its two answers")
+    noCommandLine(Model.dialogText(ask))
+    // The panel reads again what the install changed, under the question.
+    var unpinned = versionsScene("versions-status", "versions-list-unpinned", "versions-history")
+    settle(unpinned)
+    log.sees("the question")
+    var toastLine = findChild(frame, "toastLine")
+    var said = toastLine ? toastLine.text : ""
+    if (mouse) click(child("sheetCancel", planSheet))
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 2000, "the question has the keys")
+      key("n")
+    }
+    waitFor(function() { return !planSheet.opened }, 2000, "Not now closes it")
+    settle(unpinned)
+    log.compare([ran("pin").length, service.lastError, service.confirm], [0, null, null], "nothing pinned, nothing failed, no sheet")
+    log.compare(toastLine ? toastLine.text : "", said, "nothing said of it")
+    waitFor(function() { return JSON.stringify(releaseChips(page, "v1")) === JSON.stringify(["installed"]) }, 2000,
+      "v1 installed, unpinned")
+    log.compare(["v3", "v2", "v1"].map(function(v) { return releaseChips(page, v) }), [[], [], ["installed"]], "v1 installed, no pin")
+    log.sees("Foo's page, v1 installed")
+
+    log.step("Updates after a check: Foo's v3 waiting")
+    if (mouse) click(child("backButton"))
+    else key(Qt.Key_Escape)
+    waitFor(function() { return frame.topPage === null }, 2000, "back on Addons")
+    if (mouse) click(child("tab_updates"))
+    else key("1")
+    settle(unpinned)
+    if (mouse) click(child("checkButton"))
+    else key("c")
+    answerChange("outdated", "versions-check")
+    var behind = versionsScene("versions-status-behind", "versions-list-behind", "versions-history")
+    settle(behind)
+    waitFor(function() { return frame.currentView.rows.length === 1 }, 2000, "one row in Updates")
+    var row = frame.currentView.rows[0]
+    log.note("Foo's row: " + row.meta)
+    noCommandLine(row.meta)
+    log.compare([row.name, row.kind, row.fromVersion, row.toVersion, row.pinned], ["Foo", "update", "v1", "v3", false],
+      "Foo's update from v1 to v3, waiting, unpinned")
+    log.sees("the Updates view, Foo's v3 waiting")
+  }
+
+  function test_j21_a_version_for_a_quick_test_by_keys_540() { journeyQuickTestOfAVersion(540, false) }
+  function test_j21_a_version_for_a_quick_test_by_keys_400() { journeyQuickTestOfAVersion(400, false) }
+  function test_j21_a_version_for_a_quick_test_by_mouse_540() { journeyQuickTestOfAVersion(540, true) }
+  function test_j21_a_version_for_a_quick_test_by_mouse_400() { journeyQuickTestOfAVersion(400, true) }
 }

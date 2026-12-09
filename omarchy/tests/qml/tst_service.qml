@@ -88,7 +88,7 @@ TestCase {
   }
 
   function envelope(command, data, extra) {
-    var e = { "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    var e = { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 0, "partial": false, "data": data, "warnings": [], "commands": [] }
     if (extra) for (var key in extra) e[key] = extra[key]
     return JSON.stringify(e)
@@ -116,7 +116,7 @@ TestCase {
   }
 
   function failure(command, code, message, details) {
-    return JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command,
+    return JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command,
       "exit_code": 1, "error": { "code": code, "message": message, "fix": "omaddons list", "fix_argv": ["omaddons", "list"],
         "alternatives": [], "retryable": false, "details": details || {} }, "warnings": [], "commands": [] })
   }
@@ -605,7 +605,7 @@ TestCase {
     compare(service.incompatibleText, "This panel is older than omaddons")
     compare(service.bar.tooltip[0], "This panel is older than omaddons")
     var state = JSON.parse(service.stateJson())
-    compare([state.toolVersion, state.contractVersion, state.contractMin], ["10.0.0", "2.0", "1.2"])
+    compare([state.toolVersion, state.contractVersion, state.contractMin], ["10.0.0", "2.0", Model.CONTRACT_MIN])
     compare(state.cards, ["too_new"])
     // Nothing reinstalls or updates the panel: no detached start, no Omarchy command.
     compare(ProcessRegistry.detached.length, 0)
@@ -622,7 +622,7 @@ TestCase {
     compare(JSON.parse(service.stateJson()).widgetVersion, "0.3.0")
     // A manifest asking for less than the code needs is ignored.
     make({ "manifest": { "id": Model.PLUGIN_ID, "version": "0.3.0", "omaddons": { "contract_min": "1.0" } } })
-    compare(service.contractMin, "1.2")
+    compare(service.contractMin, Model.CONTRACT_MIN)
     answer(lastRun("status"), statusEnvelope(0, { "schema_version": "1.1" }))
     compare(service.phaseCard.kind, "too_old")
   }
@@ -1124,7 +1124,7 @@ TestCase {
   readonly property string repairRun: "01M9RVNRVNRVNRVNRVNRVNRVNR"
 
   function doctorEnvelope(command, exitCode, report) {
-    var e = { "ok": exitCode === 0, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command, "exit_code": exitCode }
+    var e = { "ok": exitCode === 0, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command, "exit_code": exitCode }
     for (var key in report) e[key] = report[key]
     e.warnings = []
     e.commands = []
@@ -1761,7 +1761,7 @@ TestCase {
     var again = lastRun("config")
     verify(again !== set, "read again after the change")
     compare(words(again.command), ["config"])
-    again.process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "config",
+    again.process.finish(1, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "config",
       "exit_code": 1, "partial": false, "warnings": [], "commands": [],
       "error": { "code": "state_corrupt", "message": "config.toml line 3: not TOML", "fix": null, "fix_argv": null, "retryable": false, "details": {} } }))
     verify(service.configFailed !== "")
@@ -1809,7 +1809,7 @@ TestCase {
     compare(service.run("restore_addon", { "target": "retail", "addon": "WeakAuras", "backup": id }, "Restore WeakAuras's settings"), "")
     var preview = lastRun("backup")
     verify(preview.command.indexOf("--dry-run") !== -1)
-    answer(preview, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "backup restore",
+    answer(preview, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "backup restore",
       "exit_code": 3, "warnings": [], "commands": [], "error": { "code": "ref_ambiguous", "message": "WeakAurasOptions is another addon's now",
         "fix": "omaddons backup list -t retail -v", "fix_argv": ["omaddons", "backup", "list", "-t", "retail", "-v"], "retryable": false, "details": {},
         "alternatives": [{ "display": "x", "argv": ["omaddons", "--actor", "widget", "--reason", "r", "--dry-run", "backup", "restore", "-t", "retail",
@@ -1839,7 +1839,7 @@ TestCase {
     ready(0)
     service.readRawErrors("retail", "Foo")
     var raw = lastRun("errors")
-    raw.process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "errors",
+    raw.process.finish(1, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "errors",
       "exit_code": 1, "warnings": [], "commands": [], "error": { "code": "io_error", "message": "could not read the database",
         "fix": "omaddons doctor", "fix_argv": ["omaddons", "doctor"], "retryable": false, "details": {}, "alternatives": [] } }))
     verify(service.rawErrors !== null, "the row is told")
@@ -1885,7 +1885,7 @@ TestCase {
     verify(service.readCatalog("retail"))
     var retail = lastRun("search")
     compare(words(retail.command), ["search", "--catalog", "-t", "retail"])
-    retail.process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    retail.process.finish(1, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": "search", "exit_code": 1, "error": { "code": "io", "message": "the catalog could not be read", "fix": "",
         "fix_argv": null, "alternatives": [], "retryable": false, "details": {} }, "warnings": [], "commands": [],
       "meta": { "elapsed_ms": 1, "offline": false } }))
@@ -2671,7 +2671,7 @@ TestCase {
     compare(state.bar.badge, 4)
     compare(state.binary, "omaddons")
     // The binary's version and contract from its last status, and this panel's minimum.
-    compare([state.toolVersion, state.contractVersion, state.contractMin], [Versions.TOOL_VERSION, "1.2", Model.CONTRACT_MIN])
+    compare([state.toolVersion, state.contractVersion, state.contractMin], [Versions.TOOL_VERSION, Versions.CONTRACT, Model.CONTRACT_MIN])
     compare(Object.keys(state.lanes).sort(), ["local", "mutation", "network"])
     compare(state.lanes.mutation, { "running": null, "queued": 0 })
     verify(state.lastRefreshMs > 0)

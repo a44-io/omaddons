@@ -1,4 +1,4 @@
-# contract 1.2
+# contract 1.3
 # frozen: true
 action adopt destructive=false
 action adopt_folder destructive=false
@@ -3189,7 +3189,7 @@ file journal <type=step>.to_id.dev integer! minimum=0
 file journal <type=step>.to_id.ino integer! minimum=0
 file journal <type=swapped> variant
 file plan . object
-file plan 1.2
+file plan 1.3
 file plan actor string!
 file plan approval object!
 file plan approval.reasons array!
@@ -3279,6 +3279,7 @@ file plan intent<command=install>.file string?!
 file plan intent<command=install>.force boolean!
 file plan intent<command=install>.no_any_flavor boolean!
 file plan intent<command=install>.no_deps boolean!
+file plan intent<command=install>.no_pin boolean!
 file plan intent<command=install>.refresh boolean!
 file plan intent<command=install>.refs array!
 file plan intent<command=install>.refs[] string
@@ -4030,6 +4031,7 @@ input install --file path default= arity=1..1
 input install --force flag default=false arity=0..0
 input install --no-any-flavor flag default=false arity=0..0 conflicts=--any-flavor
 input install --no-deps flag default=false arity=0..0
+input install --no-pin flag default=false arity=0..0
 input install --refresh flag default=false arity=0..0
 input install --reinstall flag default=false arity=0..0
 input install --strict flag default=false arity=0..0

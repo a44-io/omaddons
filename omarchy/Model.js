@@ -73,6 +73,7 @@ var possessive = View.possessive
 var sheetClient = View.sheetClient
 var clientNames = View.clientNames
 var changeWord = View.changeWord
+var placedOf = View.placedOf
 // History
 var HISTORY_LIMIT = View.HISTORY_LIMIT
 var HISTORY_FIXED = View.HISTORY_FIXED
@@ -871,7 +872,7 @@ var COMMANDS = {
   "unskip_release": { "argv": ["unskip", "--release={release_id}", "-t", "{target}", "--", "{addon}"], "mutates": true, "preview": "confirm" },
   "unskip_release_rev": { "argv": ["unskip", "--release={release_id}", "--revision={revision}", "-t", "{target}", "--", "{addon}"], "mutates": true, "preview": "confirm" },
   "install":        { "argv": ["install", "-t", "{target}", "--", "{ref}"],         "mutates": true, "preview": "match" },
-  "install_version": { "argv": ["install", "-t", "{target}", "--version={version}", "--", "{ref}"], "mutates": true, "preview": "confirm" },
+  "install_version": { "argv": ["install", "-t", "{target}", "--version={version}", "--no-pin", "--", "{ref}"], "mutates": true, "preview": "confirm" },
   "update_channel": { "argv": ["update", "-t", "{target}", "--channel={channel}", "--", "{addon}"], "mutates": true, "preview": "confirm" },
   "errors":         { "argv": ["errors", "--limit", "10"],                          "mutates": false, "lane": "local" },
   "errors_raw":     { "argv": ["errors", "--raw-details", "-t", "{target}", "--addon={addon}"], "mutates": false, "lane": "local" },
@@ -1595,7 +1596,7 @@ function parseEnvelope(stdout) {
 // The oldest contract this widget's code reads (omad-widget-plugin-3bcbh.4). Its
 // manifest's `omaddons.contract_min` may raise it, never lower it (contractMin), so a
 // hand-edited manifest cannot make it accept less than its code needs.
-var CONTRACT_MIN = "1.2"
+var CONTRACT_MIN = "1.3"
 
 // A contract version "M.N" as [M, N], or null.
 function contractVersion(text) {
@@ -5389,7 +5390,7 @@ var SHEET_GLYPHS = {
   "source_changed": 0xF059F, "channel_changed": 0xF0093, "while_running": 0xF040A, "reinstall": 0xF006F,
   "force": 0xF0026, "downgrade": 0xF02DA, "still_required": 0xF0026, "changed_since": 0xF02DA,
   "restore_scope": 0xF006F, "kept_backup": 0xF003C, "verified": 0xF05E0, "undo_last": 0xF054C,
-  "delegated": 0xF04E6, "pins": 0xF0403, "note": 0xF02FD, "played": 0xF02DA, "any_flavor": 0xF0026
+  "delegated": 0xF04E6, "unpinned": 0xF0404, "note": 0xF02FD, "played": 0xF02DA, "any_flavor": 0xF0026
 }
 // `played`: an undo puts back addon settings the game changed since (omad-8c50i.65).
 // `any_flavor`: an install its client's rules refuse, made anyway (omad-8c50i.71).
@@ -6398,9 +6399,16 @@ function finishSheet(sheet) {
     "title": str(s.title) || copy("sheet.title.generic"), "stale": str(s.stale), "lead": str(s.lead), "items": items,
     "effects": urgent.concat(effects.filter(function(e) { return e.severity !== "urgent" })),
     "details": Array.isArray(s.details) ? s.details : [],
-    "confirmLabel": str(s.confirmLabel) || copy("sheet.confirm.generic"), "cancelLabel": copy("sheet.cancel"),
+    "confirmLabel": str(s.confirmLabel) || copy("sheet.confirm.generic"), "cancelLabel": str(s.cancelLabel) || copy("sheet.cancel"),
     "destructive": s.destructive === true, "glyph": typeof s.glyph === "number" ? s.glyph : 0
   }
+}
+
+// After a version installed unpinned from Versions (omad-8c50i.87): whether to pin it
+// there. Its Yes runs `pin` (records only, undoable); "Not now" leaves it unpinned.
+function pinAskSheet(addon, version) {
+  return finishSheet({ "title": copy("sheet.pin_ask.title", { "addon": str(addon), "version": str(version) }),
+    "lead": copy("sheet.pin_ask.lead"), "confirmLabel": copy("sheet.pin_ask.confirm"), "cancelLabel": copy("sheet.pin_ask.cancel") })
 }
 
 // One sheet for an install on several clients (omad-3rre, Search's "Every client it
@@ -6647,7 +6655,9 @@ function previewDecision(spec, env) {
   // Anything but a match is confirmed in the sheet: never applied directly.
   if (s.mode !== "match") {
     decision.sheet = previewSheet(s.path, env, approval, plan, s.context, s.targets, s.history)
-    if (s.pins === true) decision.sheet.effects.push(sheetEffect("pins", copy("sheet.effect.pins")))
+    // A version from Versions installs unpinned (omad-8c50i.87): the sheet says the next
+    // update brings back the newest.
+    if (s.unpinned === true) decision.sheet.effects.push(sheetEffect("unpinned", copy("sheet.effect.unpinned")))
     return decision
   }
   var shown = Array.isArray(s.shown) ? s.shown : []
@@ -7334,6 +7344,8 @@ if (typeof module !== "undefined") {
     selectionItem: selectionItem,
     reasonEffects: reasonEffects,
     confirmSheet: confirmSheet,
+    pinAskSheet: pinAskSheet,
+    placedOf: placedOf,
     undoTxIds: undoTxIds,
     undoNeedsHistory: undoNeedsHistory,
     undoFallbackWhy: undoFallbackWhy,

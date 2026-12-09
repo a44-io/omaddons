@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "header": {"contract":"1.2","frozen":true},
+  "header": {"contract":"1.3","frozen":true},
   "nodes": {
     "action adopt": {"destructive":false,"kind":"action"},
     "action adopt_folder": {"destructive":false,"kind":"action"},
@@ -3748,7 +3748,7 @@
     "file journal <type=step>.to_id.dev": {"kind":"file_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
     "file journal <type=step>.to_id.ino": {"kind":"file_position","minimum":0,"nullable":false,"required":true,"types":["integer"]},
     "file journal <type=swapped>": {"kind":"file_variant"},
-    "file plan": {"kind":"file_kind","version":"1.2"},
+    "file plan": {"kind":"file_kind","version":"1.3"},
     "file plan .": {"kind":"file_position","types":["object"]},
     "file plan actor": {"enum":["agent","human","widget"],"kind":"file_position","nullable":false,"required":true,"types":["string"]},
     "file plan approval": {"kind":"file_position","nullable":false,"required":true,"types":["object"]},
@@ -3839,6 +3839,7 @@
     "file plan intent<command=install>.force": {"kind":"file_position","nullable":false,"required":true,"types":["boolean"]},
     "file plan intent<command=install>.no_any_flavor": {"kind":"file_position","nullable":false,"required":true,"types":["boolean"]},
     "file plan intent<command=install>.no_deps": {"kind":"file_position","nullable":false,"required":true,"types":["boolean"]},
+    "file plan intent<command=install>.no_pin": {"kind":"file_position","nullable":false,"required":true,"types":["boolean"]},
     "file plan intent<command=install>.refresh": {"kind":"file_position","nullable":false,"required":true,"types":["boolean"]},
     "file plan intent<command=install>.refs": {"kind":"file_position","nullable":false,"required":true,"types":["array"]},
     "file plan intent<command=install>.refs[]": {"kind":"file_position","nullable":false,"types":["string"]},
@@ -4590,6 +4591,7 @@
     "input install --force": {"action":"set_true","arity_max":0,"arity_min":0,"default":"false","grammar":"flag","kind":"flag","required":false},
     "input install --no-any-flavor": {"action":"set_true","arity_max":0,"arity_min":0,"conflicts":["--any-flavor"],"default":"false","grammar":"flag","kind":"flag","required":false},
     "input install --no-deps": {"action":"set_true","arity_max":0,"arity_min":0,"default":"false","grammar":"flag","kind":"flag","required":false},
+    "input install --no-pin": {"action":"set_true","arity_max":0,"arity_min":0,"default":"false","grammar":"flag","kind":"flag","required":false},
     "input install --refresh": {"action":"set_true","arity_max":0,"arity_min":0,"default":"false","grammar":"flag","kind":"flag","required":false},
     "input install --reinstall": {"action":"set_true","arity_max":0,"arity_min":0,"default":"false","grammar":"flag","kind":"flag","required":false},
     "input install --strict": {"action":"set_true","arity_max":0,"arity_min":0,"default":"false","grammar":"flag","kind":"flag","required":false},

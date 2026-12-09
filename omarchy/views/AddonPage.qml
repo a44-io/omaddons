@@ -165,10 +165,15 @@ Item {
   }
 
   // `action.addon`, where it names one, is the page's name for a failure's words
-  // (omad-8c50i.85): Versions' install of one version takes a ref, not a name.
+  // (omad-8c50i.85): Versions' install of one version takes a ref, not a name. Its
+  // `pinAsk` (omad-8c50i.87): once that version is in, the panel asks whether to pin it,
+  // the page or not still there.
   function run(action) {
     if (!canChange || !action) return false
-    return frame.report(svc.run(action.template, action.slots, action.label, action.shown, undefined, undefined,
+    var service = svc
+    var ask = action.pinAsk || null
+    var done = ask ? function(ok, line, how) { if (ok && how === "ok") service.askPin(ask) } : undefined
+    return frame.report(svc.run(action.template, action.slots, action.label, action.shown, undefined, done,
       typeof action.addon === "string" ? action.addon : undefined))
   }
 

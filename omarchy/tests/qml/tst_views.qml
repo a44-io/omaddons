@@ -37,7 +37,7 @@ TestCase {
   }
 
   function listEnvelope(targets) {
-    return { "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "list", "exit_code": 0,
+    return { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "list", "exit_code": 0,
       "partial": false, "data": { "targets": targets }, "warnings": [], "commands": [] }
   }
 
@@ -181,6 +181,13 @@ TestCase {
         runAddons = runAddons.concat([addon === undefined ? null : addon])
         runDone = typeof done === "function" ? done : null
         return ""
+      }
+      // As Service.askPin (omad-8c50i.87): every question asked after a version's
+      // install, in order.
+      property var pinAsks: []
+      function askPin(ask) {
+        pinAsks = pinAsks.concat([ask])
+        return true
       }
       // As Service.runCliArgv: the classifier first, which takes a real array only (a
       // Repeater's `modelData` copy is none). Its `done` waits in `cliDone`.
@@ -1559,7 +1566,7 @@ TestCase {
         "message_chars": chars, "location": location, "attribution": { "method": "first_addon_frame", "confidence": "high" },
         "type": "error", "count": 2, "sessions": 1, "new": true, "stack": stack }
     }
-    return { "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "errors", "exit_code": 0,
+    return { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "errors", "exit_code": 0,
       "partial": false, "warnings": [],
       "commands": [{ "action": "install_buggrabber", "command": "omaddons install buggrabber -t era",
         "argv": ["omaddons", "install", "buggrabber", "-t", "era"], "destructive": false }],
@@ -2113,7 +2120,7 @@ TestCase {
         "new": true, "stack": [], "first_seen": firstSeen, "after_change": afterChange, "judgment": null }
     }
     var go = [{ "action": "rollback", "command": rollback.join(" "), "argv": rollback, "destructive": true }]
-    return { "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "errors", "exit_code": 0,
+    return { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "errors", "exit_code": 0,
       "partial": false, "warnings": [], "commands": go,
       "data": { "targets": [
         { "target": { "id": "retail" }, "capture": "buggrabber", "coverage": "complete", "files": { "partial": 0 },
@@ -2686,6 +2693,22 @@ TestCase {
     keyClick(Qt.Key_Return)
     compare(json(svc.runs[2].slice(0, 2)), json(["install_version", { "target": "retail", "version": releases.releases[0].version, "ref": MODERN }]))
     compare(svc.runAddons[2], "BugGrabber", "one version's install names the page's addon too")
+    // The newest asks nothing after (omad-8c50i.87): nothing newer would come back.
+    compare(svc.runDone, null, "no question after the newest")
+    // An older one asks whether to pin it once it is in, and only then: not after a
+    // failure, a refusal or an install that changed nothing.
+    keyClick("j")
+    compare(view.cursor, page.page.versions.lines[1].index)
+    keyClick(Qt.Key_Return)
+    var older = releases.releases[1].version
+    compare(json(svc.runs[3].slice(0, 2)), json(["install_version", { "target": "retail", "version": older, "ref": MODERN }]))
+    verify(typeof svc.runDone === "function", "it hears how the install ended")
+    svc.runDone(false, "It failed", "failed")
+    svc.runDone(false, "", "cancelled")
+    svc.runDone(true, "Already there", "unchanged")
+    compare(svc.pinAsks.length, 0, "no question after a failure, a No or nothing changed")
+    svc.runDone(true, "Installed BugGrabber", "ok")
+    compare(json(svc.pinAsks), json([{ "target": "retail", "ref": MODERN, "version": older }]), "the question, once it is in")
     keyClick("v")
     keyClick("h")
     compare(view.pages.length, 0)
@@ -2701,7 +2724,7 @@ TestCase {
     keyClick("j")
     compare(search.chooserCursor, 2)
     keyClick(Qt.Key_Return)
-    compare(json(svc.runs[3]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
+    compare(json(svc.runs[4]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
     keyClick("i")
     keyClick("j")
     compare(content().chooserCursor, 0)
@@ -2713,7 +2736,7 @@ TestCase {
     searchBugGrabber("bug")
     keyClick("j")
     keyClick("i")
-    compare(json(svc.runs[4]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
+    compare(json(svc.runs[5]), json(["install", { "target": "wotlk", "ref": R152 }, "Install BugGrabber", []]))
   }
 
   // omad-8c50i.51: a page with no web page shows nothing at the back row's end, and its
@@ -3509,7 +3532,7 @@ TestCase {
       for (var key in extra) b[key] = extra[key]
       return b
     }
-    return { "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": "backup list", "exit_code": 0,
+    return { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "backup list", "exit_code": 0,
       "partial": false, "warnings": [], "commands": [],
       "data": { "targets": [
         { "target": { "id": "era" }, "auto": { "mode": "off", "capability": "supported", "last": null }, "bytes": 100, "free_bytes": 1073741824,
@@ -5209,7 +5232,7 @@ TestCase {
     var body = { "dry_run": true, "plan_id": planId, "plan_expires_at": "2100-01-02T00:00:00Z", "precondition": "pc1:" + "a".repeat(64),
       "approval": approval }
     for (var key in data) body[key] = data[key]
-    return JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION, "command": command, "exit_code": 0,
+    return JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": command, "exit_code": 0,
       "partial": false, "warnings": warnings || [], "data": body,
       "commands": [{ "action": "apply", "command": "omaddons apply " + planId, "argv": ["omaddons", "apply", planId], "destructive": destructive }] })
   }
@@ -5232,7 +5255,7 @@ TestCase {
     var service = realService.createObject(testCase, { "bellDebounceMs": 10, "localDeadlineMs": 2000 })
     verify(service !== null)
     made = made.concat([service])
-    var statusJson = JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    var statusJson = JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": "status", "exit_code": 0, "partial": false, "warnings": [], "commands": [],
       "data": { "targets": [{ "id": "retail", "running": false, "updates": { "available": 1 }, "issues": [] }],
         "summary": { "targets": 1, "running": [], "updates": { "available": 1, "targets": ["retail"] },
@@ -5242,7 +5265,7 @@ TestCase {
     launches("status")[0].process.finish(0, statusJson)
     tryCompare(service, "phase", "ok")
     // The catch-up checkpoint the first status queues (F8), done, and the refresh it rings.
-    launches("--auto")[0].process.finish(0, JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    launches("--auto")[0].process.finish(0, JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": "backup create", "exit_code": 0, "partial": false, "warnings": [], "commands": [], "data": { "targets": [] } }))
     launches("status")[1].process.finish(0, statusJson)
     var frame = make(service)
@@ -5385,7 +5408,7 @@ TestCase {
     verify(apply[0].command.indexOf("--dry-run") < 0)
     compare(launches("remove").length, 1, "the removal runs only through its plan")
     // Something changed since the preview: nothing is removed, and it previews again.
-    apply[0].process.finish(1, JSON.stringify({ "ok": false, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    apply[0].process.finish(1, JSON.stringify({ "ok": false, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": "apply", "exit_code": 1, "warnings": [], "commands": [],
       "error": { "code": "plan_stale", "message": "plan " + planId + " is no longer what its preview showed", "fix": "omaddons remove Baz -t retail --dry-run",
         "fix_argv": ["omaddons", "remove", "Baz", "-t", "retail", "--dry-run"], "alternatives": [], "retryable": false, "details": { "changed": ["Baz"] } } }))
@@ -5451,7 +5474,7 @@ TestCase {
   // The running check answers: the lane starts the next request, and one place is free.
   function freeOnePlace(service) {
     var checks = launches("outdated")
-    checks[checks.length - 1].process.finish(0, JSON.stringify({ "ok": true, "schema_version": "1.2", "tool_version": Versions.TOOL_VERSION,
+    checks[checks.length - 1].process.finish(0, JSON.stringify({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
       "command": "outdated", "exit_code": 0, "partial": false, "warnings": [], "commands": [],
       "data": { "checked_at": "2100-01-01T00:00:00Z", "targets": [], "summary": {} } }))
     compare(service.queues.network.length, Model.NETWORK_QUEUE_MAX - 1)
