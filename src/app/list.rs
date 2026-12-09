@@ -15,6 +15,7 @@ use serde::Serialize;
 use super::backup::FoldersFrom;
 use super::drift::DriftSummary;
 use super::remembered::Remembered;
+use super::status::left_alone;
 use super::world::World;
 use crate::backup::settings::{Held, Owners, sv_file_name};
 use crate::backup::{self, AddonsFile};
@@ -29,6 +30,7 @@ use crate::model::{
     TargetKey, VersionConfidence,
 };
 use crate::output::{Outcome, Style, table, trace};
+use crate::resolve::catalog::FolderRefs;
 use crate::resolve::updates::{AutoClock, StatusKind, UpdateStatus};
 use crate::rules::{ClientVersion, Family, RulesTable};
 use crate::sources::SourceId;
@@ -224,6 +226,10 @@ pub struct ListCounts {
     pub protected: u32,
     pub linked: u32,
     pub invalid: u32,
+    /// The `unmanaged` folders the player leaves alone (`omaddons ignore`, omad-take-
+    /// over-follow-ups-hh9z7.2): every folder of an addon one of whose folders the
+    /// client's `ignore` list names. Counted in `unmanaged` too.
+    pub ignored: u32,
 }
 
 /// A folder and what its TOC says.
@@ -242,6 +248,11 @@ pub struct FolderInfo {
     /// Omitted when no other client's record claims the folder.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub owned_on: Vec<OwnedOn>,
+    /// Under `--unmanaged`: the player leaves this folder's addon alone, so a take-over
+    /// never offers it (`ListCounts::ignored`). Omitted elsewhere (`-v`'s TOCs of
+    /// managed folders).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignored: Option<bool>,
 }
 
 /// The TOC-load verdict, flattened.
@@ -319,6 +330,8 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
     let mut targets = Vec::new();
     // `-v` alone reads and writes the backup settings cache, as `backup list -v` does.
     let mut held = verbose.then(|| Held::load(&world.paths));
+    // The catalog's folder index, once a client leaves an addon alone.
+    let mut folder_refs: Option<FolderRefs> = None;
     for d in world.select_many(ctx)? {
         let record = match d.target.key {
             Some(key) => {
@@ -351,6 +364,15 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
                 .map(|r| &r.status);
             latest_of(status, &a.r#ref, &clock)
         };
+        // The folders left alone, grouped as `status` groups them; nothing read while the
+        // client's list names none.
+        let ignored = world.config.ignored(&d.target.id, d.target.key.as_ref());
+        let alone = if ignored.is_empty() {
+            BTreeSet::new()
+        } else {
+            let refs = folder_refs.get_or_insert_with(|| FolderRefs::load(&world.paths).0);
+            left_alone(&inv, &d.target, record.as_ref(), refs, &ignored)
+        };
         let mut listed = list_target(
             d,
             record
@@ -359,6 +381,7 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
                 .unwrap_or_default(),
             &latest,
             &inv,
+            &alone,
             args,
             verbose,
             &world.table,
@@ -408,12 +431,15 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
     })
 }
 
-/// Assembles one target from its record's addons and its inventory.
+/// Assembles one target from its record's addons and its inventory; `alone` holds the
+/// keys of the unmanaged folders the player leaves alone.
+#[allow(clippy::too_many_arguments)]
 fn list_target(
     d: &DiscoveredTarget,
     addons: Vec<&AddonRecord>,
     latest: &dyn Fn(&AddonRecord) -> Latest,
     inv: &Inventory,
+    alone: &BTreeSet<String>,
     args: ListArgs,
     verbose: bool,
     table: &RulesTable,
@@ -479,6 +505,7 @@ fn list_target(
             protected: inv.counts.protected,
             linked: inv.counts.linked,
             invalid: inv.counts.invalid,
+            ignored: u32::try_from(alone.len()).unwrap_or(u32::MAX),
         },
         unmanaged: args.unmanaged.then(|| {
             of(&[
@@ -487,7 +514,10 @@ fn list_target(
                 FolderClass::Linked,
                 FolderClass::Invalid,
             ])
-            .map(info)
+            .map(|e| FolderInfo {
+                ignored: Some(alone.contains(&e.key)),
+                ..info(e)
+            })
             .collect()
         }),
         protected: args.protected.then(|| {
@@ -714,6 +744,7 @@ fn folder_info(e: &FolderEntry, family: Family, table: &RulesTable) -> FolderInf
         }),
         case_duplicate: e.case_duplicate,
         owned_on: e.owned_on.clone(),
+        ignored: None,
     }
 }
 
@@ -802,6 +833,11 @@ fn render_target(w: &mut dyn Write, style: &Style, t: &ListTarget) -> std::io::R
                         .map(|v| wire(&v))
                         .unwrap_or_else(|| wire(&f.class)),
                 };
+                let verdict = if f.ignored == Some(true) {
+                    format!("{verdict} · ignored")
+                } else {
+                    verdict
+                };
                 vec![
                     format!("  {}", f.folder),
                     f.title.clone().unwrap_or_default(),
@@ -843,6 +879,9 @@ fn render_target(w: &mut dyn Write, style: &Style, t: &ListTarget) -> std::io::R
     }
     if c.invalid > 0 {
         counts.push_str(&format!(" · {} invalid", c.invalid));
+    }
+    if c.ignored > 0 {
+        counts.push_str(&format!(" · {} ignored", c.ignored));
     }
     if t.addons_dir_missing {
         counts.push_str(" · no AddOns folder yet");

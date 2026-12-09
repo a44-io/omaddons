@@ -267,7 +267,7 @@ expression: digest
   "counts": {
     "actions": 29,
     "client_rules": 18,
-    "commands": 61,
+    "commands": 63,
     "env_vars": 15,
     "error_codes": 43,
     "families": 14,
@@ -360,6 +360,8 @@ expression: digest
     "config get",
     "config set",
     "config path",
+    "ignore",
+    "unignore",
     "auth github",
     "omarchy",
     "omarchy status",

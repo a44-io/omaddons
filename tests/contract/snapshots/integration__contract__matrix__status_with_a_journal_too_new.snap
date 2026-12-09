@@ -93,6 +93,7 @@ expression: s.stable(&status.envelope)
           "unmanaged": 0
         },
         "id": "classic",
+        "ignored": 0,
         "install_kind": "battlenet",
         "interface": 50504,
         "issues": [],
@@ -183,6 +184,7 @@ expression: s.stable(&status.envelope)
           "unmanaged": 0
         },
         "id": "retail",
+        "ignored": 0,
         "install_kind": "battlenet",
         "interface": 120105,
         "issues": [

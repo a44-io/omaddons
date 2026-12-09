@@ -27,6 +27,7 @@ pub mod help;
 pub mod help_extras;
 pub mod history;
 pub mod history_items;
+pub mod ignore;
 pub mod info;
 pub mod install;
 pub mod install_completions;
@@ -307,6 +308,9 @@ pub const COMMANDS: &[CommandEntry] = &[
     entry("config get", Setup, false, &[0, 1, 2], data_schema::<config::Done<config::GetData>>, Network::None),
     entry("config set", Setup, true, &[0, 1, 2, 4, 5], data_schema::<config::Done<config::SetData>>, Network::None),
     entry("config path", Setup, false, &[0, 1, 2], data_schema::<config::Done<config::PathData>>, Network::None),
+    // A standing choice in config.toml, not a change to addons: no plan, no undo.
+    entry("ignore", Setup, true, &[0, 1, 2, 3, 4, 5], data_schema::<ignore::IgnoreOutcome>, Network::None),
+    entry("unignore", Setup, true, &[0, 1, 2, 3, 4, 5], data_schema::<ignore::IgnoreOutcome>, Network::None),
     entry("auth github", Setup, true, &[0, 1, 2, 4, 5], data_schema::<auth::AuthOutcome>, Network::Optional),
     entry("omarchy", Setup, false, &[0, 1, 2], data_schema::<omarchy::StatusOutcome>, Network::None),
     entry("omarchy status", Setup, false, &[0, 1, 2], data_schema::<omarchy::StatusOutcome>, Network::None),
@@ -424,6 +428,8 @@ pub fn canonical_path(command: &Command) -> &'static str {
         Command::Skip(_) => "skip",
         Command::Unskip(_) => "unskip",
         Command::Adopt(_) => "adopt",
+        Command::Ignore(_) => "ignore",
+        Command::Unignore(_) => "unignore",
         Command::Sync(_) => "sync",
         Command::Copy(_) => "copy",
         Command::Remove(_) => "remove",
@@ -846,6 +852,8 @@ fn run_command(cli: &Cli, ctx: &Context, out: &Out<'_>) -> Exit {
         Some(Command::Info(args)) => out_logged(out, info::run(ctx, args)),
         Some(Command::Export(args)) => out_logged(out, export::run(ctx, args)),
         Some(Command::Adopt(args)) => out_storable(ctx, out, adopt::run(ctx, args)),
+        Some(Command::Ignore(args)) => out.emit(ignore::ignore(ctx, args)),
+        Some(Command::Unignore(args)) => out.emit(ignore::unignore(ctx, args)),
         Some(Command::Outdated(args)) => out_logged(out, outdated::run(ctx, args)),
         Some(Command::Search(args)) => out_logged(out, search::run(ctx, args)),
         Some(Command::NetLog(args)) => out.emit(net_log::run(ctx, args)),

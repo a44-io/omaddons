@@ -325,7 +325,7 @@ pub const NEVER: &[&str] = &[
     "Delete your files during a change. Removals go into undo snapshots or a quarantine, and only `backup prune`, `doctor gc --before --yes` and retention delete, by their documented rules.",
     "Write into `Interface/AddOns` outside a transaction, touch a `Blizzard_*` folder, or follow a symlinked folder.",
     "Write SavedVariables while the client runs, or parse or edit them, except reading BugGrabber's.",
-    "Rewrite `history.jsonl`, `config.toml` or `addons.toml` behind your back (`config set` and `export --write` edit them only when asked).",
+    "Rewrite `history.jsonl`, `config.toml` or `addons.toml` behind your back (`config set`, `ignore` and `export --write` edit them only when asked).",
     "Contact a host outside the allowlist, make a request under `--offline`, or send a credential anywhere but its own service.",
     "Run a shell, or interpret a string as a command: argv only.",
     "Prompt for input, or print ANSI under `--json`.",

@@ -246,7 +246,8 @@ pub(super) fn choose(
         Mode::Apply => {
             for work in works.iter_mut() {
                 for (g, gw) in work.groups.iter().enumerate() {
-                    if matches!(gw.group.tier, Tier::Exact | Tier::Identified) {
+                    // An addon the player leaves alone is adopted only by naming it.
+                    if matches!(gw.group.tier, Tier::Exact | Tier::Identified) && !gw.ignored {
                         work.acts.push(Act::Adopt {
                             group: g,
                             request: gw.group.primary.as_str().to_owned(),
@@ -381,7 +382,8 @@ fn choose_folder(
             (Some(g), _) => g,
             (None, Some(l)) => {
                 let (group, _) = work.leftovers.remove(l);
-                work.groups.push(GroupWork::new(group));
+                // Named, so adopted whether or not it is left alone.
+                work.groups.push(GroupWork::new(group, false));
                 work.groups.len() - 1
             }
             (None, None) => return fail(unknown(&name, &id)),
@@ -811,8 +813,8 @@ pub(super) fn commit(
             }
         }
         // What `--apply` leaves as it is: every group below `identified` (it adopts
-        // every other), then each leftover of an addon already managed here; by reason,
-        // then primary folder.
+        // every other), every one the player leaves alone, then each leftover of an
+        // addon already managed here; by reason, then primary folder.
         if apply_all {
             let mut stays: Vec<LeftUnmanaged> = groups
                 .iter()
@@ -821,7 +823,11 @@ pub(super) fn commit(
                     Some(LeftUnmanaged {
                         folders: gw.group.folders.clone(),
                         primary: gw.group.primary.clone(),
-                        reason: UnmanagedReason::of(gw.group.tier)?,
+                        reason: if gw.ignored {
+                            UnmanagedReason::Ignored
+                        } else {
+                            UnmanagedReason::of(gw.group.tier)?
+                        },
                     })
                 })
                 .chain(leftovers.iter().map(|(group, _)| LeftUnmanaged {

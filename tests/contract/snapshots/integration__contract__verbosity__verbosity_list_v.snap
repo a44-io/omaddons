@@ -14,6 +14,7 @@ expression: s.stable(&checked.envelope)
         "backed_up_folders": [],
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_classic_",
         "counts": {
+          "ignored": 0,
           "invalid": 0,
           "linked": 0,
           "managed": 0,
@@ -283,6 +284,7 @@ expression: s.stable(&checked.envelope)
         ],
         "client_dir": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_retail_",
         "counts": {
+          "ignored": 0,
           "invalid": 0,
           "linked": 0,
           "managed": 4,

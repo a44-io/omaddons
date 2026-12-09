@@ -384,7 +384,7 @@ pub const EXTRAS: &[Extras] = &[
                 "say where a folder comes from",
             ),
         ],
-        see_also: &["list", "install"],
+        see_also: &["list", "install", "ignore"],
     },
     Extras {
         path: "sync",
@@ -652,6 +652,25 @@ pub const EXTRAS: &[Extras] = &[
         path: "config path",
         examples: &[("omaddons config path", "where config.toml is")],
         see_also: &["config"],
+    },
+    Extras {
+        path: "ignore",
+        examples: &[
+            (
+                "omaddons ignore MyAddon -t retail",
+                "never offer to take over MyAddon, all its folders",
+            ),
+            ("omaddons ignore", "what each client leaves alone"),
+        ],
+        see_also: &["unignore", "adopt", "status"],
+    },
+    Extras {
+        path: "unignore",
+        examples: &[(
+            "omaddons unignore MyAddon -t retail",
+            "offer to take over MyAddon again",
+        )],
+        see_also: &["ignore", "adopt"],
     },
     Extras {
         path: "auth",

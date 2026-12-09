@@ -691,6 +691,7 @@ mod tests {
                 label: Some("mine".into()),
                 family: Some(family),
                 name: None,
+                ignore: Vec::new(),
             },
         );
         apply_target_overrides(&mut resolved, &config, &RulesTable::builtin());

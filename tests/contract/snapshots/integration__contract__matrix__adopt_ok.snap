@@ -54,6 +54,7 @@ expression: s.stable(&c.envelope)
             "version_confidence": "release"
           }
         ],
+        "left_unmanaged": [],
         "target": {
           "id": "retail",
           "key": null

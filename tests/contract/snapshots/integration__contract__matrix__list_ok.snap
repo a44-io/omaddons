@@ -12,6 +12,7 @@ expression: s.stable(&c.envelope)
         "addons_dir_missing": false,
         "addons_unreadable": false,
         "counts": {
+          "ignored": 0,
           "invalid": 0,
           "linked": 0,
           "managed": 0,
@@ -60,6 +61,7 @@ expression: s.stable(&c.envelope)
         "addons_dir_missing": false,
         "addons_unreadable": false,
         "counts": {
+          "ignored": 0,
           "invalid": 0,
           "linked": 0,
           "managed": 1,

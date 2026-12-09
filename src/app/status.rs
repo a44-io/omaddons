@@ -299,6 +299,11 @@ pub struct StatusTarget {
     /// identify as one ref. What a take-over promises, at least: `adopt`'s network
     /// lookups may identify more.
     pub adoptable_addons: usize,
+    /// Unmanaged folders the player leaves alone (`omaddons ignore`, omad-take-over-
+    /// follow-ups-hh9z7.2): every folder of an addon one of whose folders the client's
+    /// `ignore` list names. Never in `adoptable` or `adoptable_addons`; still in
+    /// `folders.unmanaged`.
+    pub ignored: usize,
     /// Addons installed as dependencies that nothing requires any more (from the
     /// record, `--cached` too). Reported and recommended, never removed by themselves.
     pub orphans: usize,
@@ -549,6 +554,10 @@ impl Outcome for StatusOutcome {
                 if t.adoptable_addons > 0 {
                     counts.push_str(" · ");
                     counts.push_str(&crate::output::count(t.adoptable_addons, "adoptable addon"));
+                }
+                // Folders left alone are said, so the count of unmanaged ones adds up.
+                if t.ignored > 0 {
+                    counts.push_str(&format!(" · {} ignored", t.ignored));
                 }
                 if t.orphans > 0 {
                     let n = t.orphans;
@@ -1057,7 +1066,14 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
                     FolderRefs::Builtin
                 }
             });
-            adoptable(&inv, t, record.as_ref().map(|l| &l.value), catalog)
+            let ignored = world.config.ignored(&t.id, t.key.as_ref());
+            adoptable(
+                &inv,
+                t,
+                record.as_ref().map(|l| &l.value),
+                catalog,
+                &ignored,
+            )
         } else {
             Adoptable::default()
         };
@@ -1207,6 +1223,7 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             drift,
             adoptable: adoptable.folders,
             adoptable_addons: adoptable.addons,
+            ignored: adoptable.ignored,
             orphans: orphan_names.len(),
             orphan_names,
             any_flavor_addons: record
@@ -1274,6 +1291,7 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
             drift: Vec::new(),
             adoptable: 0,
             adoptable_addons: 0,
+            ignored: 0,
             orphans: 0,
             orphan_names: Vec::new(),
             any_flavor_addons: any_flavor(&record),
@@ -1500,7 +1518,8 @@ pub(crate) fn adopt_hints(
             continue;
         }
         let catalog = catalog.get_or_insert_with(|| FolderRefs::load(&world.paths).0);
-        if adoptable(&inv, &d.target, record, catalog).folders > 0 {
+        let ignored = world.config.ignored(&d.target.id, d.target.key.as_ref());
+        if adoptable(&inv, &d.target, record, catalog, &ignored).folders > 0 {
             hints.push(adopt_hint(&d.target.id));
         }
     }
@@ -1514,26 +1533,92 @@ pub(crate) struct Adoptable {
     pub folders: usize,
     /// The addons they make: one per ref they are adopted as.
     pub addons: usize,
+    /// The unmanaged folders the player leaves alone: every folder of an addon one of
+    /// whose folders `[targets.<id>] ignore` names (omad-take-over-follow-ups-hh9z7.2).
+    pub ignored: usize,
 }
 
 /// The unmanaged folders of `inv` that `adopt --apply` would take over, as far as is
-/// known offline: those a catalog entry not installed here names, and those adoption's
-/// own [`identify`] calls `identified` from their TOCs alone (a Tukui id, an
-/// `X-Website` naming a source, a WoWInterface id) as an addon not installed here
-/// (omad-3oru). A managed addon's leftovers never count. No network and no source list:
-/// a folder only the WoWInterface index or the Tukui list knows is not counted. The TOCs
-/// are read for the unmanaged folders alone, also at [`Depth::Classes`].
-///
-/// The addons are counted as `adopt` groups the folders (omad-8c50i.8): a catalog-named
-/// folder goes to the entry covering most of the target's named folders, as `identify`'s
-/// catalog round settles it, ties to the lowest ref; a folder no catalog entry names goes
-/// to its TOC group's ref; each distinct ref is one addon.
+/// known offline ([`unmanaged_groups`]), but for the addons the player leaves alone:
+/// any of whose folders `ignored` holds, by key. Those are counted apart, whole.
 pub(crate) fn adoptable(
     inv: &Inventory,
     target: &Target,
     record: Option<&TargetRecord>,
     catalog: &FolderRefs,
+    ignored: &BTreeSet<String>,
 ) -> Adoptable {
+    let mut out = Adoptable::default();
+    for group in unmanaged_groups(inv, target, record, catalog) {
+        if group.left_alone(ignored) {
+            out.ignored += group.folders.len();
+        } else if group.r#ref.is_some() {
+            out.folders += group.folders.len();
+            out.addons += 1;
+        }
+    }
+    out
+}
+
+/// The keys of the unmanaged folders a target leaves alone: every folder of each
+/// [`unmanaged_groups`] addon one of whose folders `ignored` names. Empty, and nothing
+/// read, when it names none.
+pub(crate) fn left_alone(
+    inv: &Inventory,
+    target: &Target,
+    record: Option<&TargetRecord>,
+    catalog: &FolderRefs,
+    ignored: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    if ignored.is_empty() || inv.counts.unmanaged == 0 {
+        return BTreeSet::new();
+    }
+    unmanaged_groups(inv, target, record, catalog)
+        .into_iter()
+        .filter(|g| g.left_alone(ignored))
+        .flat_map(|g| g.folders.into_keys())
+        .collect()
+}
+
+/// An addon a take-over would make of a target's unmanaged folders, as far as is known
+/// offline ([`unmanaged_groups`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnmanagedGroup {
+    /// Its folders by key, each as its AddOns folder spells it.
+    pub folders: BTreeMap<String, String>,
+    /// The ref `adopt --apply` would adopt it as; `None` when nothing identifies it
+    /// offline, and `adopt --apply` leaves it.
+    pub r#ref: Option<Ref>,
+}
+
+impl UnmanagedGroup {
+    /// Whether the player leaves it alone: `ignored` names one of its folders.
+    pub(crate) fn left_alone(&self, ignored: &BTreeSet<String>) -> bool {
+        self.folders.keys().any(|k| ignored.contains(k))
+    }
+}
+
+/// Every unmanaged folder of `inv` in the addon a take-over would make of it, as far as
+/// is known offline: those a catalog entry not installed here names, and those
+/// adoption's own [`identify`] calls `identified` from their TOCs alone (a Tukui id, an
+/// `X-Website` naming a source, a WoWInterface id) as an addon not installed here
+/// (omad-3oru), with the ref `adopt --apply` would adopt them as. A managed addon's
+/// leftovers never have one. No network and no source list: a folder only the
+/// WoWInterface index or the Tukui list knows is not identified. The TOCs are read for
+/// the unmanaged folders alone, also at [`Depth::Classes`].
+///
+/// They are grouped as `adopt` groups them (omad-8c50i.8): a catalog-named folder goes
+/// to the entry covering most of the target's named folders, as `identify`'s catalog
+/// round settles it, ties to the lowest ref; a folder no catalog entry names goes to its
+/// TOC group's ref; each distinct ref is one addon. A folder nothing identifies stays in
+/// the group `identify` puts it in by its TOC (`MyAddon` with `MyAddon_Options`), else
+/// alone (omad-take-over-follow-ups-hh9z7.2).
+pub(crate) fn unmanaged_groups(
+    inv: &Inventory,
+    target: &Target,
+    record: Option<&TargetRecord>,
+    catalog: &FolderRefs,
+) -> Vec<UnmanagedGroup> {
     let installed = |r: &Ref| {
         record.is_some_and(|rec| {
             rec.addons
@@ -1586,6 +1671,8 @@ pub(crate) fn adoptable(
         })
         .filter(|c| c.toc.is_some())
         .collect();
+    // The TOC groups nothing identifies, by key.
+    let mut unidentified: Vec<Vec<String>> = Vec::new();
     if !candidates.is_empty() {
         let lookups = AdoptLookups {
             family: target.family,
@@ -1608,13 +1695,61 @@ pub(crate) fn adoptable(
                         .entry(f.key().to_owned())
                         .or_insert_with(|| r.clone());
                 }
+            } else {
+                unidentified.push(group.folders.iter().map(|f| f.key().to_owned()).collect());
             }
         }
     }
-    Adoptable {
-        folders: adopted.len(),
-        addons: adopted.values().collect::<BTreeSet<_>>().len(),
+    let names: BTreeMap<&str, &str> = inv
+        .folders
+        .iter()
+        .filter(|e| e.class == FolderClass::Unmanaged)
+        .map(|e| (e.key.as_str(), e.name.as_str()))
+        .collect();
+    let spelled = |key: &str| {
+        (
+            key.to_owned(),
+            names
+                .get(key)
+                .map_or_else(|| key.to_owned(), |n| (*n).to_owned()),
+        )
+    };
+    let mut by_ref: BTreeMap<&Ref, BTreeMap<String, String>> = BTreeMap::new();
+    for (key, r) in &adopted {
+        let (key, name) = spelled(key);
+        by_ref.entry(r).or_default().insert(key, name);
     }
+    let mut placed: BTreeSet<&str> = adopted.keys().map(String::as_str).collect();
+    let mut out: Vec<UnmanagedGroup> = by_ref
+        .into_iter()
+        .map(|(r, folders)| UnmanagedGroup {
+            folders,
+            r#ref: Some(r.clone()),
+        })
+        .collect();
+    for keys in &unidentified {
+        let folders: BTreeMap<String, String> = keys
+            .iter()
+            .filter(|k| placed.insert(k.as_str()))
+            .map(|k| spelled(k.as_str()))
+            .collect();
+        if !folders.is_empty() {
+            out.push(UnmanagedGroup {
+                folders,
+                r#ref: None,
+            });
+        }
+    }
+    // A folder with no TOC to group it by, or one of a case pair: alone.
+    for &key in names.keys() {
+        if placed.insert(key) {
+            out.push(UnmanagedGroup {
+                folders: BTreeMap::from([spelled(key)]),
+                r#ref: None,
+            });
+        }
+    }
+    out
 }
 
 /// Every target at a glance, from the targets, the machine's own issues and the
@@ -2002,9 +2137,10 @@ fn recommendations(
         commands.push(CommandHint::new(Action::RemoveOrphans, argv));
     }
     commands.extend(fixes);
+    // Only folders the player has not left alone: the look is for deciding about them.
     for t in targets
         .iter()
-        .filter(|t| t.folders.unmanaged > 0 && t.adoptable == 0)
+        .filter(|t| t.folders.unmanaged as usize > t.ignored && t.adoptable == 0)
     {
         commands.push(CommandHint::new(
             Action::ListUnmanaged,
@@ -2182,6 +2318,7 @@ pub(crate) fn test_target(
         drift: Vec::new(),
         adoptable: 0,
         adoptable_addons: 0,
+        ignored: 0,
         orphans: 0,
         orphan_names: Vec::new(),
         any_flavor_addons: Vec::new(),
@@ -2461,6 +2598,24 @@ mod tests {
         );
         let (commands, first) = recommendations(&[target("retail", 0, &[], 0)], false, false);
         assert!(commands.is_empty() && first.is_none());
+    }
+
+    /// omad-take-over-follow-ups-hh9z7.2: folders left alone earn no take-over and no
+    /// look: `adoptable` never counts them, and `list_unmanaged` waits for an unmanaged
+    /// folder that is not left alone.
+    #[test]
+    fn folders_left_alone_earn_no_take_over_and_no_look() {
+        let mut retail = target("retail", 0, &[], 3);
+        retail.ignored = 3;
+        let (commands, _) = recommendations(&[retail.clone()], false, false);
+        assert!(commands.is_empty(), "{:?}", actions(&commands));
+        retail.folders.unmanaged = 4;
+        let (commands, _) = recommendations(&[retail.clone()], false, false);
+        assert_eq!(actions(&commands), ["list_unmanaged"]);
+        retail.adoptable = 1;
+        retail.adoptable_addons = 1;
+        let (commands, _) = recommendations(&[retail], false, false);
+        assert_eq!(actions(&commands), ["adopt"]);
     }
 
     #[test]

@@ -318,18 +318,7 @@ pub fn set(ctx: &Context, key: &str, raw_value: &str) -> Result<Done<SetData>> {
         ));
     }
     let path = paths.config_file();
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        // ubs:ignore — an io::ErrorKind, not a secret
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(err) => {
-            return Err(Error::io(
-                &path,
-                &err,
-                Suggestion::text(format!("check {}", path.display())),
-            ));
-        }
-    };
+    let text = read_text(&path)?;
     // What the file says about itself (an unknown key) stands whether or not the value
     // is accepted; a file that does not parse is set_value's error.
     if let Ok((_, warnings)) = Config::parse(&text, &path) {
@@ -342,15 +331,7 @@ pub fn set(ctx: &Context, key: &str, raw_value: &str) -> Result<Done<SetData>> {
     let value = lookup(&after, key).map_or(serde_json::Value::Null, json);
     let changed = updated != text;
     if changed && !ctx.dry_run {
-        let scopes = fence::table(&paths, &[], None)?;
-        let mut s = WriteSession::untracked(Writer::Config, &scopes, "config.toml");
-        ensure_dir_all(&mut s, paths.config_dir())?;
-        let op = Op::WriteFile {
-            content: Content::Bytes(updated.as_bytes()),
-            mode: Some(0o644),
-        };
-        mutate(&mut s, &path, op)?;
-        super::record_setting(ctx, &mut s, &paths, crate::model::TxKind::Config, None);
+        write_text(ctx, &paths, &updated, None)?;
     }
     drop(guard);
     Ok(Done {
@@ -372,6 +353,42 @@ pub fn set(ctx: &Context, key: &str, raw_value: &str) -> Result<Done<SetData>> {
             writeln!(w, "{verb} {} = {}", data.name, data.value)
         },
     })
+}
+
+/// config.toml's text as it is on disk, empty when there is no file.
+pub(super) fn read_text(path: &std::path::Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        // ubs:ignore — an io::ErrorKind, not a secret
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(err) => Err(Error::io(
+            path,
+            &err,
+            Suggestion::text(format!("check {}", path.display())),
+        )),
+    }
+}
+
+/// Writes `updated` as config.toml, through src/fsx/, under the global lock the caller
+/// holds, and records the settings change (about `target`, when it is one client's) in
+/// history: `config set`'s write, and `ignore`'s and `unignore`'s. `updated` is a text
+/// [`set_value`] made, so the whole file has been validated.
+pub(super) fn write_text(
+    ctx: &Context,
+    paths: &Paths,
+    updated: &str,
+    target: Option<crate::model::TargetKey>,
+) -> Result<()> {
+    let scopes = fence::table(paths, &[], None)?;
+    let mut s = WriteSession::untracked(Writer::Config, &scopes, "config.toml");
+    ensure_dir_all(&mut s, paths.config_dir())?;
+    let op = Op::WriteFile {
+        content: Content::Bytes(updated.as_bytes()),
+        mode: Some(0o644),
+    };
+    mutate(&mut s, &paths.config_file(), op)?;
+    super::record_setting(ctx, &mut s, paths, crate::model::TxKind::Config, target);
+    Ok(())
 }
 
 /// `config path`: never loads the file.

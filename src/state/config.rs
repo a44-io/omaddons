@@ -10,7 +10,7 @@
 //! never live here: a credential is an environment variable name, a file path or an
 //! argv run without a shell, resolved only when used and never printed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use crate::limits::{
     BACKUP_AUTO_KEEP_DAYS_MAX, CREDENTIAL_COMMAND_TIMEOUT, CREDENTIAL_KILL_GRACE,
     CREDENTIAL_OUTPUT_MAX_BYTES, EffectiveLimits,
 };
-use crate::model::Channel;
+use crate::model::{Channel, FolderName, TargetKey};
 use crate::rules::{ClientRulesOverride, Family, RulesOverrides, RulesTable};
 
 // ---------------------------------------------------------------------------------------
@@ -194,6 +194,34 @@ pub struct TargetOverride {
     /// The name `status` and `targets` show (`display_name`), overriding the rule; an
     /// empty one restores it.
     pub name: Option<String>,
+    /// Unmanaged folders the player leaves alone (`omaddons ignore`, omad-take-over-
+    /// follow-ups-hh9z7.2): a take-over never offers the addon any of them belongs to.
+    /// Matched ignoring ASCII case; an entry whose folder is gone does nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignore: Vec<FolderName>,
+}
+
+impl Config {
+    /// The `[targets.<id or key>]` table a client's overrides come from, by its id first,
+    /// as every per-target override is found: its name in the file, and the table.
+    pub fn target_override(
+        &self,
+        id: &str,
+        key: Option<&TargetKey>,
+    ) -> Option<(&str, &TargetOverride)> {
+        let key = key.map(ToString::to_string);
+        self.targets
+            .get_key_value(id)
+            .or_else(|| key.and_then(|k| self.targets.get_key_value(k.as_str())))
+            .map(|(name, o)| (name.as_str(), o))
+    }
+
+    /// The folders a client leaves alone (`[targets.<id or key>] ignore`), by key.
+    pub fn ignored(&self, id: &str, key: Option<&TargetKey>) -> BTreeSet<String> {
+        self.target_override(id, key)
+            .map(|(_, o)| o.ignore.iter().map(|f| f.key().to_owned()).collect())
+            .unwrap_or_default()
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -218,6 +246,8 @@ pub enum KeyKind {
     Family,
     /// A field of a client-rules row.
     RulesField,
+    /// AddOns folder names.
+    FolderList,
 }
 
 impl KeyKind {
@@ -239,6 +269,7 @@ impl KeyKind {
             Self::Credential => "credential",
             Self::Family => "family",
             Self::RulesField => "rules_field",
+            Self::FolderList => "folder_list",
         }
     }
 
@@ -261,6 +292,7 @@ impl KeyKind {
             }
             Self::Family => "a family name such as mainline, forever or wrath-legacy",
             Self::RulesField => "a value of the client-rules field's type",
+            Self::FolderList => "a TOML array of AddOns folder names, e.g. '[\"MyAddon\"]'",
         }
     }
 }
@@ -386,6 +418,11 @@ pub const KEYS: &[KeySpec] = &[
         "targets.*.family",
         KeyKind::Family,
         "A target's family, overriding detection",
+    ),
+    spec(
+        "targets.*.ignore",
+        KeyKind::FolderList,
+        "Unmanaged folders a take-over never offers on a target (omaddons ignore)",
     ),
     spec(
         "client_rules.*.*",
@@ -1628,6 +1665,7 @@ mod tests {
             KeyKind::Credential,
             KeyKind::Family,
             KeyKind::RulesField,
+            KeyKind::FolderList,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for kind in all {
@@ -2373,6 +2411,70 @@ max = 11_599
             spec_for("targets.main.alt.label"),
             None,
             "an unquoted dotted id is four segments"
+        );
+    }
+
+    /// omad-take-over-follow-ups-hh9z7.2: a client's `ignore` list is folder names, found
+    /// by the client's id first, else its key, and matched ignoring case; a value that
+    /// cannot be a folder is the file's error at its line and column, and `config set`
+    /// refuses it.
+    #[test]
+    fn a_targets_ignore_list_is_folder_names_matched_ignoring_case() {
+        let path = Path::new("/c/omaddons/config.toml");
+        let key = TargetKey::new();
+        let text = format!(
+            "[targets.retail]\nignore = [\"MyAddon\", \"myaddon_options\"]\n\n[targets.{key}]\nignore = [\"ByKey\"]\nlabel = \"k\"\n"
+        );
+        let (config, warnings) = Config::parse(&text, path).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // By id first; the key's table answers only when no id table does.
+        assert_eq!(
+            config.ignored("retail", Some(&key)),
+            BTreeSet::from(["myaddon".to_owned(), "myaddon_options".to_owned()])
+        );
+        assert_eq!(
+            config.ignored("renamed", Some(&key)),
+            BTreeSet::from(["bykey".to_owned()])
+        );
+        assert_eq!(config.ignored("classic", None), BTreeSet::new());
+        assert_eq!(
+            config
+                .target_override("renamed", Some(&key))
+                .map(|(name, _)| name),
+            Some(key.to_string().as_str())
+        );
+        assert_eq!(
+            spec_for("targets.retail.ignore").map(|s| s.kind),
+            Some(KeyKind::FolderList)
+        );
+
+        let err =
+            Config::parse("[targets.retail]\nignore = [\"Fine\", \"a/b\"]\n", path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::StateCorrupt);
+        assert_eq!(err.details["line"], 2, "{}", err.message);
+        assert!(
+            err.details["column"].as_u64().is_some_and(|c| c > 1),
+            "{}",
+            err.message
+        );
+        let err = set_value("", path, "targets.retail.ignore", "[\"a/b\"]").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Usage, "{}", err.message);
+
+        let set = set_value(
+            "# mine\n",
+            path,
+            "targets.retail.ignore",
+            "[\"MyAddon\", \"MyAddon_Options\"]",
+        )
+        .unwrap();
+        assert!(set.starts_with("# mine\n"), "{set}");
+        assert_eq!(
+            Config::parse(&set, path)
+                .unwrap()
+                .0
+                .ignored("retail", None)
+                .len(),
+            2
         );
     }
 

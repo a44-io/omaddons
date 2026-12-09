@@ -185,6 +185,18 @@ expression: envelope
         "name": "config"
       },
       {
+        "about": "Stop offering to take over an addon",
+        "aliases": [],
+        "group": "setup",
+        "name": "ignore"
+      },
+      {
+        "about": "Offer to take over an addon again",
+        "aliases": [],
+        "group": "setup",
+        "name": "unignore"
+      },
+      {
         "about": "Store, check or clear the opt-in GitHub token",
         "aliases": [],
         "group": "setup",

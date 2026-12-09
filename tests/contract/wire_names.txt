@@ -60,6 +60,7 @@ command errors exits=0,1,2,3,4,6 dictionary=general mutates=false binds=false st
 command export exits=0,1,2,3,4,5 dictionary=general mutates=true binds=false stores_plan=false network=none
 command help exits=0,1,2 dictionary=general mutates=false binds=false stores_plan=false network=none
 command history aliases=log exits=0,1,2,3,4 dictionary=general mutates=false binds=false stores_plan=false network=none
+command ignore exits=0,1,2,3,4,5 dictionary=general mutates=true binds=false stores_plan=false network=none
 command info aliases=show exits=0,1,2,3,4 dictionary=general mutates=false binds=false stores_plan=false network=optional
 command install aliases=add exits=0,1,2,3,4,5,6 dictionary=general mutates=true binds=true stores_plan=true network=optional
 command install-completions exits=0,1,2,3,4,5 dictionary=general mutates=true binds=false stores_plan=false network=none
@@ -90,6 +91,7 @@ command targets exits=0,1,2,4 dictionary=general mutates=false binds=false store
 command targets rename exits=0,1,2,3,4,5 dictionary=general mutates=true binds=false stores_plan=false network=none
 command targets rm exits=0,1,2,3,4,5 dictionary=general mutates=true binds=true stores_plan=false network=none
 command undo aliases=revert,rollback exits=0,1,2,3,4,5 dictionary=general mutates=true binds=true stores_plan=true network=none
+command unignore exits=0,1,2,3,4,5 dictionary=general mutates=true binds=false stores_plan=false network=none
 command unpin exits=0,1,2,3,4,5 dictionary=general mutates=true binds=true stores_plan=true network=optional
 command unskip exits=0,1,2,3,4,5 dictionary=general mutates=true binds=true stores_plan=true network=optional
 command update aliases=upgrade exits=0,1,2,3,4,5,6 dictionary=general mutates=true binds=true stores_plan=true network=optional
@@ -116,6 +118,7 @@ config running_policy running_policy
 config sources.*.credential credential
 config sources.*.enabled bool
 config targets.*.family family
+config targets.*.ignore folder_list
 config targets.*.label text
 config targets.*.name text
 config update_min_age_hours hours
@@ -335,7 +338,7 @@ enum adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,r
 enum adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].reload_required none,reload,restart
 enum adopt data<untagged=sources_skipped,targets,verify>.sources_skipped[].reason disabled,no_index,offline,rate_limited
 enum adopt data<untagged=sources_skipped,targets,verify>.sources_skipped[].source curseforge,git,github,local,tukui,url,wago,wowace,wowi
@@ -345,6 +348,7 @@ enum adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].reas
 enum adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].strength catalog,cf_only,corroborated,name_only,toc_id
 enum adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].tier cf_only,exact,guess,identified,unknown
 enum adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].version_confidence release,toc
+enum adopt data<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command="backup prune">.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command="backup prune">.approved.selection[].channel alpha,beta,stable
 enum apply data<applied.command="backup prune">.approved.selection[].op adopt,edit,install,prune,remove,restore,undo,update
@@ -393,7 +397,7 @@ enum apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_exp
 enum apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].reload_required none,reload,restart
 enum apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.sources_skipped[].reason disabled,no_index,offline,rate_limited
 enum apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.sources_skipped[].source curseforge,git,github,local,tukui,url,wago,wowace,wowi
@@ -403,6 +407,7 @@ enum apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,v
 enum apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].groups[].strength catalog,cf_only,corroborated,name_only,toc_id
 enum apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].groups[].tier cf_only,exact,guess,identified,unknown
 enum apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].groups[].version_confidence release,toc
+enum apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=copy>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=copy>.approved.selection[].channel alpha,beta,stable
 enum apply data<applied.command=copy>.approved.selection[].op adopt,edit,install,prune,remove,restore,undo,update
@@ -422,7 +427,7 @@ enum apply data<applied.command=copy>.result.targets[].items[].skip_reason addon
 enum apply data<applied.command=copy>.result.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=copy>.result.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=copy>.result.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=copy>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=copy>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=copy>.result.targets[].reload_required none,reload,restart
 enum apply data<applied.command=install>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=install>.approved.selection[].channel alpha,beta,stable
@@ -464,7 +469,7 @@ enum apply data<applied.command=pin>.result.targets[].items[].skip_reason addons
 enum apply data<applied.command=pin>.result.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=pin>.result.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=pin>.result.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=pin>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=pin>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=pin>.result.targets[].reload_required none,reload,restart
 enum apply data<applied.command=remove>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=remove>.approved.selection[].channel alpha,beta,stable
@@ -498,7 +503,7 @@ enum apply data<applied.command=skip>.result.targets[].items[].skip_reason addon
 enum apply data<applied.command=skip>.result.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=skip>.result.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=skip>.result.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=skip>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=skip>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=skip>.result.targets[].reload_required none,reload,restart
 enum apply data<applied.command=sync>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=sync>.approved.selection[].channel alpha,beta,stable
@@ -519,7 +524,7 @@ enum apply data<applied.command=sync>.result.targets[].items[].skip_reason addon
 enum apply data<applied.command=sync>.result.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=sync>.result.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=sync>.result.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=sync>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=sync>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=sync>.result.targets[].reload_required none,reload,restart
 enum apply data<applied.command=undo>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=undo>.approved.selection[].channel alpha,beta,stable
@@ -560,7 +565,7 @@ enum apply data<applied.command=unpin>.result.targets[].items[].skip_reason addo
 enum apply data<applied.command=unpin>.result.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=unpin>.result.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=unpin>.result.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=unpin>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=unpin>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=unpin>.result.targets[].reload_required none,reload,restart
 enum apply data<applied.command=unskip>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=unskip>.approved.selection[].channel alpha,beta,stable
@@ -581,7 +586,7 @@ enum apply data<applied.command=unskip>.result.targets[].items[].skip_reason add
 enum apply data<applied.command=unskip>.result.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=unskip>.result.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=unskip>.result.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=unskip>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=unskip>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=unskip>.result.targets[].reload_required none,reload,restart
 enum apply data<applied.command=update>.approved.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum apply data<applied.command=update>.approved.selection[].channel alpha,beta,stable
@@ -602,7 +607,7 @@ enum apply data<applied.command=update>.result.targets[].items[].skip_reason add
 enum apply data<applied.command=update>.result.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum apply data<applied.command=update>.result.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum apply data<applied.command=update>.result.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum apply data<applied.command=update>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum apply data<applied.command=update>.result.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum apply data<applied.command=update>.result.targets[].reload_required none,reload,restart
 enum auth github data.source config,env,file,none
 enum backup create data.targets[].backup.actor agent,human,widget
@@ -709,7 +714,7 @@ enum copy data.targets[].items[].skip_reason addons_shared,ahead,already_install
 enum copy data.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum copy data.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum copy data.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum copy data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum copy data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum copy data.targets[].reload_required none,reload,restart
 enum desired family.cata-legacy.addon[].channel alpha,beta,stable
 enum desired family.cata.addon[].channel alpha,beta,stable
@@ -1221,7 +1226,7 @@ enum pin data.targets[].items[].skip_reason addons_shared,ahead,already_installe
 enum pin data.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum pin data.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum pin data.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum pin data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum pin data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum pin data.targets[].reload_required none,reload,restart
 enum plans show data.approval.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum plans show data.approval.selection[].channel alpha,beta,stable
@@ -1258,7 +1263,7 @@ enum skip data.targets[].items[].skip_reason addons_shared,ahead,already_install
 enum skip data.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum skip data.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum skip data.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum skip data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum skip data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum skip data.targets[].reload_required none,reload,restart
 enum status data.github.source config,env,file,none
 enum status data.issues[].severity P0,P1,P2,P3
@@ -1298,7 +1303,7 @@ enum sync data.targets[].items[].skip_reason addons_shared,ahead,already_install
 enum sync data.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum sync data.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum sync data.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum sync data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum sync data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum sync data.targets[].reload_required none,reload,restart
 enum targets add data.targets[].family cata,cata-legacy,forever,mainline,mists,mists-legacy,tbc,tbc-legacy,titan,unknown,vanilla,vanilla-legacy,wrath,wrath-legacy
 enum targets add data.targets[].install_kind battlenet,custom
@@ -1335,7 +1340,7 @@ enum unpin data.targets[].items[].skip_reason addons_shared,ahead,already_instal
 enum unpin data.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum unpin data.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum unpin data.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum unpin data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum unpin data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum unpin data.targets[].reload_required none,reload,restart
 enum unskip data.approval.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum unskip data.approval.selection[].channel alpha,beta,stable
@@ -1350,7 +1355,7 @@ enum unskip data.targets[].items[].skip_reason addons_shared,ahead,already_insta
 enum unskip data.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum unskip data.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum unskip data.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum unskip data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum unskip data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum unskip data.targets[].reload_required none,reload,restart
 enum update data.approval.reasons[] channel_changed,dependency_added,destructive,downgrade,folders_removed,force,local_changes_replaced,reinstall,source_changed,while_running
 enum update data.approval.selection[].channel alpha,beta,stable
@@ -1365,7 +1370,7 @@ enum update data.targets[].items[].skip_reason addons_shared,ahead,already_insta
 enum update data.targets[].items[].status adopted,edited,failed,installed,pinned,removed,skip_cleared,skip_marked,skipped,unchanged,unpinned,updated
 enum update data.targets[].items[].unresolved[].reason limit_reached,managed_folder_missing,no_source,not_requested,not_shipped,out_of_date,several_catalog_entries,unknown_condition,wowi_abandoned,wowi_ambiguous
 enum update data.targets[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
-enum update data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,unknown
+enum update data.targets[].left_unmanaged[].reason already_managed,cf_only,guess,ignored,unknown
 enum update data.targets[].reload_required none,reload,restart
 enum version data<untagged=commands,discovery,exit_codes,global_flags,name,usage,version>.commands[].group change,look,setup
 env CI
@@ -4020,6 +4025,7 @@ input history --by string default= arity=1..1
 input history --limit integer default= arity=1..1
 input history --run string default= arity=1..1
 input history --since string default= arity=1..1
+input ignore @1 <FOLDER> string default= arity=1.. repeat
 input info --changelog flag default=false arity=0..0
 input info --limit integer default= arity=1..1 requires=--releases
 input info --refresh flag default=false arity=0..0
@@ -4106,6 +4112,7 @@ input undo --last-by enum(agent|human|widget) default= arity=1..1 conflicts=--ru
 input undo --run string default= arity=1..1 conflicts=--last-by,@1
 input undo --saved-variables enum(auto|keep|restore) default= arity=1..1
 input undo @1 <TX> string default= arity=1..1 conflicts=--last-by,--run
+input unignore @1 <FOLDER> string default= arity=1.. repeat required
 input unpin @1 <ADDON> string default= arity=1..1 required
 input unskip --release string default= arity=1..1 conflicts=--tx,--version
 input unskip --revision integer default= arity=1..1 requires=--release
@@ -4363,6 +4370,8 @@ output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].target.mode.shared_with array!
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].target.mode.shared_with[] string
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].tx string?!
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].unignored array?
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].unignored[] string
 output adopt data<untagged=sources_skipped,targets,verify> variant
 output adopt data<untagged=sources_skipped,targets,verify>.sources_skipped array!
 output adopt data<untagged=sources_skipped,targets,verify>.sources_skipped[] object
@@ -4395,6 +4404,12 @@ output adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].un
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].unloaded_folders[] string
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].version string!
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].groups[].version_confidence string!
+output adopt data<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged array!
+output adopt data<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[] object
+output adopt data<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].folders array!
+output adopt data<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].folders[] string
+output adopt data<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].primary string!
+output adopt data<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].reason string!
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].target object!
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].target.id string!
 output adopt data<untagged=sources_skipped,targets,verify>.targets[].target.key string?!
@@ -4832,6 +4847,8 @@ output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_e
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].target.mode.shared_with array!
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].target.mode.shared_with[] string
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].tx string?!
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].unignored array?
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].unignored[] string
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify> variant
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.sources_skipped array!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.sources_skipped[] object
@@ -4864,6 +4881,12 @@ output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].groups[].unloaded_folders[] string
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].groups[].version string!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].groups[].version_confidence string!
+output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged array!
+output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[] object
+output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].folders array!
+output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].folders[] string
+output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].primary string!
+output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].left_unmanaged[].reason string!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].target object!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].target.id string!
 output apply data<applied.command=adopt>.result<untagged=sources_skipped,targets,verify>.targets[].target.key string?!
@@ -5071,6 +5094,8 @@ output apply data<applied.command=copy>.result.targets[].target.mode.name string
 output apply data<applied.command=copy>.result.targets[].target.mode.shared_with array!
 output apply data<applied.command=copy>.result.targets[].target.mode.shared_with[] string
 output apply data<applied.command=copy>.result.targets[].tx string?!
+output apply data<applied.command=copy>.result.targets[].unignored array?
+output apply data<applied.command=copy>.result.targets[].unignored[] string
 output apply data<applied.command=install> variant
 output apply data<applied.command=install>.applied object!
 output apply data<applied.command=install>.applied.display_argv array!
@@ -5425,6 +5450,8 @@ output apply data<applied.command=pin>.result.targets[].target.mode.name string!
 output apply data<applied.command=pin>.result.targets[].target.mode.shared_with array!
 output apply data<applied.command=pin>.result.targets[].target.mode.shared_with[] string
 output apply data<applied.command=pin>.result.targets[].tx string?!
+output apply data<applied.command=pin>.result.targets[].unignored array?
+output apply data<applied.command=pin>.result.targets[].unignored[] string
 output apply data<applied.command=remove> variant
 output apply data<applied.command=remove>.applied object!
 output apply data<applied.command=remove>.applied.display_argv array!
@@ -5722,6 +5749,8 @@ output apply data<applied.command=skip>.result.targets[].target.mode.name string
 output apply data<applied.command=skip>.result.targets[].target.mode.shared_with array!
 output apply data<applied.command=skip>.result.targets[].target.mode.shared_with[] string
 output apply data<applied.command=skip>.result.targets[].tx string?!
+output apply data<applied.command=skip>.result.targets[].unignored array?
+output apply data<applied.command=skip>.result.targets[].unignored[] string
 output apply data<applied.command=sync> variant
 output apply data<applied.command=sync>.applied object!
 output apply data<applied.command=sync>.applied.display_argv array!
@@ -5916,6 +5945,8 @@ output apply data<applied.command=sync>.result.targets[].target.mode.name string
 output apply data<applied.command=sync>.result.targets[].target.mode.shared_with array!
 output apply data<applied.command=sync>.result.targets[].target.mode.shared_with[] string
 output apply data<applied.command=sync>.result.targets[].tx string?!
+output apply data<applied.command=sync>.result.targets[].unignored array?
+output apply data<applied.command=sync>.result.targets[].unignored[] string
 output apply data<applied.command=undo> variant
 output apply data<applied.command=undo>.applied object!
 output apply data<applied.command=undo>.applied.display_argv array!
@@ -6282,6 +6313,8 @@ output apply data<applied.command=unpin>.result.targets[].target.mode.name strin
 output apply data<applied.command=unpin>.result.targets[].target.mode.shared_with array!
 output apply data<applied.command=unpin>.result.targets[].target.mode.shared_with[] string
 output apply data<applied.command=unpin>.result.targets[].tx string?!
+output apply data<applied.command=unpin>.result.targets[].unignored array?
+output apply data<applied.command=unpin>.result.targets[].unignored[] string
 output apply data<applied.command=unskip> variant
 output apply data<applied.command=unskip>.applied object!
 output apply data<applied.command=unskip>.applied.display_argv array!
@@ -6476,6 +6509,8 @@ output apply data<applied.command=unskip>.result.targets[].target.mode.name stri
 output apply data<applied.command=unskip>.result.targets[].target.mode.shared_with array!
 output apply data<applied.command=unskip>.result.targets[].target.mode.shared_with[] string
 output apply data<applied.command=unskip>.result.targets[].tx string?!
+output apply data<applied.command=unskip>.result.targets[].unignored array?
+output apply data<applied.command=unskip>.result.targets[].unignored[] string
 output apply data<applied.command=update> variant
 output apply data<applied.command=update>.applied object!
 output apply data<applied.command=update>.applied.display_argv array!
@@ -6670,6 +6705,8 @@ output apply data<applied.command=update>.result.targets[].target.mode.name stri
 output apply data<applied.command=update>.result.targets[].target.mode.shared_with array!
 output apply data<applied.command=update>.result.targets[].target.mode.shared_with[] string
 output apply data<applied.command=update>.result.targets[].tx string?!
+output apply data<applied.command=update>.result.targets[].unignored array?
+output apply data<applied.command=update>.result.targets[].unignored[] string
 output auth github data object
 output auth github data.configured boolean!
 output auth github data.dry_run boolean!
@@ -7450,6 +7487,8 @@ output copy data.targets[].target.mode.name string!
 output copy data.targets[].target.mode.shared_with array!
 output copy data.targets[].target.mode.shared_with[] string
 output copy data.targets[].tx string?!
+output copy data.targets[].unignored array?
+output copy data.targets[].unignored[] string
 output doctor data object
 output doctor data.doctor_contract_version string!
 output doctor data.findings array!
@@ -9049,6 +9088,34 @@ output history data.entries[].targets[].id string!
 output history data.entries[].targets[].key string!
 output history data.entries[].tx string!
 output history data.truncated boolean!
+output ignore data object
+output ignore data.dry_run boolean!
+output ignore data.targets array!
+output ignore data.targets[] object
+output ignore data.targets[].added array!
+output ignore data.targets[].added[] object
+output ignore data.targets[].added[].folder string!
+output ignore data.targets[].added[].named string!
+output ignore data.targets[].entries array!
+output ignore data.targets[].entries[] object
+output ignore data.targets[].entries[].folder string!
+output ignore data.targets[].entries[].present boolean!
+output ignore data.targets[].removed array!
+output ignore data.targets[].removed[] object
+output ignore data.targets[].removed[].folder string!
+output ignore data.targets[].removed[].named string!
+output ignore data.targets[].target object!
+output ignore data.targets[].target.id string!
+output ignore data.targets[].target.key string?!
+output ignore data.targets[].target.mode object?
+output ignore data.targets[].target.mode.id string!
+output ignore data.targets[].target.mode.name string!
+output ignore data.targets[].target.mode.shared_with array!
+output ignore data.targets[].target.mode.shared_with[] string
+output ignore data.targets[].unchanged array!
+output ignore data.targets[].unchanged[] object
+output ignore data.targets[].unchanged[].folder string!
+output ignore data.targets[].unchanged[].named string!
 output info data object
 output info data.about object?!
 output info data.about.author string?!
@@ -9349,6 +9416,7 @@ output list data.targets[].addons[].folder_tocs[] object
 output list data.targets[].addons[].folder_tocs[].case_duplicate boolean!
 output list data.targets[].addons[].folder_tocs[].class string!
 output list data.targets[].addons[].folder_tocs[].folder string!
+output list data.targets[].addons[].folder_tocs[].ignored boolean?
 output list data.targets[].addons[].folder_tocs[].interface integer?! minimum=0
 output list data.targets[].addons[].folder_tocs[].owned_on array
 output list data.targets[].addons[].folder_tocs[].owned_on[] object
@@ -9403,6 +9471,7 @@ output list data.targets[].backed_up_folders array?
 output list data.targets[].backed_up_folders[] string
 output list data.targets[].client_dir string?
 output list data.targets[].counts object!
+output list data.targets[].counts.ignored integer! minimum=0
 output list data.targets[].counts.invalid integer! minimum=0
 output list data.targets[].counts.linked integer! minimum=0
 output list data.targets[].counts.managed integer! minimum=0
@@ -9422,6 +9491,7 @@ output list data.targets[].unmanaged[] object
 output list data.targets[].unmanaged[].case_duplicate boolean!
 output list data.targets[].unmanaged[].class string!
 output list data.targets[].unmanaged[].folder string!
+output list data.targets[].unmanaged[].ignored boolean?
 output list data.targets[].unmanaged[].interface integer?! minimum=0
 output list data.targets[].unmanaged[].owned_on array
 output list data.targets[].unmanaged[].owned_on[] object
@@ -9791,6 +9861,8 @@ output pin data.targets[].target.mode.name string!
 output pin data.targets[].target.mode.shared_with array!
 output pin data.targets[].target.mode.shared_with[] string
 output pin data.targets[].tx string?!
+output pin data.targets[].unignored array?
+output pin data.targets[].unignored[] string
 output plans show data object
 output plans show data.approval object?!
 output plans show data.approval.reasons array!
@@ -10118,6 +10190,8 @@ output skip data.targets[].target.mode.name string!
 output skip data.targets[].target.mode.shared_with array!
 output skip data.targets[].target.mode.shared_with[] string
 output skip data.targets[].tx string?!
+output skip data.targets[].unignored array?
+output skip data.targets[].unignored[] string
 output status data object
 output status data.cached boolean!
 output status data.github object!
@@ -10275,6 +10349,7 @@ output status data.targets[].folders.protected integer! minimum=0
 output status data.targets[].folders.shared integer! minimum=0
 output status data.targets[].folders.unmanaged integer! minimum=0
 output status data.targets[].id string!
+output status data.targets[].ignored integer! minimum=0
 output status data.targets[].install_kind string!
 output status data.targets[].install_root string?
 output status data.targets[].interface integer! minimum=0
@@ -10482,6 +10557,8 @@ output sync data.targets[].target.mode.name string!
 output sync data.targets[].target.mode.shared_with array!
 output sync data.targets[].target.mode.shared_with[] string
 output sync data.targets[].tx string?!
+output sync data.targets[].unignored array?
+output sync data.targets[].unignored[] string
 output targets add data object
 output targets add data.changed boolean!
 output targets add data.dry_run boolean!
@@ -10706,6 +10783,34 @@ output undo data.transactions[].target.id string!
 output undo data.transactions[].target.key string!
 output undo data.transactions[].tx string?!
 output undo data.tx string?!
+output unignore data object
+output unignore data.dry_run boolean!
+output unignore data.targets array!
+output unignore data.targets[] object
+output unignore data.targets[].added array!
+output unignore data.targets[].added[] object
+output unignore data.targets[].added[].folder string!
+output unignore data.targets[].added[].named string!
+output unignore data.targets[].entries array!
+output unignore data.targets[].entries[] object
+output unignore data.targets[].entries[].folder string!
+output unignore data.targets[].entries[].present boolean!
+output unignore data.targets[].removed array!
+output unignore data.targets[].removed[] object
+output unignore data.targets[].removed[].folder string!
+output unignore data.targets[].removed[].named string!
+output unignore data.targets[].target object!
+output unignore data.targets[].target.id string!
+output unignore data.targets[].target.key string?!
+output unignore data.targets[].target.mode object?
+output unignore data.targets[].target.mode.id string!
+output unignore data.targets[].target.mode.name string!
+output unignore data.targets[].target.mode.shared_with array!
+output unignore data.targets[].target.mode.shared_with[] string
+output unignore data.targets[].unchanged array!
+output unignore data.targets[].unchanged[] object
+output unignore data.targets[].unchanged[].folder string!
+output unignore data.targets[].unchanged[].named string!
 output unpin data object
 output unpin data.approval object?!
 output unpin data.approval.reasons array!
@@ -10856,6 +10961,8 @@ output unpin data.targets[].target.mode.name string!
 output unpin data.targets[].target.mode.shared_with array!
 output unpin data.targets[].target.mode.shared_with[] string
 output unpin data.targets[].tx string?!
+output unpin data.targets[].unignored array?
+output unpin data.targets[].unignored[] string
 output unskip data object
 output unskip data.approval object?!
 output unskip data.approval.reasons array!
@@ -11006,6 +11113,8 @@ output unskip data.targets[].target.mode.name string!
 output unskip data.targets[].target.mode.shared_with array!
 output unskip data.targets[].target.mode.shared_with[] string
 output unskip data.targets[].tx string?!
+output unskip data.targets[].unignored array?
+output unskip data.targets[].unignored[] string
 output update data object
 output update data.approval object?!
 output update data.approval.reasons array!
@@ -11156,6 +11265,8 @@ output update data.targets[].target.mode.name string!
 output update data.targets[].target.mode.shared_with array!
 output update data.targets[].target.mode.shared_with[] string
 output update data.targets[].tx string?!
+output update data.targets[].unignored array?
+output update data.targets[].unignored[] string
 output version data object
 output version data<untagged=about,args,command,flags,usage> variant
 output version data<untagged=about,args,command,flags,usage>.about string!

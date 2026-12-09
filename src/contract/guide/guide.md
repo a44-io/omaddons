@@ -54,13 +54,14 @@ Refs: a catalog name, `gh:Owner/Repo` or `Owner/Repo`, `wowi:<id>`, `tukui:<slug
 ## The safety model
 
 - **Transactions.** Each change to a client is one journaled transaction, and a crash leaves each client wholly old or wholly new. Bare `omaddons undo` reverts the newest run, `--last-by agent` the newest run by an agent, `undo <tx>` one transaction and `undo --run <run>` one run, SavedVariables included. An undo is a change too: running the same undo again puts the change back. Settings commands, `errors dismiss` and every `backup` command but `restore` are never undone.
-- **Running clients.** While a modern or 3.3.5a client runs, the default policy lets an update that keeps the loaded TOC land (`data.reload_required: "reload"`: the user types `/reload`) and refuses what the game would notice, such as removing a loaded addon, with `game_running`; other private-server clients refuse every change. `--while-running` lifts those refusals; add it only when the user asks. SavedVariables are never written while the client runs, whatever the flags.
+- **Running clients.** While a modern or 3.3.5a client runs, the default policy lets an update that keeps the loaded TOC land (`data.reload_required: "reload"`: the user types `/reload`) and refuses what the game would notice, such as removing a loaded addon, with `game_running`; other private-server clients refuse every change. `--while-running` lifts those refusals; add it only when the user asks.
 - **Previews bind.** `omaddons apply <plan_id>` runs exactly the stored preview, and `--if-match <data.precondition>` binds a typed run the same way. If anything changed since, the run refuses with `plan_stale`, never retryable here: `details.changed` names what moved, or `details.reason` says why the plan cannot apply (`expired`, `binary_changed`, `input_missing`, `already_applied`), and `fix_argv` previews again. A plan lives 24 hours; once it is gone from the cache, `apply` answers `plan_not_found`.
 - **Per client.** On each client a bound run commits exactly the approved operations or none of them. A run over several clients is one transaction per client and can end partial: `data.outcomes[]` gives each client's `status` (`committed`, `unchanged`, `stale` or `failed`) with its `tx` or `error_code`. No run over several clients is atomic.
 - **Lost output.** `plans show` changes nothing. Its `state` is `pending`, `completed`, `partial`, `expired` or `unknown`, and `evidence.targets` lists each client that committed, with its `tx`. A second `apply` of an applied plan refuses with `already_applied`.
 - **The doctor.** `omaddons doctor` changes nothing outside its own run record. `doctor fix` keeps what its repairs overwrite or set aside. Before them, it may finish interrupted changes and prune undo snapshots that retention has already given up. Those prunes cannot be undone: the dry run lists them (`prunes_planned`), and its bound command is then `destructive: true`, so confirm first. An undo reverts a repair only while nothing the repair touched has changed since; otherwise it refuses with `undo_conflict` before moving anything.
-- **Two kinds of run.** History's `run` (one invocation, a ULID) is reverted with `undo --run <run>`. A doctor run (a directory named by its UTC time and a ULID) is reverted with `doctor undo <doctor_run>`, which is the fix `undo --run` gives a doctor run.
+- **Two kinds of run.** History's `run` (one invocation, a ULID) is reverted with `undo --run <run>`. A doctor run (a directory named by its UTC time and a ULID) is reverted with `doctor undo <doctor_run>`.
 - **Skipped releases.** `omaddons skip <name>` marks the release waiting now, and undoing an update marks the release it took away: `update` and `outdated` pass over a marked release and resume at the next one, and the mark stays on the record. Never clear a mark (`unskip`) unless the user asks or the envelope's `commands` suggests it, and then clear only the mark it names (its `--release`, `--version` or `--tx`, as the suggestion gives it).
+- **Left alone.** `ignore <folder>` stops take-overs offering an addon; `unignore` offers it again. Run `ignore` only when the user asks: it is their choice, never a way to quiet a suggestion.
 
 ## Things omaddons will NEVER do
 
@@ -136,7 +137,7 @@ omaddons sync addons.toml --locked --json
 
 ## Errors you will meet
 
-omaddons has {{error_code_count}} error codes and {{warning_code_count}} warning codes. `retryable: true` means the same command may succeed if run again, as for `locked` (another omaddons is committing) or `rate_limited` after `details.reset_at`. `game_running` means the game must exit first; when its `fix_argv` adds `--while-running`, run it only if the user asks. The ones agents meet most:
+omaddons has {{error_code_count}} error codes and {{warning_code_count}} warning codes. `retryable: true` means the same command may succeed if run again, as for `locked` (another omaddons is committing) or `rate_limited` after `details.reset_at`. The ones agents meet most:
 
 {{errors_common}}
 
@@ -171,6 +172,6 @@ Every command path; `mutates` changes something, and `stores plan` keeps its pre
 
 ## Where to look next
 
-- `omaddons capabilities --json`, `omaddons robot-docs schema <command>`, `omaddons robot-docs errors` and `omaddons help <command>`: every command, flag, code, limit, JSON Schema and error `details`.
+- The three commands named at the top, and `omaddons help <command>`: every command, flag, code, limit, JSON Schema and error `details`.
 - `omaddons robot-docs install-skill` installs this guide as a skill (`--dir` for another agent's skill folder).
 - README, for people.

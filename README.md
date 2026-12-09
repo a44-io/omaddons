@@ -589,7 +589,7 @@ Plain `status` writes one file, the discovery cache, when its scan finds a clien
 - **`display_name`**, **`running`** (from `/proc`, and `null` with `running_unknown` when unreadable).
 - **`updates`**, with pending counts (`available`, `pinned`, `skipped`, `blocked`, `failed`, `unchecked`, `too_new`) remembered from earlier `outdated`, `update` and `install` runs, and `stale` when the oldest check is older than `check_interval_hours`.
 - **`drift`**, each managed addon whose files changed on disk (`modified`), whose folder is gone (`missing`) or that has no file index. Drift is never stored.
-- **`adoptable`**, **`orphans`** and **`any_flavor_addons`** are unmanaged folders `adopt --apply` would take over, dependencies nothing requires any more, and addons installed under `--any-flavor`. **`adoptable_addons`** counts the addons those folders make, grouped as `adopt` groups them: a catalog entry's folders are one addon. Both are known offline, so `adopt` may find more by asking its sources. The human line counts addons ("· 3 adoptable addons"), as the widget's Take over does, never the folders.
+- **`adoptable`**, **`orphans`** and **`any_flavor_addons`** are unmanaged folders `adopt --apply` would take over, dependencies nothing requires any more, and addons installed under `--any-flavor`. **`adoptable_addons`** counts the addons those folders make, grouped as `adopt` groups them: a catalog entry's folders are one addon. Both are known offline, so `adopt` may find more by asking its sources. The human line counts addons ("· 3 adoptable addons"), as the widget's Take over does, never the folders. **`ignored`** counts the unmanaged folders of addons you [leave alone](#ignore-folder-and-unignore-folder): never in `adoptable` or `adoptable_addons`, still in `folders.unmanaged`, said on the human line ("· 2 ignored"), and never behind a take-over or `list --unmanaged` hint.
 - **`errors`**, its Lua errors in [`errors`](#errors)' units, with `top_addons` and each one's `after_change` link. `--cached` opens no BugGrabber file and recounts the last `errors` run (`stale` or `unchecked` when it cannot).
 - **`backups`** and **`undo_snapshots`**, its `WTF/` protection from the backup inventory, and what [retention](#retention) counts for it. A backups folder that is there and cannot be listed makes `backups.unreadable` `true`. The other fields then keep what the last listing knew, no backup is recommended, one warning about the client carries the `io` error and its fix, and `partial` is `true` (see [`backup list`](#backup-list)). `backups.wtf` says whether there is a `WTF/` to back up: `absent` for a client that was never started (a backup of it fails `not_found`, `backup create` without `-t` leaves it out, and the human line says "no WTF/ yet (never started)"), `present`, or `unreadable` for one that is there and cannot be looked into (a backup of it fails `io`).
 
@@ -1049,6 +1049,24 @@ Each client's unmanaged folders are grouped into addons. The evidence, strongest
 - **Refusals** per folder: `not_found` (identified by nothing, so pass `--ref`), `source_disabled` (CurseForge or Wago only), `ref_ambiguous` (a guess with rivals), `ownership_conflict` (a managed addon's leftover, or `shared` with another client), `protected_folder` (`Blizzard_*`), `unmanaged_folder` (a symlink or not an addon folder).
 - **Bound to a preview.** Folders are hashed before the lock and checked again under it. One whose content changed is `plan_stale`.
 - **A client that cannot be read.** In the report, a client whose `Interface/AddOns` is there and cannot be read is that client's failure, never the run's, as [`status`](#status) reports it: its entry has `addons_unreadable: true` and lists nothing, one warning about it carries the `io` error and its fix, and `partial` is `true`. Adopting changes records, so `--apply`, folder names and `--ref` over a selection holding such a client are refused with that `io` error before anything is adopted. The report then offers `omaddons adopt --apply -t <id>` for each client it can adopt on.
+- **Addons left alone.** An addon with a folder on the client's [`ignore`](#ignore-folder-and-unignore-folder) list is never in the report's `groups` or its `adopt --apply` hint. The report lists it in the client's `left_unmanaged` with the reason `ignored`, and `--apply` leaves it, listed the same way. Naming one of its folders still adopts it. Once it is adopted, its entries leave the list, and the client's `unignored` names them. An `undo` of that adopt restores the records but never config.toml, so the addon is offered again.
+
+### `ignore [FOLDER]...` and `unignore <FOLDER>...`
+
+Leave an addon you installed by hand alone for good: one that another tool manages, or one you are developing. Take-overs never offer it again, from `status`, `adopt`, agents and the widget alike.
+
+```bash
+omaddons ignore MyAddon -t retail     # never offer to take over MyAddon, with all its folders
+omaddons ignore                       # what each client leaves alone; "(not there)" marks a folder gone
+omaddons unignore MyAddon -t retail   # offer it again
+```
+
+- **The unit is the addon.** One folder named records every unmanaged folder of the addon a take-over would make of it, grouped offline as `status` groups them: a catalog entry's folders, else the folders their TOCs identify as one addon, else the folder's TOC group. An addon with any folder on the list is left alone whole, including a folder that joins it later, such as a new module. `unignore` removes every entry of the named folder's addon.
+- **Where it lives.** Each client has its own list in config.toml, `[targets.<id or key>] ignore = ["MyAddon", "MyAddon_Options"]`, matched ignoring case. It is written as `config set` writes, keeping the file's comments and order, and you may edit it by hand. An entry whose folder is gone does nothing and stays until `unignore` removes it.
+- **What it changes.** [`status`](#status) leaves those folders out of `adoptable` and `adoptable_addons`, counts them in a per-client `ignored` (and still in `folders.unmanaged`), and gives no take-over hint for them. `adopt` reports them as left alone (above). `list` counts them in `ignored`, and under `--unmanaged` each folder carries `ignored: true` or `false`. `install` over such a folder is refused with `unmanaged_folder`, as before.
+- **The client.** `-t` names it. Without `-t`, it is the one client whose AddOns holds the folder (for `unignore`, also the one whose list names it). On several clients the folder is `target_ambiguous`.
+- **Refused, recording nothing:** a managed folder or one another client sharing the AddOns directory manages (`ownership_conflict`; [`pin`](#pin-addon-and-unpin-addon) holds a managed addon's version), a symlink, a folder that is not an addon or one of several differing only in case (`unmanaged_folder`), a `Blizzard_*` folder (`protected_folder`), a folder not there (`not_found`), and a name that cannot be a folder (`usage`). With several folders named, one refused records none.
+- **No transaction and no undo.** `unignore` is the way back. `--json` gives, for each client, the folders `added`, `removed` or `unchanged`, each with the folder `named` that brought it in, and the list's `entries`, each with `present`. `--dry-run` writes nothing.
 
 ### `targets`
 
@@ -2031,6 +2049,7 @@ label = "my 3.3.5a server"
 | `sources.<id>.enabled` | `true` | `false` turns a source off (`github`, `git`, `url`, `local`, `wowi`, `tukui`, `wowace`), so its refs fail with `source_disabled` and make no request |
 | `sources.github.credential` | none | Where the GitHub token comes from: `{ env = "…" }`, `{ file = "…" }` or `{ command = [...] }` |
 | `targets.<id or key>.label`, `.family`, `.name` | none | [Per-target overrides](#per-target-overrides) |
+| `targets.<id or key>.ignore` | `[]` | Unmanaged folders whose addons take-overs never offer ([`ignore`](#ignore-folder-and-unignore-folder) writes it) |
 | `client_rules.<row>.<field>`, `rules.*` | built in | [Rules overrides](#rules-overrides-advanced) |
 
 ### Per-target overrides
@@ -2039,6 +2058,7 @@ label = "my 3.3.5a server"
 [targets.retail]
 label = "main"               # shown in status and targets
 name = "My main"             # display_name in status and targets (the widget shows it)
+ignore = ["MyAddon", "MyAddon_Options"]   # addons take-overs never offer (omaddons ignore)
 
 [targets.mystery]
 family = "wrath-legacy"      # a misdetected or unreadable client: re-picks its load rules
@@ -2468,7 +2488,7 @@ It is built alongside [Omarchy](https://omarchy.org), the Arch-based desktop tha
 
 ### Will it touch the addons I already have?
 
-No. Folders it did not install are reported as unmanaged and left alone. Replacing one requires `--force`, and even that is undoable for as long as the snapshot is kept (at least 24 hours). `adopt` brings existing addons under management as they are, without touching their files.
+No. Folders it did not install are reported as unmanaged and left alone. Replacing one requires `--force`, and even that is undoable for as long as the snapshot is kept (at least 24 hours). `adopt` brings existing addons under management as they are, without touching their files. An addon you want omaddons never to offer to take over, because another tool manages it or you are developing it, goes on the client's list with [`omaddons ignore`](#ignore-folder-and-unignore-folder).
 
 ### Is it safe to use while WoW is running?
 

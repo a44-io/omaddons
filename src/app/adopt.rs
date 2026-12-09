@@ -28,9 +28,9 @@ use serde::Serialize;
 use self::apply::{Act, Mode};
 use super::engine::Engine;
 use super::intent::{self, Preview, Storable, StorableArgs, TargetScope};
-use super::outcome::{TargetRef, TargetsData};
+use super::outcome::{ItemStatus, TargetRef, TargetsData};
 use super::resolve_args::aimed_at_option;
-use super::status::modes_or_family;
+use super::status::{left_alone, modes_or_family};
 use super::world::World;
 use crate::cli::Context;
 use crate::contract::actions::Action;
@@ -48,6 +48,7 @@ use crate::resolve::adopt::{
     TukuiProject, WowiProject, identify, normalise,
 };
 use crate::resolve::cache::{Fetched, Freshness, Origin, ReleaseCache};
+use crate::resolve::catalog::FolderRefs;
 use crate::resolve::select::select;
 use crate::sources::wowi::index::{IndexPolicy, WowiIndex};
 use crate::sources::{SourceId, SourceSkipReason, SourceSkipped, Wanted};
@@ -121,8 +122,13 @@ pub struct AdoptTarget {
     pub addons_unreadable: bool,
     /// Unmanaged entries in its AddOns folder.
     pub unmanaged: u32,
-    /// By tier (`exact` first), name, then primary folder.
+    /// By tier (`exact` first), name, then primary folder. Never an addon the player
+    /// leaves alone.
     pub groups: Vec<AdoptGroup>,
+    /// The addons the player leaves alone here (`omaddons ignore`, omad-take-over-
+    /// follow-ups-hh9z7.2), reason `ignored`, by primary folder: `--apply` never adopts
+    /// them, and naming one of their folders does.
+    pub left_unmanaged: Vec<LeftUnmanaged>,
     /// Folders that cannot be adopted here, by name.
     pub failed: Vec<FailedFolder>,
 }
@@ -227,6 +233,10 @@ pub enum UnmanagedReason {
     /// Its source's ref is already recorded on the target: a leftover of a managed
     /// addon.
     AlreadyManaged,
+    /// The player leaves it alone: the target's `ignore` list names one of its folders
+    /// (`omaddons ignore`, omad-take-over-follow-ups-hh9z7.2). Adopted only by naming
+    /// one of them.
+    Ignored,
 }
 
 impl UnmanagedReason {
@@ -311,6 +321,18 @@ impl Outcome for AdoptOutcome {
             AdoptData::Report(report) => self.render_report(w, report),
             AdoptData::Adopted(data) => {
                 super::outcome::render(w, "adopt", data, &[])?;
+                for t in &data.targets {
+                    if let Some(dropped) = t.unignored.as_ref().filter(|d| !d.is_empty()) {
+                        let names: Vec<&str> = dropped.iter().map(FolderName::as_str).collect();
+                        let verb = if data.dry_run { "would leave" } else { "left" };
+                        writeln!(
+                            w,
+                            "{}: {verb} the ignore list, now managed: {}",
+                            t.target.id,
+                            names.join(", ")
+                        )?;
+                    }
+                }
                 intent::render_plan_line(w, data.plan_id.as_ref(), data.plan_expires_at.as_ref())
             }
         }
@@ -353,6 +375,19 @@ impl AdoptOutcome {
                     tier_text(g.tier),
                     g.version,
                     group_note(g)
+                )?;
+            }
+            // Said, so the unmanaged count adds up, and so is the way back.
+            for l in &t.left_unmanaged {
+                let folders = if l.folders.len() > 1 {
+                    format!(" ({} folders)", l.folders.len())
+                } else {
+                    String::new()
+                };
+                writeln!(
+                    w,
+                    "  {}{folders}  ignored; omaddons unignore {} -t {} offers it again",
+                    l.primary, l.primary, t.target.id
                 )?;
             }
             for f in &t.failed {
@@ -526,10 +561,14 @@ struct GroupWork {
     index_error: Option<Error>,
     /// The command adopts it (so it is the one checked).
     chosen: bool,
+    /// The player leaves it alone (`omaddons ignore`, omad-take-over-follow-ups-
+    /// hh9z7.2): one of its folders is, or is in an addon with one that is. Only a named
+    /// folder adopts it; the report and `--apply` leave it, unchecked.
+    ignored: bool,
 }
 
 impl GroupWork {
-    fn new(group: Group) -> Self {
+    fn new(group: Group, ignored: bool) -> Self {
         Self {
             reason: (group.tier == Tier::Identified).then_some(AdoptReason::NotVerified),
             group,
@@ -538,6 +577,7 @@ impl GroupWork {
             indexes: BTreeMap::new(),
             index_error: None,
             chosen: false,
+            ignored,
         }
     }
 }
@@ -638,6 +678,9 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
 
     // Identification, per target.
     let mut works: Vec<TargetWork<'_>> = Vec::new();
+    // The catalog's folder index for grouping folders left alone, made once a target
+    // leaves one alone.
+    let mut folder_refs: Option<FolderRefs> = None;
     // The report's clients whose `Interface/AddOns` could not be read, by id.
     let mut unreadable: BTreeSet<String> = BTreeSet::new();
     for d in &targets {
@@ -690,6 +733,15 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
             failed: Vec::new(),
             acts: Vec::new(),
         };
+        // The folders the player leaves alone, grouped offline as `status` counts them,
+        // so that whatever this run's lookups group them with stays alone too.
+        let ignored = world.config.ignored(&d.target.id, d.target.key.as_ref());
+        let alone = if ignored.is_empty() {
+            BTreeSet::new()
+        } else {
+            let refs = folder_refs.get_or_insert_with(|| FolderRefs::Loaded(catalog.clone()));
+            left_alone(&inv, &d.target, record, refs, &ignored)
+        };
         for group in identify(&candidates, &lookups) {
             let claimed = group.claim.as_ref().and_then(|c| c.r#ref.as_ref());
             if let Some(owner) = claimed.and_then(|r| recorded_as(record, r)) {
@@ -701,7 +753,8 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
                 work.leftovers.push((group, owner));
                 continue;
             }
-            work.groups.push(GroupWork::new(group));
+            let left = group.folders.iter().any(|f| alone.contains(f.key()));
+            work.groups.push(GroupWork::new(group, left));
         }
         work.entries = inv.folders;
         work.candidates = candidates;
@@ -710,6 +763,7 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
 
     // What adopting takes; in report mode, nothing.
     apply::choose(&mode, &mut works, &records, over.as_ref(), &ctx.argv);
+    let unignoring = unignoring(&world, &works);
 
     // Exactness: each identified group the command looks at whose source is on, checked
     // against its newest release.
@@ -753,6 +807,33 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
         notes.extend(committed.notes.iter().cloned());
         if let Some(error) = committed.failure() {
             return Err(error);
+        }
+        // An addon left alone that a folder named adopted is managed now: its entries
+        // go. The adopt stands whatever the write does.
+        for t in &mut committed.data.targets {
+            let Some(plan) = unignoring.get(&t.target.id) else {
+                continue;
+            };
+            let adopted: BTreeSet<String> = t
+                .items
+                .iter()
+                .filter(|i| i.status == ItemStatus::Adopted)
+                .filter_map(|i| plan.requests.get(i.request.as_str()))
+                .flatten()
+                .cloned()
+                .collect();
+            if adopted.is_empty() {
+                continue;
+            }
+            match super::ignore::drop_adopted(ctx, plan.discovered, &adopted) {
+                Ok(dropped) if !dropped.is_empty() => t.unignored = Some(dropped),
+                Ok(_) => {}
+                Err(error) => {
+                    let warning = Warning::item(&error).about([t.target.id.clone()]);
+                    ctx.notes.warn(warning.clone());
+                    warnings.push(warning);
+                }
+            }
         }
         let preview = if let Some(plan) = committed.preview_plan.take() {
             let (plan, p) = *plan;
@@ -814,8 +895,18 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
             v.patch,
             modes_or_family(&modes, t.family)
         ));
-        let mut groups: Vec<AdoptGroup> = work
-            .groups
+        let (alone, groups): (Vec<GroupWork>, Vec<GroupWork>) =
+            work.groups.into_iter().partition(|gw| gw.ignored);
+        let mut left_unmanaged: Vec<LeftUnmanaged> = alone
+            .into_iter()
+            .map(|gw| LeftUnmanaged {
+                folders: gw.group.folders,
+                primary: gw.group.primary,
+                reason: UnmanagedReason::Ignored,
+            })
+            .collect();
+        left_unmanaged.sort_by(|a, b| a.primary.key().cmp(b.primary.key()));
+        let mut groups: Vec<AdoptGroup> = groups
             .into_iter()
             .map(|gw| render(gw, &work.candidates))
             .collect();
@@ -837,6 +928,7 @@ pub fn run(ctx: &Context, args: &AdoptArgs) -> Result<AdoptOutcome> {
             addons_unreadable: unreadable.contains(&t.id),
             unmanaged: work.unmanaged,
             groups,
+            left_unmanaged,
             failed,
         });
     }
@@ -883,6 +975,55 @@ fn unique(warnings: Vec<Warning>) -> Vec<Warning> {
 /// identified (scoped to its one target, else to the user's own `-t`: never wider),
 /// then per guess `adopt <folder>`, or, when it has rivals, `adopt <folder> --ref <r>`
 /// for its ref and each alternative.
+/// The `ignore` entries one client's adopts would drop, by the folder each adopt names.
+struct Unignoring<'w> {
+    discovered: &'w DiscoveredTarget,
+    /// Each adopt's request, with the keys of its addon's folders the list names.
+    requests: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// For each client whose `ignore` list names a folder of an addon this run adopts by
+/// naming a folder, by id: what the adopt would drop. `--apply` never adopts one.
+fn unignoring<'w>(world: &World, works: &[TargetWork<'w>]) -> BTreeMap<String, Unignoring<'w>> {
+    let mut out = BTreeMap::new();
+    for work in works {
+        let d = work.discovered;
+        let listed = world.config.ignored(&d.target.id, d.target.key.as_ref());
+        if listed.is_empty() {
+            continue;
+        }
+        let mut requests: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for act in &work.acts {
+            let Act::Adopt { group, request } = act else {
+                continue;
+            };
+            let Some(gw) = work.groups.get(*group) else {
+                continue;
+            };
+            let keys: BTreeSet<String> = gw
+                .group
+                .folders
+                .iter()
+                .map(|f| f.key().to_owned())
+                .filter(|k| listed.contains(k))
+                .collect();
+            if !keys.is_empty() {
+                requests.entry(request.clone()).or_default().extend(keys);
+            }
+        }
+        if !requests.is_empty() {
+            out.insert(
+                d.target.id.clone(),
+                Unignoring {
+                    discovered: d,
+                    requests,
+                },
+            );
+        }
+    }
+    out
+}
+
 fn report_commands(ctx: &Context, targets: &[AdoptTarget]) -> Vec<CommandHint> {
     let mut commands = Vec::new();
     let applicable: Vec<&str> = targets
@@ -997,7 +1138,8 @@ impl Checks<'_> {
         for (t, work) in works.iter_mut().enumerate() {
             let addons = work.discovered.target.addons_dir();
             for (g, gw) in work.groups.iter_mut().enumerate() {
-                if gw.group.tier != Tier::Identified || !(self.all || gw.chosen) {
+                // An addon left alone is checked only when a folder named adopts it.
+                if gw.group.tier != Tier::Identified || !(self.all && !gw.ignored || gw.chosen) {
                     continue;
                 }
                 let Some(r) = gw.group.claim.as_ref().and_then(|c| c.r#ref.clone()) else {

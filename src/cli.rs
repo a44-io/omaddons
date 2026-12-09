@@ -203,6 +203,16 @@ pub enum Command {
     /// each unmanaged folder comes from and changes nothing.
     #[command(after_long_help = ADOPT_HELP)]
     Adopt(crate::app::adopt::AdoptArgs),
+    /// Stop offering to take over an addon
+    ///
+    /// Records the addon's folders in the client's ignore list in config.toml: status
+    /// stops counting it adoptable and adopt --apply leaves it. Alone, lists each
+    /// client's.
+    #[command(after_long_help = IGNORE_HELP)]
+    Ignore(crate::app::ignore::IgnoreArgs),
+    /// Offer to take over an addon again
+    #[command(after_long_help = UNIGNORE_HELP)]
+    Unignore(crate::app::ignore::UnignoreArgs),
     /// Make every client match addons.toml
     ///
     /// Install what is missing, set pins and channels; never move an installed addon to
@@ -691,6 +701,21 @@ Examples:
   omaddons adopt                                  where each unmanaged folder comes from
   omaddons adopt --apply -t retail                adopt what is identified, folders unchanged
   omaddons adopt MyFoo --ref gh:o/foo -t retail   say which ref a folder is";
+
+/// `ignore`'s long help.
+const IGNORE_HELP: &str = "\
+Examples:
+  omaddons ignore MyAddon -t retail     never offer to take over MyAddon (and its other folders)
+  omaddons ignore                       what each client leaves alone
+
+One folder records every folder of its addon, as a take-over groups them. Naming a
+folder to adopt still adopts it, and drops its addon from the list. Linked, protected
+and managed folders are refused: a take-over never offers them.";
+
+/// `unignore`'s long help.
+const UNIGNORE_HELP: &str = "\
+Examples:
+  omaddons unignore MyAddon -t retail   offer to take over MyAddon again";
 
 /// `apply`'s long help.
 const APPLY_HELP: &str = "\

@@ -58,7 +58,7 @@ Examples:
   omaddons adopt --apply -t retail                adopt what is identified, folders unchanged
   omaddons adopt MyFoo --ref gh:o/foo -t retail   say which ref a folder is
 
-See also: list, install
+See also: list, install, ignore
 
 Global options:
       --json              One JSON envelope on stdout

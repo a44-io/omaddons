@@ -1153,6 +1153,80 @@ mod updates {
         );
     }
 
+    /// omad-take-over-follow-ups-hh9z7.2: an addon one of whose folders the client's
+    /// `ignore` list names is left alone whole, a folder that joins it later included:
+    /// never adoptable, counted in `ignored` and still unmanaged; the plain look is
+    /// recommended only for unmanaged folders not left alone.
+    #[test]
+    fn addons_left_alone_are_never_adoptable_whole() {
+        let home = behind();
+        let addons = home.addons("_retail_");
+        for name in ["DBM-Core", "DBM-GUI", "DBM-StatusBarTimers"] {
+            let file = format!("{name}.toc");
+            addon_folder(&addons, name, &[(&file, &toc("120105", &[]))], &[]);
+        }
+        for (name, line) in [
+            ("Baz", "## X-Website: https://github.com/o/baz"),
+            ("Baz_Config", "## X-Website: https://github.com/o/baz"),
+            ("MyMacros", "## Title: MyMacros"),
+        ] {
+            let file = format!("{name}.toc");
+            addon_folder(&addons, name, &[(&file, &toc("120105", &[line]))], &[]);
+        }
+        // Written by hand: one member of each addon, in any case.
+        fs::create_dir_all(home.env.config().join("omaddons")).unwrap();
+        fs::write(
+            home.env.config().join("omaddons/config.toml"),
+            "[targets.retail]\nignore = [\"dbm-gui\", \"Baz_Config\"]\n",
+        )
+        .unwrap();
+        for envelope in [cached(&home), home.run(&["status", "--json"]).expect(0)] {
+            let retail = target(&envelope, "retail");
+            assert_eq!(
+                (
+                    &retail["adoptable"],
+                    &retail["adoptable_addons"],
+                    &retail["ignored"],
+                    &retail["folders"]["unmanaged"]
+                ),
+                (&json!(0), &json!(0), &json!(5), &json!(6)),
+                "{envelope}"
+            );
+            assert!(
+                !actions(&envelope).contains(&"adopt".to_owned()),
+                "{envelope}"
+            );
+            // MyMacros is unmanaged and not left alone: worth a look.
+            assert!(
+                actions(&envelope).contains(&"list_unmanaged".to_owned()),
+                "{envelope}"
+            );
+        }
+        // A folder that joins a left-alone addon later is left alone with it.
+        addon_folder(
+            &addons,
+            "Baz_Extra",
+            &[(
+                "Baz_Extra.toc",
+                &toc("120105", &["## X-Website: https://github.com/o/baz"]),
+            )],
+            &[],
+        );
+        // Only folders left alone stay unmanaged: nothing to look at.
+        fs::remove_dir_all(addons.join("MyMacros")).unwrap();
+        let envelope = cached(&home);
+        let retail = target(&envelope, "retail");
+        assert_eq!(
+            (&retail["ignored"], &retail["folders"]["unmanaged"]),
+            (&json!(6), &json!(6)),
+            "{envelope}"
+        );
+        assert!(
+            !actions(&envelope).contains(&"list_unmanaged".to_owned()),
+            "{envelope}"
+        );
+    }
+
     #[test]
     fn list_shows_the_latest_known_release_from_the_memo() {
         let home = behind();

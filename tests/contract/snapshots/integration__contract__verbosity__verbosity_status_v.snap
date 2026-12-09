@@ -151,6 +151,7 @@ expression: s.stable(&checked.envelope)
           "unmanaged": 0
         },
         "id": "classic",
+        "ignored": 0,
         "install_kind": "battlenet",
         "install_root": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft",
         "interface": 50504,
@@ -250,6 +251,7 @@ expression: s.stable(&checked.envelope)
           "unmanaged": 1
         },
         "id": "retail",
+        "ignored": 0,
         "install_kind": "battlenet",
         "install_root": "<root>/home/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft",
         "interface": 120105,

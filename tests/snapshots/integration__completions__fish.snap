@@ -59,6 +59,8 @@ complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "unpin" -d 'Let a 
 complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "skip" -d 'Pass over one release; updates resume at the next'
 complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "unskip" -d 'Offer a skipped release again'
 complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "adopt" -d 'Bring addons installed by hand under management'
+complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "ignore" -d 'Stop offering to take over an addon'
+complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "unignore" -d 'Offer to take over an addon again'
 complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "sync" -d 'Make every client match addons.toml'
 complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "copy" -d 'Install one client\'s addons on another'
 complete -c omaddons -n "__fish_omaddons_needs_command" -f -a "remove" -d 'Remove managed addons from one client'
@@ -362,6 +364,44 @@ complete -c omaddons -n "__fish_omaddons_using_subcommand adopt" -l no-progress 
 complete -c omaddons -n "__fish_omaddons_using_subcommand adopt" -l quiet -d 'Only errors on stderr'
 complete -c omaddons -n "__fish_omaddons_using_subcommand adopt" -s v -l verbose -d 'More detail (repeatable)'
 complete -c omaddons -n "__fish_omaddons_using_subcommand adopt" -s h -l help -d 'Show help'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l format -d 'Output format' -r -f -a "json\t''
+human\t''"
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -s t -l target -l flavor -d 'The client to act on: id, game mode, family, path, or all' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l actor -d 'Who is acting: human, agent or widget [env: OMADDONS_ACTOR]' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l reason -d 'Why, recorded verbatim in history' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l if-match -d 'Run only what the preview that returned this token showed' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l progress -d 'Progress events on stderr' -r -f -a "json\t''
+human\t''
+none\t''"
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l json -d 'One JSON envelope on stdout'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l robot -d 'The same as --json'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l dry-run -d 'Show the plan without changing anything'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l offline -d 'Fail any network access [env: OMADDONS_OFFLINE=1]'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l while-running -d 'Allow folder changes while the client runs (never SavedVariables)'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l no-color -d 'No ANSI color'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l no-progress -d 'No progress output'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -l quiet -d 'Only errors on stderr'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -s v -l verbose -d 'More detail (repeatable)'
+complete -c omaddons -n "__fish_omaddons_using_subcommand ignore" -s h -l help -d 'Show help'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l format -d 'Output format' -r -f -a "json\t''
+human\t''"
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -s t -l target -l flavor -d 'The client to act on: id, game mode, family, path, or all' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l actor -d 'Who is acting: human, agent or widget [env: OMADDONS_ACTOR]' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l reason -d 'Why, recorded verbatim in history' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l if-match -d 'Run only what the preview that returned this token showed' -r
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l progress -d 'Progress events on stderr' -r -f -a "json\t''
+human\t''
+none\t''"
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l json -d 'One JSON envelope on stdout'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l robot -d 'The same as --json'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l dry-run -d 'Show the plan without changing anything'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l offline -d 'Fail any network access [env: OMADDONS_OFFLINE=1]'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l while-running -d 'Allow folder changes while the client runs (never SavedVariables)'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l no-color -d 'No ANSI color'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l no-progress -d 'No progress output'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -l quiet -d 'Only errors on stderr'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -s v -l verbose -d 'More detail (repeatable)'
+complete -c omaddons -n "__fish_omaddons_using_subcommand unignore" -s h -l help -d 'Show help'
 complete -c omaddons -n "__fish_omaddons_using_subcommand sync" -l format -d 'Output format' -r -f -a "json\t''
 human\t''"
 complete -c omaddons -n "__fish_omaddons_using_subcommand sync" -s t -l target -l flavor -d 'The client to act on: id, game mode, family, path, or all' -r
@@ -1827,6 +1867,14 @@ function __fish_omaddons_slot --description 'What omaddons completes at the curs
                     continue
                 case ',adopt'
                     set cmdpath 'adopt'
+                    set n 0
+                    continue
+                case ',ignore'
+                    set cmdpath 'ignore'
+                    set n 0
+                    continue
+                case ',unignore'
+                    set cmdpath 'unignore'
                     set n 0
                     continue
                 case ',sync'

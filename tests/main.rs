@@ -116,6 +116,7 @@ mod help_pages;
 mod history;
 mod history_items;
 mod history_transitions;
+mod ignore;
 mod info_about;
 mod info_installed_notes;
 mod info_look_back;

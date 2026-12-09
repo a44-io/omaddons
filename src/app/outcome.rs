@@ -419,6 +419,12 @@ pub struct TargetResult {
     /// `--ref`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_unmanaged: Option<Vec<crate::app::adopt::LeftUnmanaged>>,
+    /// `adopt` naming folders only: the entries of this client's `ignore` list it
+    /// dropped (in a dry run, would drop), their folders now managed (omad-take-over-
+    /// follow-ups-hh9z7.2). An `undo` of the adopt leaves them dropped. Omitted when it
+    /// dropped none, and on every other command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unignored: Option<Vec<FolderName>>,
     /// `skip` only: the marks it made here (in a dry run, would make), each by what it
     /// selects, sorted. Omitted on every other command.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -907,6 +913,7 @@ impl TargetResult {
             error: None,
             identifications: None,
             left_unmanaged: None,
+            unignored: None,
             skips_marked: None,
             skips_cleared: None,
         }
@@ -1132,6 +1139,7 @@ fn target_result(
         error: target_error,
         identifications: None,
         left_unmanaged: None,
+        unignored: None,
         skips_marked: None,
         skips_cleared: None,
     }
@@ -2516,6 +2524,7 @@ mod tests {
             error: None,
             identifications: None,
             left_unmanaged: None,
+            unignored: None,
             skips_marked: None,
             skips_cleared: None,
         };

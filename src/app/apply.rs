@@ -1139,6 +1139,7 @@ mod tests {
             error: failed.map(|code| ErrorBody::from(error(code))),
             identifications: None,
             left_unmanaged: None,
+            unignored: None,
             skips_marked: None,
             skips_cleared: None,
         }
