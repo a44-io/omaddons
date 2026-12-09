@@ -118,9 +118,9 @@ import "JourneyLog.js" as JourneyLog
 //      BugGrabber's page on WowAce, which looks back for no client,
 //      offers nothing on the 4.3.4 client, where `v` says there are no versions to choose.
 //   J13 What's new says what it has (omad-8c50i.52): Foo installed at its newest reads "No
-//      release is newer than the one installed.", then v2's own notes, then More on GitHub,
-//      whose click, or `m` (omad-8c50i.84), opens v2's release page; the note folds and
-//      shows all again; read as
+//      release is newer than the one installed.", then v2's own notes, with no More on
+//      link after them, and `m` opens nothing there (omad-8c50i.89: the back row's Web page
+//      is the way out); the note folds and shows all again; read as
 //      when Foo was behind, the newer notes alone; BugGrabber's page from WowAce says its
 //      source has no release notes, with no link.
 //
@@ -3720,7 +3720,7 @@ TestCase {
     log.compare(foo.length, 1, "Foo's one row")
     log.sees("the Addons view")
 
-    log.step("its page: nothing newer, then v2's own notes and More on GitHub")
+    log.step("its page: nothing newer, then v2's own notes, with no More on link")
     var page = openAddon("Foo", mouse)
     var read = null
     waitFor(function() { read = runningOf("info"); return read !== null }, 2000, "the page reads about it")
@@ -3729,28 +3729,18 @@ TestCase {
     waitFor(function() { return page.page.state === "" && page.page.notesNone !== "" }, 2000, "the read lands")
     var shown = whatsNew(page)
     log.compare([shown.sentence, shown.notes, shown.link, shown.order],
-      ["No release is newer than the one installed.", [["v2", false]], "More on GitHub", true],
-      "the sentence, v2's own note unfolded, then the release page, in that order")
+      ["No release is newer than the one installed.", [["v2", false]], "", true],
+      "the sentence, then v2's own note unfolded, in that order, and no link after it")
     var note = child("note_n/0", page)
     log.compare(child("noteText", note).text, "Fixes the pull timer.\nBars load faster.", "v2's notes, whole")
+    if (!mouse) {
+      // `m` is the Updates notes' alone now (omad-8c50i.89): on a page it opens nothing.
+      var detached = Quickshell.detachedCommands.length
+      key("m")
+      log.compare([Quickshell.detachedCommands.length - detached, closed, frame.opened, frame.current.page.name],
+        [0, 0, true, "Foo"], "m opens nothing on the page")
+    }
     log.sees("Foo's page, What's new")
-
-    log.step("More on GitHub: v2's page in the browser")
-    var link = child("notesLink", page)
-    // Its key, `m` (omad-8c50i.84), named in its tooltip; by keys it opens the link as
-    // the click does.
-    log.compare(link.tooltipText, "More on GitHub (m)", "its key in the tooltip")
-    if (mouse) wheelTo(link)
-    var detached = Quickshell.detachedCommands.length
-    if (mouse) click(link)
-    else key("m")
-    log.compare(Quickshell.detachedCommands.slice(detached), [["omarchy-launch-browser", "https://github.com/o/foo/releases/tag/v2"]],
-      "the browser, on the release's page")
-    log.compare([closed, frame.opened], [1, false], "the panel closed for the browser")
-    reopen(answers)
-    log.compare([frame.topPage !== null, frame.current.page.name], [true, "Foo"], "Foo's page again")
-    page = frame.current
-    log.sees("Foo's page, its release page link")
 
     log.step("v2's note folds, then shows all again")
     note = child("note_n/0", page)
@@ -3780,8 +3770,8 @@ TestCase {
     settle(answers)
     waitFor(function() { return page.page.state === "" && page.page.notes.length > 0 }, 2000, "the read lands")
     shown = whatsNew(page)
-    log.compare([shown.sentence, shown.notes, shown.link], ["", [["v2", false]], "More on GitHub"],
-      "v2's notes, newer than the installed release, then the releases page")
+    log.compare([shown.sentence, shown.notes, shown.link], ["", [["v2", false]], ""],
+      "v2's notes, newer than the installed release, and no link")
     log.sees("Foo's page, behind")
 
     log.step("Search: BugGrabber's page, from WowAce, says why it has no notes")
@@ -3800,7 +3790,7 @@ TestCase {
     shown = whatsNew(page)
     log.compare([shown.sentence, shown.notes, shown.link], ["Its source has no release notes.", [], ""],
       "why there are none, and no link")
-    log.compare(closed, 1, "the panel stayed open after the browser")
+    log.compare(closed, 0, "the panel stayed open: no page sent the player to the browser")
     log.sees("BugGrabber's page, What's new")
   }
 

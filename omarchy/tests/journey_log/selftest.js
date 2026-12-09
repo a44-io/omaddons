@@ -113,8 +113,8 @@ const J12 = ["Search under All clients: vuh, on GitHub", "its page: its newest i
   "Classic Era: Versions, its releases each judged on it", "v1 on Classic Era, previewed in the plan sheet, then No",
   "Versions closed again, the cursor back on Classic Era", "BugGrabber's page: on the 4.3.4 client, nothing to choose"]
 // omad-8c50i.52.
-const J13 = ["Addons: Foo, installed at its newest", "its page: nothing newer, then v2's own notes and More on GitHub",
-  "More on GitHub: v2's page in the browser", "v2's note folds, then shows all again",
+const J13 = ["Addons: Foo, installed at its newest", "its page: nothing newer, then v2's own notes, with no More on link",
+  "v2's note folds, then shows all again",
   "Foo behind: the newer release's notes, no sentence", "Search: BugGrabber's page, from WowAce, says why it has no notes"]
 // omad-8c50i.50.
 const J17 = ["Bar's page over Search: not installed on Retail", "Install here on Retail: previewed, then Yes",

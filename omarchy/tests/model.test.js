@@ -2217,7 +2217,8 @@ describe("the key map", () => {
   // omad-8c50i.51: a page key with nothing to act on says KEYMAP's note for it (UX-11).
   test.each([
     ["web", "page", "No web page here"],
-    ["more", "page", "No release notes page here"],
+    // A page has no `m` (omad-8c50i.89): Updates' notes alone link out.
+    ["more", "page", ""],
     ["more", "updates", "No release notes page here"],
     ["copy", "page", "Nothing to copy here"],
     ["versions", "page", "No versions to choose here"],
@@ -2233,18 +2234,16 @@ describe("the key map", () => {
       .toBe("copy an error page's report, a problem page's command, or an addon page's source, which Search opens")
   })
 
-  // omad-8c50i.84: `m` opens More on {host}, the release notes' page, on an addon page
-  // and on an Updates row whose notes are open; the link's tooltip names it.
-  test("m opens the release notes' page, on a page and on Updates", () => {
-    table([
-      ["page", M.keyRow("m", "page"), { action: "more", label: "an addon page: open its release notes' page, the More on link after What's new" }],
-      ["updates", M.keyRow("m", "updates"), { action: "more", label: "with its release notes open (e), open their page, the More on link after them" }],
-    ], (row) => ({ action: row.action, label: row.label }))
-    for (const context of ["page", "updates"]) {
-      expect([context, M.withKey("More on GitHub", "more", context)]).toEqual([context, "More on GitHub (m)"])
-    }
+  // omad-8c50i.84: `m` opens More on {host}, the release notes' page, on an Updates row
+  // whose notes are open; the link's tooltip names it. An addon page has no More on and
+  // no `m` (omad-8c50i.89): its Web page is one click from the release notes' page.
+  test("m opens an Updates row's release notes' page, and is nothing on a page", () => {
+    expect([M.keyRow("m", "updates").action, M.keyRow("m", "updates").label])
+      .toEqual(["more", "with its release notes open (e), open their page, the More on link after them"])
+    expect(M.withKey("More on GitHub", "more", "updates")).toBe("More on GitHub (m)")
+    expect([M.keyRow("m", "page"), M.panelKey("m", "page")]).toEqual([null, null])
     // Free elsewhere: no other context's lookup reads it.
-    expect(M.KEYMAP.filter((r) => r.keys.includes("m")).map((r) => r.context)).toEqual(["updates", "page"])
+    expect(M.KEYMAP.filter((r) => r.keys.includes("m")).map((r) => r.context)).toEqual(["updates"])
   })
 
   // omad-8c50i.70: Ctrl+O in a path box is Browse, the desktop's folder chooser; the key
@@ -8004,9 +8003,8 @@ describe("the addon page", () => {
   })
 
   // omad-8c50i.42: an open note is the whole entry as the CLI sent it, never cut at 400
-  // characters; one the CLI itself ended with "…" is kept exactly; What's new ends with
-  // the release page's words when there is one.
-  test("release notes are whole on the page, and What's new ends with More on its host", () => {
+  // characters; one the CLI itself ended with "…" is kept exactly.
+  test("release notes are whole on the page", () => {
     const info = M.reduceInfo(fixture("changelog"))
     const long = "Fourth\n" + "- a change worth reading in full, line by line\n".repeat(22)
     expect(long.length).toBeGreaterThanOrEqual(1000)
@@ -8023,57 +8021,66 @@ describe("the addon page", () => {
     const folded = page({ info, notesOpen: { v4: false } })
     expect([folded.notes[0].shown, folded.notes[0].hint]).toEqual(["Fourth …", "Show all (Enter)"])
     expect(page({ info, notesOpen: { v4: true, v3: true } }).notes.map((n) => n.shown)).toEqual([long, cut])
-    // The release page's words, by its host.
-    const more = (url) => {
-      const i = M.reduceInfo(fixture("changelog"))
-      i.changelog.moreUrl = url
-      return page({ info: i }).moreLink
-    }
-    expect(more("https://github.com/o/foo/releases")).toBe("More on GitHub")
-    expect(more("https://example.org/foo/releases")).toBe("More on the web")
-    expect(more("")).toBe("")
+  })
+
+  // omad-8c50i.89: What's new ends with its notes on every source. The read keeps the
+  // release notes' page, which an Updates row's notes link to; the page builds no link,
+  // its Web page being one click from it.
+  test.each([
+    ["GitHub", "https://github.com/o/foo/releases"],
+    ["WoWInterface", "https://www.wowinterface.com/downloads/info5995"],
+    ["Tukui", "https://www.tukui.org/elvui"],
+  ])("an addon page from %s has no More on link", (_, moreUrl) => {
+    const info = M.reduceInfo(fixture("changelog"))
+    info.changelog.moreUrl = moreUrl
+    const p = page({ info })
+    expect([info.changelog.moreUrl, p.notes.length > 0, Object.keys(p).filter((k) => /^more/i.test(k))])
+      .toEqual([moreUrl, true, []])
   })
 
   // omad-8c50i.52: What's new says what the read says. Each row: the read's changelog, its
   // reason for none and the installed release's own notes; then the sentence over What's
-  // new, the note lines (version, folded) and the link's words.
+  // new and the note lines (version, folded).
   const CURRENT = "No release is newer than the one installed."
   const GH = "https://github.com/o/foo/releases"
   const WOWI = "https://www.wowinterface.com/downloads/info5995"
   const log = (versions, moreUrl) => ({ truncated: false, moreUrl,
     entries: versions.map((v) => ({ version: v, publishedAt: "", text: "Fixes " + v + ".\n- and more" })) })
   test.each([
-    ["newer notes", log(["v2"], GH), "", null, "", [["v2", false]], "More on GitHub"],
-    ["at its newest, with its own notes", log([], GH + "/tag/v2"), "", log(["v2"], GH), CURRENT, [["v2", false]], "More on GitHub"],
-    ["at its newest, from a binary that sends none", log([], GH + "/tag/v2"), "", null, CURRENT, [], "More on GitHub"],
-    ["Tukui at its newest, its page refused", log([], ""), "", log(["1.2"], ""), CURRENT, [["1.2", false]], ""],
-    ["WoWInterface at its newest", log([], WOWI), "", log(["1.0"], WOWI), CURRENT, [["1.0", false]], "More on WoWInterface"],
-    ["at its newest, the page only with the installed notes", log([], ""), "", log(["v2"], GH), CURRENT, [["v2", false]], "More on GitHub"],
-    ["no notes from its source", null, "not_supported", null, "Its source has no release notes.", [], ""],
-    ["no releases", null, "no_releases", null, "Its source lists no releases.", [], ""],
-    ["offline", null, "offline", null, "Not read: omaddons is offline.", [], ""],
-    ["its source didn't answer", null, "fetch_failed", null, "Its source didn't answer.", [], ""],
-    ["no reason", null, "", null, "No release notes.", [], ""],
-    ["a reason this build doesn't know", null, "wat", null, "No release notes.", [], ""],
+    ["newer notes", log(["v2"], GH), "", null, "", [["v2", false]]],
+    ["at its newest, with its own notes", log([], GH + "/tag/v2"), "", log(["v2"], GH), CURRENT, [["v2", false]]],
+    ["at its newest, from a binary that sends none", log([], GH + "/tag/v2"), "", null, CURRENT, []],
+    ["Tukui at its newest, its page refused", log([], ""), "", log(["1.2"], ""), CURRENT, [["1.2", false]]],
+    ["WoWInterface at its newest", log([], WOWI), "", log(["1.0"], WOWI), CURRENT, [["1.0", false]]],
+    ["at its newest, the page only with the installed notes", log([], ""), "", log(["v2"], GH), CURRENT, [["v2", false]]],
+    ["no notes from its source", null, "not_supported", null, "Its source has no release notes.", []],
+    ["no releases", null, "no_releases", null, "Its source lists no releases.", []],
+    ["offline", null, "offline", null, "Not read: omaddons is offline.", []],
+    ["its source didn't answer", null, "fetch_failed", null, "Its source didn't answer.", []],
+    ["no reason", null, "", null, "No release notes.", []],
+    ["a reason this build doesn't know", null, "wat", null, "No release notes.", []],
     // The CLI sends installed notes only beside a changelog with no entries.
-    ["installed notes without a changelog", null, "fetch_failed", log(["v2"], GH), "Its source didn't answer.", [], ""],
-  ])("What's new: %s", (_, changelog, why, installed, sentence, notes, link) => {
+    ["installed notes without a changelog", null, "fetch_failed", log(["v2"], GH), "Its source didn't answer.", []],
+  ])("What's new: %s", (_, changelog, why, installed, sentence, notes) => {
     const info = M.reduceInfo(fixture("changelog"))
     Object.assign(info, { changelog, changelogWhy: why, installedChangelog: installed })
     const p = page({ info })
-    expect([p.notesNone, p.notes.map((n) => [n.version, n.folded]), p.moreLink]).toEqual([sentence, notes, link])
+    expect([p.notesNone, p.notes.map((n) => [n.version, n.folded])]).toEqual([sentence, notes])
   })
 
   test("What's new on the real reads: at its newest, behind, and from WowAce", () => {
-    const current = page({ info: M.reduceInfo(fixture("changelog-current")) })
-    expect([current.notesNone, current.notes.map((n) => [n.version, n.when !== "", n.folded, n.text]), current.moreUrl, current.moreLink])
-      .toEqual([CURRENT, [["v2", true, false, "Fixes the pull timer.\nBars load faster."]], GH + "/tag/v2", "More on GitHub"])
+    const read = M.reduceInfo(fixture("changelog-current"))
+    const current = page({ info: read })
+    expect([current.notesNone, current.notes.map((n) => [n.version, n.when !== "", n.folded, n.text])])
+      .toEqual([CURRENT, [["v2", true, false, "Fixes the pull timer.\nBars load faster."]]])
+    // The read keeps the release's page (omad-8c50i.89: for Updates' notes, not the page).
+    expect(read.changelog.moreUrl).toBe(GH + "/tag/v2")
     // The installed release's note is a line the cursor walks, after the client lines.
     expect(current.lines.map((l) => l.key).slice(-1)).toEqual(["n/0"])
     const behind = page({ info: M.reduceInfo(fixture("changelog")) })
-    expect([behind.notesNone, behind.notes.map((n) => n.version), behind.moreLink]).toEqual(["", ["v2"], "More on GitHub"])
+    expect([behind.notesNone, behind.notes.map((n) => n.version)]).toEqual(["", ["v2"]])
     const wowace = page({ name: "BugGrabber", info: M.reduceInfo(fixture("info-wowace")) })
-    expect([wowace.notesNone, wowace.notes, wowace.moreLink]).toEqual(["Its source has no release notes.", [], ""])
+    expect([wowace.notesNone, wowace.notes]).toEqual(["Its source has no release notes.", []])
     // No read yet: no sentence.
     expect(page({ info: null }).notesNone).toBe("")
   })

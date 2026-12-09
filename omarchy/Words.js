@@ -1415,7 +1415,6 @@ var COPY = {
   // only against the installed version; that release's own notes follow when the CLI
   // sends them.
   "page.notes.current": "No release is newer than the one installed.",
-  "page.notes.more": "More on {host}",
   // Why there are no release notes at all, by `changelog_unavailable` (omad-8c50i.52):
   // the addon page's What's new and an Updates row's notes say the same.
   "notes.why.not_supported": "Its source has no release notes.",

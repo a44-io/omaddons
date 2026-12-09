@@ -836,7 +836,6 @@ var KEYMAP = [
   { "keys": ["p"], "context": "page", "action": "pin", "label": "an addon page: pin or unpin it on the client line's client", "hint": "p", "nothing": "Nothing to pin here" },
   { "keys": ["r"], "context": "page", "action": "restore", "label": "restore the addon's settings from a backup, or choose what to restore from a backup's page's backup", "hint": "r", "nothing": "No settings to restore here" },
   { "keys": ["w"], "context": "page", "action": "web", "label": "an addon page: open its web page", "hint": "w", "nothing": "No web page here" },
-  { "keys": ["m"], "context": "page", "action": "more", "label": "an addon page: open its release notes' page, the More on link after What's new", "hint": "m", "nothing": "No release notes page here" },
   { "keys": ["v"], "context": "page", "action": "versions", "label": "an addon page: its versions and channels on the client line's client (again: close them)", "hint": "v", "nothing": "No versions to choose here" },
   { "keys": ["y"], "context": "page", "action": "copy", "label": "copy an error page's report, a problem page's command, or an addon page's source, which Search opens", "hint": "y", "nothing": "Nothing to copy here" },
   { "keys": ["Enter", "Space"], "context": "search", "action": "enter", "label": "open the result's page (a pasted link's: where it works, and Install)", "hint": "Enter" },
@@ -1987,7 +1986,9 @@ function addonPage(input) {
   var newer = changelog && changelog.entries.length > 0
   var installedNotes = changelog && !newer && info.installedChangelog ? info.installedChangelog : null
   var shownNotes = newer ? changelog.entries : (installedNotes ? installedNotes.entries : [])
-  var moreUrl = changelog ? (changelog.moreUrl || (installedNotes ? installedNotes.moreUrl : "")) : ""
+  // No More on {host} after them (omad-8c50i.89): the page's Web page is one click from
+  // the release notes' page, so only an Updates row's notes, which have no Web page, link
+  // out. The changelog keeps its moreUrl for them.
 
   // The clients sharing `id`'s AddOns folder, by their names: status's warning about
   // each group names its clients typed (`targets`), never in its message.
@@ -2123,11 +2124,6 @@ function addonPage(input) {
     "notes": notes,
     // The sentence over What's new when no newer notes came: "" with them.
     "notesNone": notesNone,
-    "moreUrl": moreUrl,
-    // What's new ends with the release page, for what the CLI itself cut or the older
-    // notes: "More on GitHub", or "More on the web" for another safe host; "" with none
-    // (omad-8c50i.42). It comes only with a changelog, so never beside a reason for none.
-    "moreLink": moreUrl ? copy("page.notes.more", { "host": MORE_HOSTS[moreUrl.split("/")[2].toLowerCase()] || "the web" }) : "",
     "folders": folders,
     "needs": needs,
     "neededBy": neededBy,

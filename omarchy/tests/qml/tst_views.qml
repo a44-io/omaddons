@@ -2500,7 +2500,7 @@ TestCase {
     // What's new says why it has no notes, with no link (omad-8c50i.52).
     var none = findChild(page, "notesNone")
     compare([none.visible, none.text], [true, "Its source has no release notes."])
-    verify(!findChild(page, "notesLink").visible, "no release page beside a source with no notes")
+    compare(findChild(page, "notesLink"), null, "no release page link on a page (omad-8c50i.89)")
     // Under the name, where it comes from and who made it, then what it is (omad-8c50i.53).
     compare(findChild(page, "pageFacts").text, "WoWInterface by Tercio · 515.9k downloads")
     verify(waitForPolish(testCase.Window.window), "the window's layout settles")
@@ -3044,9 +3044,9 @@ TestCase {
   }
 
   // omad-8c50i.42: an open note is the whole entry as the CLI sent it, never cut at 400
-  // characters, before a fold and after it; What's new ends with the release page's
-  // More on GitHub, which opens it in the browser, and with no release page, nothing.
-  function test_release_notes_are_whole_and_end_with_the_release_page() {
+  // characters, before a fold and after it. What's new ends with its notes: no More on
+  // link after them, with a release page or without (omad-8c50i.89).
+  function test_release_notes_are_whole_and_end_with_no_link() {
     keyClick("2")
     keyClick(Qt.Key_Return)
     var page = findChild(view, "page").item
@@ -3069,22 +3069,18 @@ TestCase {
     compare(shown(0), "Fourth …")
     keyClick(Qt.Key_Return)
     compare(shown(0), long, "Show all is all of it")
-    var link = findChild(page, "notesLink")
-    verify(link.visible)
-    compare(link.text, "More on GitHub")
-    var before = Quickshell.detachedCommands.length
-    link.clicked()
-    compare(json(Quickshell.detachedCommands.slice(before)), json([["omarchy-launch-browser", "https://github.com/o/bar/releases"]]))
-    // No release page: no link.
+    compare(findChild(page, "notesLink"), null, "no More on link, with a release page")
     svc.addonInfo = info("")
-    verify(!findChild(page, "notesLink").visible)
+    compare(findChild(page, "notesLink"), null, "nor without one")
+    compare(page.page.notes.length, 2)
     compare(svc.runs.length, 0)
   }
 
-  // omad-8c50i.52: installed at its newest, What's new says nothing is newer, shows that
-  // release's own notes as a note line, and ends with its release page, where the older
-  // notes are; from a binary that sends no installed notes, the sentence and the link.
-  function test_whats_new_at_the_newest_shows_the_installed_release_and_its_page() {
+  // omad-8c50i.52: installed at its newest, What's new says nothing is newer and shows that
+  // release's own notes as a note line, with no link after it (omad-8c50i.89: the back
+  // row's Web page is the way out); from a binary that sends no installed notes, the
+  // sentence alone.
+  function test_whats_new_at_the_newest_shows_the_installed_release() {
     keyClick("2")
     keyClick(Qt.Key_Return)
     var page = findChild(view, "page").item
@@ -3102,18 +3098,13 @@ TestCase {
     var note = findChild(page, "note_n/0")
     verify(note.visible)
     compare(findChild(note, "noteText").text, "Fixes the pull timer.\n- and the bar", "the installed release's note, unfolded")
-    var link = findChild(page, "notesLink")
-    compare([link.visible, link.text], [true, "More on GitHub"])
+    compare(findChild(page, "notesLink"), null, "no link after it")
     verify(waitForPolish(testCase.Window.window), "the page is laid out")
     var top = function(item) { return item.mapToItem(page, 0, 0).y }
-    verify(top(none) < top(note) && top(note) < top(link), "the sentence, the note, then the link: " + [top(none), top(note), top(link)])
-    var before = Quickshell.detachedCommands.length
-    link.clicked()
-    compare(json(Quickshell.detachedCommands.slice(before)), json([["omarchy-launch-browser", tag]]))
-    // A binary that sends no installed notes: the sentence and the link, no note line.
+    verify(top(none) < top(note), "the sentence, then the note: " + [top(none), top(note)])
+    // A binary that sends no installed notes: the sentence alone.
     svc.addonInfo = info(null)
-    compare([findChild(page, "notesNone").text, page.page.notes.length, findChild(page, "notesLink").visible],
-      ["No release is newer than the one installed.", 0, true])
+    compare([findChild(page, "notesNone").text, page.page.notes.length], ["No release is newer than the one installed.", 0])
     compare(svc.runs.length, 0)
   }
 
@@ -4287,8 +4278,8 @@ TestCase {
     compare([view.settingsOpen, sheet.opened], [false, false])
   }
 
-  // An addon page's Web page (`w`, its button) and its More link close the panel once
-  // the browser is launched; a page with no web page launches nothing and stays.
+  // An addon page's Web page (`w`, its button) closes the panel once the browser is
+  // launched; a page with no web page launches nothing and stays.
   function test_web_page_closes_the_panel() {
     var closed = closes()
     keyClick("j")
@@ -4313,16 +4304,11 @@ TestCase {
     verify(web.visible)
     web.clicked()
     compare(closed.n, 2)
-    var more = findChild(page, "notesLink")
-    verify(more.visible)
-    more.clicked()
-    compare(closed.n, 3)
-    compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]), json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
     // No web page: nothing launched, the panel stays, and `w` says why (omad-8c50i.51).
     svc.addonInfo = info("")
     var launched = Quickshell.detachedCommands.length
     keyClick("w")
-    compare([closed.n, Quickshell.detachedCommands.length], [3, launched])
+    compare([closed.n, Quickshell.detachedCommands.length], [2, launched])
     compare(view.pages.length, 1, "the page stays")
     compare(findChild(view, "toastLine").text, "No web page here")
   }
@@ -4342,10 +4328,10 @@ TestCase {
     compare(json(Quickshell.detachedCommands[0]), json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
   }
 
-  // `m` (omad-8c50i.84): an addon page's More on {host}, after What's new, as its click
-  // does, the key in its tooltip; with no release page, the toast says so and nothing
-  // launches.
-  function test_m_opens_an_addon_pages_release_notes_page() {
+  // `m` is Updates' alone (omad-8c50i.89): an addon page has no More on {host}, and `m`
+  // there opens nothing and says nothing, with a release page or without; `w` and the
+  // back row's Web page are the page's way out.
+  function test_m_opens_nothing_on_an_addon_page() {
     var closed = closes()
     keyClick("j")
     keyClick("j")
@@ -4355,27 +4341,21 @@ TestCase {
     compare(page.name, "DBM")
     var info = function(moreUrl) {
       return { "selection": { "ref": "gh:o/dbm" }, "failed": "", "data": { "name": "DBM", "ref": "gh:o/dbm",
-        "about": { "summary": "Boss mods", "author": "", "updatedAt": "", "homepage": "", "stars": null, "downloads": null },
+        "about": { "summary": "Boss mods", "author": "", "updatedAt": "", "homepage": "https://github.com/o/dbm", "stars": null, "downloads": null },
         "aboutWhy": "", "latest": null, "installed": [],
         "changelog": { "entries": [{ "version": "v2", "publishedAt": "", "text": "Second" }], "truncated": false,
           "moreUrl": moreUrl }, "changelogWhy": "" } }
     }
-    svc.addonInfo = info("https://github.com/o/dbm/releases")
-    var link = findChild(page, "notesLink")
-    verify(link.visible)
-    compare([link.text, link.tooltipText], ["More on GitHub", "More on GitHub (m)"])
-    keyClick("m")
-    compare(closed.n, 1)
-    compare(json(Quickshell.detachedCommands[Quickshell.detachedCommands.length - 1]),
-      json(["omarchy-launch-browser", "https://github.com/o/dbm/releases"]))
-    // No release page: nothing launched, the panel stays, and `m` says why.
-    svc.addonInfo = info("")
-    verify(!link.visible)
-    var launched = Quickshell.detachedCommands.length
-    keyClick("m")
-    compare([closed.n, Quickshell.detachedCommands.length], [1, launched])
-    compare(view.pages.length, 1, "the page stays")
-    compare(findChild(view, "toastLine").text, "No release notes page here")
+    for (var url of ["https://github.com/o/dbm/releases", ""]) {
+      svc.addonInfo = info(url)
+      compare(findChild(page, "notesLink"), null, "no More on link: " + url)
+      var launched = Quickshell.detachedCommands.length
+      var toasts = findChild(view, "toast").showing
+      keyClick("m")
+      compare([closed.n, Quickshell.detachedCommands.length, view.pages.length], [0, launched, 1], "m opens nothing: " + url)
+      compare(findChild(view, "toast").showing, toasts, "and says nothing")
+    }
+    verify(findChild(view, "pageWeb").visible, "Web page stays on the back row")
   }
 
   // `m` on Updates (omad-8c50i.84): the cursored row's open notes' page, as More on

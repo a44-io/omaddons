@@ -72,9 +72,6 @@ Item {
   // Web page, when its source has one; a click runs the page's `web` key, as `w` does.
   readonly property var headerLink: page.homepage !== ""
     ? { "text": Model.copy("page.web"), "tooltip": Model.withKey(Model.copy("page.web"), "web", "page") } : null
-  // More on {host} shows after What's new, for what the CLI cut (omad-8c50i.42), and
-  // under the sentence when nothing is newer (omad-8c50i.52); `m` opens it only then.
-  readonly property bool moreShown: !!page.moreLink && (page.notes.length > 0 || page.state === "")
   property string askedFor: ""
   // The line under the cursor, null when the cursor is off: what Install it acts on.
   readonly property var cursoredLine: !!frame && frame.cursorActive ? lineAt(frame.cursor) : null
@@ -158,12 +155,6 @@ Item {
     if (name === "web") {
       if (page.homepage !== "") openWeb(page.homepage)
       else if (frame) frame.keyNote = Model.keyNothing("web", "page")
-      return true
-    }
-    // `m`: More on {host}, where it shows, as its click does (omad-8c50i.84).
-    if (name === "more") {
-      if (moreShown) openWeb(page.moreUrl)
-      else if (frame) frame.keyNote = Model.keyNothing("more", "page")
       return true
     }
     if (name === "copy") {
@@ -619,23 +610,8 @@ Item {
       }
     }
 
-    // What's new ends with the release page, for what the CLI itself cut: "More on
-    // GitHub" (omad-8c50i.42), as the Updates row's notes do. With nothing newer it is
-    // where the older notes are (omad-8c50i.52), so it shows under the sentence too.
-    Button {
-      objectName: "notesLink"
-      visible: root.moreShown
-      text: root.page.moreLink || ""
-      // A button's label is its words; its tooltip names the key (omad-8c50i.84).
-      tooltipText: Model.withKey(root.page.moreLink || "", "more", "page")
-      Accessible.role: Accessible.Link
-      Accessible.name: text
-      bordered: true
-      foreground: root.foreground
-      fontFamily: root.fontFamily
-      fontSize: Style.font.caption
-      onClicked: root.openWeb(root.page.moreUrl)
-    }
+    // What's new ends with its notes: no More on {host} after them (omad-8c50i.89), the
+    // back row's Web page being one click from the release notes' page.
 
     // ---- what it owns, needs and throws
     SectionHeader {
