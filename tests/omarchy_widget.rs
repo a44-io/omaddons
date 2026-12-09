@@ -252,6 +252,104 @@ fn the_widgets_release_listings_are_what_info_lists() {
     }
 }
 
+/// An addon page never lists its own addon under NEEDS (omad-8c50i.90), and dropping it
+/// is the widget's: `info` reports the TOC's own dependency list raw, even where it names
+/// another folder of the same addon, as DBM-Core's names DBM-StatusBarTimers.
+#[test]
+fn info_keeps_a_toc_requiring_its_own_addons_folder_raw() {
+    use common::http::gh_release;
+    use serde_json::json;
+    use support::CustomRel;
+
+    let t = templates();
+    let log = tlog!();
+    log.step("a home where gh:o/foo ships Foo, whose TOC requires Foo_Options, and Foo_Options");
+    let home = Home::new(&["wow"]);
+    log.env(&home);
+    let rel = CustomRel::new(
+        "Foo.zip",
+        "v1",
+        &[
+            ("Foo", &["## Dependencies: Foo_Options"]),
+            ("Foo_Options", &[]),
+        ],
+    );
+    gh_release(&home.http, support::FOO, "v1", &rel.assets());
+    log.step("install it on retail");
+    log.run(&home, &["install", "-t", "retail", "gh:o/foo"])
+        .ok();
+    log.step("the widget's read of its page, offline");
+    let mut argv = fill(&t, "addon_info", &[("ref", "gh:o/foo")]);
+    argv.insert(0, "--offline".to_owned());
+    let ran = log.run(&home, &argv);
+    ran.ok();
+    let installed = &ran.data()["installed"];
+    log.assert_eq(
+        "one record of both folders, whose TOC's dependencies are the TOC's own list",
+        &(
+            installed[0]["folders"].clone(),
+            installed[0]["toc"]["folder"].clone(),
+            installed[0]["toc"]["dependencies"].clone(),
+            installed.as_array().map(Vec::len),
+        ),
+        &(
+            json!(["Foo", "Foo_Options"]),
+            json!("Foo"),
+            json!(["Foo_Options"]),
+            Some(1),
+        ),
+    );
+}
+
+/// An addon page takes the TOC's title only from the folder named like the addon
+/// (omad-8c50i.92), so it reads which folder's TOC `info` read: `toc.folder`, the first
+/// folder's when no folder is named like the addon, as DBM's is DBM-Core's.
+#[test]
+fn info_says_whose_toc_it_read_when_no_folder_is_named_like_the_addon() {
+    use common::http::gh_release;
+    use serde_json::json;
+    use support::CustomRel;
+
+    let t = templates();
+    let log = tlog!();
+    log.step("a home whose catalog.d names FooPack: gh:o/foo, folders Foo-Core and Foo-GUI");
+    let home = Home::new(&["wow"]);
+    log.env(&home);
+    let catalog_d = home.env.config().join("omaddons/catalog.d");
+    fs::create_dir_all(&catalog_d).unwrap();
+    fs::write(
+        catalog_d.join("50-foopack.toml"),
+        "schema_version = \"1.0\"\n\n[[addon]]\nname = \"FooPack\"\nref = \"gh:o/foo\"\nfolders = [\"Foo-Core\", \"Foo-GUI\"]\n",
+    )
+    .unwrap();
+    let rel = CustomRel::new("Foo.zip", "v1", &[("Foo-Core", &[]), ("Foo-GUI", &[])]);
+    gh_release(&home.http, support::FOO, "v1", &rel.assets());
+    log.step("install FooPack on retail");
+    log.run(&home, &["install", "-t", "retail", "FooPack"]).ok();
+    log.step("the widget's read of its page, offline");
+    let mut argv = fill(&t, "addon_info", &[("ref", "gh:o/foo")]);
+    argv.insert(0, "--offline".to_owned());
+    let ran = log.run(&home, &argv);
+    ran.ok();
+    let data = ran.data();
+    let toc = &data["installed"][0]["toc"];
+    log.assert_eq(
+        "FooPack, of two folders, whose TOC read is its first folder's",
+        &(
+            data["name"].clone(),
+            data["installed"][0]["folders"].clone(),
+            toc["folder"].clone(),
+            toc["title_plain"].clone(),
+        ),
+        &(
+            json!("FooPack"),
+            json!(["Foo-Core", "Foo-GUI"]),
+            json!("Foo-Core"),
+            json!("Foo-Core"),
+        ),
+    );
+}
+
 /// The plan scenarios (`omarchy/tests/qml/tst_plans.qml`, over the Fixtures.js the
 /// pipeline generates) read only fixtures step 1 writes, and keep their thirteen
 /// scenarios; the slice-2 demo asserts the first three by name.

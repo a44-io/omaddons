@@ -1755,8 +1755,10 @@ function reduceInfo(env) {
         "folders": stringList(rec.folders),
         "leftOut": (Array.isArray(rec.left_out) ? rec.left_out : []).map(function(l) { return l && typeof l === "object" ? str(l.name) : "" })
           .filter(function(n) { return n !== "" }),
+        // `folder`, the folder whose TOC this is: the one named like the addon, else its
+        // first (omad-8c50i.92).
         "toc": toc ? {
-          "title": str(toc.title_plain), "notes": str(toc.notes), "author": str(toc.author),
+          "folder": str(toc.folder), "title": str(toc.title_plain), "notes": str(toc.notes), "author": str(toc.author),
           "dependencies": stringList(toc.dependencies)
         } : null
       }
@@ -1885,8 +1887,11 @@ function addonPage(input) {
   var firstToc = (info ? info.installed : []).map(function(r) { return r.toc }).filter(function(t) { return !!t })[0] || null
   var about = info && info.about ? info.about : null
   // A pasted source no record or catalog names (omad-8c50i.75): its source's title,
-  // display text only, while `name` stays "" (M3-D2).
-  var title = firstToc && firstToc.title ? firstToc.title : (name || (about ? about.title : "") || link)
+  // display text only, while `name` stays "" (M3-D2). The TOC's title names the addon
+  // only when its folder is named like it: DBM's TOC is DBM-Core's, "<DBM Core> Main
+  // Core", one folder's title (omad-8c50i.92).
+  var tocNamesIt = !!firstToc && name !== "" && str(firstToc.folder).toLowerCase() === name.toLowerCase()
+  var title = tocNamesIt && firstToc.title ? firstToc.title : (name || (about ? about.title : "") || link)
 
   // The byline under the name (omad-8c50i.53): where it comes from, then who made it
   // ("WowAce by Funkeh"), the source word in sentence case as it starts the line; the
@@ -2021,14 +2026,21 @@ function addonPage(input) {
       })
     })
   })
+  // A TOC that requires one of the addon's own folders on its client (DBM-Core requiring
+  // DBM-StatusBarTimers) needs the addon itself, and so does one whose folder resolves to
+  // it: neither is listed (omad-8c50i.90). Folder names match without case, as WoW's do.
   var needNames = []
-  var tocs = info ? info.installed.map(function(r) { return r.toc }).filter(function(t) { return !!t }) : []
-  tocs.forEach(function(toc) {
-    toc.dependencies.forEach(function(d) { if (needNames.indexOf(d) === -1) needNames.push(d) })
+  ;(info ? info.installed : []).forEach(function(r) {
+    if (!r.toc) return
+    var own = r.folders.map(function(f) { return f.toLowerCase() })
+    r.toc.dependencies.forEach(function(d) {
+      if (own.indexOf(d.toLowerCase()) === -1 && needNames.indexOf(d) === -1) needNames.push(d)
+    })
   })
   var needs = []
   needNames.forEach(function(d) {
     var known = installedNames.hasOwnProperty(d.toLowerCase()) ? installedNames[d.toLowerCase()] : ""
+    if (known !== "" && known === name) return
     var entry = { "name": known || d, "installed": !!known }
     if (!needs.some(function(n) { return n.name === entry.name })) needs.push(entry)
   })

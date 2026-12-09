@@ -426,10 +426,22 @@ Item {
 
   // An addon's page (1n2p.23, design doc §2.4), from any list or another page: `name`
   // as the row names it, and its `ref` when the row knows one.
+  // Never an addon's page over itself (omad-8c50i.91): asked for the addon on top, nothing
+  // happens (the ask is answered, so no other key handler takes it); for one lower in the
+  // stack, back goes to it, so the trail never repeats a name. A page is that addon by its
+  // name, and by its ref when both know one.
   function openAddon(name, ref) {
     if (!name) return false
-    return push({ "title": String(name), "component": addonPageComponent, "kind": "addon",
-      "props": { "name": String(name), "ref": String(ref || ""), "link": "" } })
+    var asked = String(name)
+    var askedRef = String(ref || "")
+    for (var at = pages.length - 1; at >= 0; at--) {
+      var props = pages[at].kind === "addon" && pages[at].props ? pages[at].props : null
+      if (!props || props.name !== asked || (askedRef !== "" && props.ref !== "" && props.ref !== askedRef)) continue
+      while (pages.length > at + 1) pop()
+      return true
+    }
+    return push({ "title": asked, "component": addonPageComponent, "kind": "addon",
+      "props": { "name": asked, "ref": askedRef, "link": "" } })
   }
 
   // A change's page (1n2p.30, design doc §2.4): Enter on a History row, by the run's key

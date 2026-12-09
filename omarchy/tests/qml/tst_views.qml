@@ -2861,6 +2861,72 @@ TestCase {
     compare(view.pages.length, 0)
   }
 
+  // omad-8c50i.90: a TOC naming one of its addon's own folders (DBM-Core requiring
+  // DBM-StatusBarTimers) lists nothing under NEEDS, and with only those, no NEEDS shows.
+  function test_a_page_never_lists_its_own_addon_under_needs() {
+    keyClick("2")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    compare(page.name, "Bar")
+    var answer = function(needs) {
+      svc.addonInfo = { "selection": { "ref": "gh:o/bar" }, "failed": "", "data": { "name": "Bar", "ref": "gh:o/bar", "about": null,
+        "aboutWhy": "", "latest": null, "installed": [{ "target": "retail", "version": "v1", "folders": ["Bar", "Bar_Core"], "leftOut": [],
+          "toc": { "title": "Bar", "notes": "", "author": "", "dependencies": needs } }], "changelog": null, "changelogWhy": "" } }
+    }
+    answer(["Bar_Core", "bar"])
+    compare(json(page.page.needs), json([]))
+    verify(!findChild(page, "links_needs").parent.visible, "no NEEDS section")
+    compare(findChild(page, "link_Bar"), null)
+    answer(["bar_core", "BigWigs"])
+    compare(json(page.page.needs.map(function(n) { return n.name })), json(["BigWigs"]))
+    verify(findChild(page, "links_needs").parent.visible, "NEEDS shows another addon")
+  }
+
+  // omad-8c50i.91: a dependency walk keeps its trail, and a page lower in it that a NEEDS
+  // offers again is gone back to, never stacked a second time.
+  function test_a_walk_back_to_an_addon_below_goes_back_to_its_page() {
+    keyClick("2")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    compare(page.name, "Bar")
+    var dep = function(name, asked, needs) {
+      return { "selection": { "ref": asked }, "failed": "", "data": { "name": name, "ref": "gh:o/" + name.toLowerCase(), "about": null,
+        "aboutWhy": "", "latest": null, "installed": [{ "target": "retail", "version": "v1", "folders": [name], "leftOut": [],
+          "toc": { "title": name, "notes": "", "author": "", "dependencies": needs } }], "changelog": null, "changelogWhy": "" } }
+    }
+    svc.addonInfo = dep("Bar", "gh:o/bar", ["BigWigs"])
+    findChild(page, "link_BigWigs").clicked()
+    page = findChild(view, "page").item
+    tryCompare(page, "name", "BigWigs")
+    compare([view.pages.length, view.backText()], [2, "Addons › Bar"])
+    tryVerify(function() { return svc.infoReads[svc.infoReads.length - 1] === "BigWigs" })
+    svc.addonInfo = dep("BigWigs", "BigWigs", ["Bar"])
+    findChild(page, "link_Bar").clicked()
+    compare([view.pages.length, view.backText()], [1, "Addons"], "back to Bar's page, not a second one")
+    tryCompare(findChild(view, "page").item, "name", "Bar")
+    tryVerify(function() { return svc.infoReads[svc.infoReads.length - 1] === "gh:o/bar" })
+  }
+
+  // omad-8c50i.92: a multi-folder addon's page is titled by its name, not by the title of
+  // the folder whose TOC was read (DBM's is DBM-Core's, "<DBM Core> Main Core"), with no
+  // second name line; the TOC of its own-named folder still titles it.
+  function test_a_multi_folder_page_is_titled_by_the_addon_s_name() {
+    keyClick("2")
+    keyClick(Qt.Key_Return)
+    var page = findChild(view, "page").item
+    compare(page.name, "Bar")
+    var answer = function(folder, title) {
+      svc.addonInfo = { "selection": { "ref": "gh:o/bar" }, "failed": "", "data": { "name": "Bar", "ref": "gh:o/bar", "about": null,
+        "aboutWhy": "", "latest": null, "installed": [{ "target": "retail", "version": "v1", "folders": ["Bar-Core", "Bar-GUI"], "leftOut": [],
+          "toc": { "folder": folder, "title": title, "notes": "", "author": "", "dependencies": [] } }], "changelog": null, "changelogWhy": "" } }
+    }
+    answer("Bar-Core", "<Bar Core> Main Core")
+    compare([findChild(page, "pageTitle").text, findChild(page, "pageName").visible], ["Bar", false])
+    answer("Bar", "Bar, the bars")
+    compare([findChild(page, "pageTitle").text, findChild(page, "pageName").visible, findChild(page, "pageName").text],
+      ["Bar, the bars", true, "Bar"])
+  }
+
   // omad-z3ur: a dependency no client has offers Install it, on the cursored client
   // line's client only, previewed through the plan sheet (nothing shown, so it asks);
   // with no line, or a line where the addon is not installed, nothing runs.

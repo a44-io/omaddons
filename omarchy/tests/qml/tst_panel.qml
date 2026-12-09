@@ -1592,6 +1592,29 @@ TestCase {
     compare([view.view, view.pages.length], ["issues", 0])
   }
 
+  // omad-8c50i.91: an addon's page never goes over itself. Asked for the addon on top,
+  // nothing changes; for one lower in the stack, back goes to it, to the row it left.
+  function test_an_addon_page_never_stacks_on_itself() {
+    var addon = function(name, ref) {
+      return { "title": name, "component": fakeView, "kind": "addon", "props": { "name": name, "ref": ref || "", "link": "" } }
+    }
+    view.push(addon("DBM", "gh:o/dbm"))
+    view.cursor = 2
+    view.cursorActive = true
+    view.push(addon("LibDBIcon"))
+    compare([view.pages.length, view.backText()], [2, "Updates › DBM"])
+    verify(view.openAddon("LibDBIcon", ""), "asked, and answered")
+    compare([view.pages.length, view.backText()], [2, "Updates › DBM"], "the page on top: nothing changes")
+    view.push(addon("BigWigs"))
+    compare(view.backText(), "Updates › DBM › LibDBIcon")
+    // By its name, its ref unknown to the asker or the same.
+    verify(view.openAddon("DBM", "gh:o/dbm"))
+    compare([view.pages.length, view.backText(), view.pages[0].title], [1, "Updates", "DBM"], "a lower page: back to it")
+    compare([view.cursor, view.cursorActive], [2, true], "to the row it left")
+    verify(view.openAddon("DBM", ""))
+    compare(view.pages.length, 1)
+  }
+
   // omad-8c50i.51: a page's own button sits at the back row's right end; on a deep trail
   // back's words elide before it leaves the row, at 400 px and at 540 px zoomed 1.5×;
   // back to a page with none, back has the row again.

@@ -7668,6 +7668,27 @@ describe("the addon page", () => {
     expect([before.title, before.name]).toEqual([link, ""])
   })
 
+  // omad-8c50i.92: DBM's page was titled "<DBM Core> Main Core", DBM-Core's TOC title. A
+  // TOC's title is the page's only when the TOC is the folder named like the addon.
+  test("a page is titled by its TOC only when the TOC's folder is named like the addon", () => {
+    const info = M.reduceInfo(fixture("changelog"))
+    expect([info.installed[0].toc.folder, info.installed[0].toc.title]).toEqual(["Foo", "edited by hand"])
+    // (case, the TOC's folder and title, [the page's title, its name])
+    table([
+      ["its_own_named_folder", ["Foo", "edited by hand"], ["edited by hand", "Foo"]],
+      ["its_own_named_folder_in_another_case", ["FOO", "edited by hand"], ["edited by hand", "Foo"]],
+      ["another_folder_of_it", ["Foo-Core", "<Foo Core> Main Core"], ["Foo", "Foo"]],
+      ["no_folder_said", ["", "<Foo Core> Main Core"], ["Foo", "Foo"]],
+      ["no_title", ["Foo", ""], ["Foo", "Foo"]],
+    ], ([folder, title]) => {
+      const read = M.reduceInfo(fixture("changelog"))
+      read.installed[0].toc.folder = folder
+      read.installed[0].toc.title = title
+      const p = page({ info: read })
+      return [p.title, p.name]
+    })
+  })
+
   test("an addon installed nowhere: each client's likelihood, and Install here where it likely loads", () => {
     const info = M.reduceInfo(fixture("changelog"))
     info.installed = []
@@ -7888,6 +7909,36 @@ describe("the addon page", () => {
     const info = M.reduceInfo(fixture("changelog"))
     info.installed[0].toc.dependencies = ["baz_core", "Baz", "constructor"]
     expect(page({ lists: lists, info: info }).needs).toEqual([{ name: "Baz", installed: true }, { name: "constructor", installed: false }])
+  })
+
+  // omad-8c50i.90: DBM-Core's TOC requires DBM-StatusBarTimers, another folder of DBM's, so
+  // DBM's page listed DBM under NEEDS. Its own folders, and folders resolving to it, are not
+  // listed; another addon's folder and a folder no addon owns still are.
+  test("an addon page never lists the addon itself under NEEDS", () => {
+    // Foo on retail (the TOC's client) and on era, where it also has Foo_Extra: a folder
+    // of Foo's on another client only still resolves to Foo.
+    const lists = M.reduceList(fixture("list"))
+    lists.targets.forEach((t) => t.addons.forEach((a) => {
+      if (a.name === "Foo") a.folders = t.id === "era" ? ["Foo", "Foo_Extra"] : ["Foo", "Foo_Core"]
+      if (a.name === "Baz") a.folders = ["Baz", "Bar_Lib"]
+    }))
+    expect(lists.targets.map((t) => t.id)).toEqual(["era", "retail"])
+    const needs = (dependencies) => {
+      const info = M.reduceInfo(fixture("changelog"))
+      info.installed[0].folders = ["Foo", "Foo_Core"]
+      info.installed[0].toc.dependencies = dependencies
+      return page({ lists: lists, info: info }).needs
+    }
+    table([
+      ["its_own_folder", [["Foo_Core"]], []],
+      ["its_own_folder_in_another_case", [["foo_core"]], []],
+      ["its_own_name", [["FOO"]], []],
+      ["a_folder_of_it_on_another_client", [["Foo_Extra"]], []],
+      ["another_addons_folder", [["Bar_Lib"]], [{ name: "Baz", installed: true }]],
+      ["a_folder_no_addon_owns", [["LibNowhere"]], [{ name: "LibNowhere", installed: false }]],
+      ["all_together", [["Foo_Core", "Bar_Lib", "Foo_Extra", "LibNowhere"]],
+        [{ name: "Baz", installed: true }, { name: "LibNowhere", installed: false }]],
+    ], ([dependencies]) => needs(dependencies))
   })
 
   // omad-z3ur: Install it acts on the cursored client line's client, a line where the
