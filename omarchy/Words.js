@@ -991,6 +991,8 @@ var COPY = {
   "installed.sort.recent": "Sorted by recently updated",
   "installed.sort.source": "Sorted by source",
   "installed.take_over.label": "Take over the addons on {client}",
+  // Every client's take-over at once (omad-take-over-follow-ups-hh9z7.1).
+  "installed.take_over.label.all": "Take over the addons on every client",
   // Sharing an addon set (1n2p.37): the Addons view's share line, the copy's and the
   // paste's labels and what each says, and the sheet of a pasted list.
   "share.copy": "Copy list",
@@ -1326,6 +1328,7 @@ var COPY = {
   "issues.fix.backups": "Refresh backups",
   "issues.fix.addons": "Show {owner} addons",
   "issues.fix.take_over": "Take over {owner} addons",
+  "issues.fix.take_over_all": "Take over all",
   "issues.fix.addons.all": "Show the addons",
   "issues.fix.remove": "Remove {addons}",
   "issues.fix.other": "Run the fix",
@@ -1349,6 +1352,17 @@ var COPY = {
     "other": "{n} folders on {client} were installed by hand or by another addon manager."
   },
   "issues.suggest.adopt.unknown": "Addons on {client} were installed by hand or by another addon manager.",
+  // Several clients' take-overs as one, as a bare `adopt` folds them
+  // (omad-take-over-follow-ups-hh9z7.1); in folders from a binary that counts folders only.
+  "issues.suggest.adopt.clients": {
+    "one": "1 addon was installed by hand or by another addon manager.",
+    "other": "{n} addons on {m} clients were installed by hand or by another addon manager."
+  },
+  "issues.suggest.adopt.clients.folders": {
+    "one": "1 folder was installed by hand or by another addon manager.",
+    "other": "{n} folders on {m} clients were installed by hand or by another addon manager."
+  },
+  "issues.suggest.adopt.clients.unknown": "Addons on your clients were installed by hand or by another addon manager.",
   "issues.suggest.check_errors": "Lua errors changed since they were last read.",
   // The keybinding tip, the one suggestion the panel makes itself (omad-8c50i.21): its
   // line binds a key to the panel (`issues.keyhint.name` is the binding's label).

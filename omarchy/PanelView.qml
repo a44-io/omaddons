@@ -871,9 +871,12 @@ Item {
 
   // A client's take-over (1n2p.32): the folders already there brought under management
   // as they are. `adopt --apply -t <client>` runs as its preview, and the plan sheet
-  // lists what it would adopt before anything is recorded.
+  // lists what it would adopt before anything is recorded. With no client, every
+  // client's at once (omad-take-over-follow-ups-hh9z7.1): `adopt --apply`, one sheet for
+  // them all, as a bare `adopt` from `status` folds them.
   function takeOver(target) {
-    if (!svc || !canAct || busy || typeof target !== "string" || target === "") return false
+    if (!svc || !canAct || busy || typeof target !== "string") return false
+    if (target === "") return report(svc.run("adopt_all", {}, Model.copy("installed.take_over.label.all")))
     var client = Model.sheetClient(targets, target, "")
     return report(svc.run("adopt_target", { "target": target }, Model.copy("installed.take_over.label", { "client": client })))
   }

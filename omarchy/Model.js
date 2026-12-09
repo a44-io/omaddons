@@ -962,6 +962,7 @@ var COMMANDS = {
   "doctor_fix_target": { "argv": ["doctor", "fix", "-t", "{target}", "--only={fm}"], "mutates": true, "preview": "bind" },
   "targets_add":       { "argv": ["targets", "add", "--", "{path}"],               "mutates": true },
   "adopt_target":      { "argv": ["adopt", "--apply", "-t", "{target}"],           "mutates": true, "preview": "confirm" },
+  "adopt_all":         { "argv": ["adopt", "--apply"],                             "mutates": true, "preview": "confirm" },
   "history":           { "argv": ["history", "-v", "--limit", "100"],              "mutates": false, "lane": "local", "actor": false },
   "undo_run":          { "argv": ["undo", "--run={run}"],                          "mutates": true, "preview": "confirm" },
   "undo_run_target":   { "argv": ["undo", "-t", "{target}", "--run={run}"],        "mutates": true, "preview": "confirm" },
@@ -2110,7 +2111,7 @@ function issueFix(action, targets) {
   if (go) {
     var words = go.kind === "check" ? copy("issues.fix.check")
       : go.kind === "refresh" ? copy("issues.fix.refresh")
-      : go.kind === "adopt" ? copy("issues.fix.take_over", { "owner": owner })
+      : go.kind === "adopt" ? (p.target ? copy("issues.fix.take_over", { "owner": owner }) : copy("issues.fix.take_over_all"))
       : go.kind === "page" ? copy("card.fix.page")
       : go.view === "errors" ? copy("issues.fix.errors")
       : go.view === "backups" ? copy("issues.fix.backups")
@@ -2145,8 +2146,9 @@ function panelWay(p) {
   if (p.path === "history" && plain) return view("history")
   if (p.path === "list" && p.operands.length === 0 && only(["-v", "--verbose", "--unmanaged"])) return view("installed")
   // `adopt -t <id>` alone is a report; the take-over flow is the frame's (1n2p.32): its
-  // preview, then the plan sheet.
-  if (p.path === "adopt" && plain && p.target) return { "kind": "adopt", "view": "installed", "target": p.target }
+  // preview, then the plan sheet. A bare `adopt` is every client's at once, one sheet for
+  // them all (omad-take-over-follow-ups-hh9z7.1).
+  if (p.path === "adopt" && plain) return { "kind": "adopt", "view": "installed", "target": p.target }
   // An addon's read is its page (omad-8c50i.71), which reads it and says what each client
   // can take: `ref` is the CLI's operand, a ref or an installed addon's name.
   if (p.path === "info" && p.operands.length === 1 && p.flags.length === 0) {
@@ -4392,9 +4394,15 @@ function issueSections(statusTargets, warnings, filter, machineIssues, commands,
     if (!cmd || typeof cmd !== "object" || SUGGESTION_SILENT.indexOf(cmd.action) !== -1) continue
     // Nothing to run and no command to copy: nothing to suggest.
     if (cmd.runnable !== true && cmd.terminal !== true) continue
+    var parts = Array.isArray(cmd.argv) ? argvParts(cmd.argv) : { "path": "", "target": "", "flags": [], "operands": [] }
+    // A bare `update` or `adopt` reaches every client: in one client's scope it is that
+    // client's own, when it has some (omad-take-over-follow-ups-hh9z7.1).
+    if (filter && narrowsTo(parts, targetById(targets, filter))) {
+      cmd = Object.assign({}, cmd, { "argv": cmd.argv.concat(["-t", filter]), "command": [str(cmd.command), "-t", filter].join(" ") })
+      parts = argvParts(cmd.argv)
+    }
     // A recommendation a problem row already runs is that row's fix, never a second row.
     if (offered.some(function(argv) { return sameArgv(argv, cmd.argv) })) continue
-    var parts = Array.isArray(cmd.argv) ? argvParts(cmd.argv) : { "path": "", "target": "", "flags": [], "operands": [] }
     if (filter && parts.target !== filter) continue
     var client = parts.target ? sheetClient(targets, parts.target, "") : ""
     suggested.push(Object.assign({
@@ -4443,6 +4451,16 @@ function issueSections(statusTargets, warnings, filter, machineIssues, commands,
   return sections
 }
 
+// Whether the recommendation `parts` (argvParts) is a bare `update` or `adopt`, which
+// reaches every client, and `t` (a `targetOf` client, or null) has updates waiting or
+// addons to take over: in `t`'s scope it is `t`'s own (omad-take-over-follow-ups-hh9z7.1).
+function narrowsTo(parts, t) {
+  if (!t || parts.target || parts.flags.length > 0 || parts.operands.length > 0) return false
+  if (parts.path === "update") return !!t.updates && t.updates.available > 0
+  if (parts.path === "adopt") return num(t.adoptable) > 0
+  return false
+}
+
 // The keybinding tip as a Suggested row of the Issues view (omad-8c50i.21): due after the
 // panel was opened by mouse in this shell session while the `keyHint` setting is On.
 // Its sentence says where the line goes, the line is code-styled, and its buttons are
@@ -4477,6 +4495,17 @@ function suggestionText(action, parts, targets) {
     slots.m = waiting.length
     if (slots.n === 0) return copy("issues.suggest.update.unknown")
     return copy(target ? "issues.suggest.update" : "issues.suggest.update.clients", slots)
+  }
+  if (action === "adopt" && !parts.target) {
+    // Every client's take-over, as `status` folds several into one bare `adopt`
+    // (omad-take-over-follow-ups-hh9z7.1): their sum, in folders when any client's
+    // binary counts folders only, never calling them addons.
+    var offering = targets.filter(function(t) { return num(t.adoptable) > 0 })
+    var inAddons = offering.every(function(t) { return takeOverCount(t).addons })
+    slots.n = offering.reduce(function(sum, t) { return sum + (inAddons ? takeOverCount(t).n : num(t.adoptable)) }, 0)
+    slots.m = offering.length
+    if (slots.n === 0) return copy("issues.suggest.adopt.clients.unknown")
+    return copy(inAddons ? "issues.suggest.adopt.clients" : "issues.suggest.adopt.clients.folders", slots)
   }
   if (action === "adopt") {
     // The take-over's count and unit (omad-8c50i.8).

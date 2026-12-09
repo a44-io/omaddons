@@ -1471,6 +1471,29 @@ TestCase {
     shoot("issues-suggestions")
   }
 
+  // omad-take-over-follow-ups-hh9z7.1: two clients' take-overs as `status` folds them, one
+  // row with Take over all, at the panel's width and at the narrowest.
+  function takeOverAllScene() {
+    var scene = everyday()
+    scene.status = the("status-adoptable-clients")
+    scene.list = the("list-adoptable-clients")
+    return scene
+  }
+
+  function test_issues_take_over_all() {
+    open(takeOverAllScene(), "issues")
+    var offers = frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
+    compare(offers.length, 1)
+    compare([offers[0].target, offers[0].fixLabel], ["", "Take over all"])
+    shoot("issues-take-over-all")
+  }
+
+  function test_issues_take_over_all_400() {
+    panelWidth = 400
+    open(takeOverAllScene(), "issues")
+    shoot("issues-take-over-all-400")
+  }
+
   // A forced repair (1n2p.28, design doc §6.5.4): Explain and Copy command, never a fix.
   function test_issues_terminal_only() {
     var scene = everyday()

@@ -1391,7 +1391,7 @@ pub fn run(ctx: &Context, args: StatusArgs) -> Result<StatusOutcome> {
     let (mut commands, attention_fix) = recommendations(&targets, check_due, widget_reinstall);
     let first_fix = check_fix(&targets, &issues, attention_fix);
     if let Some(selector) = ctx.target.as_deref() {
-        scope_update(&mut commands, selector);
+        scope_hints(&mut commands, selector);
     }
     if args.cached && !world.paths.discovery_cache().exists() {
         commands.push(CommandHint::new(Action::Status, ["omaddons", "status"]));
@@ -1494,16 +1494,20 @@ pub(crate) fn adopt_hint(target: &str) -> CommandHint {
     CommandHint::new(Action::Adopt, ["omaddons", "adopt", "-t", target])
 }
 
-/// `outdated`'s and `update`'s `adopt` hints: one per target of `targets` that manages
-/// nothing yet and has an [`adoptable`] folder. Offline, one class-depth inventory per
-/// such target, the catalog loaded only when one has an unmanaged folder.
+/// `outdated`'s and `update`'s `adopt` hints, for the targets of `targets` that manage
+/// nothing yet and have an [`adoptable`] folder, folded as `status` folds them
+/// ([`folded_adopt_hints`]) and scoped to `selector` ([`scope_hints`]). A target whose
+/// AddOns cannot be inventoried keeps each hint named. Offline, one class-depth
+/// inventory per such target, the catalog loaded only when one has an unmanaged folder.
 pub(crate) fn adopt_hints(
     world: &World,
     targets: &[&DiscoveredTarget],
     records: &BTreeMap<String, TargetRecord>,
+    selector: Option<&str>,
 ) -> Vec<CommandHint> {
     let mut catalog: Option<FolderRefs> = None;
-    let mut hints = Vec::new();
+    let mut with_takeovers: Vec<&str> = Vec::new();
+    let mut unreadable = false;
     for d in targets {
         let record = records.get(&d.target.id);
         if record.is_some_and(|r| !r.addons.is_empty()) {
@@ -1512,6 +1516,7 @@ pub(crate) fn adopt_hints(
         let shared = world.sibling_records(&d.target).unwrap_or_default();
         let Ok(inv) = inventory_shared(&d.target, record, &shared, &world.table, Depth::Classes)
         else {
+            unreadable = true;
             continue;
         };
         if inv.counts.unmanaged == 0 {
@@ -1520,8 +1525,12 @@ pub(crate) fn adopt_hints(
         let catalog = catalog.get_or_insert_with(|| FolderRefs::load(&world.paths).0);
         let ignored = world.config.ignored(&d.target.id, d.target.key.as_ref());
         if adoptable(&inv, &d.target, record, catalog, &ignored).folders > 0 {
-            hints.push(adopt_hint(&d.target.id));
+            with_takeovers.push(&d.target.id);
         }
+    }
+    let mut hints = folded_adopt_hints(&with_takeovers, unreadable);
+    if let Some(selector) = selector {
+        scope_hints(&mut hints, selector);
     }
     hints
 }
@@ -2058,25 +2067,47 @@ pub(crate) fn inspect_hint(target: &str) -> CommandHint {
     CommandHint::new(Action::Inspect, ["omaddons", "list", "-t", target, "-v"])
 }
 
-/// The commands `status` recommends, in M2's order: (1) journal and state fixes (none
-/// have a command), (2) `reinstall` (E3), (3) `update`, one for all targets with
-/// updates or `-t` when only one has them, (4) `adopt` (E5.3), (5) `check_updates`
-/// when `check_due`, then `check_errors` when a target's Lua errors are stale or
-/// unchecked, each target's backup hints, and `reinstall_widget` for an outdated bar
-/// widget (M3), (6) `remove_orphans` (C6), (7) the attention fixes (target order, then
-/// item order); then a look at unmanaged folders. Also the first attention item's
-/// message and fix, for `--check`.
-/// The bare `update` hint (several clients have updates) under `-t <selector>`: a hint
-/// is never wider than the selection it answers, and bare `update` reaches every client.
-pub(super) fn scope_update(commands: &mut [CommandHint], selector: &str) {
-    for hint in commands
-        .iter_mut()
-        .filter(|h| h.action() == Action::Update && h.argv() == ["omaddons", "update"])
-    {
-        *hint = CommandHint::new(Action::Update, ["omaddons", "update", "-t", selector]);
+/// The bare `update` and `adopt` hints (several clients have updates, or addons to take
+/// over) under `-t <selector>`: a hint is never wider than the selection it answers, and
+/// a bare one reaches every client.
+pub(super) fn scope_hints(commands: &mut [CommandHint], selector: &str) {
+    for hint in commands.iter_mut() {
+        let action = hint.action();
+        let path = match action {
+            Action::Update => "update",
+            Action::Adopt => "adopt",
+            _ => continue,
+        };
+        if hint.argv() == ["omaddons", path] {
+            *hint = CommandHint::new(action, ["omaddons", path, "-t", selector]);
+        }
     }
 }
 
+/// The `adopt` hints for the clients `with` something to take over, folded as `update`'s
+/// are (omad-take-over-follow-ups-hh9z7.1): none, `adopt -t <id>` for one, one bare
+/// `adopt` for several. When a client of the selection cannot be read (`unreadable`),
+/// each client is named instead: `adopt --apply` over a selection holding one is refused
+/// whole, so a bare take-over of them all would lead nowhere.
+fn folded_adopt_hints(with: &[&str], unreadable: bool) -> Vec<CommandHint> {
+    match with {
+        [] => Vec::new(),
+        [one] => vec![adopt_hint(one)],
+        several if unreadable => several.iter().map(|id| adopt_hint(id)).collect(),
+        _ => vec![CommandHint::new(Action::Adopt, ["omaddons", "adopt"])],
+    }
+}
+
+/// The commands `status` recommends, in M2's order: (1) journal and state fixes (none
+/// have a command), (2) `reinstall` (E3), (3) `update`, one for all targets with
+/// updates or `-t` when only one has them, (4) `adopt` (E5.3), folded the same way
+/// ([`folded_adopt_hints`]), (5) `check_updates` when `check_due`, then
+/// `check_errors` when a target's Lua errors are stale or unchecked, each target's
+/// backup hints, and `reinstall_widget` for an outdated bar widget (M3), (6)
+/// `remove_orphans` (C6), (7) the attention fixes (target order, then item order); then
+/// a look at unmanaged folders. Also the first attention item's message and fix, for
+/// `--check`.
+///
 /// `widget_reinstall`: a widget an older omaddons rendered, serving this state, which
 /// `omarchy install` replaces (a checkout of another contract has no command here).
 fn recommendations(
@@ -2105,11 +2136,17 @@ fn recommendations(
         )),
         _ => commands.push(CommandHint::new(Action::Update, ["omaddons", "update"])),
     }
-    // A catalog addon found unmanaged: the adopt report says what it is. Unknown-only
-    // folders keep the plain look below.
-    for t in targets.iter().filter(|t| t.adoptable > 0) {
-        commands.push(adopt_hint(&t.id));
-    }
+    // A catalog addon found unmanaged: the adopt report says what it is, one for every
+    // client with some as for updates. Unknown-only folders keep the plain look below.
+    let with_takeovers: Vec<&str> = targets
+        .iter()
+        .filter(|t| t.adoptable > 0)
+        .map(|t| t.id.as_str())
+        .collect();
+    commands.extend(folded_adopt_hints(
+        &with_takeovers,
+        targets.iter().any(|t| t.addons_unreadable),
+    ));
     if check_due {
         commands.push(CommandHint::new(
             Action::CheckUpdates,
@@ -2541,26 +2578,81 @@ mod tests {
             .collect()
     }
 
-    /// Under `-t`, the update hint for several clients names the same selector; one
-    /// already naming its client, and any other hint, is left as it is.
+    /// Under `-t`, the update and take-over hints for several clients name the same
+    /// selector; one already naming its client, and any other hint, is left as it is.
     #[test]
-    fn the_update_hint_is_never_wider_than_the_selection() {
+    fn the_update_and_adopt_hints_are_never_wider_than_the_selection() {
         let mut commands = vec![
             CommandHint::new(Action::Update, ["omaddons", "update"]),
             CommandHint::new(Action::Update, ["omaddons", "update", "-t", "era"]),
+            CommandHint::new(Action::Adopt, ["omaddons", "adopt"]),
+            CommandHint::new(Action::Adopt, ["omaddons", "adopt", "-t", "era"]),
             CommandHint::new(Action::CheckUpdates, ["omaddons", "outdated"]),
         ];
-        scope_update(&mut commands, "vanilla");
+        scope_hints(&mut commands, "vanilla");
         let argvs: Vec<Vec<String>> = commands.iter().map(|c| c.argv().to_vec()).collect();
         assert_eq!(
             argvs,
             [
                 vec!["omaddons", "update", "-t", "vanilla"],
                 vec!["omaddons", "update", "-t", "era"],
+                vec!["omaddons", "adopt", "-t", "vanilla"],
+                vec!["omaddons", "adopt", "-t", "era"],
                 vec!["omaddons", "outdated"],
             ]
             .map(|argv| argv.into_iter().map(str::to_owned).collect::<Vec<_>>())
         );
+    }
+
+    /// omad-take-over-follow-ups-hh9z7.1: take-overs fold as updates do. No client with
+    /// something to take over, no hint; one, `adopt -t <id>`; several, one bare `adopt`;
+    /// several with a client that cannot be read, each named, since `adopt --apply` over
+    /// a selection holding it is refused whole.
+    #[test]
+    fn take_over_hints_fold_into_one_unless_a_client_cannot_be_read() {
+        let adopts = |targets: &[StatusTarget]| -> Vec<Vec<String>> {
+            recommendations(targets, false, false)
+                .0
+                .iter()
+                .filter(|c| c.action() == Action::Adopt)
+                .map(|c| c.argv().to_vec())
+                .collect()
+        };
+        let owned = |argv: &[&str]| argv.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let offering = |id: &str, n: usize| {
+            let mut t = target(id, 0, &[], 2);
+            t.adoptable = n;
+            t.adoptable_addons = n;
+            t
+        };
+        assert!(adopts(&[target("retail", 0, &[], 2)]).is_empty());
+        assert_eq!(
+            adopts(&[offering("retail", 2), target("era", 0, &[], 0)]),
+            [owned(&["omaddons", "adopt", "-t", "retail"])]
+        );
+        let three = [
+            offering("retail", 2),
+            offering("classic", 1),
+            offering("era", 1),
+        ];
+        assert_eq!(adopts(&three), [owned(&["omaddons", "adopt"])]);
+        let mut unreadable = target("ptr", 0, &[Attention::AddonsUnreadable], 0);
+        unreadable.addons_unreadable = true;
+        let mut with_unreadable = three.to_vec();
+        with_unreadable.push(unreadable);
+        assert_eq!(
+            adopts(&with_unreadable),
+            [
+                owned(&["omaddons", "adopt", "-t", "retail"]),
+                owned(&["omaddons", "adopt", "-t", "classic"]),
+                owned(&["omaddons", "adopt", "-t", "era"]),
+            ]
+        );
+        // In M2's order: after the updates, before the check.
+        let mut first = offering("retail", 2);
+        first.updates.available = 1;
+        let (commands, _) = recommendations(&[first, offering("era", 1)], true, false);
+        assert_eq!(actions(&commands), ["update", "adopt", "check_updates"]);
     }
 
     #[test]

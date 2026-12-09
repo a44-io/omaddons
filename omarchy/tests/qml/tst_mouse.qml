@@ -420,6 +420,37 @@ TestCase {
     spy.destroy()
   }
 
+  // omad-take-over-follow-ups-hh9z7.1: two clients with addons to take over, which
+  // `status` folds into one bare `adopt`. See what can be taken over lands on Take over
+  // all, and one click on its button previews every client's take-over: `adopt --apply`
+  // naming no client.
+  function test_take_over_all_by_mouse() {
+    var answers = quiet("status-adoptable-clients")
+    answers.list = the("list-adoptable-clients")
+    begin(answers)
+    frame.showView("updates")
+    settle(answers)
+    laidOut()
+    var see = child("emptyAction", frame.currentView)
+    mouseClick(see, see.width / 2, see.height / 2)
+    compare(frame.view, "issues")
+    settle(answers)
+    var offers = frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
+    compare(offers.length, 1, "one take-over for both clients")
+    compare([frame.cursorActive, frame.cursor, offers[0].target, offers[0].title],
+      [true, offers[0].index, "", "3 addons on 2 clients were installed by hand or by another addon manager."])
+    laidOut()
+    var button = child("issueButton_fix", frame.currentView.rowItem(offers[0].index))
+    compare(button.text, "Take over all")
+    compare(runningOf("adopt"), null, "nothing previewed before the click")
+    mouseClick(button, button.width / 2, button.height / 2)
+    var preview = runningOf("adopt")
+    verify(preview !== null, "one click previews the take-over")
+    var argv = words(preview.command)
+    verify(argv.indexOf("--apply") !== -1 && argv.indexOf("-t") === -1 && argv.indexOf("--target") === -1,
+      "every client's: " + JSON.stringify(argv))
+  }
+
   // ---- Search's chooser
 
   function test_searchs_chooser_follows_the_pointer_and_installs_on_one_click() {

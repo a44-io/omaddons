@@ -1438,18 +1438,18 @@ TestCase {
 
   // omad-8c50i.39: two clients, none managed, both holding addons to take over. Updates
   // and Addons say so for both, with See what can be taken over (Enter) and Not now (n).
-  // Enter opens Issues on the first client's take-over; n turns `takeOverHint` Off, and
-  // both views lead to Search from then on.
+  // Enter opens Issues on the take-over, one bare `adopt` for both as `status` folds them
+  // (omad-take-over-follow-ups-hh9z7.1); n turns `takeOverHint` Off, and both views lead
+  // to Search from then on.
   function takeOverScene() {
-    var adopt = function(id) { return ["omaddons", "adopt", "-t", id] }
+    var adopt = ["omaddons", "adopt"]
     var reduced = Model.reduceStatus({ "ok": true, "schema_version": "1.1", "tool_version": "0.1.0", "command": "status", "exit_code": 0,
       "data": { "summary": { "state": "idle", "targets": 2, "running": [], "updates": { "available": 0, "targets": [] },
           "issues": { "p0": 0, "p1": 0, "p2": 0, "p3": 0 }, "errors": { "new": 0, "targets": [] }, "check_due": false, "widget_outdated": false },
         "targets": [
           { "id": "era", "display_name": "Classic Era", "addons": { "total": 0 }, "adoptable": 3, "adoptable_addons": 2, "issues": [] },
           { "id": "retail", "display_name": "Retail", "addons": { "total": 0 }, "adoptable": 1, "adoptable_addons": 1, "issues": [] }] },
-      "commands": [{ "action": "adopt", "command": adopt("era").join(" "), "argv": adopt("era"), "destructive": false },
-        { "action": "adopt", "command": adopt("retail").join(" "), "argv": adopt("retail"), "destructive": false }] })
+      "commands": [{ "action": "adopt", "command": adopt.join(" "), "argv": adopt, "destructive": false }] })
     svc.summary = reduced.summary
     svc.targets = reduced.targets
     svc.commands = reduced.commands
@@ -1515,13 +1515,13 @@ TestCase {
     compare(findChild(content(), "stateEmpty").sentence, "No addons managed on Retail yet. omaddons can manage the addon already there "
       + "safely as it is and nothing will be reinstalled or moved in the process.")
     view.setFilter("")
-    // Enter: Issues, its cursor on Classic Era's take-over, the first.
+    // Enter: Issues, its cursor on Take over all, the take-over of both.
     verify(!view.cursorActive)
     keyClick(Qt.Key_Return)
     compare(view.view, "issues")
     var issues = content()
     var offers = issues.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
-    compare(json(offers.map(function(r) { return r.target })), json(["era", "retail"]))
+    compare(json(offers.map(function(r) { return [r.target, r.fixLabel] })), json([["", "Take over all"]]))
     compare([view.cursorActive, view.cursor], [true, offers[0].index])
     compare(svc.runs.length, 0, "nothing ran")
     // n in Addons: takeOverHint Off; both views lead to Search, in every scope.
@@ -1537,13 +1537,41 @@ TestCase {
     view.setFilter("era")
     compare(findChild(content(), "stateEmpty").sentence, "No addons on Classic Era yet. Find some in Search.")
     view.setFilter("")
-    // Enter and n now do nothing there; Issues keeps both take-overs.
+    // Enter and n now do nothing there; Issues keeps the take-over.
     keyClick(Qt.Key_Return)
     keyClick("n")
     compare([view.view, requested.length], ["updates", 1])
     keyClick("5")
-    compare(content().rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" }).length, 2)
+    compare(content().rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" }).length, 1)
     compare(svc.runs.length, 0)
+  }
+
+  // omad-take-over-follow-ups-hh9z7.1: Take over all previews every client's take-over at
+  // once (`adopt --apply`, one plan sheet); in one client's scope the same suggestion is
+  // that client's own take-over, as Addons' Take over runs it.
+  function test_take_over_all_runs_every_clients_take_over_and_one_clients_scope_its_own() {
+    takeOverScene()
+    keyClick("5")
+    compare(view.view, "issues")
+    var all = row("issueRow", 0)
+    compare([findChild(all, "headline").text, findChild(all, "issueButton_fix").text],
+      ["3 addons on 2 clients were installed by hand or by another addon manager.", "Take over all"])
+    compare(content().rows.length, 1)
+    findChild(all, "issueButton_fix").clicked()
+    compare(json(svc.runs[svc.runs.length - 1]), json(["adopt_all", {}, "Take over the addons on every client"]))
+    compare(svc.cliRuns.length, 0, "through the panel's own way")
+    for (var scope of [["retail", "1 addon on Retail", "Take over Retail's addons", "Take over the addons on Retail"],
+      ["era", "2 addons on Classic Era", "Take over Classic Era's addons", "Take over the addons on Classic Era"]]) {
+      view.setFilter(scope[0])
+      keyClick("5")
+      compare(content().rows.length, 1, scope[0])
+      var own = row("issueRow", 0)
+      compare([findChild(own, "headline").text, findChild(own, "issueButton_fix").text],
+        [scope[1] + (scope[0] === "retail" ? " was" : " were") + " installed by hand or by another addon manager.", scope[2]])
+      findChild(own, "issueButton_fix").clicked()
+      compare(json(svc.runs[svc.runs.length - 1]), json(["adopt_target", { "target": scope[0] }, scope[3]]))
+    }
+    view.setFilter("")
   }
 
   function test_an_incompatible_binary_leaves_the_rows_inert() {

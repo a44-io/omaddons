@@ -129,6 +129,10 @@ import "JourneyLog.js" as JourneyLog
 //      answered Not now, pins nothing and says nothing; back on Updates, a check finds
 //      v3 waiting, from v1 (Versions by `v` at 400 px by mouse, where the line shows Pin
 //      alone).
+//   J22 every client's take-over at once (omad-take-over-follow-ups-hh9z7.1): two clients,
+//      nothing managed; Updates' See what can be taken over lands on Issues' one row for
+//      both, Take over all, whose one plan sheet takes over 3 addons on 2 clients; Yes, and
+//      Addons lists Foo on Classic Era and Bar and Foo on Retail.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
@@ -223,7 +227,7 @@ TestCase {
       function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) },
       function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) },
       function() { journeyInstallAnyway(400, false) }, function() { journeyAddClientByBrowsing(400, false) },
-      function() { journeyQuickTestOfAVersion(400, false) }]
+      function() { journeyQuickTestOfAVersion(400, false) }, function() { journeyTakeOverAll(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -3935,4 +3939,78 @@ TestCase {
   function test_j21_a_version_for_a_quick_test_by_keys_400() { journeyQuickTestOfAVersion(400, false) }
   function test_j21_a_version_for_a_quick_test_by_mouse_540() { journeyQuickTestOfAVersion(540, true) }
   function test_j21_a_version_for_a_quick_test_by_mouse_400() { journeyQuickTestOfAVersion(400, true) }
+
+  // ---- J22 every client's take-over at once (omad-take-over-follow-ups-hh9z7.1)
+
+  function journeyTakeOverAll(width, mouse) {
+    journal("J22 every client's take-over at once", width, mouse)
+    log.step("Updates: nothing managed on two clients")
+    var answers = quiet("status-adoptable-clients")
+    answers.list = the("list-adoptable-clients")
+    begin(width, answers)
+    if (mouse) click(child("tab_updates"))
+    else key("1")
+    settle(answers)
+    var empty = child("stateEmpty", frame.currentView)
+    log.compare([frame.view, empty.visible], ["updates", true], "Updates' empty state")
+    log.verify(/^No addons managed yet\./.test(empty.sentence), "the take-over sentence: " + empty.sentence)
+    log.sees("Updates, nothing managed")
+
+    log.step("See what can be taken over: Issues, on Take over all")
+    if (mouse) click(child("emptyAction", empty))
+    else key(Qt.Key_Return)
+    log.compare(frame.view, "issues", "Issues")
+    settle(answers)
+    var offers = frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" })
+    log.compare(offers.map(function(r) { return [r.target, r.title, r.fixLabel] }),
+      [["", "3 addons on 2 clients were installed by hand or by another addon manager.", "Take over all"]],
+      "one take-over for both clients")
+    log.compare([frame.cursorActive, frame.cursor], [true, offers[0].index], "the cursor on it")
+    log.sees("Issues' Take over all")
+
+    log.step("Take over all: one plan sheet for both clients")
+    if (mouse) {
+      laidOut()
+      click(child("issueButton_fix", child("issueRow_" + offers[0].index, frame.currentView)))
+    } else {
+      key(Qt.Key_Return)
+    }
+    var preview = answerChange("adopt", "adopt-all-preview")
+    var argv = words(preview.command)
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.verify(argv.indexOf("--apply") !== -1 && argv.indexOf("-t") === -1 && argv.indexOf("--target") === -1,
+      "every client's take-over: " + argv.join(" "))
+    var s = sheet()
+    log.compare(s.title, "Take over 3 addons on 2 clients?", "the plan sheet's title")
+    // Each client's addons under its name (the sheet's own sentence names omaddons, so
+    // it is read, not searched for a command line).
+    var said = Model.dialogText(s)
+    log.verify(said.indexOf("Classic Era\nFoo v1") !== -1 && said.indexOf("Retail\nBar v1") !== -1,
+      "each client's addons under its name: " + said)
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+    log.sees("the take-over's plan sheet")
+
+    log.step("Yes: taken over on both clients")
+    confirmSheet(mouse)
+    answerChange("apply", "adopt-all-apply")
+    noCommandLine(resultLine())
+    log.sees("the result")
+
+    log.step("Addons: what was taken over, on each client")
+    var after = quiet("status-adopted-clients")
+    after.list = the("list-adopted-clients")
+    settle(after)
+    if (mouse) click(child("tab_installed"))
+    else key("2")
+    settle(after)
+    waitFor(function() { return frame.currentView.rows.length === 3 }, 2000, "three rows in Addons")
+    log.compare(frame.currentView.rows.map(function(r) { return r.target + ": " + r.name }),
+      ["era: Foo", "retail: Bar", "retail: Foo"], "Foo on Classic Era; Bar and Foo on Retail")
+    log.sees("the Addons view, every addon taken over")
+  }
+
+  function test_j22_every_clients_take_over_by_keys_540() { journeyTakeOverAll(540, false) }
+  function test_j22_every_clients_take_over_by_keys_400() { journeyTakeOverAll(400, false) }
+  function test_j22_every_clients_take_over_by_mouse_540() { journeyTakeOverAll(540, true) }
+  function test_j22_every_clients_take_over_by_mouse_400() { journeyTakeOverAll(400, true) }
 }

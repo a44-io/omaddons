@@ -1060,6 +1060,10 @@ fn the_output_cap_bounds_every_template() {
             // One client's preview: an item and an approval row per addon (a take-over
             // adopts at most every folder there, 1n2p.32).
             Some(base + ADDONS * slope)
+        } else if name == "adopt_all" {
+            // Every client's take-over at once (omad-take-over-follow-ups-hh9z7.1): that
+            // preview on each client, as Update all's is.
+            Some(CLIENTS * (base + ADDONS * slope))
         } else if argv.contains("{query}") {
             Some(SEARCH_MAX_RESULTS as u64 * (SEARCH_SUMMARY_MAX_CHARS as u64 * 6 + ROW) + ANSWER)
         } else if argv.contains("--catalog") {
@@ -3183,6 +3187,130 @@ fn adopt_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         "Foo and Bar are managed, Loose is not: {after}"
     );
     assert!(loose.join("Loose.toc").is_file(), "Loose stays as it was");
+}
+
+/// Every client's take-over at once (omad-take-over-follow-ups-hh9z7.1): Retail with Foo
+/// and Bar put there by hand, Classic Era with Foo, each naming its repository in its
+/// TOC, and nothing managed on either. `status` folds the two take-overs into one bare
+/// `adopt`, the widget's Take over all previews `adopt --apply` with no client (one
+/// stored plan, both clients), its `apply` adopts on both, and `status` and `list` after.
+#[cfg(test)]
+fn adopt_clients_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use support::{apply_of, planned, preview_of};
+
+    let log = tlog!();
+    let home = Home::new(&["wow", "wow_classic_era"]);
+    let foo = Rel::with_line("Foo", "v1", "## X-Website: https://github.com/o/foo");
+    let bar = Rel::with_line("Bar", "v1", "## X-Website: https://github.com/o/bar");
+    for (base, rel) in [(support::FOO, &foo), (support::BAR, &bar)] {
+        gh_release(&home.http, base, "v1", &rel.assets());
+        gh_latest(&home.http, base, "v1");
+    }
+    foo.place(&home.addons("_retail_"), None);
+    bar.place(&home.addons("_retail_"), None);
+    foo.place(&home.addons("_classic_era_"), None);
+    home.run(&["status"]).expect(0);
+    let status = write_fixture(
+        dir,
+        "status-adoptable-clients",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let adoptable: Vec<(&str, &Value)> = status["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["id"].as_str().unwrap(), &c["adoptable_addons"]))
+        .collect();
+    assert_eq!(
+        adoptable,
+        [
+            ("era", &serde_json::json!(1)),
+            ("retail", &serde_json::json!(2))
+        ],
+        "{status}"
+    );
+    // One take-over of both, as `update` is one for several clients.
+    let adopts: Vec<&Value> = status["commands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["action"] == "adopt")
+        .map(|c| &c["argv"])
+        .collect();
+    assert_eq!(
+        adopts,
+        [&serde_json::json!(["omaddons", "adopt"])],
+        "{status}"
+    );
+    write_fixture(
+        dir,
+        "list-adoptable-clients",
+        &home.exec(&fill(t, "list", &[])),
+        0,
+    );
+    let preview = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "adopt-all-preview",
+        &preview_of(fill(t, "adopt_all", &[])),
+        0,
+    );
+    let selection: Vec<(&str, &str, &str)> = preview["data"]["approval"]["selection"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["target_id"].as_str().unwrap(),
+                s["addon"].as_str().unwrap(),
+                s["op"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        selection,
+        [
+            ("era", "Foo", "adopt"),
+            ("retail", "Bar", "adopt"),
+            ("retail", "Foo", "adopt")
+        ],
+        "{preview}"
+    );
+    let id = planned(&preview);
+    let applied = plan_fixture(&log, &home, dir, "adopt-all-apply", &apply_of(&id), 0);
+    // `apply` carries the take-over's own outcome as its `result`.
+    let committed = applied["data"]["result"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["tx"].is_string())
+        .count();
+    assert_eq!(committed, 2, "one transaction per client: {applied}");
+    let after = write_fixture(
+        dir,
+        "status-adopted-clients",
+        &home.exec(&fill(t, "status", &[])),
+        0,
+    );
+    let totals: Vec<&Value> = after["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["addons"]["total"])
+        .collect();
+    assert_eq!(
+        totals,
+        [&serde_json::json!(1), &serde_json::json!(2)],
+        "{after}"
+    );
+    write_fixture(
+        dir,
+        "list-adopted-clients",
+        &home.exec(&fill(t, "list", &[])),
+        0,
+    );
 }
 
 /// A list someone shared (1n2p.37): Foo as retail has it, Bar pinned at its release, Qux
@@ -7071,6 +7199,7 @@ fn write_widget_fixtures() {
     unreadable_fixtures(&dir, &t);
     first_run_fixtures(&dir, &t);
     adopt_fixtures(&dir, &t);
+    adopt_clients_fixtures(&dir, &t);
     settings_fixtures(&dir, &t);
     versions_fixtures(&dir, &t);
     share_fixtures(&dir, &t);

@@ -617,7 +617,7 @@ function withInput(name, extra) {
 }
 
 // The templates whose real run is refused: they run as their preview, then apply.
-const PREVIEWED = ["adopt_target", "install", "install_version", "prune_backup", "reinstall", "remove", "restore", "restore_addon", "skip_release", "skip_release_rev", "sync_all", "sync_target", "undo_run", "undo_run_target", "unskip_release", "unskip_release_rev", "update_addon", "update_all", "update_all_auto", "update_channel", "update_target"]
+const PREVIEWED = ["adopt_all", "adopt_target", "install", "install_version", "prune_backup", "reinstall", "remove", "restore", "restore_addon", "skip_release", "skip_release_rev", "sync_all", "sync_target", "undo_run", "undo_run_target", "unskip_release", "unskip_release_rev", "update_addon", "update_all", "update_all_auto", "update_channel", "update_target"]
 // The templates bound to their preview's token (G2): their real run needs it.
 const BOUND_PREVIEWS = ["doctor_fix", "doctor_fix_target"]
 
@@ -1717,9 +1717,11 @@ describe("first run", () => {
     expect(M.takeOverCount(null)).toEqual({ n: 0, addons: false })
   })
 
-  // omad-8c50i.38: no first-run card. Every client with addons to take over has its own
-  // take-over in Issues' Suggested, as status recommends it; BugGrabber is the Errors
-  // view's (omad-8c50i.20) and the key tip Issues' (omad-8c50i.21).
+  // omad-8c50i.38: no first-run card. Each take-over `status` recommends is its own row in
+  // Issues' Suggested: one per client when it names each (a client of the selection
+  // cannot be read, or an omaddons from before omad-take-over-follow-ups-hh9z7.1 folded
+  // them into one bare `adopt`); BugGrabber is the Errors view's (omad-8c50i.20) and the
+  // key tip Issues' (omad-8c50i.21).
   test("no card above the views makes a first-run offer: each client's take-over is its own suggestion in Issues", () => {
     expect(M.onboardingCard).toBeUndefined()
     expect(M.needsCaptureRead).toBeUndefined()
@@ -3915,6 +3917,55 @@ describe("the Issues and Search views", () => {
     expect(adopt.map((r) => [r.kind, r.buttons.map((b) => b.text)])).toEqual([["suggestion", ["Take over Retail's addons"]]])
   })
 
+  // omad-take-over-follow-ups-hh9z7.1: several clients' take-overs fold into one bare
+  // `adopt`, as their updates fold into a bare `update`: one row, Take over all, which
+  // runs every client's through the frame's take-over flow. In one client's scope a bare
+  // `adopt` or `update` is that client's own row when it has some, and no row when not.
+  test("a bare adopt is one take-over of every client; in a client's scope, that client's own", () => {
+    const command = (action, argv) => ({ action, argv, command: argv.join(" "), runnable: true, terminal: false })
+    const targets = [
+      { id: "era", displayName: "Classic Era", issues: [], adoptable: 3, adoptableAddons: 2, updates: { available: 0 } },
+      { id: "retail", displayName: "Retail", issues: [], adoptable: 1, adoptableAddons: 1, updates: { available: 2 } },
+      { id: "classic", displayName: "Classic", issues: [], adoptable: 0, adoptableAddons: 0, updates: { available: 1 } },
+      { id: "wrath", displayName: "Wrath", issues: [], adoptable: 0, adoptableAddons: 0, updates: { available: 0 } },
+    ]
+    // As `status` gives them: the updates (3), then the take-over (4).
+    const bare = [command("update", ["omaddons", "update"]), command("adopt", ["omaddons", "adopt"])]
+    const rows = (filter) => M.issueRows(M.issueSections(targets, [], filter, [], bare))
+      .map((r) => [r.target, r.title, r.go ? r.go.kind + ":" + r.go.target : r.fix.template, r.buttons.map((b) => b.text)])
+    expect(rows("")).toEqual([
+      ["", "3 updates are waiting on 2 clients.", "update_all", ["Update all"]],
+      ["", "3 addons on 2 clients were installed by hand or by another addon manager.", "adopt:", ["Take over all"]],
+    ])
+    expect(rows("retail")).toEqual([
+      ["retail", "2 updates are waiting on Retail.", "update_target", ["Update Retail"]],
+      ["retail", "1 addon on Retail was installed by hand or by another addon manager.", "adopt:retail", ["Take over Retail's addons"]],
+    ])
+    expect(rows("classic").map((r) => r[2])).toEqual(["update_target"])
+    expect(rows("era").map((r) => r[2])).toEqual(["adopt:era"])
+    expect(rows("wrath")).toEqual([])
+    // Its own key and command, as `status -t` would give them.
+    const narrowed = M.issueRows(M.issueSections(targets, [], "retail", [], bare))
+    expect(narrowed.map((r) => r.key)).toEqual(["s/update/omaddons update -t retail", "s/adopt/omaddons adopt -t retail"])
+    // A recommendation a problem row already runs stays that row's fix once narrowed too.
+    const fixing = targets.map((t) => t.id !== "retail" ? t : Object.assign({}, t, { issues: [{ id: "x", severity: "p2", title: "Retail",
+      remediation: { argv: ["omaddons", "update", "-t", "retail"], command: "omaddons update -t retail", runnable: true } }] }))
+    expect(M.issueRows(M.issueSections(fixing, [], "retail", [], bare)).map((r) => [r.kind, r.go ? r.go.kind : r.fix.template]))
+      .toEqual([["problem", "update_target"], ["suggestion", "adopt"]])
+
+    // The count sums every client's, in addons; in folders when any client's binary
+    // counts folders only, never calling them addons.
+    const told = (list) => M.suggestionText("adopt", M.argvParts(["omaddons", "adopt"]), list)
+    expect(told(targets)).toBe("3 addons on 2 clients were installed by hand or by another addon manager.")
+    const older = targets.map((t) => t.id !== "retail" ? t : Object.assign({}, t, { adoptableAddons: undefined }))
+    expect(told(older)).toBe("4 folders on 2 clients were installed by hand or by another addon manager.")
+    expect(told(targets.map((t) => Object.assign({}, t, { adoptable: 0, adoptableAddons: 0 }))))
+      .toBe("Addons on your clients were installed by hand or by another addon manager.")
+    // One client's is still its own words.
+    expect(M.suggestionText("adopt", M.argvParts(["omaddons", "adopt", "-t", "era"]), targets))
+      .toBe("2 addons on Classic Era were installed by hand or by another addon manager.")
+  })
+
   test("every recommendation the CLI makes has its own words", () => {
     // ubs:ignore — action names, not secrets
     // (list_unmanaged is never suggested, so it has none.)
@@ -3949,6 +4000,8 @@ describe("the Issues and Search views", () => {
       ["a_look", ["omaddons", "list", "-t", "retail", "-v"], ["view:installed:retail", "Show Retail's addons"]],
       ["unmanaged_folders", ["omaddons", "list", "-t", "retail", "--unmanaged"], ["view:installed:retail", "Show Retail's addons"]],
       ["the_adopt_report", ["omaddons", "adopt", "-t", "retail"], ["adopt:installed:retail", "Take over Retail's addons"]],
+      // omad-take-over-follow-ups-hh9z7.1: every client's, through the same flow.
+      ["every_adopt_report", ["omaddons", "adopt"], ["adopt:installed:", "Take over all"]],
       ["a_forget", ["omaddons", "targets", "rm", "retail"], ["omaddons targets rm retail", "Forget Retail"]],
       ["a_removal", ["omaddons", "remove", "LibA", "-t", "retail"], ["omaddons remove LibA -t retail", "Remove LibA"]],
       // Any other shape runs as itself, through the classifier.
@@ -6468,6 +6521,11 @@ describe("previewDecision", () => {
     expect(reasonOf(() => M.buildArgv("adopt_target", { target: "retail" }, opts()))).toBe("preview_required")
     expect(M.buildArgv("adopt_target", { target: "retail" }, opts({ preview: true })).argv.slice(-5))
       .toEqual(["--dry-run", "adopt", "--apply", "-t", "retail"])
+    // Every client's at once (omad-take-over-follow-ups-hh9z7.1): the same, naming none.
+    expect(reasonOf(() => M.buildArgv("adopt_all", {}, opts()))).toBe("preview_required")
+    const all = M.buildArgv("adopt_all", {}, opts({ preview: true })).argv
+    expect(all.slice(-3)).toEqual(["--dry-run", "adopt", "--apply"])
+    expect(all.indexOf("-t")).toBe(-1)
   })
 
   // omad-kbtn: only the typed fields decide. An omaddons that names nothing gets the

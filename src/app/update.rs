@@ -665,7 +665,12 @@ pub fn run(ctx: &Context, args: &UpdateArgs) -> Result<UpdateOutcome> {
         .with_approval(approval)
         .listing(verbose);
     let mut commands = data.undo_commands();
-    commands.extend(super::status::adopt_hints(&world, &targets, &records));
+    commands.extend(super::status::adopt_hints(
+        &world,
+        &targets,
+        &records,
+        ctx.target.as_deref(),
+    ));
     let mut unique: Vec<Warning> = Vec::new();
     for w in warnings {
         if !unique.contains(&w) {

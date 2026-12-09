@@ -603,7 +603,9 @@ The JSON adds five keys to `data`:
 - **`github`** says whether a token is configured and from where, but never gives the token.
 - **`last_change`** and **`last_change_state`** say what bare `omaddons undo` would revert now, with its `undo` command. Its `original` and `redo` say, as [`undo`](#undo-tx)'s `reverted` does, which change that undo would act on and whether it would put it back (`null` when the history, or under `--cached` its projection, no longer holds the chain's first line).
 
-Pending updates are never attention (`outdated --check` is the update check). A P0 or P1 issue fails `status --check` as attention does, but P2 and P3 never do. `commands` recommends the next steps: `install <addon> --reinstall` for modified or missing addons, `update`, `adopt -t <id>`, `outdated` when a check is stale, `errors`, `backup list` or `backup create`, `omarchy install` for a widget an older omaddons rendered, and `remove <orphans…>`.
+Pending updates are never attention (`outdated --check` is the update check). A P0 or P1 issue fails `status --check` as attention does, but P2 and P3 never do. `commands` recommends the next steps: `install <addon> --reinstall` for modified or missing addons, `update` and `adopt`, `outdated` when a check is stale, `errors`, `backup list` or `backup create`, `omarchy install` for a widget an older omaddons rendered, and `remove <orphans…>`.
+
+`update` and `adopt` come one per client that needs them only when there is one: `update -t <id>` when one client has updates, a bare `update` when several do, and the same for addons to take over. Under `-t <selector>` the bare one names that selector, never more than the selection. A take-over still names each client when a client in the selection cannot be read, because `adopt --apply` over a selection holding one is refused whole. `outdated` and `update` recommend `adopt` the same way, for clients that manage nothing yet.
 
 ### `install <REF>...`
 

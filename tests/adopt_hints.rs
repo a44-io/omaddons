@@ -10,7 +10,7 @@ use common::graph::{Folder, Node, release_graph};
 use common::home::Home;
 use common::trees::tree_hash;
 use serde_json::{Value, json};
-use support::{argv, commands_of, run_argv, unmanaged_foo};
+use support::{adopt_argvs, argv, commands_of, foo_on_three_clients, run_argv, unmanaged_foo};
 
 #[cfg(test)]
 mod support {
@@ -63,6 +63,47 @@ mod support {
             &[("mine.lua", b"x")],
         );
         home
+    }
+
+    /// Retail, its PTR and Classic Era, managing nothing, each with Foo (in `catalog.d` as
+    /// `gh:o/foo`) put in its AddOns by hand: three clients with an addon to take over
+    /// (omad-take-over-follow-ups-hh9z7.1).
+    pub fn foo_on_three_clients() -> Home {
+        let home = Home::new(&["wow", "wowt", "wow_classic_era"]);
+        let node = |base, folders| Node {
+            base,
+            tag: "v1",
+            folders,
+        };
+        release_graph(
+            &home.http,
+            &[node("https://github.com/o/foo", &[folder("Foo")])],
+        );
+        let catalog_d = home.env.config().join("omaddons/catalog.d");
+        fs::create_dir_all(&catalog_d).unwrap();
+        fs::write(
+            catalog_d.join("50-foo.toml"),
+            "schema_version = \"1.0\"\n\n[[addon]]\nname = \"Foo\"\nref = \"gh:o/foo\"\nfolders = [\"Foo\"]\n",
+        )
+        .unwrap();
+        for client in ["_retail_", "_ptr_", "_classic_era_"] {
+            addon_folder(
+                &home.addons(client),
+                "Foo",
+                &[("Foo.toc", &toc("120105, 120100, 11509", &[]))],
+                &[],
+            );
+        }
+        home
+    }
+
+    /// The argv of each `adopt` hint of an envelope, in order.
+    pub fn adopt_argvs(envelope: &Value) -> Vec<Vec<String>> {
+        commands_of(envelope)
+            .into_iter()
+            .filter(|(action, _)| action == "adopt")
+            .map(|(_, argv)| argv)
+            .collect()
     }
 
     /// The strings of a JSON argv.
@@ -338,4 +379,102 @@ fn unknown_unmanaged_folders_alone_never_hint_adopt() {
             .any(|(a, _)| a == "list_unmanaged"),
         "{status}"
     );
+}
+
+/// omad-take-over-follow-ups-hh9z7.1: take-overs fold as updates do. Three clients with
+/// an addon to take over earn one bare `adopt` from `status`, `outdated` and `update`;
+/// under `-t <selector>` it names that selector, never more than the selection; one
+/// client's is still its own. The bare hint runs (the report of every client), and
+/// `adopt --apply` with no client plans all three at once.
+#[test]
+fn several_clients_take_overs_fold_into_one_adopt() {
+    let home = foo_on_three_clients();
+    let hint = |words: &[&str]| -> Vec<Vec<String>> {
+        let mut argv = vec!["omaddons".to_owned(), "adopt".to_owned()];
+        argv.extend(words.iter().map(|w| (*w).to_owned()));
+        vec![argv]
+    };
+    for command in [&["status"][..], &["outdated"], &["update"]] {
+        let envelope = home.run(command).expect(0);
+        assert_eq!(adopt_argvs(&envelope), hint(&[]), "{command:?}: {envelope}");
+    }
+    // Retail and its PTR are the two mainline clients.
+    for command in [
+        &["status", "-t", "mainline"][..],
+        &["outdated", "-t", "mainline"],
+        &["update", "-t", "mainline"],
+    ] {
+        let envelope = home.run(command).expect(0);
+        assert_eq!(
+            adopt_argvs(&envelope),
+            hint(&["-t", "mainline"]),
+            "{command:?}: {envelope}"
+        );
+    }
+    for command in [&["status", "-t", "era"][..], &["outdated", "-t", "era"]] {
+        let envelope = home.run(command).expect(0);
+        assert_eq!(
+            adopt_argvs(&envelope),
+            hint(&["-t", "era"]),
+            "{command:?}: {envelope}"
+        );
+    }
+    // The human footer names the one command.
+    let human = home.exec(&[
+        "outdated".to_owned(),
+        "--format".to_owned(),
+        "human".to_owned(),
+    ]);
+    assert_eq!(human.code, 0, "{}", human.context());
+    assert!(
+        human
+            .stdout
+            .contains("Run `omaddons adopt` to see the folders installed by hand"),
+        "{}",
+        human.context()
+    );
+
+    // The bare hint runs: the report of every client.
+    let report = run_argv(&home, &hint(&[])[0]).expect(0);
+    let mut reported: Vec<&str> = report["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["target"]["id"].as_str().unwrap())
+        .collect();
+    reported.sort_unstable();
+    assert_eq!(reported, ["era", "ptr", "retail"], "{report}");
+    // Take over all's `adopt --apply`, previewed: one plan of all three.
+    let preview = home
+        .run(&["adopt", "--apply", "--dry-run", "--no-verify"])
+        .expect(0);
+    let mut planned: Vec<&str> = preview["data"]["approval"]["selection"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["target_id"].as_str().unwrap())
+        .collect();
+    planned.sort_unstable();
+    assert_eq!(planned, ["era", "ptr", "retail"], "{preview}");
+}
+
+/// A client whose AddOns cannot be read keeps each take-over named: `adopt --apply` over
+/// a selection holding it is refused whole, so one bare `adopt` would lead nowhere. Here
+/// Classic Era's AddOns is a link that leads nowhere.
+#[test]
+fn a_client_that_cannot_be_read_keeps_each_take_over_named() {
+    let home = foo_on_three_clients();
+    let addons = home.addons("_classic_era_");
+    std::fs::rename(&addons, addons.with_file_name("AddOns.kept")).unwrap();
+    std::os::unix::fs::symlink(home.env.root().join("unmounted/AddOns"), &addons).unwrap();
+    let each: Vec<Vec<String>> = ["ptr", "retail"]
+        .iter()
+        .map(|id| argv(&json!(["omaddons", "adopt", "-t", id])))
+        .collect();
+    for command in [&["status"][..], &["outdated"], &["update"]] {
+        let envelope = home.run(command).expect(0);
+        let mut named = adopt_argvs(&envelope);
+        named.sort();
+        assert_eq!(named, each, "{command:?}: {envelope}");
+    }
 }

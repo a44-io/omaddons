@@ -674,9 +674,14 @@ pub fn run(ctx: &Context, args: &OutdatedArgs) -> Result<OutdatedOutcome> {
     }
     let mut commands = hints(&out_targets);
     if let Some(selector) = ctx.target.as_deref() {
-        super::status::scope_update(&mut commands, selector);
+        super::status::scope_hints(&mut commands, selector);
     }
-    commands.extend(super::status::adopt_hints(&world, &targets, &records));
+    commands.extend(super::status::adopt_hints(
+        &world,
+        &targets,
+        &records,
+        ctx.target.as_deref(),
+    ));
     Ok(OutdatedOutcome {
         data: OutdatedData {
             checked_at,
