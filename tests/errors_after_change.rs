@@ -212,6 +212,7 @@ fn a_direct_update_followed_by_a_new_error_names_the_update_and_keeps_the_judgme
     );
     assert_eq!(e["judgment"], json!({"state": "complete", "gap": null}));
     let link = &e["after_change"];
+    let fingerprint = e["fingerprint"].as_str().unwrap();
     assert_eq!(link["tx"], update.as_str());
     assert_eq!(
         shape(link),
@@ -229,12 +230,18 @@ fn a_direct_update_followed_by_a_new_error_names_the_update_and_keeps_the_judgme
                 "gap_s": "<gap_s>", "exact": false, "same_session": false, "clean_sessions": 0,
                 "client_update": null, "other_changes": 0, "unknowns": [],
             },
-            // RG-40: the way back, naming the transaction it goes back from.
+            // RG-40: the way back, naming the transaction it goes back from; RG-80: the
+            // word that the link is wrong, last.
             "commands": [{
                 "action": "rollback",
                 "argv": ["omaddons", "skip", "Foo", "--back", "--tx", update, "-t", "retail"],
                 "command": format!("omaddons skip Foo --back --tx {update} -t retail"),
                 "destructive": true,
+            }, {
+                "action": "reject_link",
+                "argv": ["omaddons", "errors", "reject", fingerprint, "--tx", update, "-t", "retail"],
+                "command": format!("omaddons errors reject {fingerprint} --tx {update} -t retail"),
+                "destructive": false,
             }],
         }),
         "design 5.1's shape"
@@ -1017,11 +1024,28 @@ fn a_restore_s_light_read_removes_the_links_of_the_file_it_replaced() {
 // ---------------------------------------------------------------------------------------
 // RG-40: the ways back a qualifying link carries (design 7.4.1).
 
-/// The error at Foo's line 12's `after_change.commands`, as `(action, argv)`.
-fn ways_back(v: &Value) -> Vec<(String, Vec<String>)> {
-    at_line(v, "Foo", 12)["after_change"]["commands"]
+/// The commands of the error at `folder`'s line 12's link, but for the last: what says
+/// the link is wrong (RG-80), which a link has wherever it has a way back and only there.
+fn link_commands(v: &Value, folder: &str) -> Vec<Value> {
+    let mut commands = at_line(v, folder, 12)["after_change"]["commands"]
         .as_array()
         .unwrap()
+        .clone();
+    if let Some(last) = commands.pop() {
+        assert_eq!(last["action"], "reject_link", "{last}");
+        assert!(!commands.is_empty(), "a rejection alone: {last}");
+    }
+    assert!(
+        commands.iter().all(|c| c["action"] != "reject_link"),
+        "{commands:?}"
+    );
+    commands
+}
+
+/// The error at Foo's line 12's `after_change.commands`, as `(action, argv)`
+/// ([`link_commands`]).
+fn ways_back(v: &Value) -> Vec<(String, Vec<String>)> {
+    link_commands(v, "Foo")
         .iter()
         .map(|c| {
             let argv = c["argv"]
@@ -1159,11 +1183,9 @@ fn a_low_link_an_old_error_and_a_replaced_file_offer_nothing() {
     assert_eq!(ways_back(&v), vec![]);
 }
 
-/// The ways back of the error at `folder`'s line 12.
+/// The ways back of the error at `folder`'s line 12 ([`link_commands`]).
 fn ways_back_of(v: &Value, folder: &str) -> Vec<String> {
-    at_line(v, folder, 12)["after_change"]["commands"]
-        .as_array()
-        .unwrap()
+    link_commands(v, folder)
         .iter()
         .map(|c| c["command"].as_str().unwrap().to_owned())
         .collect()

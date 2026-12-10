@@ -168,10 +168,11 @@ pub const KINDS: &[KindRow] = &[
     // `save`; its version is the envelope's `schema_version`. 1.1: the `info` action in
     // `commands` (readers refuse only a newer major, `doctor::runs`). 1.2: the `unskip`
     // action, and the transaction kind `skip` in a finding's evidence (RG-33); the warning
-    // codes `release_skipped` and `skip_lifted` (RG-31), in the same release line.
+    // codes `release_skipped` and `skip_lifted` (RG-31), in the same release line. 1.3: the
+    // `reject_link` action (RG-80).
     KindRow {
         kind: "doctor_report",
-        current: SchemaVersion::new(1, 2),
+        current: SchemaVersion::new(1, 3),
         #[cfg(feature = "schemas")]
         schema: crate::doctor::report::record_schema,
     },

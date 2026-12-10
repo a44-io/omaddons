@@ -2549,9 +2549,10 @@ function firstSeenText(f) {
 
 // The section "What changed before this" of one error (design 5.1, 7.7): one line per
 // addon the change moved, the confidence word (always printed: a grade is never a colour
-// alone), each weakening fact and unknown, and one button per way back the binary gave.
-// A `low` link, or one that no longer stands, is words only: the binary gives it no
-// command, and the page adds none. Null with no link.
+// alone), each weakening fact and unknown, and one button per command the binary gave:
+// its ways back, then Not this update, which says the link is wrong (RG-80).
+// A `low` link, or one that no longer stands (rejected, among others), is words only: the
+// binary gives it no command, and the page adds none. Null with no link.
 function changeSection(link, nowMs) {
   if (!link) return null
   var facts = []
@@ -2575,18 +2576,25 @@ function changeSection(link, nowMs) {
     "facts": facts,
     "state": link.stateWords ? copy(link.stateWords, { "date": link.judgedAt ? dateText(link.judgedAt) : "" }) : "",
     "buttons": strong ? link.commands.filter(function(c) { return !!c.run && c.run.runnable }).map(function(c) {
-      return { "action": c.action, "label": copy("errors.change.action." + c.action, slots), "run": c.run }
+      var words = "errors.change.action." + c.action
+      if (c.action === "reject_link" && link.kind !== "update") words += ".other"
+      var label = copy(words, slots)
+      // `running`: its name in the activity line and in a failure's words.
+      return { "action": c.action, "label": label, "run": c.run,
+        "running": c.action === "reject_link" ? copy("activity.label.reject_link") : label }
     }) : []
   }
 }
 
 // The page's main action (Enter, RG-61): the first way back of its first error that has
-// one, the binary's best first. Null when none.
+// one, the binary's best first. Never Not this update, which asks nothing first. Null
+// when none.
 function errorPageAction(page) {
   var errors = page && Array.isArray(page.errors) ? page.errors : []
   for (var i = 0; i < errors.length; i++) {
     var change = errors[i].change
-    if (change && change.buttons.length) return change.buttons[0]
+    var ways = change ? change.buttons.filter(function(b) { return b.action !== "reject_link" }) : []
+    if (ways.length) return ways[0]
   }
   return null
 }

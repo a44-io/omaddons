@@ -91,6 +91,12 @@ pub enum ErrorsAction {
     /// Every client's, or those -t selects: they stop being new. It cannot be undone.
     #[command(after_long_help = DISMISS_HELP)]
     Dismiss(ErrorsDismissArgs),
+    /// Say that a change is not to blame for an error
+    ///
+    /// The link from the error to that change stops counting: no way back is offered for
+    /// it, and status no longer names it.
+    #[command(after_long_help = super::errors_reject::REJECT_HELP)]
+    Reject(super::errors_reject::ErrorsRejectArgs),
 }
 
 /// `errors dismiss`' long help.
@@ -810,8 +816,17 @@ fn link_lines(e: &ErrorInfo, link: &AfterChange, began: String) -> Vec<String> {
             "recorded {}, more than 30 days ago",
             local_time(link.judged_at)
         )),
+        LinkState::Rejected => lines.push(match link.rejected_at {
+            Some(at) => format!("you rejected this link {}", local_time(at)),
+            None => "you rejected this link".to_owned(),
+        }),
     }
     lines
+}
+
+/// Whether a link's command acts on the change: any but the one that rejects the link.
+fn is_way_back(c: &CommandHint) -> bool {
+    c.action() != Action::RejectLink
 }
 
 /// Whether a link's command offers its release again: going back from it did not help.
@@ -985,12 +1000,16 @@ pub struct AfterChange {
     /// The ways back from this change, best first (design 7.4.1): `update` when a newer
     /// release is out, then the rollback (`skip --back --tx`) or the transaction's `undo`.
     /// Empty for a link that does not qualify: not `current`, `low`, on an error that is
-    /// not new, or whose first changed addon has moved on.
+    /// not new, or whose first changed addon has moved on. After them, for whoever knows
+    /// better, the command that says this change is not to blame (`reject_link`).
     pub commands: Vec<CommandHint>,
     /// The other addons this link's `undo` would move back too, for the human line;
     /// empty unless it offers one. Not on the wire.
     #[serde(skip)]
     pub undo_also: Vec<String>,
+    /// When the user rejected it, for the human line. Not on the wire.
+    #[serde(skip)]
+    pub rejected_at: Option<Timestamp>,
 }
 
 /// Whether a link still stands for attention and action (design 7.3.1).
@@ -1004,6 +1023,9 @@ pub enum LinkState {
     Expired,
     /// The BugGrabber file was reset or put back since: shown as history only.
     DatabaseReplaced,
+    /// The user said this change is not to blame (`errors reject`): its evidence is
+    /// still shown, and it offers nothing.
+    Rejected,
 }
 
 /// What a change did to one addon, and whether that is still what is installed.
@@ -1469,8 +1491,12 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
         }
         let mut next = memo.clone();
         for s in seen.iter().filter(|s| s.read()) {
-            let projection =
-                errors_ledger::project(stored.targets.get(&s.filed_as), &s.observation, now);
+            let projection = errors_ledger::project(
+                stored.targets.get(&s.filed_as),
+                &s.observation,
+                acks.targets.get(&s.filed_as),
+                now,
+            );
             let mut entry = target_memo(
                 &s.observation,
                 previous.targets.get(&s.filed_as),
@@ -1550,7 +1576,10 @@ pub fn run(ctx: &Context, args: &ErrorsArgs) -> Result<ErrorsOutcome> {
         let record = s.record.as_ref();
         let latest = |addon: &str| latest_of(&remembered, t, record, &world.table, addon, &clock);
         let names = WtfPathRedactor::for_client(&s.client);
-        let known = ledger.client(&s.filed_as, now, s.record.as_ref());
+        let known = ClientLedger {
+            rejections: acks.targets.get(&s.filed_as),
+            ..ledger.client(&s.filed_as, now, s.record.as_ref())
+        };
         let remedies = Remedies::new(&world.paths, &t.client_dir, &t.id, s.record.as_ref());
         targets.push(view.target(
             t,
@@ -1903,7 +1932,8 @@ impl View<'_> {
             .max_by_key(|l| (grade(l.confidence), l.at));
         let mut updated_by_link: Option<&str> = None;
         if let Some(link) = strongest {
-            for c in &link.commands {
+            // Not its rejection, which is about this one link and no way back.
+            for c in link.commands.iter().filter(|c| is_way_back(c)) {
                 if c.action() == Action::Update {
                     updated_by_link = link.changed.first().map(|c| c.addon.as_str());
                 }
@@ -1915,6 +1945,7 @@ impl View<'_> {
         for c in links()
             .filter(|l| offers_again(l))
             .flat_map(|l| &l.commands)
+            .filter(|c| is_way_back(c))
         {
             if !self.commands.contains(c) {
                 self.commands.push(c.clone());
@@ -2198,7 +2229,7 @@ impl View<'_> {
                     let mut link = link_of(e.shown);
                     // Each qualifying link carries its own ways back (design 7.4.1).
                     if let Some(after) = link.0.as_mut() {
-                        remedies.fill(after, e.new, newest_of, &|| {
+                        remedies.fill(after, &e.shown.fingerprint, e.new, newest_of, &|| {
                             known.recurrence(
                                 &db_key(&db.path),
                                 &e.shown.fingerprint,

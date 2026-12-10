@@ -95,7 +95,7 @@ cargo install --locked --path .        # or from source
 | **Safe around a running game** | Updates that keep the loaded TOC land while you play (`/reload`), a new addon asks for a restart, removing a loaded addon waits for the client to exit, and SavedVariables are never written while it runs. |
 | **Verifiable privacy** | A hard host allowlist on every redirect hop, every request and git run logged locally (`omaddons net-log`), `--offline` refusing all network access, and no telemetry. |
 | **Built for agents** | One `--json` envelope for success or failure, typed errors with fixes as argv arrays, documented exit codes, and actor and argv recorded on every change. `capabilities --json` and `robot-docs` describe the build offline, and a `--dry-run` stores a plan that `apply` runs exactly. |
-| **A doctor that repairs** | `omaddons doctor` checks 32 failure modes with evidence and a fix for each finding. `doctor fix` repairs what its 11 fixers cover as one undoable transaction (a retention prune excepted, and forced repairs only with `--force --yes`). |
+| **A doctor that repairs** | `omaddons doctor` checks 34 failure modes with evidence and a fix for each finding. `doctor fix` repairs what its 11 fixers cover as one undoable transaction (a retention prune excepted, and forced repairs only with `--force --yes`). |
 | **Settings backups** | Each client's `WTF/` is backed up before the day's first change and after play, cloned on btrfs and xfs so it takes no space at first. `backup restore` puts back all of it or one addon's settings, undoably. |
 | **Lua errors, attributed** | `omaddons errors` reads BugGrabber on every client, names the likely source and how sure it is, marks new errors, and says whether an update may fix them. |
 | **Regression guard** | A Lua error omaddons watched appear is tied to the change before it, with the way back (`skip --back`). A release you went back from stays skipped until you offer it again, and automatic updates (`update --auto`) wait for a release to settle. |
@@ -545,7 +545,7 @@ remove = true
 
 ## Command reference
 
-61 command paths in three groups: **Look** (changes no addon), **Change** (preview any with `--dry-run`) and **Setup**. This section says what each does and the rules it keeps. `omaddons help <command>` has every flag in full and `omaddons robot-docs schema <command>` every field of its JSON.
+64 command paths in three groups: **Look** (changes no addon), **Change** (preview any with `--dry-run`) and **Setup**. This section says what each does and the rules it keeps. `omaddons help <command>` has every flag in full and `omaddons robot-docs schema <command>` every field of its JSON.
 
 Help comes at two depths. Bare `omaddons` (or `-h`) is one screen: the commands by group, where to start and the exit codes. `omaddons --help` (or `omaddons help`) adds every command's aliases and summary, every global option and the environment variables. Likewise `omaddons <command> -h` is the compact page and `--help` (or `omaddons help <command>`, `omaddons help targets add` for a subcommand) the whole one.
 
@@ -1189,6 +1189,16 @@ Under each new error, a line says when it began. DBM's appeared after omaddons l
 
 **`errors dismiss`** marks the errors read as seen, on every client or those `-t` selects. They stay listed but stop being new. Errors from a later session are new again. A database read only in part is never acknowledged, and neither is anything of a client whose `Interface/AddOns` cannot be read (`addons_unreadable: true` on its entry, with the other clients' errors dismissed and `partial` `true`). Dismissals live in the state directory (`errors_ack.json`), each is a history line of kind `dismiss`, and it cannot be undone. `--if-match <token>` takes an `errors` read's `dismiss.precondition`, so a dismissal acknowledges exactly what that read showed.
 
+**`errors reject <FINGERPRINT> --tx <TX>`** says that a change is not to blame for an error, which a dismissal does not: a dismissed error that happens again brings its link back. Each link with a way back offers it (action `reject_link`).
+
+```bash
+# The error's fingerprint and its after_change.tx, from errors --json
+omaddons errors reject e:87db00f6ab6136f1 --tx 01M8Q2VA3H7KQ2D9W4XB6FJNRT
+omaddons errors reject e:87db00f6ab6136f1 --tx 01M8Q2VA3H7KQ2D9W4XB6FJNRT --clear   # the link counts again
+```
+
+The link still shows under the error, as "you rejected this link" (`state` `rejected`), but offers no way back, and `status`, `history -v` and the widget stop naming that change for it. The error stays new, and the update's links to other errors stand. It holds when the error happens again and when the cache is wiped, for it is kept beside the dismissals, as the fingerprint and the transaction id. It changes nothing installed, records no history line, and takes `--dry-run`. No such link on any selected client is `not_found`.
+
 ### `info <REF>`
 
 What an addon is: what its source says of it and its project page, installed records on every target with the TOC each loads, the catalog entry, and the newest release (`show` is an alias).
@@ -1542,9 +1552,9 @@ What this build can do, answered offline in a few milliseconds, and the first ca
 ```text
 $ omaddons capabilities
 omaddons 0.3.0 · contract 1.3 · build e49d5dfe18e17d93
-61 commands: look 18 · change 20 · setup 23 (omaddons help <command> for one)
+64 commands: look 19 · change 20 · setup 25 (omaddons help <command> for one)
 …
-43 error codes · 57 warning codes · 29 actions · 32 failure modes
+43 error codes · 57 warning codes · 30 actions · 34 failure modes
 --json for the full description
 ```
 
@@ -1599,7 +1609,7 @@ Bare help never runs an action, opens a pager or prompts. Its `Agents:` line is 
 | `data` | object | The command's result (success, and `check_failed`) |
 | `error` | object | `code`, `message`, `fix` (display string), `fix_argv` (argv array, or `null` when the fix is prose or needs a value only you can supply, shown as a `<placeholder>`), `alternatives` (`[{display, argv}]`), `retryable`, `details` (always an object) |
 | `warnings` | array | `{code, message, fix, fix_argv, targets}`, and `targets` lists the ids of the clients a warning is about. On a partial run, each failed item is mirrored here |
-| `commands` | array | Suggested next steps, `{action, command, argv, destructive}`. Confirm before running one that is `destructive`. The actions: `undo`, `undo_run`, `update`, `check_updates`, `adopt`, `adopt_folder`, `adopt_with_ref`, `install`, `search`, `info`, `reinstall`, `inspect`, `status`, `remove_orphans`, `list_unmanaged`, `forget_target`, `backup_create`, `refresh_backups`, `check_errors`, `dismiss_errors`, `install_buggrabber`, `reinstall_widget`, `enable_widget`, `apply` (first in every dry run that stored a plan), `doctor_explain`, `doctor_fix`, `install_skill`, `unskip` and `rollback` |
+| `commands` | array | Suggested next steps, `{action, command, argv, destructive}`. Confirm before running one that is `destructive`. The actions: `undo`, `undo_run`, `update`, `check_updates`, `adopt`, `adopt_folder`, `adopt_with_ref`, `install`, `search`, `info`, `reinstall`, `inspect`, `status`, `remove_orphans`, `list_unmanaged`, `forget_target`, `backup_create`, `refresh_backups`, `check_errors`, `dismiss_errors`, `install_buggrabber`, `reinstall_widget`, `enable_widget`, `apply` (first in every dry run that stored a plan), `doctor_explain`, `doctor_fix`, `install_skill`, `unskip`, `rollback` and `reject_link` |
 | `meta` | object | `elapsed_ms`, `offline` |
 
 `check_failed` (exit 6) is the one failure that also carries `data` and `partial`, so `status --check --json` still returns the full status. On every other failure `commands` is empty, except a panic's, which can offer `undo`.
@@ -1832,7 +1842,7 @@ A few vocabularies keep their own spelling: the doctor's `state` values and seve
 
 ### Stability
 
-The envelope's `schema_version` is the contract's version (`capabilities`' `contract_version`): 1.0 at `v0.1.0`, 1.1 at `v0.2.0`, and 1.2 at `v0.3.0` (the regression guard: `skip`, `unskip`, `errors`' `first_seen` and `after_change`, `latest.first_seen_at`, and the bar's other sections, `center_begin`, `center_end` and `tray`, in the `omarchy` commands' `plugin.section`), and 1.3 on `main` (`install --no-pin`, the stored plan's `no_pin`, `history -v`'s `linked_errors`, and the settled release an automatic update takes while the newest waits: `auto_release`, and `newer_release` on the update's item).
+The envelope's `schema_version` is the contract's version (`capabilities`' `contract_version`): 1.0 at `v0.1.0`, 1.1 at `v0.2.0`, and 1.2 at `v0.3.0` (the regression guard: `skip`, `unskip`, `errors`' `first_seen` and `after_change`, `latest.first_seen_at`, and the bar's other sections, `center_begin`, `center_end` and `tray`, in the `omarchy` commands' `plugin.section`), and 1.3 on `main` (`install --no-pin`, the stored plan's `no_pin`, `history -v`'s `linked_errors`, `errors reject` with the link state `rejected`, and the settled release an automatic update takes while the newest waits: `auto_release`, and `newer_release` on the update's item).
 
 - **The golden.** The contract is pinned by a semantic manifest, `tests/contract/manifest.json`, generated from the code: every command path, flag and positional, every output field with its type, presence, nullability and enum values, every error code with its exit, retryability and typed `details`, and every warning code, action, failure-mode id, event, exit code, environment variable, config key and persisted file kind. `tests/contract/wire_names.txt` prints the same one name per line. Regenerate both with `OMADDONS_UPDATE_WIRE_NAMES=1 cargo test --test integration contract::wire_names`. The gate fails when they differ from the code.
 - **The released baseline.** The gate also compares the contract with `tests/contract/released/<version>.json`, which only the release step writes. A change that only adds (an output field, enum value, flag or optional positional) needs a higher minor `schema_version`. A change that removes or loosens anything (a field removed or made nullable, a flag removed, a new requirement, a changed default) needs a higher major. A persisted file's schema change needs that file kind's own version bump. Regenerating the golden never satisfies the comparison, only the version bump does.
@@ -2148,7 +2158,7 @@ Three roots, each honoring its XDG variable, plus one folder inside each client.
 | `~/.local/state/omaddons/snapshots/`, `journal/`, `inflight/`, `trash/` | Undo data for state files, journals, in-flight locks, staged deletions | No |
 | `~/.local/state/omaddons/lock` | The global lock | No |
 | `~/.local/state/omaddons/doctor/runs/<UTC time>__<ULID>/`, `doctor/latest` | One directory per `doctor` run: `report.json`, `runtime.jsonl`, and for a repair `actions.jsonl`, `backups/`, `quarantine/` and `undo.sh`. Deleted only by `doctor gc` | Yes, but a repair's backups are lost |
-| `~/.local/state/omaddons/errors_ack.json` | Dismissed Lua errors, but no error text | Yes, but dismissed errors are new again |
+| `~/.local/state/omaddons/errors_ack.json` | Dismissed Lua errors and rejected links, but no error text | Yes, but dismissed errors are new again and rejected links count again |
 | `~/.local/state/omaddons/status.json`, `retention_sweep.stamp` | A derived summary, and when retention last passed over every client | Yes |
 | `~/.local/state/omaddons/net.log`, `net.log.1` | The request log | Yes |
 | `~/.cache/omaddons/blobs/`, `http/`, `tmp/`, `inflight/`, `trash/`, `git-home/` | Downloads, HTTP validators, temporary files, planning locks, git's empty home | Yes when no command is running |
@@ -2168,7 +2178,7 @@ Three roots, each honoring its XDG variable, plus one folder inside each client.
 | `~/.config/omarchy/plugins/a44.omaddons/` | The bar widget, a git checkout Omarchy's plugin commands manage | Use `omaddons omarchy remove` |
 | `~/.claude/skills/omaddons/SKILL.md` | The agent guide `robot-docs install-skill` wrote | Yes |
 
-**Format versions across builds.** A client's record is format 1.1 from the first change a contract-1.2 build makes to it (it may carry `skipped_releases`). The `v0.2.1` release and older builds still read such a client but refuse every change to it with `state_too_new`, so going back to an older build leaves that client read-only until you upgrade again.
+**Format versions across builds.** A client's record is format 1.1 from the first change a contract-1.2 build makes to it (it may carry `skipped_releases`). The `v0.2.1` release and older builds still read such a client but refuse every change to it with `state_too_new`, so going back to an older build leaves that client read-only until you upgrade again. `errors_ack.json` is format 1.1 in the same way from the first dismissal or rejection a contract-1.3 build makes: `v0.3.0` and older builds apply its dismissals and refuse to add one.
 
 ---
 
@@ -2428,7 +2438,7 @@ A restore replaces `WTF/` in one atomic exchange or not at all, and `details.rea
 - **"Already there … its age is unknown."** omaddons never saw that BugGrabber file without the error, so it cannot say when it began and ties it to no change, even one made a minute before. At the first complete read of a file, every error in it reads this way.
 - **"Could not be read completely."** The read could not prove the error absent before (the game was writing the file, or a bound cut the read). Run `omaddons errors` again after the next `/reload` or logout.
 - **"Lua errors not read: its AddOns folder cannot be read."** The client's `Interface/AddOns` is a link whose destination is gone or not mounted, or a directory you may not list. The warning beside it carries the fix, and [`status`](#status) shows the same client as an issue. The other clients' errors are listed as usual.
-- **The link names the wrong change.** A link says which change came before an error, never that it caused it. A change omaddons did not make (a file edited by hand, another manager) is not in history, so the nearest change it made may be named instead. A link acts on nothing. `omaddons errors dismiss` clears it, and deleting `~/.cache/omaddons/errors_ledger.json` forgets every link.
+- **The link names the wrong change.** A link says which change came before an error, never that it caused it. A change omaddons did not make (a file edited by hand, another manager) is not in history, so the nearest change it made may be named instead. A link acts on nothing. [`omaddons errors reject`](#errors) says that this one is wrong, and deleting `~/.cache/omaddons/errors_ledger.json` forgets every link.
 
 ### The bar widget is dimmed, or says a version is too old
 

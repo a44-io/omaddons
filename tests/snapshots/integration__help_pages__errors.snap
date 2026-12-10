@@ -10,6 +10,7 @@ Usage: omaddons errors [OPTIONS]
 
 Commands:
   dismiss  Mark the Lua errors read as seen
+  reject   Say that a change is not to blame for an error
 
 Options:
       --since <WHEN>   Only errors seen since then: 30m, 12h, 1d, 2w, or an RFC 3339 time
@@ -35,6 +36,7 @@ Usage: omaddons errors [OPTIONS]
 
 Commands:
   dismiss  Mark the Lua errors read as seen
+  reject   Say that a change is not to blame for an error
 
 Options:
       --since <WHEN>
@@ -64,7 +66,7 @@ Examples:
 Messages an addon wrote itself may hold other players' names: they show only
 with --raw-details. Errors other players sent through BugSack are counted apart.
 
-See also: errors dismiss, update, status
+See also: errors dismiss, errors reject, update, status
 
 Global options:
       --json             One JSON envelope on stdout

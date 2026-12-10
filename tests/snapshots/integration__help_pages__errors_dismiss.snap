@@ -28,7 +28,7 @@ later sessions are new again. It cannot be undone. --if-match takes the token of
 errors read (targets[].dismiss.precondition) and acknowledges exactly what that read
 showed, or refuses with plan_stale when a session ended since.
 
-See also: errors
+See also: errors, errors reject
 
 Global options:
       --json              One JSON envelope on stdout

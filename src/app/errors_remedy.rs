@@ -7,6 +7,8 @@
 //! A link qualifies when it is `current`, `high` or `medium`, on an error that is new,
 //! and its first changed addon is still at the release that change left it at. A `low`
 //! link never gets one (decision RG-D9): a weak link is not a reason to change anything.
+//! A link that carries one carries last the command for whoever knows better: that this
+//! change is not to blame (`errors reject`, RG-80).
 
 use std::cell::OnceCell;
 use std::path::Path;
@@ -208,12 +210,31 @@ impl<'a> Remedies<'a> {
         (undoable, others)
     }
 
+    /// Fills `link.commands` (and `link.undo_also`) with its ways back
+    /// ([`Self::ways_back`]), then, when it has any, with the command that says the change
+    /// is not to blame for the error `fingerprint` (RG-80): a link that offers nothing is
+    /// in nobody's way.
+    pub fn fill(
+        &self,
+        link: &mut AfterChange,
+        fingerprint: &str,
+        new: bool,
+        latest: &dyn Fn(&str) -> Option<(String, Latest)>,
+        again: &dyn Fn() -> Option<Recurrence<'a>>,
+    ) {
+        self.ways_back(link, new, latest, again);
+        if !link.commands.is_empty() {
+            let reject = reject(fingerprint, link.tx, self.target);
+            link.commands.push(reject);
+        }
+    }
+
     /// Fills `link.commands` (and `link.undo_also`) with its ways back, best first;
     /// nothing when it does not qualify (`new`: the error is new). `latest` is what the
     /// release memo says is newest for an addon. A link gone back from already, whose
     /// error came back all the same (`again`), gets the one command that offers its
     /// release again.
-    pub fn fill(
+    fn ways_back(
         &self,
         link: &mut AfterChange,
         new: bool,
@@ -295,6 +316,18 @@ fn way_back(step: Step, addon: &str, tx: TxId, target: &str) -> CommandHint {
     }
 }
 
+/// The command that says `tx` is not to blame for the error `fingerprint` on `target`
+/// (RG-80): `errors reject <fingerprint> --tx <tx>`. It changes nothing installed.
+fn reject(fingerprint: &str, tx: TxId, target: &str) -> CommandHint {
+    let tx = tx.to_string();
+    let argv = crate::cli::with_operands(
+        &["omaddons", "errors", "reject"],
+        &[fingerprint],
+        &["--tx", tx.as_str(), "-t", target],
+    );
+    CommandHint::new(Action::RejectLink, argv)
+}
+
 /// The command that clears the marks the rollback `tx` made on `target`, and no others:
 /// `unskip --tx <tx>`.
 fn offer_again(tx: TxId, target: &str) -> CommandHint {
@@ -354,6 +387,7 @@ mod tests {
             },
             commands: Vec::new(),
             undo_also: Vec::new(),
+            rejected_at: None,
         }
     }
 

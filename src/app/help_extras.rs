@@ -110,7 +110,7 @@ pub const EXTRAS: &[Extras] = &[
                 "mark what was read as seen",
             ),
         ],
-        see_also: &["errors dismiss", "update", "status"],
+        see_also: &["errors dismiss", "errors reject", "update", "status"],
     },
     Extras {
         path: "errors dismiss",
@@ -124,7 +124,21 @@ pub const EXTRAS: &[Extras] = &[
                 "what it would mark, and its token",
             ),
         ],
-        see_also: &["errors"],
+        see_also: &["errors", "errors reject"],
+    },
+    Extras {
+        path: "errors reject",
+        examples: &[
+            (
+                "omaddons errors reject e:3f9c… --tx 01J…",
+                "that change is not to blame",
+            ),
+            (
+                "omaddons errors reject e:3f9c… --tx 01J… --clear",
+                "it may be, after all",
+            ),
+        ],
+        see_also: &["errors", "errors dismiss"],
     },
     Extras {
         path: "export",

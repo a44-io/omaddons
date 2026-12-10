@@ -58,7 +58,7 @@ use crate::app::errors::{
 use crate::app::errors_remedy::Recurrence;
 use crate::app::history::LinkedErrors;
 use crate::app::history_items::{Reader, transitions_of};
-use crate::errors::ack::db_key;
+use crate::errors::ack::{ErrorsAck, Rejection, TargetAck, db_key};
 use crate::errors::attribute::{self, Confidence, FolderSet};
 use crate::errors::buggrabber::{BugEntry, DbShape, Origin, evidence};
 use crate::errors::frames;
@@ -1089,6 +1089,7 @@ impl LedgerView {
             missing: self.missing,
             now,
             record,
+            rejections: None,
         }
     }
 }
@@ -1105,6 +1106,8 @@ pub struct ClientLedger<'a> {
     pub now: Timestamp,
     /// The client's record now: what a link's change left installed is compared with it.
     pub record: Option<&'a TargetRecord>,
+    /// The client's dismissals, which hold the links the user rejected.
+    pub rejections: Option<&'a TargetAck>,
 }
 
 impl<'a> ClientLedger<'a> {
@@ -1190,8 +1193,9 @@ impl<'a> ClientLedger<'a> {
     /// A stored suspect, with what is true now: whether the link still stands, and
     /// whether each addon is still at the release the change left it at.
     fn link(&self, cluster: &Cluster, verdict: &Verdict, suspect: &Suspect) -> AfterChange {
+        let rejected = rejection(self.rejections, cluster, suspect);
         let state = self.ledger.map_or(LinkState::DatabaseReplaced, |l| {
-            link_state(l, cluster, self.now)
+            link_state(l, cluster, rejected, self.now)
         });
         AfterChange {
             tx: suspect.tx,
@@ -1221,8 +1225,10 @@ impl<'a> ClientLedger<'a> {
             evidence: suspect.evidence.clone(),
             commands: Vec::new(),
             undo_also: Vec::new(),
+            rejected_at: rejected.map(|r| r.at),
         }
     }
+
     /// What the ledger knows of when the local error `fingerprint` (of family `family`)
     /// began, in the database keyed `database`, which this read of it vouched for
     /// (`proved`) or not (design 7.1.2's lookup):
@@ -1303,9 +1309,27 @@ impl<'a> ClientLedger<'a> {
     }
 }
 
-/// Whether a link of `cluster` still stands at `now` (design 7.3.1): its database is the
-/// one the error appeared in, and the error is still news.
-fn link_state(ledger: &TargetLedger, cluster: &Cluster, now: Timestamp) -> LinkState {
+/// The user's rejection of the link from `cluster`'s errors to its `suspect` (RG-80).
+fn rejection<'a>(
+    acks: Option<&'a TargetAck>,
+    cluster: &Cluster,
+    suspect: &Suspect,
+) -> Option<&'a Rejection> {
+    acks?.rejection(&cluster.fingerprints, suspect.tx)
+}
+
+/// Whether a link of `cluster` still stands at `now` (design 7.3.1): the user has not
+/// `rejected` it, its database is the one the error appeared in, and the error is still
+/// news.
+fn link_state(
+    ledger: &TargetLedger,
+    cluster: &Cluster,
+    rejected: Option<&Rejection>,
+    now: Timestamp,
+) -> LinkState {
+    if rejected.is_some() {
+        return LinkState::Rejected;
+    }
     let current = ledger
         .databases
         .get(&cluster.appearance.database)
@@ -1325,10 +1349,15 @@ fn link_state(ledger: &TargetLedger, cluster: &Cluster, now: Timestamp) -> LinkS
 /// What `history -v` marks (design 7.3.3): by transaction, the addons whose errors a
 /// `current` link of `high` or `medium` confidence names it for, by name, each with how
 /// many distinct errors and the highest confidence among their links. Only a link's
-/// exact members count, as `errors` shows them. A pure function.
-pub fn linked_errors(ledger: &ErrorsLedger, now: Timestamp) -> BTreeMap<TxId, Vec<LinkedErrors>> {
+/// exact members count, as `errors` shows them, and none of a link the user rejected
+/// (`acks`). A pure function.
+pub fn linked_errors(
+    ledger: &ErrorsLedger,
+    acks: &ErrorsAck,
+    now: Timestamp,
+) -> BTreeMap<TxId, Vec<LinkedErrors>> {
     let mut by_tx: BTreeMap<TxId, BTreeMap<&str, (BTreeSet<&str>, Confidence)>> = BTreeMap::new();
-    for target in ledger.targets.values() {
+    for (filed_as, target) in &ledger.targets {
         for cluster in target.clusters.values() {
             let Some(verdict) = &cluster.judgment else {
                 continue;
@@ -1342,7 +1371,8 @@ pub fn linked_errors(ledger: &ErrorsLedger, now: Timestamp) -> BTreeMap<TxId, Ve
                 Confidence::High | Confidence::Medium => true,
                 Confidence::Low => false,
             };
-            if !shown || link_state(target, cluster, now) != LinkState::Current {
+            let rejected = rejection(acks.targets.get(filed_as), cluster, suspect);
+            if !shown || link_state(target, cluster, rejected, now) != LinkState::Current {
                 continue;
             }
             let (errors, confidence) = by_tx
@@ -1658,10 +1688,11 @@ pub fn full_read(
 /// appeared in it, was judged `complete` with a `high` or `medium` change, is still
 /// `current` at `now`, and has a member this read holds there, a link on the addon that
 /// member is filed under in that database. Nothing is keyed by addon name across
-/// databases; a `low` link is never projected.
+/// databases; a `low` link, or one the user rejected (`acks`), is never projected.
 pub fn project(
     ledger: Option<&TargetLedger>,
     observation: &Observation,
+    acks: Option<&TargetAck>,
     now: Timestamp,
 ) -> Projection {
     let Some(ledger) = ledger else {
@@ -1681,6 +1712,9 @@ pub fn project(
                 let Some(link) = link_of(id, cluster, generation.as_ref(), &key, now) else {
                     continue;
                 };
+                if acks.is_some_and(|a| a.rejection(&link.fingerprints, link.tx).is_some()) {
+                    continue;
+                }
                 let members: Vec<&Observed> = observation
                     .local()
                     .filter(|o| o.database == at && cluster.fingerprints.contains(&o.fingerprint))
@@ -3426,6 +3460,7 @@ mod tests {
             missing,
             now: at(400),
             record: None,
+            rejections: None,
         };
         let none = |readable, missing| ClientLedger {
             readable,
@@ -3433,6 +3468,7 @@ mod tests {
             missing,
             now: at(400),
             record: None,
+            rejections: None,
         };
         // (case, view, database, proved, fingerprint, family, basis, reason, at)
         type Case<'a> = (
@@ -3565,6 +3601,7 @@ mod tests {
                     missing: None,
                     now: at(400),
                     record: None,
+                    rejections: None,
                 },
                 "d1",
                 true,
@@ -4046,6 +4083,123 @@ mod tests {
             missing: None,
             now: at(now),
             record,
+            rejections: None,
+        }
+    }
+
+    /// The rejections of one client: each an error and the change it is not from.
+    fn rejecting(links: &[(&str, TxId)]) -> TargetAck {
+        TargetAck {
+            rejections: links
+                .iter()
+                .map(|(fingerprint, tx)| Rejection {
+                    fingerprint: (*fingerprint).to_owned(),
+                    tx: *tx,
+                    at: at(390),
+                })
+                .collect(),
+            ..TargetAck::default()
+        }
+    }
+
+    /// RG-80: a link is `rejected` by an error and a change, each its own; before it
+    /// could be `expired` or its file replaced. What it shows is unchanged otherwise.
+    #[test]
+    fn a_rejected_link_is_shown_and_counts_for_nothing() {
+        let tx: TxId = TX.parse().unwrap();
+        let other: TxId = "01M9R000000000000000000000".parse().unwrap();
+        let (mut ledger, id) = judged(Some(verdict(JudgmentState::Complete, Some(suspect(tx)))));
+        // Two errors that began together.
+        ledger
+            .clusters
+            .get_mut(&id)
+            .unwrap()
+            .fingerprints
+            .push("e:b9".to_owned());
+        let mut replaced = ledger.clone();
+        replaced.databases.get_mut("d1").unwrap().generation =
+            crate::errors::ledger::DbGeneration("g:later".to_owned());
+        let long_after = 150 + 30 * 24 * 60 * 60;
+        let state = |ledger: &TargetLedger, now, acks: &TargetAck, error: &str| {
+            let view = ClientLedger {
+                rejections: Some(acks),
+                ..view(ledger, now, None)
+            };
+            let link = view.after_change("d1", error).0.unwrap();
+            (link.state, link.rejected_at)
+        };
+        let rejected = (LinkState::Rejected, Some(at(390)));
+        let standing = |state| (state, None);
+        let own = rejecting(&[("e:b1", tx)]);
+        let cases = [
+            (
+                "no rejection",
+                &ledger,
+                400,
+                rejecting(&[]),
+                "e:b1",
+                standing(LinkState::Current),
+            ),
+            ("its own", &ledger, 400, own.clone(), "e:b1", rejected),
+            (
+                "the error that began with it",
+                &ledger,
+                400,
+                own.clone(),
+                "e:b9",
+                rejected,
+            ),
+            (
+                "through that error",
+                &ledger,
+                400,
+                rejecting(&[("e:b9", tx)]),
+                "e:b1",
+                rejected,
+            ),
+            (
+                "of another change",
+                &ledger,
+                400,
+                rejecting(&[("e:b1", other)]),
+                "e:b1",
+                standing(LinkState::Current),
+            ),
+            (
+                "of another error",
+                &ledger,
+                400,
+                rejecting(&[("e:zz", tx)]),
+                "e:b1",
+                standing(LinkState::Current),
+            ),
+            (
+                "and expired",
+                &ledger,
+                long_after,
+                own.clone(),
+                "e:b1",
+                rejected,
+            ),
+            (
+                "expired alone",
+                &ledger,
+                long_after,
+                rejecting(&[]),
+                "e:b1",
+                standing(LinkState::Expired),
+            ),
+            (
+                "and its file replaced",
+                &replaced,
+                400,
+                own,
+                "e:b1",
+                rejected,
+            ),
+        ];
+        for (case, ledger, now, acks, error, want) in cases {
+            assert_eq!(state(ledger, now, &acks, error), want, "{case}");
         }
     }
 
@@ -4143,16 +4297,20 @@ mod tests {
             ledger.targets.insert("k".to_owned(), target);
             ledger
         };
-        let marks = |ledger: &ErrorsLedger, now: i64| -> Vec<(TxId, String, usize, Confidence)> {
-            linked_errors(ledger, at(now))
+        // The marks with `rejected` on the client filed as "k".
+        let marks_but = |ledger: &ErrorsLedger, now: i64, rejected: &[(&str, TxId)]| {
+            let mut acks = ErrorsAck::default();
+            acks.targets.insert("k".to_owned(), rejecting(rejected));
+            linked_errors(ledger, &acks, at(now))
                 .into_iter()
                 .flat_map(|(tx, linked)| {
                     linked
                         .into_iter()
                         .map(move |l| (tx, l.addon, l.errors, l.confidence))
                 })
-                .collect()
+                .collect::<Vec<(TxId, String, usize, Confidence)>>()
         };
+        let marks = |ledger: &ErrorsLedger, now: i64| marks_but(ledger, now, &[]);
         let (high, medium, low) = (Confidence::High, Confidence::Medium, Confidence::Low);
 
         // By change, then by addon; the errors counted once each; the highest grade.
@@ -4171,6 +4329,12 @@ mod tests {
                 (tx, name("Zed"), 1, medium),
                 (later, name("Foo"), 1, medium),
             ]
+        );
+        // One link rejected, by an error of it: its errors no longer count, unless
+        // another link names the same change for them.
+        assert_eq!(
+            marks_but(&grouped, 400, &[("e:b4", tx), ("e:z1", tx)]),
+            [(tx, name("Foo"), 3, high), (later, name("Foo"), 1, medium),]
         );
 
         // What marks nothing.

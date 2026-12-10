@@ -215,6 +215,9 @@ _omaddons() {
             omaddons__subcmd__errors,dismiss)
                 cmd="omaddons__subcmd__errors__subcmd__dismiss"
                 ;;
+            omaddons__subcmd__errors,reject)
+                cmd="omaddons__subcmd__errors__subcmd__reject"
+                ;;
             omaddons__subcmd__omarchy,install)
                 cmd="omaddons__subcmd__omarchy__subcmd__install"
                 ;;
@@ -1588,7 +1591,7 @@ _omaddons() {
             return 0
             ;;
         omaddons__subcmd__errors)
-            opts="-t -v -h --since --addon --limit --received --raw-details --check --json --robot --format --flavor --target --dry-run --actor --reason --offline --while-running --if-match --no-color --no-progress --progress --quiet --verbose --help dismiss"
+            opts="-t -v -h --since --addon --limit --received --raw-details --check --json --robot --format --flavor --target --dry-run --actor --reason --offline --while-running --if-match --no-color --no-progress --progress --quiet --verbose --help dismiss reject"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1652,6 +1655,56 @@ _omaddons() {
                 return 0
             fi
             case "${prev}" in
+                --format)
+                    COMPREPLY=($(compgen -W "json human" -- "${cur}"))
+                    return 0
+                    ;;
+                --target)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --flavor)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -t)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --actor)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --reason)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --if-match)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --progress)
+                    COMPREPLY=($(compgen -W "json human none" -- "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        omaddons__subcmd__errors__subcmd__reject)
+            opts="-t -v -h --tx --clear --json --robot --format --flavor --target --dry-run --actor --reason --offline --while-running --if-match --no-color --no-progress --progress --quiet --verbose --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --tx)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 --format)
                     COMPREPLY=($(compgen -W "json human" -- "${cur}"))
                     return 0
@@ -3585,6 +3638,7 @@ _omaddons_dynamic() {
                 ",search"|",find") cmdpath="search"; n=0; continue ;;
                 ",errors") cmdpath="errors"; n=0; continue ;;
                 "errors,dismiss") cmdpath="errors dismiss"; n=0; continue ;;
+                "errors,reject") cmdpath="errors reject"; n=0; continue ;;
                 ",export") cmdpath="export"; n=0; continue ;;
                 ",net-log") cmdpath="net-log"; n=0; continue ;;
                 ",doctor") cmdpath="doctor"; n=0; continue ;;
@@ -3634,6 +3688,7 @@ _omaddons_dynamic() {
             "copy --to") kind=client ;;
             "skip --tx") kind=tx ;;
             "unskip --tx") kind=tx ;;
+            "errors reject --tx") kind=tx ;;
             "errors --addon") kind=addon ;;
             "backup restore --addon") kind=addon ;;
             "undo --run") kind=run ;;

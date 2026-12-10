@@ -2592,6 +2592,9 @@ TestCase {
   // binary writes them; only a `current` `high` or `medium` link carries commands.
   function linkedEnvelope() {
     var rollback = ["omaddons", "skip", "Foo", "--back", "--tx", "01M8Q2VA00000000000000000A", "-t", "retail"]
+    // After the ways back, Not this update (RG-80): the widest set a link carries.
+    var update = ["omaddons", "update", "Foo", "-t", "retail"]
+    var reject = ["omaddons", "errors", "reject", "e:87db00f6ab6136f1", "--tx", "01M8Q2VA00000000000000000A", "-t", "retail"]
     var link = function(confidence, state, commands, unknowns) {
       return { "tx": "01M8Q2VA00000000000000000A", "run": null, "kind": "update", "at": "2026-11-13T16:02:00Z", "actor": "agent",
         "relation": "own", "confidence": confidence, "state": state, "algorithm": 1, "judged_at": "2026-11-13T20:14:00Z",
@@ -2611,7 +2614,11 @@ TestCase {
         "attribution": { "method": "first_addon_frame", "confidence": "high" }, "type": "error", "count": 7, "sessions": 1,
         "new": true, "stack": [], "first_seen": firstSeen, "after_change": afterChange, "judgment": null }
     }
-    var go = [{ "action": "rollback", "command": rollback.join(" "), "argv": rollback, "destructive": true }]
+    var command = function(action, argv) {
+      return { "action": action, "command": argv.join(" "), "argv": argv, "destructive": action === "rollback" }
+    }
+    var go = [command("rollback", rollback)]
+    var all = [command("rollback", rollback), command("update", update), command("reject_link", reject)]
     return { "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION, "command": "errors", "exit_code": 0,
       "partial": false, "warnings": [], "commands": go,
       "data": { "targets": [
@@ -2624,12 +2631,13 @@ TestCase {
                 "addon": "Foo", "relation": "own", "confidence": "high" },
               "errors": [
                 error("Foo/core.lua:1", seen("observed", null), link("high", "current", go, [])),
-                error("Foo/core.lua:2", seen("observed", null), link("medium", "current", go, ["running"])),
+                error("Foo/core.lua:2", seen("observed", null), link("medium", "current", all, ["running"])),
                 error("Foo/core.lua:3", seen("observed", null), link("low", "current", [], [])),
                 error("Foo/core.lua:4", seen("observed", null), link("high", "database_replaced", [], [])),
                 error("Foo/core.lua:5", seen("baseline", "first_read"), null),
                 error("Foo/core.lua:6", seen("related", null), null),
-                error("Foo/core.lua:7", seen("unknown", "absence_unproven"), null)
+                error("Foo/core.lua:7", seen("unknown", "absence_unproven"), null),
+                error("Foo/core.lua:8", seen("observed", null), link("high", "rejected", [], []))
               ] }
           ] }
       ] } }
@@ -2657,15 +2665,20 @@ TestCase {
     compare(findChild(section(0), "changeWord").text, "likely")
     compare(buttons(0).count, 1)
     compare(buttons(0).itemAt(0).text, "Go back")
-    // medium: its word, the unknown, and its button.
+    // medium: its word, the unknown, and its buttons, the last that it wasn't this.
     compare(findChild(section(1), "changeWord").text, "possible")
     verify(texts(section(1)).indexOf("omaddons couldn't tell whether the game was running during that change") !== -1)
-    compare(buttons(1).count, 1)
+    compare([0, 1, 2].map(function(i) { return buttons(1).itemAt(i).text }), ["Go back", "Update", "Not this update"])
+    compare(buttons(1).count, 3)
     // low: the word, never a button; a link that no longer stands: a sentence, no button.
     compare(findChild(section(2), "changeWord").text, "weak")
     compare(buttons(2).count, 0)
     verify(findChild(section(3), "changeState").text.indexOf("this file has been replaced since") !== -1)
     compare(buttons(3).count, 0)
+    // One the player rejected: what came before it all the same, and no button.
+    compare(findChild(section(7), "changeLine").text, "Foo 12.1.21 → 12.1.22")
+    compare(findChild(section(7), "changeState").text, "You said this isn't the cause")
+    compare(buttons(7).count, 0)
     // Each basis in words.
     compare(findChild(errors.itemAt(0), "errorFirstSeen").text.indexOf("Appeared by"), 0)
     compare(findChild(errors.itemAt(4), "errorFirstSeen").text, "Already there when omaddons first read this file; its age is unknown")
@@ -2674,9 +2687,11 @@ TestCase {
     verify(!section(4).visible, "no link, no section")
     // The section fits the page at this width: every button inside it.
     for (var b = 0; b < 2; b++) {
-      var button = buttons(b).itemAt(0)
-      var at = button.mapToItem(page, 0, 0)
-      verify(at.x >= 0 && at.x + button.width <= page.width + 0.5, width + " px: button " + b + " inside the page")
+      for (var k = 0; k < buttons(b).count; k++) {
+        var button = buttons(b).itemAt(k)
+        var at = button.mapToItem(page, 0, 0)
+        verify(at.x >= 0 && at.x + button.width <= page.width + 0.5, width + " px: button " + b + "." + k + " inside the page")
+      }
     }
     // Enter runs the first way back, as the envelope gave it, through the CLI-argv path.
     keyClick(Qt.Key_Return)
@@ -2689,6 +2704,12 @@ TestCase {
     verify(waitForPolish(testCase.Window.window), "the page is laid out")
     mouseClick(buttons(1).itemAt(0))
     compare(svc.cliRuns.length, 2)
+    // Not this update (RG-80): its own argv, and its words as it runs.
+    mouseClick(buttons(1).itemAt(2))
+    compare(svc.cliRuns.length, 3)
+    compare(json(svc.cliRuns[2][0]),
+      json(["omaddons", "errors", "reject", "e:87db00f6ab6136f1", "--tx", "01M8Q2VA00000000000000000A", "-t", "retail"]))
+    compare(svc.cliRuns[2][1], "Unlinking that change")
   }
 
   function test_enter_opens_the_error_page_and_u_and_y_act_from_view_and_page() {

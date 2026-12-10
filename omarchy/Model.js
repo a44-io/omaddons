@@ -1014,6 +1014,7 @@ var CLI_PATHS = {
   "search":            { "mutates": false, "destructive": false, "binds": false },
   "errors":            { "mutates": false, "destructive": false, "binds": false },
   "errors dismiss":    { "mutates": true,  "destructive": false, "binds": true },
+  "errors reject":     { "mutates": true,  "destructive": false, "binds": false },
   "export":            { "mutates": true,  "destructive": false, "binds": false },
   "history":           { "mutates": false, "destructive": false, "binds": false },
   "plans show":        { "mutates": false, "destructive": false, "binds": false },
@@ -3114,7 +3115,8 @@ function linkOf(l) {
     "unknowns": unknowns,
     "unknownWords": unknowns.map(function(u) { return "errors.unknown." + u }),
     // One per way back, best first: `rollback` (Go back), `undo` (Undo that change),
-    // `update` (Update), or `unskip` (Offer it again) alone; `run` is the classified argv the page's button runs.
+    // `update` (Update), or `unskip` (Offer it again) alone; then `reject_link` (Not this
+    // update). `run` is the classified argv the page's button runs.
     "commands": (Array.isArray(l.commands) ? l.commands : []).filter(function(c) {
       return c && Array.isArray(c.argv)
     }).map(function(c) {
@@ -3496,6 +3498,9 @@ function commandResultLine(command, data, ctx) {
     // In the button's words, Mark as seen.
     return count === 0 ? copy("result.dismiss.none") : copy("result.dismiss", { "n": count, "clients": clientNames(known, seen) })
   }
+  // The error page's Not this update (RG-80): the page offers no taking back, so the
+  // answer is the same whether or not it was rejected already.
+  if (command === "errors reject") return copy("result.reject")
   return backupResultLine(command, data, ctx)
 }
 

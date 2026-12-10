@@ -57,6 +57,7 @@ const SLOTS: &[Slot] = &[
     slot("skip", "tx", Kind::Tx),
     slot("unskip", "addons", Kind::Addon),
     slot("unskip", "tx", Kind::Tx),
+    slot("errors reject", "tx", Kind::Tx),
     slot("copy", "addons", Kind::Addon),
     slot("errors", "addon", Kind::Addon),
     slot("backup restore", "addon", Kind::Addon),

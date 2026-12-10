@@ -4372,7 +4372,7 @@ describe("the error page's reads", () => {
     expect([link.confidenceWords, link.tag]).toEqual(["errors.confidence.high", "errors.tag.update"])
     expect(link.changed).toEqual([{ addon: "Foo", change: "updated", fromVersion: "v1", toVersion: "v2", stillInstalled: true }])
     expect([link.cleanSessions, link.sameSession, link.unknowns]).toEqual([0, false, []])
-    expect(link.commands.map((c) => c.action)).toEqual(["rollback"])
+    expect(link.commands.map((c) => c.action)).toEqual(["rollback", "reject_link"])
     const run = link.commands[0].run
     expect([run.runnable, run.destructive, run.argv.slice(1, 4)]).toEqual([true, true, ["skip", "Foo", "--back"]])
     expect([error.firstSeen.basis, error.firstSeen.words]).toEqual(["observed", "errors.first_seen.observed"])
@@ -4415,7 +4415,7 @@ describe("the error page's reads", () => {
       }
     }
     for (const id of ids.filter(Boolean)) expect(typeof M.COPY[id] === "string" ? id : "missing " + id).toBe(id)
-    for (const state of ["expired", "database_replaced"]) expect(typeof M.COPY["errors.link." + state]).toBe("string")
+    for (const state of ["expired", "database_replaced", "rejected"]) expect(typeof M.COPY["errors.link." + state]).toBe("string")
     for (const c of ["high", "medium", "low"]) expect(typeof M.COPY["errors.confidence." + c]).toBe("string")
   })
 
@@ -4436,7 +4436,8 @@ describe("the way back from an error", () => {
     const page = M.errorPage(row, NOW)
     const linked = page.errors.find((e) => e.location.endsWith("core.lua:12"))
     expect([linked.change.heading, linked.change.word, linked.change.lines]).toEqual(["What changed before this", "likely", ["Foo v1 → v2"]])
-    expect(linked.change.buttons.map((b) => [b.action, b.label])).toEqual([["rollback", "Go back"]])
+    expect(linked.change.buttons.map((b) => [b.action, b.label, b.running]))
+      .toEqual([["rollback", "Go back", "Go back"], ["reject_link", "Not this update", "Unlinking that change"]])
     const first = M.errorPageAction(page)
     expect(first.run.argv.slice(0, 4)).toEqual(["omaddons", "skip", "Foo", "--back"])
     const baseline = page.errors.find((e) => e.location.endsWith("boss.lua:3"))
@@ -4457,7 +4458,7 @@ describe("the way back from an error", () => {
     const returned = change(fixture("errors-returned"))
     expect([returned.lines, returned.word, returned.facts]).toEqual([["Foo v1 → v2"], "likely",
       ["Also seen after going back to v1, so v2 may not be the cause"]])
-    expect(returned.buttons.map((b) => [b.action, b.label])).toEqual([["unskip", "Offer v2 again"]])
+    expect(returned.buttons.map((b) => [b.action, b.label])).toEqual([["unskip", "Offer v2 again"], ["reject_link", "Not this update"]])
     const run = M.errorPageAction(page(fixture("errors-returned"))).run
     expect([run.runnable, run.destructive, run.argv.slice(0, 3), run.argv.slice(4)]).toEqual([true, false,
       ["omaddons", "unskip", "--tx"], ["-t", "retail"]])
@@ -4465,6 +4466,39 @@ describe("the way back from an error", () => {
     expect(M.storesPlan("unskip")).toBe(true)
     // A link with another way back says nothing of the kind.
     expect(change(fixture("errors-link")).facts).toEqual([])
+  })
+
+  // RG-80: the player says the change is not to blame. The error stays, new; the page
+  // keeps what it knows of the change, and offers nothing for it.
+  test("Not this update runs at once, and the link it leaves is words alone", () => {
+    const rowOf = (errors) => M.errorRows(M.errorSections(errors, [], "", NOW)).find((r) => r.addon === "Foo")
+    const before = M.reduceErrors(fixture("errors-link"))
+    const at = (page) => page.errors.find((e) => e.location.endsWith("core.lua:12"))
+    const button = at(M.errorPage(rowOf(before), NOW)).change.buttons[1]
+    expect([button.run.runnable, button.run.destructive, button.run.argv.slice(0, 3)])
+      .toEqual([true, false, ["omaddons", "errors", "reject"]])
+    const verdict = M.classifyCliArgv(button.run.argv)
+    expect([verdict.path, verdict.mutates, M.storesPlan(verdict.path)]).toEqual(["errors reject", true, false])
+    expect(M.resultLine(fixture("errors-reject"), CONTEXT, [])).toBe("That change is no longer linked to the error")
+
+    const row = rowOf(M.reduceErrors(fixture("errors-rejected")))
+    expect(row.chips.map((c) => c.text)).not.toContain("after update")
+    const page = M.errorPage(row, NOW)
+    const change = at(page).change
+    expect([change.word, change.lines, change.state, change.buttons])
+      .toEqual(["likely", ["Foo v1 → v2"], "You said this isn't the cause", []])
+    expect(at(page).meta).toContain("new")
+    expect(M.errorPageAction(page)).toBe(null)
+  })
+
+  test("a change that is no update says so, and Enter never rejects", () => {
+    const env = structuredClone(fixture("errors-link"))
+    const link = env.data.targets[0].addons.find((a) => a.addon === "Foo").errors.find((e) => e.location.endsWith("core.lua:12")).after_change
+    link.kind = "undo"
+    link.commands = link.commands.filter((c) => c.action === "reject_link")
+    const page = M.errorPage(M.errorRows(M.errorSections(M.reduceErrors(env), [], "", NOW)).find((r) => r.addon === "Foo"), NOW)
+    expect(page.errors.flatMap((e) => e.change ? e.change.buttons.map((b) => b.label) : [])).toEqual(["Not this change"])
+    expect(M.errorPageAction(page)).toBe(null)
   })
 
   test("the classifier admits skip as a destructive, plan-storing path: a rollback previews", () => {

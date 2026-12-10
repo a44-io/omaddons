@@ -21,6 +21,7 @@ use crate::cli::Context;
 use crate::clock;
 use crate::contract::values::{DurationUnit, ValueSet};
 use crate::error::{Error, ErrorCode, Result, Suggestion, Warning};
+use crate::errors::ack;
 use crate::errors::attribute::Confidence;
 use crate::errors::ledger;
 use crate::model::{Actor, PlanId, RunId, TargetKey, TxId, TxKind};
@@ -460,7 +461,7 @@ pub fn run(ctx: &Context, args: &HistoryArgs, actor: Option<&str>) -> Result<His
         // Read now and never stored here: a link is an observation about a change, not
         // part of it. A ledger this build cannot read says nothing.
         let mut linked = ledger::load(&world.paths)
-            .map(|l| errors_ledger::linked_errors(&l, clock::now()))
+            .map(|l| errors_ledger::linked_errors(&l, &ack::read(&world.paths).0, clock::now()))
             .unwrap_or_default();
         for line in &mut entries {
             line.linked_errors = Some(linked.remove(&line.tx).unwrap_or_default());

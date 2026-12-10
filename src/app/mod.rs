@@ -20,6 +20,7 @@ pub mod drift;
 pub mod engine;
 pub mod errors;
 pub mod errors_ledger;
+pub mod errors_reject;
 pub mod errors_remedy;
 pub mod errors_status;
 pub mod export;
@@ -265,6 +266,7 @@ pub const COMMANDS: &[CommandEntry] = &[
     entry("search", Look, false, &[0, 1, 2, 3, 4], data_schema::<search::SearchOutcome>, Network::Required),
     entry("errors", Look, false, &[0, 1, 2, 3, 4, 6], data_schema::<errors::ErrorsOutcome>, Network::None),
     entry("errors dismiss", Look, true, &[0, 1, 2, 3, 4, 5], data_schema::<errors::DismissOutcome>, Network::None),
+    entry("errors reject", Look, true, &[0, 1, 2, 3, 4, 5], data_schema::<errors_reject::RejectOutcome>, Network::None),
     entry("export", Look, true, &[0, 1, 2, 3, 4, 5], data_schema::<export::ExportOutcome>, Network::None),
     entry("history", Look, false, &[0, 1, 2, 3, 4], data_schema::<history::HistoryOutcome>, Network::None),
     entry("plans show", Look, false, &[0, 1, 2, 3], data_schema::<plans::PlansShowOutcome>, Network::None),
@@ -447,6 +449,7 @@ pub fn canonical_path(command: &Command) -> &'static str {
         Command::Search(_) => "search",
         Command::Errors(args) => match args.action {
             Some(errors::ErrorsAction::Dismiss(_)) => "errors dismiss",
+            Some(errors::ErrorsAction::Reject(_)) => "errors reject",
             None => "errors",
         },
         Command::NetLog(_) => "net-log",
@@ -859,6 +862,7 @@ fn run_command(cli: &Cli, ctx: &Context, out: &Out<'_>) -> Exit {
         Some(Command::NetLog(args)) => out.emit(net_log::run(ctx, args)),
         Some(Command::Errors(args)) => match &args.action {
             Some(errors::ErrorsAction::Dismiss(_)) => out.emit(errors::dismiss(ctx)),
+            Some(errors::ErrorsAction::Reject(args)) => out.emit(errors_reject::run(ctx, args)),
             None => out_logged(out, errors::run(ctx, args)),
         },
         Some(Command::History(args)) => {
@@ -997,6 +1001,7 @@ mod tests {
             (&["config", "get", "k"], "config get"),
             (&["errors"], "errors"),
             (&["errors", "dismiss"], "errors dismiss"),
+            (&["errors", "reject", "e:1", "--tx", "01J"], "errors reject"),
             (&["auth", "github"], "auth github"),
             (&["auth", "github", "set"], "auth github"),
             (&["auth", "github", "clear"], "auth github"),
@@ -1363,6 +1368,7 @@ mod tests {
             "list",
             "errors",
             "errors dismiss",
+            "errors reject",
             "export",
             "history",
             "net-log",

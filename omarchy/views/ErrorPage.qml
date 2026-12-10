@@ -86,12 +86,13 @@ Item {
     })
   }
 
-  // A way back the binary gave (RG-61): its argv as the envelope has it, through the
-  // CLI-argv path, which classifies it, previews it and confirms it through the plan
-  // sheet. The page holds none of the rules that chose it.
+  // A command the binary gave for the change before an error: its argv as the envelope
+  // has it, through the CLI-argv path, which classifies it. A way back (RG-61) is
+  // previewed and confirmed through the plan sheet; Not this update (RG-80) changes
+  // nothing installed, so it just runs. The page holds none of the rules that chose it.
   function runWayBack(button) {
     if (!frame || !button || !button.run || !canChange) return false
-    return frame.runCli(button.run, button.label)
+    return frame.runCli(button.run, button.running)
   }
 
   function toggleRaw() {

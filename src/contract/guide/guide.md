@@ -59,9 +59,9 @@ Refs: a catalog name, `gh:Owner/Repo` or `Owner/Repo`, `wowi:<id>`, `tukui:<slug
 - **Per client.** On each client a bound run commits exactly the approved operations or none of them. A run over several clients is one transaction per client and can end partial: `data.outcomes[]` gives each client's `status` (`committed`, `unchanged`, `stale` or `failed`) with its `tx` or `error_code`. No run over several clients is atomic.
 - **Lost output.** `plans show` changes nothing. Its `state` is `pending`, `completed`, `partial`, `expired` or `unknown`, and `evidence.targets` lists each client that committed, with its `tx`. A second `apply` of an applied plan refuses with `already_applied`.
 - **The doctor.** `omaddons doctor` changes nothing outside its own run record. `doctor fix` keeps what its repairs overwrite or set aside. Before them, it may finish interrupted changes and prune undo snapshots that retention has already given up. Those prunes cannot be undone: the dry run lists them (`prunes_planned`), and its bound command is then `destructive: true`, so confirm first. An undo reverts a repair only while nothing the repair touched has changed since; otherwise it refuses with `undo_conflict` before moving anything.
-- **Two kinds of run.** History's `run` (one invocation, a ULID) is reverted with `undo --run <run>`. A doctor run (a directory named by its UTC time and a ULID) is reverted with `doctor undo <doctor_run>`.
+- **Two kinds of run.** History's `run` is reverted with `undo --run <run>`, a doctor run with `doctor undo <doctor_run>`.
 - **Skipped releases.** `omaddons skip <name>` marks the release waiting now, and undoing an update marks the release it took away: `update` and `outdated` pass over a marked release and resume at the next one, and the mark stays on the record. Never clear a mark (`unskip`) unless the user asks or the envelope's `commands` suggests it, and then only the mark it names (its `--release`, `--version` or `--tx`).
-- **Left alone.** `ignore <folder>` stops take-overs offering an addon; `unignore` offers it again. Run `ignore` only when the user asks: it is their choice, never a way to quiet a suggestion.
+- **Left alone.** `ignore <folder>` stops take-overs offering an addon; `unignore` offers it again. Run `ignore` only when the user asks, never to quiet a suggestion.
 
 ## Things omaddons will NEVER do
 
@@ -77,7 +77,7 @@ Update every addon on every client; one `omaddons undo` reverts it all:
 omaddons update --json --actor agent --reason "the user asked to update every addon"
 ```
 
-Unattended (a schedule, nobody to ask), add `--auto`: it takes only releases first seen `update_min_age_hours` ago (6 by default), with no exception; plain `update` takes everything:
+Unattended (a schedule, nobody to ask), add `--auto`: it takes only releases first seen `update_min_age_hours` ago (6 by default):
 
 ```sh
 omaddons update --auto --json --actor agent --reason "scheduled update"
@@ -96,7 +96,7 @@ Install an addon on one client:
 omaddons install weakauras -t era --json --actor agent
 ```
 
-A legacy addon from git:
+A legacy addon:
 
 ```sh
 omaddons install git:https://github.com/fondlez/GroupBulletinBoard#main -t wotlk --json
@@ -129,7 +129,7 @@ Which release installs on each client (`data.latest.compat`; on GitHub, `data.la
 omaddons info gh:o/vuhdo --json
 ```
 
-A fresh machine, from the old one's `omaddons export`, at its versions and the very archives it recorded (another archive fails `hash_mismatch` with `details.reason: "lock_mismatch"`):
+A fresh machine, from the old one's `omaddons export`, at its versions and the very archives it recorded (another fails `hash_mismatch`):
 
 ```sh
 omaddons sync addons.toml --locked --json
@@ -158,7 +158,7 @@ After a change, run `omaddons status --json`; when `data.summary.errors.new` is 
 - `related`: an error of its shape (`related_fingerprint`) was known first. Do not call it a regression, or give it that error's link.
 - `unknown`: omaddons cannot tell (`reason` says why).
 
-`after_change.confidence` is `high`, `medium` or `low`. A `low` link is weak: report it so and propose no change for it. `evidence.unknowns` lists what could not be established; say it when you report a `medium` link. Only a `high` or `medium` link whose `state` is `current`, with its addon still at the release that change installed, carries ways back in `after_change.commands`, best first: `update`, `rollback` (`omaddons skip <name> --back --tx <tx> -t <target>`) or `undo`. The last two are destructive: confirm with the user, or add `--dry-run --json`, show the plan and `apply` it. Run the argv as given: it names its transaction, and refuses with `plan_stale` once the addon has moved on. A link whose command is `unskip` was gone back from and its error came back: say the release may not be the cause, never that it is cleared, and ask first.
+`after_change.confidence` is `high`, `medium` or `low`. A `low` link is weak: report it so and propose no change. `evidence.unknowns` lists what is not known: say it with a `medium` link. Only a `high` or `medium` link whose `state` is `current`, with its addon still at the release that change installed, carries ways back in `after_change.commands`, best first: `update`, `rollback` (`omaddons skip <name> --back --tx <tx> -t <target>`) or `undo`. The last two are destructive: confirm with the user, or add `--dry-run --json`, show the plan and `apply` it. Run the argv as given: it refuses with `plan_stale` once the addon has moved on. A link whose first command is `unskip` was gone back from and its error came back: say the release may not be the cause, never that it is cleared, and ask first. When the user says a link is wrong, run its `reject_link`, never `errors dismiss`.
 
 ## Commands
 

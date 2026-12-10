@@ -704,6 +704,7 @@ var COPY = {
   "result.redo.repair.nowhere": { "one": "Redid the repair (1 change)", "other": "Redid the repair ({n} changes)" },
   "result.dismiss": { "one": "Marked 1 Lua error as seen on {clients}", "other": "Marked {n} Lua errors as seen on {clients}" },
   "result.dismiss.none": "No new Lua errors to mark as seen",
+  "result.reject": "That change is no longer linked to the error",
   "result.restore.whole": "Restored {owner} game settings",
   "result.restore.whole.nowhere": "Restored the game settings",
   "result.restore.addons": "Restored {owners} settings on {client}",
@@ -1184,6 +1185,7 @@ var COPY = {
   "errors.unknown.transition": "The versions that change moved are no longer known",
   "errors.link.expired": "Recorded {date}, more than 30 days ago",
   "errors.link.database_replaced": "Recorded {date}; this file has been replaced since",
+  "errors.link.rejected": "You said this isn't the cause",
   // The error page's section (RG-61, design 5.1).
   "errors.change.heading": "What changed before this",
   "errors.change.when": "the {kind} {when}",
@@ -1198,6 +1200,9 @@ var COPY = {
   // release.
   "errors.change.returned": "Also seen after going back to {from}, so {to} may not be the cause",
   "errors.change.action.unskip": "Offer {to} again",
+  // The link is wrong (RG-80): the error stays, and that change is no longer named for it.
+  "errors.change.action.reject_link": "Not this update",
+  "errors.change.action.reject_link.other": "Not this change",
   "errors.capture.unknown": "Lua errors aren't recorded on {client}, and no BugGrabber build for it is known.",
   "errors.capture.install": "Install BugGrabber",
   "errors.none": "No Lua errors",
@@ -1678,6 +1683,8 @@ var COPY = {
   "activity.read.changelog": "Reading {owner} release notes",
   // Mark as seen's label: no sheet asks about it, so it reads as it runs.
   "activity.label.dismiss": "Marking {owner} Lua errors as seen",
+  // Not this update's, as it runs.
+  "activity.label.reject_link": "Unlinking that change",
   // An install of a ref that names nothing a player knows (Model.installWords).
   "activity.label.install_any": "Install the addon",
   // A change's label, as the activity bar, the toast, Copy details and History's reason

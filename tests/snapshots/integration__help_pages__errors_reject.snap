@@ -1,0 +1,68 @@
+---
+source: tests/help_pages.rs
+description: "a command's -h and --help pages as this build renders them at 100 columns without color; any change to an about, a flag, a value, a heading or the layout changes them: review with cargo insta review, or re-accept with INSTA_UPDATE=always cargo test --test integration help_pages:: and review git diff tests/snapshots/"
+---
+==> omaddons errors reject -h <==
+Say that a change is not to blame for an error
+
+Usage: omaddons errors reject [OPTIONS] --tx <TX> <FINGERPRINT>
+
+Arguments:
+  <FINGERPRINT>  The error, by its fingerprint
+
+Options:
+      --tx <TX>  The change that is not to blame for it, by its transaction id
+      --clear    Take the rejection back, so the link counts again
+
+Examples:
+  omaddons errors reject e:3f9c… --tx 01J…  that change is not to blame
+  omaddons errors reject e:3f9c… --tx 01J… --clear
+                                            it may be, after all
+
+Global: -t <TARGET>  --json  --dry-run  -v  --quiet  --no-color  --offline  (--help lists them all)
+==> omaddons errors reject --help <==
+Say that a change is not to blame for an error
+
+The link from the error to that change stops counting: no way back is offered for it, and status no
+longer names it.
+
+Usage: omaddons errors reject [OPTIONS] --tx <TX> <FINGERPRINT>
+
+Arguments:
+  <FINGERPRINT>
+          The error, by its fingerprint
+
+Options:
+      --tx <TX>
+          The change that is not to blame for it, by its transaction id
+
+      --clear
+          Take the rejection back, so the link counts again
+
+Examples:
+  omaddons errors reject e:3f9c… --tx 01J…             that change is not to blame
+  omaddons errors reject e:3f9c… --tx 01J… --clear     it may be, after all
+
+omaddons errors --json names both: an error's fingerprint, and its after_change.tx.
+The error stays listed and stays new: errors dismiss is what marks errors as seen. A
+rejection holds for later sessions too, and changes nothing installed.
+
+See also: errors, errors dismiss
+
+Global options:
+      --json             One JSON envelope on stdout
+      --format <FORMAT>  Output format [possible values: json, human]
+  -t, --target <TARGET>  The client to act on: id, game mode, family, path, or all [alias: --flavor]
+      --dry-run          Show the plan without changing anything
+      --actor <ACTOR>    Who is acting: human, agent or widget [env: OMADDONS_ACTOR]
+      --reason <TEXT>    Why, recorded verbatim in history
+      --offline          Fail any network access [env: OMADDONS_OFFLINE=1]
+      --while-running    Allow folder changes while the client runs (never SavedVariables)
+      --no-color         No ANSI color
+      --no-progress      No progress output
+      --progress <MODE>  Progress events on stderr [possible values: json, human, none]
+      --quiet            Only errors on stderr
+  -v, --verbose...       More detail (repeatable)
+  -h, --help             Show help
+
+Learn more: omaddons robot-docs guide

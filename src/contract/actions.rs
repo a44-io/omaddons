@@ -96,6 +96,9 @@ actions! {
     /// Offered by `errors` on a link to the change before a new error (RG-40): one addon
     /// back to the files installed before that change, which it names (`skip --back --tx`).
     Rollback = "rollback", true, "Take one addon back to the files installed before a change";
+    /// Offered by `errors` after the ways back of a link (RG-80): the change it names is
+    /// not to blame.
+    RejectLink = "reject_link", false, "Say that a change is not to blame for an error";
 }
 
 impl fmt::Display for Action {
@@ -119,7 +122,7 @@ mod tests {
     fn every_action_has_a_unique_snake_case_wire_name() {
         assert_eq!(
             Action::ALL.len(),
-            29,
+            30,
             "registered actions: {:?}",
             Action::ALL
         );
@@ -237,6 +240,7 @@ mod tests {
             (Action::InstallSkill, false),
             (Action::Unskip, false),
             (Action::Rollback, true),
+            (Action::RejectLink, false),
         ];
         for action in Action::ALL {
             assert!(

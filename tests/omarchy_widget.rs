@@ -6568,8 +6568,8 @@ fn errors_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
 /// The error page's envelopes (RG-60), from changes made here and now (no frozen clock:
 /// the judge reads real times). Foo installed three weeks ago with an error already in
 /// its file (a `baseline`), updated, then a new error in its first session (a `current`
-/// `high` link carrying its rollback) and, a session later, the same message at another
-/// line (`related`); `status` with the top addon's link brief; a file holding an entry
+/// `high` link carrying its rollback, then one the player rejected) and, a session later,
+/// the same message at another line (`related`); `status` with the top addon's link brief; a file holding an entry
 /// that does not decode (`unknown`); and an update while whether the game ran could not
 /// be told (a link with `unknowns`).
 #[cfg(test)]
@@ -6675,6 +6675,26 @@ fn error_link_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         json!([{ "addon": "Foo", "errors": 1, "confidence": "high" }]),
         "{history}"
     );
+    // Not this update (RG-80), as the page runs it, and the page after; then taken back.
+    let mut reject = standard(true);
+    reject.extend(
+        linked["after_change"]["commands"][1]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|w| w.as_str().unwrap().to_owned()),
+    );
+    let done = write_fixture(dir, "errors-reject", &s.home.exec(&reject), 0);
+    assert_eq!(done["data"]["targets"][0]["status"], "rejected", "{done}");
+    let rejected = write_fixture(dir, "errors-rejected", &errors(&s), 0);
+    assert_eq!(
+        first(&rejected, "core.lua:12")["after_change"]["state"],
+        "rejected",
+        "{rejected}"
+    );
+    reject.push("--clear".to_owned());
+    s.home.exec(&reject).expect(0);
     let related = nil("core.lua", 14, 7, later());
     save(
         &s,
@@ -6724,9 +6744,10 @@ fn error_link_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     save(&s, &BugDb::new(Writer::Modern, 7).entry(again));
     let returned = write_fixture(dir, "errors-returned", &errors(&s), 0);
     let commands = &first(&returned, "core.lua:12")["after_change"]["commands"];
+    let actions = [0, 1, 2].map(|i| commands[i]["action"].clone());
     assert_eq!(
-        (&commands[0]["action"], commands[1].is_null()),
-        (&json!("unskip"), true),
+        actions,
+        [json!("unskip"), json!("reject_link"), Value::Null],
         "{returned}"
     );
 

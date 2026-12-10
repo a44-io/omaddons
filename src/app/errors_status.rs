@@ -106,6 +106,13 @@ pub struct LinkCheck<'a> {
 }
 
 impl LinkCheck<'_> {
+    /// The user has not rejected it (`errors reject`, RG-80).
+    fn unrejected(&self, link: &MemoLink) -> bool {
+        !self
+            .ack
+            .is_some_and(|ack| ack.rejection(&link.fingerprints, link.tx).is_some())
+    }
+
     /// No restore of the client's `WTF/`, or of this database's provider's
     /// SavedVariables, was committed after the memo's links were projected.
     fn unrestored(&self, memo: &TargetMemo, db: &DbMemo) -> bool {
@@ -181,7 +188,8 @@ fn cached_link(
                     ack,
                     check.now,
                 );
-            db.generation.as_ref() == Some(&link.generation)
+            check.unrejected(link)
+                && db.generation.as_ref() == Some(&link.generation)
                 && unchanged(db)
                 && check.unrestored(memo, db)
                 && new
@@ -218,7 +226,11 @@ fn live_link(
             let there = observation
                 .local()
                 .any(|e| e.database == at && e.new && link.fingerprints.contains(&e.fingerprint));
-            continues && check.unrestored(memo, db) && there && check.now < link.fresh_until_at
+            check.unrejected(link)
+                && continues
+                && check.unrestored(memo, db)
+                && there
+                && check.now < link.fresh_until_at
         })
         .map(|(_, _, link)| brief(link))
 }
@@ -1061,6 +1073,7 @@ mod tests {
                     acked_at: dismissed,
                 },
             )]),
+            ..TargetAck::default()
         };
         let e = cached(&c, &bug_grabber, Some(&memo), Some(&ack), now(), None);
         assert_eq!((e.state, e.new, e.total), (ErrorsState::Ok, 0, 5));
@@ -1311,6 +1324,7 @@ mod tests {
                     acked_at: now() - hours(1) + SignedDuration::from_mins(5),
                 },
             )]),
+            ..TargetAck::default()
         };
         let shown = |memo: &TargetMemo,
                      restores: Option<&[Restored]>,
@@ -1474,6 +1488,26 @@ mod tests {
             None,
             "both dismissed: none"
         );
+        // And rejecting it (RG-80): by one of its errors and its change, both its own.
+        let rejected = |fingerprint: &str, tx: &str| TargetAck {
+            rejections: vec![crate::errors::ack::Rejection {
+                fingerprint: fingerprint.to_owned(),
+                tx: tx.parse().unwrap(),
+                at: now() - hours(1),
+            }],
+            ..TargetAck::default()
+        };
+        for (case, acks, want) in [
+            ("the strongest rejected", rejected("e:4", TX1), Some(TX2)),
+            ("another change", rejected("e:4", TX2), Some(TX1)),
+            ("another error", rejected("e:5", TX1), Some(TX1)),
+        ] {
+            assert_eq!(
+                shown(&two, Some(none), Some(&acks), now(), true).as_deref(),
+                want,
+                "{case}"
+            );
+        }
     }
 
     /// Without the ledger's projection (a dismissal, a run without the evidence lock), a

@@ -1245,6 +1245,292 @@ fn g4_nothing_is_said_without_the_rollback_s_mark_or_of_another_change() {
     assert!(!says_returned(&s));
 }
 
+// ---------------------------------------------------------------------------------------
+// RG-80: "this change is not to blame" (design 7.3.5).
+
+/// Foo and Bar taken to v2 by one update, and a new error in each in the session after.
+/// The update's transaction.
+fn two_after_one_update() -> (Scene, String) {
+    let s = installed(&[("foo", "Foo", &[]), ("bar", "Bar", &[])], &[]);
+    s.release("bar", "v2", &[folder("Bar", &[])]);
+    let tx = update(&s, "foo", "Foo", &[]);
+    session(&s, 6, &both_errors(6));
+    (s, tx)
+}
+
+/// Foo's error and Bar's, last in `session`.
+fn both_errors(session: u32) -> [BugEntry; 2] {
+    let when = a_second_later();
+    let bar = entry(
+        "Bar",
+        "core.lua",
+        30,
+        "attempt to call a nil value",
+        session,
+        when,
+    );
+    [foo_error(12, session, when, 7), bar]
+}
+
+fn bar_at(envelope: &Value) -> Value {
+    at(envelope, "Bar", "core.lua", 30)
+}
+
+/// The dismissals' file, or `Null` before there is one.
+fn acks(s: &Scene) -> Value {
+    fs::read_to_string(s.home.state().join("errors_ack.json"))
+        .map_or(Value::Null, |text| serde_json::from_str(&text).unwrap())
+}
+
+/// The rejections on file, as (error, change).
+fn rejections(s: &Scene) -> Vec<(String, String)> {
+    let acks = acks(s);
+    let targets = acks["targets"].as_object().cloned().unwrap_or_default();
+    targets
+        .values()
+        .flat_map(|t| t["rejections"].as_array().cloned().unwrap_or_default())
+        .map(|r| {
+            let text = |k: &str| r[k].as_str().unwrap().to_owned();
+            (text("fingerprint"), text("tx"))
+        })
+        .collect()
+}
+
+/// `errors reject <error> --tx <tx> <extra>` on retail: its exit code and its envelope.
+fn reject(s: &Scene, error: &str, tx: &str, extra: &[&str]) -> (i32, Value) {
+    let mut argv = vec!["errors", "reject", error, "--tx", tx, "-t", "retail"];
+    argv.extend_from_slice(extra);
+    run_json(s, &argv)
+}
+
+/// What the command did on retail.
+fn rejected_as(done: &Value) -> Value {
+    done["data"]["targets"][0]["status"].clone()
+}
+
+fn fingerprint(error: &Value) -> String {
+    error["fingerprint"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn j1_a_rejected_link_offers_nothing_and_every_other_is_as_it_was() {
+    let log = common::tlog::tlog!();
+    let (s, tx) = two_after_one_update();
+    log.env(&s);
+    let history = || fs::read(s.home.state().join("history.jsonl")).unwrap();
+    let committed = history();
+    let v = errors(&s);
+    let (foo, bar) = (foo_at(&v, 12), bar_at(&v));
+    log.step("each link offers it, after its way back, and the read itself does not");
+    for e in [&foo, &bar] {
+        let link = &e["after_change"];
+        assert_eq!(
+            (&link["tx"], &link["state"]),
+            (&json!(tx), &json!("current")),
+            "one update before both: {e}"
+        );
+        let actions: Vec<&str> = link["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(actions, ["rollback", "reject_link"], "{e}");
+    }
+    assert!(
+        v["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["action"] != "reject_link"),
+        "{}",
+        v["commands"]
+    );
+    assert!(shown(&status(&s, true), "Foo").is_object());
+
+    log.step("previewed, it writes nothing; run as offered, it is done");
+    let offer: Vec<String> = foo["after_change"]["commands"][1]["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_str().unwrap().to_owned())
+        .collect();
+    let (code, dry) = run_offered(&s, &offer, &["--dry-run"]);
+    assert_eq!((code, rejected_as(&dry)), (0, json!("rejected")), "{dry}");
+    assert_eq!(rejections(&s), []);
+    let (code, done) = run_offered(&s, &offer, &[]);
+    assert_eq!((code, rejected_as(&done)), (0, json!("rejected")), "{done}");
+    assert_eq!(rejections(&s), [(fingerprint(&foo), tx.clone())]);
+
+    log.step("status drops it before errors is read again, Bar's stays");
+    for cached in [true, false] {
+        let status = status(&s, cached);
+        assert_eq!(shown(&status, "Foo"), Value::Null, "cached: {cached}");
+        assert_eq!(shown(&status, "Bar")["tx"], json!(tx), "cached: {cached}");
+        assert_eq!(status["data"]["targets"][0]["errors"]["new"], 2);
+    }
+
+    log.step("errors still has the error as new, with its evidence and no command");
+    let after = errors(&s);
+    let rejected = foo_at(&after, 12);
+    log.json("the rejected link", &rejected);
+    let mut want = foo.clone();
+    want["after_change"]["state"] = json!("rejected");
+    want["after_change"]["commands"] = json!([]);
+    assert_eq!(rejected, want, "nothing else about it changed");
+    assert_eq!(bar_at(&after), bar, "Bar's link is as it was");
+    let target = |v: &Value| v["data"]["targets"][0].clone();
+    assert_eq!(target(&after)["summary"]["new"], 2);
+    assert_eq!(target(&after)["summary"], target(&v)["summary"]);
+    let tags = |v: &Value| -> Vec<(Value, bool)> {
+        let addons = target(v)["addons"].as_array().unwrap().clone();
+        addons
+            .iter()
+            .map(|a| (a["addon"].clone(), a["after_change"].is_object()))
+            .collect()
+    };
+    assert_eq!(
+        (tags(&v), tags(&after)),
+        (
+            vec![(json!("Foo"), true), (json!("Bar"), true)],
+            vec![(json!("Foo"), false), (json!("Bar"), true)]
+        ),
+        "the addon's own tag"
+    );
+    for cached in [true, false] {
+        assert_eq!(shown(&status(&s, cached), "Foo"), Value::Null);
+    }
+    let text = errors_text(&s);
+    contains(&text, "that update replaced Foo v1 → v2 · likely");
+    contains(&text, "you rejected this link ");
+    assert_eq!(text.matches("you rejected").count(), 1, "{text}");
+
+    log.step("history -v marks the update for Bar alone");
+    let lines = checked(&s.home.run(&["history", "-v", "-t", "retail"]), "history");
+    let marked: Vec<&Value> = lines["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|e| e["linked_errors"].as_array().unwrap())
+        .map(|l| &l["addon"])
+        .collect();
+    assert_eq!(marked, [&json!("Bar")]);
+
+    log.step("what is kept holds no word of the error, and history no line of it");
+    let kept = fs::read_to_string(s.home.state().join("errors_ack.json")).unwrap();
+    for word in ["attempt", "nil", "core.lua", "Foo"] {
+        assert!(!kept.contains(word), "{word:?} in {kept}");
+    }
+    assert_eq!(history(), committed, "history.jsonl is untouched");
+}
+
+#[test]
+fn j2_a_rejection_outlives_the_session_and_a_wiped_cache() {
+    let log = common::tlog::tlog!();
+    let (s, tx) = two_after_one_update();
+    log.env(&s);
+    let error = fingerprint(&foo_at(&errors(&s), 12));
+    assert_eq!(reject(&s, &error, &tx, &[]).0, 0);
+
+    log.step("the error happens again, in a later session: rejected still");
+    session(&s, 8, &both_errors(8));
+    let v = errors(&s);
+    let foo = foo_at(&v, 12);
+    assert_eq!(
+        (&foo["new"], &foo["after_change"]["state"]),
+        (&json!(true), &json!("rejected")),
+        "{foo}"
+    );
+    assert_eq!(bar_at(&v)["after_change"]["state"], "current");
+    assert_eq!(both(&s, "Foo"), (Value::Null, Value::Null));
+
+    log.step("the errors dismissed: a decision apart, which leaves this one be");
+    s.ok(&["errors", "dismiss", "-t", "retail"]);
+    assert_eq!(rejections(&s), [(error.clone(), tx.clone())]);
+
+    log.step("the cache gone, the error is a baseline: nothing for it to apply to");
+    fs::remove_dir_all(s.home.env.cache().join("omaddons")).unwrap();
+    let foo = foo_at(&errors(&s), 12);
+    assert_eq!(
+        (&foo["first_seen"]["basis"], &foo["after_change"]),
+        (&json!("baseline"), &Value::Null)
+    );
+    assert_eq!(rejections(&s), [(error.clone(), tx.clone())]);
+
+    log.step("and it can still be taken back");
+    let (code, done) = reject(&s, &error, &tx, &["--clear"]);
+    assert_eq!((code, rejected_as(&done)), (0, json!("cleared")), "{done}");
+    assert_eq!(rejections(&s), []);
+    let (code, gone) = reject(&s, &error, &tx, &["--clear"]);
+    assert_eq!((code, &gone["error"]["code"]), (3, &json!("not_found")));
+}
+
+#[test]
+fn j3_a_rejection_is_taken_back_and_names_only_a_link_there_is() {
+    let log = common::tlog::tlog!();
+    let (s, tx) = two_after_one_update();
+    log.env(&s);
+    let before = errors(&s);
+    let error = fingerprint(&foo_at(&before, 12));
+    let install = last_tx(&s, "install");
+
+    log.step("no such link: nothing is written");
+    for (case, error, tx, code, want) in [
+        ("no such error", "e:none", tx.as_str(), 3, "not_found"),
+        ("another change", error.as_str(), &install, 3, "not_found"),
+        ("no transaction", error.as_str(), "yesterday", 2, "usage"),
+    ] {
+        for extra in [&[][..], &["--dry-run"], &["--clear"]] {
+            let (got, refused) = reject(&s, error, tx, extra);
+            assert_eq!(
+                (got, &refused["error"]["code"]),
+                (code, &json!(want)),
+                "{case} {extra:?}: {refused}"
+            );
+        }
+    }
+    assert_eq!(acks(&s), Value::Null);
+
+    log.step("rejected, twice, and taken back, twice");
+    for (extra, want, held) in [
+        (&[][..], "rejected", 1),
+        (&[], "unchanged", 1),
+        (&["--clear", "--dry-run"], "cleared", 1),
+        (&["--clear"], "cleared", 0),
+        (&["--clear"], "unchanged", 0),
+    ] {
+        let (code, done) = reject(&s, &error, &tx, extra);
+        assert_eq!((code, rejected_as(&done)), (0, json!(want)), "{extra:?}");
+        assert_eq!(rejections(&s).len(), held, "{extra:?}");
+    }
+    let after = errors(&s);
+    assert_eq!(foo_at(&after, 12), foo_at(&before, 12), "as it was");
+    assert!(both(&s, "Foo").0.is_object());
+
+    log.step("in words");
+    let words = |extra: &[&str]| {
+        let mut argv = vec!["errors", "reject", &error, "--tx", &tx, "-t", "retail"];
+        argv.extend_from_slice(extra);
+        let run = s
+            .home
+            .exec(&argv.into_iter().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        run.stdout
+    };
+    assert_eq!(
+        words(&[]),
+        format!(
+            "retail: {tx} is no longer linked to this error\n\
+             take it back: omaddons errors reject {error} --tx {tx} --clear\n"
+        )
+    );
+    assert_eq!(words(&[]), "retail: nothing to change\n");
+    assert_eq!(
+        words(&["--clear"]),
+        format!("retail: {tx} is linked to this error again\n")
+    );
+}
+
 /// omad-4ec21 (design 5.2): an old error that is new again has no link and no way back,
 /// and the view still ends with how to acknowledge it; once dismissed, it offers nothing.
 #[test]
