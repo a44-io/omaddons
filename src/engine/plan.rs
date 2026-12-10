@@ -255,6 +255,11 @@ pub struct InstallIntent {
     pub any_flavor: AnyFlavorIntent,
     /// Set on the second pass of a GitHub look-back. A look-back never looks back again.
     pub looked_back: Option<LookedBack>,
+    /// Set when an unattended run tries a release that has settled in place of the newest,
+    /// which has not (RG-82). Its release is fetched by its tag, and everything else holds
+    /// as for a request that names no version: the gate, the skip marks, the pin. It never
+    /// looks back, and never tries another.
+    pub settled: bool,
     /// A rollback's duties (`RequestedChange::Install.rollback`), checked again under
     /// the lock against the record as it is then.
     pub rollback: Option<RollbackOf>,
@@ -381,6 +386,7 @@ impl InstallIntent {
             asset: None,
             any_flavor: AnyFlavorIntent::Keep,
             looked_back: None,
+            settled: false,
             rollback: None,
             replaces: None,
         }
@@ -883,6 +889,7 @@ impl Plan {
                     default_kind: TxKind::Install,
                     dependencies: BTreeMap::new(),
                     held: Vec::new(),
+                    waiting: Vec::new(),
                 }
             })
             .collect();
@@ -942,6 +949,12 @@ pub struct TargetPlan {
     /// to report; empty under `Attended`.
     #[serde(skip)]
     pub held: Vec<Held>,
+    /// The newest releases the unattended policy passed over for one that has settled
+    /// (RG-82), each too new, for the command to name beside the one it took; empty under
+    /// `Attended`. An addon here may still not be taken (its build was refused, or a
+    /// second plan held it).
+    #[serde(skip)]
+    pub waiting: Vec<Held>,
 }
 
 /// One addon the unattended policy left where it is for this run (design 7.6).
@@ -2053,6 +2066,7 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
             default_kind: tr.default_kind,
             dependencies: BTreeMap::new(),
             held: Vec::new(),
+            waiting: Vec::new(),
         };
         let live = match live_inventory(ctx, target, &record) {
             Ok(live) => live,
@@ -2099,6 +2113,7 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
             view: RefCell::new(WorkingView::default()),
             notes: RefCell::new(Vec::new()),
             held: RefCell::new(Vec::new()),
+            waiting: RefCell::new(Vec::new()),
             held_for: RefCell::new(Vec::new()),
         };
         // First pass, in argument order: inspect every install; a second request for a
@@ -2311,6 +2326,7 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
             unwitnessed(&mut tp, &mut failures, target, &refusal);
         }
         let planned: Vec<&AddonRecord> = tp.work.iter().filter_map(AddonWork::record).collect();
+        tp.waiting = planner.waiting.take();
         tp.held = spread_holds(
             planner.held.take(),
             &planner.held_for.take(),
@@ -4041,6 +4057,7 @@ pub fn check_release(
         view: RefCell::new(WorkingView::default()),
         notes: RefCell::new(Vec::new()),
         held: RefCell::new(Vec::new()),
+        waiting: RefCell::new(Vec::new()),
         held_for: RefCell::new(Vec::new()),
     };
     let selection = select(set, target, wanted.channel, wanted.version.as_deref());
@@ -4157,6 +4174,7 @@ pub fn rejudge(
         view: RefCell::new(view.clone()),
         notes: RefCell::new(Vec::new()),
         held: RefCell::new(Vec::new()),
+        waiting: RefCell::new(Vec::new()),
         held_for: RefCell::new(Vec::new()),
     };
     let folders = match &work.mode {
@@ -4908,6 +4926,8 @@ struct TargetPlanner<'a> {
     notes: RefCell<Vec<String>>,
     /// What the unattended policy held so far on this target ([`TargetPlan::held`]).
     held: RefCell<Vec<Held>>,
+    /// The newest releases passed over for one that has settled ([`TargetPlan::waiting`]).
+    waiting: RefCell<Vec<Held>>,
     /// (requester, held dependency): each addon whose new release requires a dependency
     /// the policy held, for [`spread_holds`].
     held_for: RefCell<Vec<(String, String)>>,
@@ -5331,6 +5351,24 @@ impl TargetPlanner<'_> {
                 .current(existing, intent, Vec::new())
                 .map(Prepared::Done);
         }
+        // An unattended update whose newest release is too new, kept waiting by ever newer
+        // ones: the newest that has settled instead, when there is one (RG-82). Before any
+        // download, which the newest then never needs: its own could only make it newer.
+        if chosen
+            && let (Some(existing), Some(first)) = (existing, candidates.first())
+            && let Some(held) = self.too_new(wanted, first, intent, &existing.name)
+        {
+            let older = self.settled_releases(wanted, existing, first, intent);
+            if !older.is_empty() {
+                if let Some(build) = self.take_settled(name, wanted, &older, intent)? {
+                    self.waiting.borrow_mut().push(held);
+                    return Ok(Prepared::Build(build));
+                }
+                let planned = Planned::held(&held, &self.target.id);
+                self.held.borrow_mut().push(held);
+                return Ok(Prepared::Done(planned));
+            }
+        }
         // A locked install whose recorded archive the cache still holds: the selected
         // release from there first, with no download (its candidates follow).
         let mut candidates = candidates;
@@ -5461,6 +5499,7 @@ impl TargetPlanner<'_> {
             if wrong_flavor
                 && !newest_declares
                 && intent.looked_back.is_none()
+                && !intent.settled
                 && intent.asset.is_none()
                 && wanted.version.is_none()
                 && let Some(newest) = &newest_tag
@@ -6973,6 +7012,85 @@ impl TargetPlanner<'_> {
                 eligible_at: Some(eligible_at),
             }),
         }
+    }
+
+    /// The releases an unattended run may take for `existing` while `newest` is too new
+    /// (RG-82), the newest first: [`crate::resolve::updates::between`]'s that have settled.
+    /// Empty under `Attended`, for a switch to another channel, whose newest is what was
+    /// asked for, and while one of them or a look-back's choice is being tried.
+    fn settled_releases(
+        &self,
+        wanted: &Wanted,
+        existing: &AddonRecord,
+        newest: &crate::model::Candidate,
+        intent: &InstallIntent,
+    ) -> Vec<crate::resolve::updates::OlderRelease> {
+        use crate::resolve::updates::{AutoClock, between};
+        let UpdatePolicy::Unattended { min_age, now } = self.req.policy else {
+            return Vec::new();
+        };
+        if intent.settled || intent.looked_back.is_some() || existing.channel != wanted.channel {
+            return Vec::new();
+        }
+        let Some(entry) = self.ctx.cache.entry(&wanted.r#ref, wanted.channel) else {
+            return Vec::new();
+        };
+        let older = between(
+            existing,
+            &entry,
+            newest,
+            self.ctx.cache.facts(),
+            self.target,
+        );
+        AutoClock { now, min_age }
+            .settled(&older)
+            .cloned()
+            .collect()
+    }
+
+    /// The install of the first of `older` ([`Self::settled_releases`]) that its source
+    /// still serves by its tag, that loads here, and that the gate and the skip marks let
+    /// through, as they do any release an unattended run takes. `None` when none is: a
+    /// release that was pulled is one its source no longer serves, and is never an error
+    /// of the run's. The one error is a stuck journal's fence, which stops the run.
+    fn take_settled(
+        &self,
+        name: Option<&str>,
+        wanted: &Wanted,
+        older: &[crate::resolve::updates::OlderRelease],
+        intent: &InstallIntent,
+    ) -> Result<Option<Box<PendingBuild>>> {
+        let intent = InstallIntent {
+            settled: true,
+            ..intent.clone()
+        };
+        for release in older {
+            let by_tag = Wanted {
+                version: Some(release.version.clone()),
+                ..wanted.clone()
+            };
+            let answers = self.ctx.cache.get(std::slice::from_ref(&by_tag));
+            let Some(Ok(set)) = answers.get(&by_tag).map(|f| f.set.clone()) else {
+                continue;
+            };
+            let source = CandidateSource {
+                file: None,
+                local: None,
+                set: Some(Ok(set)),
+                cached: None,
+                lock: None,
+            };
+            // What trying it holds is not this run's news: the newest, which waits, is.
+            let held = self.held.borrow().len();
+            let tried = self.prepare_install(name, wanted, source, &intent);
+            self.held.borrow_mut().truncate(held);
+            match tried {
+                Ok(Prepared::Build(build)) => return Ok(Some(build)),
+                Err(error) if error.fenced.is_some() => return Err(error),
+                Ok(Prepared::Done(_)) | Err(_) => {}
+            }
+        }
+        Ok(None)
     }
 
     /// When this machine first saw `candidate`'s release (design 7.6.1): its memo
@@ -10132,6 +10250,7 @@ mod tests {
                 default_kind: TxKind::Update,
                 dependencies: BTreeMap::new(),
                 held,
+                waiting: Vec::new(),
             },
             failures: Vec::new(),
             witnesses: Vec::new(),

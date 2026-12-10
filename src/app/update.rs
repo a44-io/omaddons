@@ -20,8 +20,8 @@ use super::approval::{Approval, ApprovalFlags};
 use super::engine::{Engine, recover_waiting};
 use super::intent::{self, Preview, Storable, StorableArgs, TargetScope};
 use super::outcome::{
-    ItemAuto, ItemDeps, ItemError, ItemRequest, ItemResult, ItemStatus, SkipReason, TargetRef,
-    TargetResult, TargetsData, TargetsOutcome, sort_keeping_dependencies,
+    ItemAuto, ItemDeps, ItemError, ItemRequest, ItemResult, ItemStatus, NewerRelease, SkipReason,
+    TargetRef, TargetResult, TargetsData, TargetsOutcome, sort_keeping_dependencies,
 };
 use super::precondition::{self, Idle, PlanBinding, PlanExtras, Precondition};
 use super::world::{World, names_addon};
@@ -345,11 +345,15 @@ pub fn run(ctx: &Context, args: &UpdateArgs) -> Result<UpdateOutcome> {
                 .find(|r| r.target == *id && r.addon.eq_ignore_ascii_case(&a.name))
                 .map(|r| r.status.clone());
             // `--auto`: the offered release too new by what the memo knows is left
-            // before planning, as `status` would report it; the planner judges every
-            // release it settles on, this one included (design 7.6).
+            // before planning, as `status` would report it, unless one before it has
+            // settled and may be taken instead (RG-82); the planner judges every release
+            // it settles on, this one included (design 7.6).
             let too_new = match (&status, policy) {
                 (Some(status), UpdatePolicy::Unattended { min_age, now }) => {
-                    let at = AutoClock { now, min_age }.eligible_at(status);
+                    let clock = AutoClock { now, min_age };
+                    let at = clock
+                        .eligible_at(status)
+                        .filter(|_| clock.takes_instead(status).is_none());
                     at.zip(status.latest())
                         .map(|(at, l)| (l.version.clone(), at))
                 }
@@ -361,7 +365,7 @@ pub fn run(ctx: &Context, args: &UpdateArgs) -> Result<UpdateOutcome> {
                         to_version: Some(to),
                         auto: ItemAuto {
                             auto_eligible_at: Some(at),
-                            held_by: None,
+                            ..ItemAuto::default()
                         },
                         ..skipped(s, SkipReason::TooNew)
                     };
@@ -867,7 +871,25 @@ fn settle_holds(data: &mut TargetsData, plans: &[TargetPlan]) {
             item.auto = ItemAuto {
                 auto_eligible_at: h.eligible_at.filter(|_| h.reason == HeldReason::TooNew),
                 held_by,
+                newer_release: None,
             };
+        }
+        // Updated to a release that has settled, its newest passed over (RG-82).
+        for w in &tp.waiting {
+            let item = t.items.iter_mut().find(|i| {
+                i.status == ItemStatus::Updated
+                    && i.name
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(&w.addon))
+            });
+            if let (Some(item), Some(at)) = (item, w.eligible_at) {
+                item.auto.newer_release = Some(NewerRelease {
+                    version: w.version.clone(),
+                    release_id: w.release_id.clone(),
+                    revision: w.revision,
+                    auto_eligible_at: at,
+                });
+            }
         }
     }
     data.recount();

@@ -356,7 +356,8 @@ pub struct UpdateCounts {
     /// Updates `update` would install; a skipped release is never counted here.
     pub available: usize,
     /// Of `available`, those `update --auto` waits on: the release was first seen less
-    /// than `update_min_age_hours` ago (design 7.6.5). A prediction from the memo; the
+    /// than `update_min_age_hours` ago (design 7.6.5), and none before it has settled that
+    /// it would take instead (`list`'s `auto_release`). A prediction from the memo; the
     /// dry run decides.
     pub too_new: usize,
     pub pinned: usize,
@@ -1447,7 +1448,12 @@ fn update_counts(
         match row.status.kind() {
             StatusKind::UpdateAvailable => {
                 counts.available += 1;
-                counts.too_new += usize::from(clock.eligible_at(&row.status).is_some());
+                // Not where a release before it has settled: `update --auto` takes that
+                // one (RG-82).
+                counts.too_new += usize::from(
+                    clock.eligible_at(&row.status).is_some()
+                        && clock.takes_instead(&row.status).is_none(),
+                );
             }
             StatusKind::Pinned => counts.pinned += 1,
             // Never `available`: a skipped release is the person's decision, so it keeps

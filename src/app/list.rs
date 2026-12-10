@@ -33,7 +33,7 @@ use crate::model::{
 };
 use crate::output::{Outcome, Style, table, trace};
 use crate::resolve::catalog::FolderRefs;
-use crate::resolve::updates::{AutoClock, StatusKind, UpdateStatus};
+use crate::resolve::updates::{AutoClock, AutoRelease, StatusKind, UpdateStatus};
 use crate::rules::{ClientVersion, Family, RulesTable};
 use crate::sources::SourceId;
 use crate::state::paths::ClientPaths;
@@ -193,6 +193,10 @@ pub struct Latest {
     /// `null` when it would take it now, or the status is no update.
     #[schemars(schema_with = "crate::contract::schema::timestamp_opt")]
     pub auto_eligible_at: Option<jiff::Timestamp>,
+    /// The release `update --auto` would take now instead, as `outdated` says (RG-82).
+    /// Omitted when it would take none in this one's place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_release: Option<AutoRelease>,
 }
 
 /// `list`'s update entry for an addon of `r#ref` whose status is `status` (`None`: no
@@ -203,6 +207,9 @@ pub(super) fn latest_of(status: Option<&UpdateStatus>, r#ref: &Ref, clock: &Auto
     let release = status.and_then(UpdateStatus::latest);
     Latest {
         auto_eligible_at: status.and_then(|s| clock.eligible_at(s)),
+        auto_release: status
+            .and_then(|s| clock.takes_instead(s))
+            .map(AutoRelease::from),
         version: release.map(|l| l.version.clone()),
         status: status.map_or(StatusKind::Unchecked, UpdateStatus::kind),
         source: release.map(|_| SourceId::of(r#ref)),
@@ -1326,6 +1333,7 @@ mod tests {
                 published_at: None,
                 first_seen_at: None,
                 auto_eligible_at: None,
+                auto_release: None,
             };
             assert_eq!(latest_cell(&latest), cell, "{status:?}");
         }
@@ -1345,6 +1353,7 @@ mod tests {
             revision: None,
             retagged: false,
             asset: Some("Foo.zip".into()),
+            older: Vec::new(),
         };
         let gh = "gh:o/foo";
         let named = |status, source, r: &str| Latest {
@@ -1357,6 +1366,7 @@ mod tests {
             published_at: None,
             first_seen_at: None,
             auto_eligible_at: None,
+            auto_release: None,
         };
         let unnamed = |status| Latest {
             version: None,
@@ -1368,6 +1378,7 @@ mod tests {
             published_at: None,
             first_seen_at: None,
             auto_eligible_at: None,
+            auto_release: None,
         };
         // No wait: nothing is too new, so the table speaks of the release alone.
         let clock = AutoClock {
@@ -1504,6 +1515,27 @@ mod tests {
         assert_eq!(
             latest_of(Some(&update), &gh.parse().unwrap(), &waiting).auto_eligible_at,
             Some(seen + jiff::SignedDuration::from_hours(6))
+        );
+        // RG-82: and which release before it an automatic update takes meanwhile.
+        let older = crate::resolve::updates::OlderRelease {
+            release_id: "gh:o/foo@v1.9".into(),
+            version: "v1.9".into(),
+            revision: None,
+            first_seen_at: seen - jiff::SignedDuration::from_hours(24),
+        };
+        let meanwhile = UpdateStatus::UpdateAvailable {
+            latest: ReleaseBrief {
+                older: vec![older.clone()],
+                ..young.clone()
+            },
+            confidence: Confidence::Declared,
+        };
+        let got = latest_of(Some(&meanwhile), &gh.parse().unwrap(), &waiting);
+        assert_eq!(got.auto_release, Some(AutoRelease::from(&older)));
+        assert_eq!(
+            got.version.as_deref(),
+            Some("v2"),
+            "the newest all the same"
         );
         let pinned = UpdateStatus::Pinned {
             latest: Some(young),

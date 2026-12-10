@@ -1203,6 +1203,15 @@ expression: "(politeness, REGISTRY)"
       "notes": "An automatic update waits this long after a release first appears; config.toml's update_min_age_hours (0 to 48, 0 turns it off)"
     },
     {
+      "name": "AUTO_OLDER_RELEASE_WAITS",
+      "value": {
+        "count": 2
+      },
+      "unit": "count",
+      "config_key": null,
+      "notes": "Waits an addon is kept waiting by ever newer releases before an automatic update takes one that has settled instead"
+    },
+    {
       "name": "WIDGET_READBACK_MAX_BYTES",
       "value": {
         "bytes": 65536

@@ -6244,7 +6244,9 @@ const HISTORY_NEWEST_AT: &str = "2026-10-15T12:00:00Z";
 /// (`auto-preview-nothing`). Then Bar's and LittleWigs' v2 have stood the wait and Foo's
 /// has not: the reads (`auto-status`, `auto-list`) and the preview (`auto-preview`: Bar
 /// updated, Foo `too_new`, LittleWigs `dependency_held`, BigWigs being first seen as the
-/// planner fetches it) and its apply (`auto-apply`).
+/// planner fetches it) and its apply (`auto-apply`). Last, Foo's and Bar's v3 just out
+/// (RG-82): the automatic update takes Foo's settled v2 meanwhile, and Bar, at v2, waits
+/// (`auto-older-list`, `auto-older-preview`).
 #[cfg(test)]
 fn auto_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     use common::epoch::Epoch;
@@ -6364,6 +6366,41 @@ fn auto_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         "auto-apply",
         &home.exec(&apply_of(&planned(&preview))),
         0,
+    );
+
+    log.step("Foo at v3 a moment after that check, its v2 settled; Bar at v3 only");
+    log.run(&home, &["remove", "LittleWigs", "-t", "retail", "--json"])
+        .ok();
+    for name in ["Foo", "Bar"] {
+        let v3 = Rel::new(name, "v3");
+        gh_release(&home.http, &base(name), "v3", &v3.assets());
+    }
+    log.run(&home, &["outdated", "--refresh", "--json"]).ok();
+    epoch.seen(&home, "gh:o/foo", "v2", jiff::SignedDuration::ZERO);
+    let list = write_fixture(dir, "auto-older-list", &home.exec(&fill(t, "list", &[])), 0);
+    let preview = write_fixture(
+        dir,
+        "auto-older-preview",
+        &home.exec(&preview_of(fill(t, "update_all_auto", &[]))),
+        0,
+    );
+    let offered: Vec<&Value> = list["data"]["targets"][0]["addons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["latest"]["auto_release"]["release_id"])
+        .collect();
+    let taken: Vec<&Value> = preview["data"]["approval"]["selection"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["release_id"])
+        .collect();
+    let older = Value::from("gh:o/foo@v2");
+    log.assert_eq(
+        "Bar's v3 waits, and Foo's v2 goes meanwhile",
+        &(offered, taken),
+        &(vec![&Value::Null, &older], vec![&older]),
     );
 }
 

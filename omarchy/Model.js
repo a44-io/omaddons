@@ -169,6 +169,7 @@ var nextFilter = View.nextFilter
 var stepFilter = View.stepFilter
 var openTarget = View.openTarget
 var updateRequest = View.updateRequest
+var olderShownOf = View.olderShownOf
 var undoAction = View.undoAction
 var progressFraction = View.progressFraction
 // the Updates and Installed views, and colours
@@ -2981,6 +2982,8 @@ function reduceList(env) {
             // (null: now, or no update) (RG-63): the Updates row's note.
             "firstSeenAt": strOrNull(latest.first_seen_at),
             "autoEligibleAt": strOrNull(latest.auto_eligible_at),
+            // The older release, by its id, that it would take until then (RG-82).
+            "autoRelease": latest.auto_release ? strOrNull(latest.auto_release.release_id) : null,
             // Whether a restorable backup holds its settings, and whether the client has
             // them now (omad-8c50i.73); null when the CLI couldn't tell or never said.
             "settingsBackedUp": typeof a.settings_backed_up === "boolean" ? a.settings_backed_up : null,
@@ -4969,7 +4972,9 @@ function sameField(field, a, b) {
 
 // Whether the plan's items are exactly what the view showed: each shown item paired
 // with the plan item of the same client key and addon, one for one, every MATCH_FIELDS
-// entry present on both sides and equal. Missing evidence is never equality.
+// entry present on both sides and equal. Missing evidence is never equality, but for the
+// fields a shown item says its list cannot name (`unsaid`, View's olderShownOf): those
+// the plan must name, and the release's id, which must match, decides.
 function selectionMatches(shown, selection) {
   if (!Array.isArray(shown) || !Array.isArray(selection) || shown.length === 0 || shown.length !== selection.length) return false
   var keys = function(list) {
@@ -4987,9 +4992,11 @@ function selectionMatches(shown, selection) {
   for (var i = 0; i < shown.length; i++) {
     var partner = selection[planKeys.indexOf(shownKeys[i])]
     if (!partner) return false
+    var unsaid = Array.isArray(shown[i].unsaid) ? shown[i].unsaid : []
     for (var f = 0; f < MATCH_FIELDS.length; f++) {
       var a = nonEmpty(shown[i][MATCH_FIELDS[f]])
       var b = nonEmpty(partner[MATCH_FIELDS[f]])
+      if (a === null && b !== null && unsaid.indexOf(MATCH_FIELDS[f]) !== -1) continue
       if (a === null || b === null || !sameField(MATCH_FIELDS[f], a, b)) return false
     }
   }

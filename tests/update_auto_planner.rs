@@ -446,8 +446,10 @@ fn arb_history() -> impl proptest::strategy::Strategy<Value = History> {
 }
 
 /// The property's one case: plans `update Foo` under the generated history and checks
-/// that a release planned has stood the wait since its first sight, with the bytes it
-/// was seen with, and that one which has stood it (by more than a second) is planned.
+/// that a release planned, whichever it is, has stood the wait since its first sight,
+/// with the bytes it was seen with, and that the newest which has stood it (by more than
+/// a second) is planned. One planned in the newest's place (RG-82) is the newest that
+/// has settled, and only when one seen before the newest kept Foo waiting two waits.
 fn no_bypass(h: &History) -> Result<(), proptest::test_runner::TestCaseError> {
     use proptest::prop_assert;
     let s = Scene::new(&[("Foo", "foo")], &[]);
@@ -504,30 +506,67 @@ fn no_bypass(h: &History) -> Result<(), proptest::test_runner::TestCaseError> {
         now: at,
     };
     let plan = s.plan(vec![update("Foo")], policy);
-    let planned = changed(&plan) == ["Foo"];
+    let planned = plan.targets[0]
+        .releases
+        .first()
+        .map(|r| r.release_id.split_once('@').unwrap().1.to_owned());
+    prop_assert!(planned.is_some() == (changed(&plan) == ["Foo"]));
     let (memo, _) = memo::load(&s.home.paths);
-    let sight = memo
-        .entries
-        .values()
-        .filter(|e| e.wanted.r#ref.to_string() == "gh:o/foo")
-        .flat_map(|e| &e.seen_releases)
-        .filter(|s| &s.release.tag == newest)
-        .map(|s| s.first_seen_at)
-        .min();
-    let stood = |margin: i64| {
-        sight
-            .is_some_and(|seen| at.duration_since(seen) >= wait + SignedDuration::from_secs(margin))
+    let sight = |tag: &str| {
+        memo.entries
+            .values()
+            .filter(|e| e.wanted.r#ref.to_string() == "gh:o/foo")
+            .flat_map(|e| &e.seen_releases)
+            .filter(|s| s.release.tag == tag)
+            .map(|s| s.first_seen_at)
+            .min()
     };
-    if planned {
-        prop_assert!(!h.replaced, "replaced bytes were planned: {h:?}");
+    let stood = |tag: &str, waits: i32, margin: i64| {
+        sight(tag).is_some_and(|seen| {
+            at.duration_since(seen) >= wait * waits + SignedDuration::from_secs(margin)
+        })
+    };
+    // The releases seen before the newest (RG-82), and whether they kept Foo waiting.
+    let newest_sight = sight(newest).unwrap_or(at);
+    let between: Vec<&String> = tags
+        .iter()
+        .filter(|tag| *tag != newest && sight(tag).is_some_and(|seen| seen < newest_sight))
+        .collect();
+    let kept_waiting = |margin: i64| between.iter().any(|tag| stood(tag, 2, margin));
+    if let Some(tag) = &planned {
         prop_assert!(
-            stood(0),
-            "planned before its wait: {h:?}, first seen {sight:?}, now {at}"
+            stood(tag, 1, 0),
+            "{tag} planned before its wait: {h:?}, first seen {:?}, now {at}",
+            sight(tag)
         );
+        if tag == newest {
+            prop_assert!(!h.replaced, "replaced bytes were planned: {h:?}");
+        } else {
+            prop_assert!(
+                !stood(newest, 1, 1) && between.contains(&tag) && kept_waiting(0),
+                "{tag} planned in place of {newest}: {h:?}"
+            );
+            let newer = between.iter().filter(|t| sight(t) > sight(tag));
+            for t in newer {
+                prop_assert!(!stood(t, 1, 1), "{tag} planned, and {t} is newer: {h:?}");
+            }
+        }
     } else {
+        let newest_stood = stood(newest, 1, 1);
         prop_assert!(
-            h.replaced || !stood(1),
-            "held though it stood the wait: {h:?}, first seen {sight:?}, held {:?}",
+            h.replaced || !newest_stood,
+            "{newest} held though it stood the wait: {h:?}, first seen {:?}, held {:?}",
+            sight(newest),
+            held(&plan)
+        );
+        // The newest found rebuilt is held at the download, past any other's turn: its
+        // sight starts again, and the next plan takes one before it.
+        prop_assert!(
+            h.replaced
+                || newest_stood
+                || !kept_waiting(1)
+                || !between.iter().any(|t| stood(t, 1, 1)),
+            "held though a release before it has settled: {h:?}, held {:?}",
             held(&plan)
         );
     }

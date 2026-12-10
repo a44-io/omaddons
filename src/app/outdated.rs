@@ -39,8 +39,8 @@ use crate::output::{Outcome, Phase, Style, Subject};
 use crate::politeness::SOURCE_RECHECK_MIN_INTERVAL;
 use crate::resolve::cache::{Fetched, Freshness, Origin, ReleaseCache};
 use crate::resolve::updates::{
-    AutoClock, BlockedReason, Confidence, ReleaseBrief, StatusKind, StatusRow, UncheckedReason,
-    UpdateStatus, installed_primary_interface, is_static, statuses, update_floor,
+    AutoClock, AutoRelease, BlockedReason, Confidence, ReleaseBrief, StatusKind, StatusRow,
+    UncheckedReason, UpdateStatus, installed_primary_interface, is_static, statuses, update_floor,
 };
 use crate::sources::changelog::{
     Changelog, ChangelogUnavailable, Installed as ChangelogInstalled, Notes, changelog_for,
@@ -149,6 +149,12 @@ pub struct OutdatedItem {
     /// the item is no update.
     #[schemars(schema_with = "crate::contract::schema::timestamp_opt")]
     pub auto_eligible_at: Option<Timestamp>,
+    /// With `auto_eligible_at`: the release `update --auto` would take now in place of
+    /// `latest`, when newer releases have kept the addon waiting twice
+    /// `update_min_age_hours` and one before `latest` has settled (RG-82). Omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_release: Option<AutoRelease>,
     pub blocked_reason: Option<BlockedReason>,
     pub unchecked_reason: Option<UncheckedReason>,
     pub error: Option<ErrorBody>,
@@ -401,8 +407,13 @@ fn describe(i: &OutdatedItem, latest_width: usize, r: Option<&str>, now: Timesta
                     .and_then(|l| l.release.first_seen_at)
                     .map(|seen| format!("first seen {} · ", time_of_day(seen, now, &tz)))
                     .unwrap_or_default();
+                // RG-82: `automatic updates take v2 now and this one after 00:52`.
+                let meanwhile = i.auto_release.as_ref().map_or_else(
+                    || "it".to_owned(),
+                    |r| format!("{} now and this one", r.version),
+                );
                 format!(
-                    "{seen}automatic updates take it after {}",
+                    "{seen}automatic updates take {meanwhile} after {}",
                     time_of_day(at, now, &tz)
                 )
             });
@@ -901,6 +912,7 @@ fn item(
     clock: &AutoClock,
 ) -> OutdatedItem {
     let auto_eligible_at = clock.eligible_at(&status);
+    let auto_release = clock.takes_instead(&status).map(AutoRelease::from);
     let latest = status.latest().cloned().map(|release| LatestRelease {
         release,
         changelog: None,
@@ -938,6 +950,7 @@ fn item(
         status: kind,
         confidence,
         auto_eligible_at,
+        auto_release,
         blocked_reason,
         unchecked_reason,
         error,

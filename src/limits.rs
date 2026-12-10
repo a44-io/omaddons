@@ -331,6 +331,11 @@ pub const SUSPECT_ALGORITHM_TRUSTED_MIN: u32 = 1;
 /// takes it, so that a broken release has time to be pulled or replaced (design 7.6).
 /// `update_min_age_hours` sets it from 0 to 48 hours, where 0 turns the wait off (config).
 pub const DEFAULT_UPDATE_MIN_AGE: Duration = Duration::from_secs(6 * 60 * 60);
+/// How many of those waits newer releases must have kept an addon waiting before an
+/// automatic update takes one that has settled in place of the newest, which has not
+/// (RG-82). Two: a single release replaced within its wait, most often by its own fix, is
+/// never taken, since that fix settles first.
+pub const AUTO_OLDER_RELEASE_WAITS: u32 = 2;
 /// Bytes read of an installed widget's `manifest.json` or `Build.js` (a few kilobytes
 /// when omaddons wrote them); a larger file is not one it wrote.
 pub const WIDGET_READBACK_MAX_BYTES: u64 = 64 * 1024;
@@ -1218,6 +1223,13 @@ pub const REGISTRY: &[LimitInfo] = &[
         "An automatic update waits this long after a release first appears; config.toml's update_min_age_hours (0 to 48, 0 turns it off)",
     ),
     limit(
+        "AUTO_OLDER_RELEASE_WAITS",
+        LimitValue::Count(AUTO_OLDER_RELEASE_WAITS as u64),
+        LimitUnit::Count,
+        None,
+        "Waits an addon is kept waiting by ever newer releases before an automatic update takes one that has settled instead",
+    ),
+    limit(
         "WIDGET_READBACK_MAX_BYTES",
         LimitValue::Bytes(WIDGET_READBACK_MAX_BYTES),
         LimitUnit::Bytes,
@@ -1645,6 +1657,7 @@ mod tests {
         "SUSPECT_ALGORITHM",
         "SUSPECT_ALGORITHM_TRUSTED_MIN",
         "DEFAULT_UPDATE_MIN_AGE",
+        "AUTO_OLDER_RELEASE_WAITS",
         "WIDGET_READBACK_MAX_BYTES",
         "OMARCHY_COMMAND_TIMEOUT",
         "OMARCHY_PLUGIN_ADD_TIMEOUT",

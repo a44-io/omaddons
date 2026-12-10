@@ -1323,10 +1323,23 @@ function updateRequest(filter, rows, targets, auto) {
     : { "template": unattended ? "update_all_auto" : "update_all", "slots": {}, "label": copy("activity.label.update_all") }
   if (Array.isArray(rows)) {
     request.shown = rows.filter(function(r) {
-      return !!r && r.kind === "update" && (!filter || r.target === filter) && !(unattended && r.autoEligibleAt)
-    }).map(shownOf)
+      return !!r && r.kind === "update" && (!filter || r.target === filter) && !(unattended && r.autoEligibleAt && !r.autoRelease)
+    }).map(function(r) { return unattended && r.autoEligibleAt ? olderShownOf(r) : shownOf(r) })
   }
   return request
+}
+
+// What the automatic update's preview is expected to take of a row whose release waits
+// and one before it has settled (RG-82): that one, named exactly by its id. The list
+// cannot say its version as its source writes it, nor which of its files, so `unsaid`
+// names the two for the comparison (Model.selectionMatches).
+function olderShownOf(row) {
+  var shown = shownOf(row)
+  shown.release_id = row.autoRelease
+  shown.to_version = null
+  shown.asset = null
+  shown.unsaid = ["to_version", "asset"]
+  return shown
 }
 
 // The Undo-last control: its label ("Undo update on retail", "Redo …"), the CLI argv
@@ -1574,8 +1587,10 @@ function updateRow(t, a, kind, status, client, nowMs, doneWord) {
     "targetKey": t.key, "channel": a.channel, "latestSource": a.latestSource, "latestReleaseId": a.latestReleaseId,
     "latestRevision": a.latestRevision === undefined ? null : a.latestRevision,
     // When an automatic update would take this update (null: now): such a row is not
-    // in what the automatic update's preview expects (updateRequest's `auto`).
+    // in what the automatic update's preview expects (updateRequest's `auto`), but for
+    // the release it takes meanwhile, when there is one (`autoRelease`, its id).
     "autoEligibleAt": kind === "update" ? strOrNull(a.autoEligibleAt) : null,
+    "autoRelease": kind === "update" ? strOrNull(a.autoRelease) : null,
     "latestAsset": a.latestAsset, "sourceWord": SOURCE_WORDS[a.source] || copy("installed.source.unknown"),
     "fromVersion": kind === "done" ? "" : (a.version || "?"),
     "toVersion": kind === "update" ? str(a.latest) : (kind === "done" ? str(a.version) : ""),

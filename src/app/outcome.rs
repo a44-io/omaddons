@@ -482,6 +482,23 @@ pub struct ItemAuto {
     /// `dependency_held`: the too-new dependency's name and version, for the human line.
     #[serde(skip)]
     pub held_by: Option<(String, String)>,
+    /// `updated` to a release that has settled, while the newest is too new: that newest
+    /// release, and when it may be taken (RG-82). Omitted on every other item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer_release: Option<NewerRelease>,
+}
+
+/// The newest release, which an automatic update passed over for one that has settled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct NewerRelease {
+    pub version: String,
+    pub release_id: String,
+    /// Its source revision, when its source has one (WowAce). Omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
+    /// When it will have stood `update_min_age_hours` since this machine first saw it.
+    #[schemars(schema_with = "crate::contract::schema::timestamp")]
+    pub auto_eligible_at: jiff::Timestamp,
 }
 
 /// What an item says about its dependencies beyond `reason` and `required_by` (C5),
@@ -1501,14 +1518,19 @@ fn held_words(i: &ItemResult) -> String {
         }
         _ => {
             let to = i.to_version.as_deref().unwrap_or("its newest release");
-            let after = i.auto.auto_eligible_at.map_or_else(String::new, |at| {
-                let tz = jiff::tz::TimeZone::system();
-                format!(" (after {})", time_of_day(at, Timestamp::now(), &tz))
-            });
-            format!("{to} is too new for an automatic update{after}")
+            too_new_words(to, i.auto.auto_eligible_at)
         }
     };
     format!("left at {from} · {why}")
+}
+
+/// `v413 is too new for an automatic update (after 00:52)`.
+fn too_new_words(version: &str, eligible_at: Option<jiff::Timestamp>) -> String {
+    let after = eligible_at.map_or_else(String::new, |at| {
+        let tz = jiff::tz::TimeZone::system();
+        format!(" (after {})", time_of_day(at, Timestamp::now(), &tz))
+    });
+    format!("{version} is too new for an automatic update{after}")
 }
 
 /// An automatic update's times as design 5.5 writes them (`first seen 18:52 ·
@@ -1530,7 +1552,13 @@ fn status_detail(i: &ItemResult, dry_run: bool) -> String {
     let to = i.to_version.as_deref().unwrap_or("?");
     let verb = i.status.verb(dry_run);
     match i.status {
-        ItemStatus::Updated => format!("{from} → {to}"),
+        ItemStatus::Updated => {
+            let waits = i.auto.newer_release.as_ref().map_or_else(String::new, |n| {
+                let words = too_new_words(&n.version, Some(n.auto_eligible_at));
+                format!(" · {words}")
+            });
+            format!("{from} → {to}{waits}")
+        }
         ItemStatus::Installed | ItemStatus::Adopted | ItemStatus::Edited => {
             format!("{to} ({verb})")
         }

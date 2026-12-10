@@ -1159,6 +1159,7 @@ mod tests {
             revision: None,
             retagged: false,
             asset: None,
+            older: Vec::new(),
         };
         let a = AddonRecord {
             r#ref: "gh:o/foo".parse().unwrap(),

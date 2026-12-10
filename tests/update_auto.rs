@@ -15,7 +15,8 @@
 //! Time is placed by the scenario's epoch (`common::epoch`, RG-52b), never by
 //! `OMADDONS_NOW`; scenarios 9 and 10 edit no time at all. Every `update --auto` runs
 //! through [`auto`], which holds each release it updated or installed to its first sight:
-//! at least the wait before the run began. Beyond the fifteen: a channel switch, bytes
+//! at least the wait before the run began. Beyond the fifteen: a frequent publisher's
+//! settled release taken while the newest waits, and when it is not (RG-82), a channel switch, bytes
 //! replaced under a tag, what the read commands show (RG-53), the requests `--auto` sends,
 //! and a source check that the deciding modules never name the errors ledger or memo.
 
@@ -31,7 +32,7 @@ use common::binding::age_release_memo;
 use common::epoch::Epoch;
 use common::graph::{Folder, Node, release_graph};
 use common::home::Home;
-use common::http::paths;
+use common::http::{fixture, paths};
 use common::netlog::net_log;
 use common::pause::Pause;
 use common::tlog::{Ran, TestLog, tlog};
@@ -444,8 +445,8 @@ fn scenario_1_too_new_then_settled() {
 }
 
 /// (2) Superseded: v2 first seen seven hours ago, v3 an hour ago. v3 waits, and v2, which
-/// has stood the wait, is never installed in its place; once v3 has stood it, v3
-/// installs.
+/// has stood the wait but which v3 replaced within it, is never installed in its place;
+/// once v3 has stood it, v3 installs.
 #[test]
 fn scenario_2_a_superseded_release_never_installs() {
     let log = tlog!();
@@ -474,9 +475,194 @@ fn scenario_2_a_superseded_release_never_installs() {
     log.assert_eq("v3", &version(&home, "Foo"), &Some("v3".to_owned()));
 }
 
+/// Foo at v1 with `tags` published after it, each seen by a check, at `hours_ago[i]`
+/// before now: what a project that publishes often leaves in the release memo.
+fn published_often(log: &TestLog, seen: &[(&str, i64)]) -> Home {
+    let home = behind(log, &[("Foo", "foo", &[])], &[]);
+    for (tag, _) in seen {
+        publish(&home.http, "Foo", "foo", tag, &[]);
+        json(log, &home, &["outdated", "--refresh"]).ok();
+    }
+    place(&home, seen);
+    home
+}
+
+/// Each tag of Foo first seen that many hours ago (0: a minute ago).
+fn place(home: &Home, seen: &[(&str, i64)]) {
+    for (tag, ago) in seen {
+        let ago = hours(*ago).max(SignedDuration::from_mins(1));
+        Epoch::ago(ago).seen(home, "gh:o/foo", tag, SignedDuration::ZERO);
+    }
+}
+
+/// RG-82: an addon published more often than the wait is taken at the newest release
+/// that has itself settled, which the result says, naming the one that waits; that one
+/// is taken once it settles. `status`, `list` and `outdated` say the same beforehand.
+#[test]
+fn a_frequent_publisher_s_settled_release_is_taken_while_the_newest_waits() {
+    let log = tlog!();
+    let home = published_often(&log, &[("v2", 24), ("v3", 0)]);
+
+    log.step("what the read commands say");
+    let latest = json(&log, &home, &["list", "-t", "retail"]);
+    let latest = latest.data()["targets"][0]["addons"][0]["latest"].clone();
+    log.assert_eq(
+        "list",
+        &(&latest["version"], &latest["auto_release"]),
+        &(
+            &json!("v3"),
+            &json!({"version": "v2", "release_id": "gh:o/foo@v2"}),
+        ),
+    );
+    log.assert_eq("v3 waits", &latest["auto_eligible_at"].is_string(), &true);
+    let outdated = item_of(&json(&log, &home, &["outdated"]), "Foo");
+    log.assert_eq(
+        "outdated",
+        &outdated["auto_release"],
+        &latest["auto_release"],
+    );
+    let text = human(&log, &home, &["outdated"]);
+    log.assert_eq(
+        "in words",
+        &text.contains("automatic updates take v2 now and this one after "),
+        &true,
+    );
+    ready_equals(&log, &home, WAIT, 1);
+
+    log.step("v2 is taken, and v3 named");
+    let words = human(&log, &home, &["update", "--auto", "--dry-run"]);
+    log.assert_eq(
+        "the line",
+        &words.contains("v1 → v2 · v3 is too new for an automatic update (after "),
+        &true,
+    );
+    log.step("as a preview's plan, which apply runs");
+    let twin = published_often(&log, &[("v2", 24), ("v3", 0)]);
+    let dry = auto(&log, &twin, &["--dry-run"], WAIT);
+    let plan = dry.data()["plan_id"].as_str().unwrap().to_owned();
+    json(&log, &twin, &["apply", &plan]).ok();
+    log.assert_eq("applied", &version(&twin, "Foo"), &Some("v2".to_owned()));
+
+    log.step("and by the command itself");
+    let ran = auto(&log, &home, &[], WAIT);
+    let foo = item_of(&ran, "Foo");
+    log.assert_eq(
+        "v2, and v3 waits",
+        &(
+            &foo["status"],
+            &foo["to_version"],
+            &foo["newer_release"]["version"],
+            &foo["newer_release"]["release_id"],
+            &foo["newer_release"]["auto_eligible_at"],
+        ),
+        &(
+            &json!("updated"),
+            &json!("v2"),
+            &json!("v3"),
+            &json!("gh:o/foo@v3"),
+            &latest["auto_eligible_at"],
+        ),
+    );
+    log.assert_eq("v2", &version(&home, "Foo"), &Some("v2".to_owned()));
+    let record = common::state::record(&home, "retail");
+    let foo = record.addons.values().next().unwrap();
+    log.assert_eq("never pinned", &foo.pinned, &false);
+
+    log.step("nothing is between v2 and v3: v3 waits alone, then installs");
+    let ran = auto(&log, &home, &[], WAIT);
+    log.assert_eq(
+        "held",
+        &items(&ran),
+        &vec![item("Foo", "skipped", "too_new")],
+    );
+    ready_equals(&log, &home, WAIT, 0);
+    place(&home, &[("v3", 7)]);
+    auto(&log, &home, &[], WAIT);
+    log.assert_eq("v3", &version(&home, "Foo"), &Some("v3".to_owned()));
+
+    log.step("Update takes the newest at once all the same");
+    let home = published_often(&log, &[("v2", 24), ("v3", 0)]);
+    json(&log, &home, &["update"]).ok();
+    log.assert_eq("v3", &version(&home, "Foo"), &Some("v3".to_owned()));
+}
+
+/// RG-82's limits: nothing goes in the newest's place when the only release between was
+/// skipped, was replaced within its wait, was pulled, or does not load here; of several
+/// the newest that can be taken is. Never an error: the newest is what waits.
+#[test]
+fn a_settled_release_is_passed_over_when_it_cannot_be_taken() {
+    let log = tlog!();
+    let waits = |home: &Home, case: &str| {
+        let ran = auto(&log, home, &[], WAIT);
+        log.assert_eq(
+            case,
+            &(items(&ran), item_of(&ran, "Foo")["to_version"].clone()),
+            &(vec![item("Foo", "skipped", "too_new")], json!("v3")),
+        );
+        log.assert_eq(case, &version(home, "Foo"), &Some("v1".to_owned()));
+    };
+
+    log.step("skipped");
+    let home = published_often(&log, &[("v2", 24), ("v3", 0)]);
+    json(
+        &log,
+        &home,
+        &["skip", "Foo", "--release", "gh:o/foo@v2", "-t", "retail"],
+    )
+    .ok();
+    ready_equals(&log, &home, WAIT, 0);
+    waits(&home, "v2 skipped");
+
+    log.step("replaced within its wait, by its own fix");
+    let home = published_often(&log, &[("v2", 7), ("v3", 2)]);
+    ready_equals(&log, &home, WAIT, 0);
+    waits(&home, "v3 fixes v2");
+
+    let pull = |home: &Home, tag: &str| {
+        let manifest = format!("{FOO}/releases/download/{tag}/release.json");
+        let api = format!("https://api.github.com/repos/o/foo/releases/tags/{tag}");
+        let named = format!("manifest-o-foo-{tag}");
+        fixture(&home.http, &named, &manifest, 404, &[], None);
+        fixture(&home.http, &format!("api-{tag}"), &api, 404, &[], None);
+    };
+    log.step("pulled: its source serves it no more");
+    let home = published_often(&log, &[("v2", 24), ("v3", 0)]);
+    pull(&home, "v2");
+    ready_exceeds(&log, &home, WAIT);
+    waits(&home, "v2 pulled");
+
+    log.step("pulled, and one before it that was not");
+    let home = published_often(&log, &[("v2", 48), ("v2.1", 24), ("v3", 0)]);
+    pull(&home, "v2.1");
+    let ran = auto(&log, &home, &[], WAIT);
+    log.assert_eq("v2", &item_of(&ran, "Foo")["to_version"], &json!("v2"));
+
+    log.step("it does not load here: nothing between is tried again");
+    let home = behind(&log, &[("Foo", "foo", &[])], &[]);
+    release_graph(
+        &home.http,
+        &[Node {
+            base: FOO,
+            tag: "v2",
+            folders: &[Folder {
+                name: "Foo",
+                interface: "11507",
+                deps: &[],
+                optional: &[],
+            }],
+        }],
+    );
+    publish(&home.http, "Foo", "foo", "v3", &[]);
+    json(&log, &home, &["outdated", "--refresh"]).ok();
+    place(&home, &[("v2", 24), ("v3", 0)]);
+    waits(&home, "v2 is another client's");
+    ready_equals(&log, &home, WAIT, 0);
+}
+
 /// (3) Churn never bypasses the wait (the removed burst bypass): eight releases, each
 /// first seen seconds after the last and the newest a moment ago, wait; the same a day
-/// apart, the newest a moment ago, wait; the newest seen seven hours ago is taken.
+/// apart, the newest a moment ago, and the newest waits while the one before it, seen a
+/// day ago, is taken (RG-82); the newest seen seven hours ago is taken.
 #[test]
 fn scenario_3_churn_never_bypasses_the_wait() {
     let log = tlog!();
@@ -500,18 +686,23 @@ fn scenario_3_churn_never_bypasses_the_wait() {
     );
     log.assert_eq("v9", &item_of(&ran, "Foo")["to_version"], &json!("v9"));
 
-    log.step("the same a day apart, the newest a moment ago: v9 waits");
+    log.step("the same a day apart, the newest a moment ago: v9 waits, and v8 is taken");
     let epoch = Epoch::ago(hours(7 * 24) + SignedDuration::from_mins(1));
     for (i, tag) in tags.iter().enumerate() {
         epoch.seen(&home, "gh:o/foo", tag, hours(24 * i as i64));
     }
     let ran = auto(&log, &home, &[], WAIT);
+    let foo = item_of(&ran, "Foo");
     log.assert_eq(
-        "held",
-        &items(&ran),
-        &vec![item("Foo", "skipped", "too_new")],
+        "v8, and v9 named",
+        &(
+            &foo["status"],
+            &foo["to_version"],
+            &foo["newer_release"]["version"],
+        ),
+        &(&json!("updated"), &json!("v8"), &json!("v9")),
     );
-    log.assert_eq("still v1", &version(&home, "Foo"), &Some("v1".to_owned()));
+    log.assert_eq("v8", &version(&home, "Foo"), &Some("v8".to_owned()));
 
     log.step("the newest seen seven hours ago: v9 installs");
     Epoch::ago(hours(7)).seen(&home, "gh:o/foo", "v9", SignedDuration::ZERO);

@@ -625,6 +625,22 @@ impl FactIndex {
             .get(&key)
             .filter(|v| v.judge.as_deref() == Some(target.judge.as_str()))
     }
+
+    /// Whether every asset of `release_id` that a plan verified on `target` (as
+    /// [`Self::verdict`] has it) does not load there, and at least one was.
+    pub fn refused(&self, release_id: &str, target: &Target) -> bool {
+        let mut judged = self
+            .verdicts
+            .iter()
+            .filter(|((id, _, rules, interface), v)| {
+                id == release_id
+                    && *rules == target.rules.name
+                    && *interface == target.interface
+                    && v.judge.as_deref() == Some(target.judge.as_str())
+            })
+            .peekable();
+        judged.peek().is_some() && judged.all(|(_, v)| !v.loads)
+    }
 }
 
 impl ReleaseMemo {

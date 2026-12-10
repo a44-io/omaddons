@@ -546,6 +546,7 @@ mod tests {
             default_kind: TxKind::Install,
             dependencies,
             held: Vec::new(),
+            waiting: Vec::new(),
         }
     }
 

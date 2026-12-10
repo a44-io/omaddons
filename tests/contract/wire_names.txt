@@ -4319,6 +4319,11 @@ output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].from_version string?!
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].name string?!
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release object?
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.auto_eligible_at string!
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.release_id string!
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.revision integer? minimum=0
+output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.version string!
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].optional_dependencies array?
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].optional_dependencies[] string
 output adopt data<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].reason string?
@@ -4796,6 +4801,11 @@ output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_e
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].from_version string?!
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].name string?!
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release object?
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].newer_release.version string!
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].optional_dependencies array?
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=adopt>.result<untagged=approval,dry_run,plan_expires_at,plan_id,precondition,run,summary,targets>.targets[].items[].reason string?
@@ -5043,6 +5053,11 @@ output apply data<applied.command=copy>.result.targets[].items[].folders.skipped
 output apply data<applied.command=copy>.result.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=copy>.result.targets[].items[].from_version string?!
 output apply data<applied.command=copy>.result.targets[].items[].name string?!
+output apply data<applied.command=copy>.result.targets[].items[].newer_release object?
+output apply data<applied.command=copy>.result.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=copy>.result.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=copy>.result.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=copy>.result.targets[].items[].newer_release.version string!
 output apply data<applied.command=copy>.result.targets[].items[].optional_dependencies array?
 output apply data<applied.command=copy>.result.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=copy>.result.targets[].items[].reason string?
@@ -5399,6 +5414,11 @@ output apply data<applied.command=pin>.result.targets[].items[].folders.skipped[
 output apply data<applied.command=pin>.result.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=pin>.result.targets[].items[].from_version string?!
 output apply data<applied.command=pin>.result.targets[].items[].name string?!
+output apply data<applied.command=pin>.result.targets[].items[].newer_release object?
+output apply data<applied.command=pin>.result.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=pin>.result.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=pin>.result.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=pin>.result.targets[].items[].newer_release.version string!
 output apply data<applied.command=pin>.result.targets[].items[].optional_dependencies array?
 output apply data<applied.command=pin>.result.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=pin>.result.targets[].items[].reason string?
@@ -5698,6 +5718,11 @@ output apply data<applied.command=skip>.result.targets[].items[].folders.skipped
 output apply data<applied.command=skip>.result.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=skip>.result.targets[].items[].from_version string?!
 output apply data<applied.command=skip>.result.targets[].items[].name string?!
+output apply data<applied.command=skip>.result.targets[].items[].newer_release object?
+output apply data<applied.command=skip>.result.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=skip>.result.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=skip>.result.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=skip>.result.targets[].items[].newer_release.version string!
 output apply data<applied.command=skip>.result.targets[].items[].optional_dependencies array?
 output apply data<applied.command=skip>.result.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=skip>.result.targets[].items[].reason string?
@@ -5894,6 +5919,11 @@ output apply data<applied.command=sync>.result.targets[].items[].folders.skipped
 output apply data<applied.command=sync>.result.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=sync>.result.targets[].items[].from_version string?!
 output apply data<applied.command=sync>.result.targets[].items[].name string?!
+output apply data<applied.command=sync>.result.targets[].items[].newer_release object?
+output apply data<applied.command=sync>.result.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=sync>.result.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=sync>.result.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=sync>.result.targets[].items[].newer_release.version string!
 output apply data<applied.command=sync>.result.targets[].items[].optional_dependencies array?
 output apply data<applied.command=sync>.result.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=sync>.result.targets[].items[].reason string?
@@ -6262,6 +6292,11 @@ output apply data<applied.command=unpin>.result.targets[].items[].folders.skippe
 output apply data<applied.command=unpin>.result.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=unpin>.result.targets[].items[].from_version string?!
 output apply data<applied.command=unpin>.result.targets[].items[].name string?!
+output apply data<applied.command=unpin>.result.targets[].items[].newer_release object?
+output apply data<applied.command=unpin>.result.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=unpin>.result.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=unpin>.result.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=unpin>.result.targets[].items[].newer_release.version string!
 output apply data<applied.command=unpin>.result.targets[].items[].optional_dependencies array?
 output apply data<applied.command=unpin>.result.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=unpin>.result.targets[].items[].reason string?
@@ -6458,6 +6493,11 @@ output apply data<applied.command=unskip>.result.targets[].items[].folders.skipp
 output apply data<applied.command=unskip>.result.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=unskip>.result.targets[].items[].from_version string?!
 output apply data<applied.command=unskip>.result.targets[].items[].name string?!
+output apply data<applied.command=unskip>.result.targets[].items[].newer_release object?
+output apply data<applied.command=unskip>.result.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=unskip>.result.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=unskip>.result.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=unskip>.result.targets[].items[].newer_release.version string!
 output apply data<applied.command=unskip>.result.targets[].items[].optional_dependencies array?
 output apply data<applied.command=unskip>.result.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=unskip>.result.targets[].items[].reason string?
@@ -6654,6 +6694,11 @@ output apply data<applied.command=update>.result.targets[].items[].folders.skipp
 output apply data<applied.command=update>.result.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output apply data<applied.command=update>.result.targets[].items[].from_version string?!
 output apply data<applied.command=update>.result.targets[].items[].name string?!
+output apply data<applied.command=update>.result.targets[].items[].newer_release object?
+output apply data<applied.command=update>.result.targets[].items[].newer_release.auto_eligible_at string!
+output apply data<applied.command=update>.result.targets[].items[].newer_release.release_id string!
+output apply data<applied.command=update>.result.targets[].items[].newer_release.revision integer? minimum=0
+output apply data<applied.command=update>.result.targets[].items[].newer_release.version string!
 output apply data<applied.command=update>.result.targets[].items[].optional_dependencies array?
 output apply data<applied.command=update>.result.targets[].items[].optional_dependencies[] string
 output apply data<applied.command=update>.result.targets[].items[].reason string?
@@ -7436,6 +7481,11 @@ output copy data.targets[].items[].folders.skipped[]<reason=no_loadable_toc> var
 output copy data.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output copy data.targets[].items[].from_version string?!
 output copy data.targets[].items[].name string?!
+output copy data.targets[].items[].newer_release object?
+output copy data.targets[].items[].newer_release.auto_eligible_at string!
+output copy data.targets[].items[].newer_release.release_id string!
+output copy data.targets[].items[].newer_release.revision integer? minimum=0
+output copy data.targets[].items[].newer_release.version string!
 output copy data.targets[].items[].optional_dependencies array?
 output copy data.targets[].items[].optional_dependencies[] string
 output copy data.targets[].items[].reason string?
@@ -8807,6 +8857,10 @@ output errors data.targets[].addons[].last_seen.tz string!
 output errors data.targets[].addons[].latest object?!
 output errors data.targets[].addons[].latest.asset string?!
 output errors data.targets[].addons[].latest.auto_eligible_at string?!
+output errors data.targets[].addons[].latest.auto_release object?
+output errors data.targets[].addons[].latest.auto_release.release_id string!
+output errors data.targets[].addons[].latest.auto_release.revision integer? minimum=0
+output errors data.targets[].addons[].latest.auto_release.version string!
 output errors data.targets[].addons[].latest.first_seen_at string?!
 output errors data.targets[].addons[].latest.published_at string?!
 output errors data.targets[].addons[].latest.release_id string?!
@@ -9436,6 +9490,10 @@ output list data.targets[].addons[].installed_at string!
 output list data.targets[].addons[].latest object!
 output list data.targets[].addons[].latest.asset string?!
 output list data.targets[].addons[].latest.auto_eligible_at string?!
+output list data.targets[].addons[].latest.auto_release object?
+output list data.targets[].addons[].latest.auto_release.release_id string!
+output list data.targets[].addons[].latest.auto_release.revision integer? minimum=0
+output list data.targets[].addons[].latest.auto_release.version string!
 output list data.targets[].addons[].latest.first_seen_at string?!
 output list data.targets[].addons[].latest.published_at string?!
 output list data.targets[].addons[].latest.release_id string?!
@@ -9675,6 +9733,10 @@ output outdated data.targets[] object
 output outdated data.targets[].items array!
 output outdated data.targets[].items[] object
 output outdated data.targets[].items[].auto_eligible_at string?!
+output outdated data.targets[].items[].auto_release object?
+output outdated data.targets[].items[].auto_release.release_id string!
+output outdated data.targets[].items[].auto_release.revision integer? minimum=0
+output outdated data.targets[].items[].auto_release.version string!
 output outdated data.targets[].items[].blocked_reason string?!
 output outdated data.targets[].items[].channel string!
 output outdated data.targets[].items[].confidence string?!
@@ -9823,6 +9885,11 @@ output pin data.targets[].items[].folders.skipped[]<reason=no_loadable_toc> vari
 output pin data.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output pin data.targets[].items[].from_version string?!
 output pin data.targets[].items[].name string?!
+output pin data.targets[].items[].newer_release object?
+output pin data.targets[].items[].newer_release.auto_eligible_at string!
+output pin data.targets[].items[].newer_release.release_id string!
+output pin data.targets[].items[].newer_release.revision integer? minimum=0
+output pin data.targets[].items[].newer_release.version string!
 output pin data.targets[].items[].optional_dependencies array?
 output pin data.targets[].items[].optional_dependencies[] string
 output pin data.targets[].items[].reason string?
@@ -10152,6 +10219,11 @@ output skip data.targets[].items[].folders.skipped[]<reason=no_loadable_toc> var
 output skip data.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output skip data.targets[].items[].from_version string?!
 output skip data.targets[].items[].name string?!
+output skip data.targets[].items[].newer_release object?
+output skip data.targets[].items[].newer_release.auto_eligible_at string!
+output skip data.targets[].items[].newer_release.release_id string!
+output skip data.targets[].items[].newer_release.revision integer? minimum=0
+output skip data.targets[].items[].newer_release.version string!
 output skip data.targets[].items[].optional_dependencies array?
 output skip data.targets[].items[].optional_dependencies[] string
 output skip data.targets[].items[].reason string?
@@ -10519,6 +10591,11 @@ output sync data.targets[].items[].folders.skipped[]<reason=no_loadable_toc> var
 output sync data.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output sync data.targets[].items[].from_version string?!
 output sync data.targets[].items[].name string?!
+output sync data.targets[].items[].newer_release object?
+output sync data.targets[].items[].newer_release.auto_eligible_at string!
+output sync data.targets[].items[].newer_release.release_id string!
+output sync data.targets[].items[].newer_release.revision integer? minimum=0
+output sync data.targets[].items[].newer_release.version string!
 output sync data.targets[].items[].optional_dependencies array?
 output sync data.targets[].items[].optional_dependencies[] string
 output sync data.targets[].items[].reason string?
@@ -10923,6 +11000,11 @@ output unpin data.targets[].items[].folders.skipped[]<reason=no_loadable_toc> va
 output unpin data.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output unpin data.targets[].items[].from_version string?!
 output unpin data.targets[].items[].name string?!
+output unpin data.targets[].items[].newer_release object?
+output unpin data.targets[].items[].newer_release.auto_eligible_at string!
+output unpin data.targets[].items[].newer_release.release_id string!
+output unpin data.targets[].items[].newer_release.revision integer? minimum=0
+output unpin data.targets[].items[].newer_release.version string!
 output unpin data.targets[].items[].optional_dependencies array?
 output unpin data.targets[].items[].optional_dependencies[] string
 output unpin data.targets[].items[].reason string?
@@ -11075,6 +11157,11 @@ output unskip data.targets[].items[].folders.skipped[]<reason=no_loadable_toc> v
 output unskip data.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output unskip data.targets[].items[].from_version string?!
 output unskip data.targets[].items[].name string?!
+output unskip data.targets[].items[].newer_release object?
+output unskip data.targets[].items[].newer_release.auto_eligible_at string!
+output unskip data.targets[].items[].newer_release.release_id string!
+output unskip data.targets[].items[].newer_release.revision integer? minimum=0
+output unskip data.targets[].items[].newer_release.version string!
 output unskip data.targets[].items[].optional_dependencies array?
 output unskip data.targets[].items[].optional_dependencies[] string
 output unskip data.targets[].items[].reason string?
@@ -11227,6 +11314,11 @@ output update data.targets[].items[].folders.skipped[]<reason=no_loadable_toc> v
 output update data.targets[].items[].folders.skipped[]<reason=target_interface_unknown> variant
 output update data.targets[].items[].from_version string?!
 output update data.targets[].items[].name string?!
+output update data.targets[].items[].newer_release object?
+output update data.targets[].items[].newer_release.auto_eligible_at string!
+output update data.targets[].items[].newer_release.release_id string!
+output update data.targets[].items[].newer_release.revision integer? minimum=0
+output update data.targets[].items[].newer_release.version string!
 output update data.targets[].items[].optional_dependencies array?
 output update data.targets[].items[].optional_dependencies[] string
 output update data.targets[].items[].reason string?

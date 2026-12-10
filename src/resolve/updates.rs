@@ -22,6 +22,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::error::{Error, ErrorBody, Suggestion};
+use crate::limits::AUTO_OLDER_RELEASE_WAITS;
 use crate::model::{
     AddonRecord, Candidate, Channel, RankReason, Ref, Release, ReleaseKey, SkippedRelease, Target,
     VersionConfidence, skip_label, split_release_id,
@@ -134,6 +135,42 @@ pub struct ReleaseBrief {
     /// tries first); for `list`'s update entry, never serialized.
     #[serde(skip)]
     pub asset: Option<String>,
+    /// An available update's alone: the releases between the installed one and this
+    /// ([`between`]), for [`AutoClock::takes_instead`]; never serialized.
+    #[serde(skip)]
+    pub older: Vec<OlderRelease>,
+}
+
+/// A release this machine saw after the installed one and before the newest, by its own
+/// first sight (RG-82).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OlderRelease {
+    pub release_id: String,
+    /// Its tag, which is its version in every source it can come from.
+    pub version: String,
+    pub revision: Option<u32>,
+    pub first_seen_at: Timestamp,
+}
+
+/// The release `update --auto` would take now in place of a newer one that is too new
+/// for it (RG-82).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AutoRelease {
+    pub version: String,
+    pub release_id: String,
+    /// Its source revision, when its source has one (WowAce). Omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
+}
+
+impl From<&OlderRelease> for AutoRelease {
+    fn from(older: &OlderRelease) -> Self {
+        Self {
+            version: older.version.clone(),
+            release_id: older.release_id.clone(),
+            revision: older.revision,
+        }
+    }
 }
 
 impl ReleaseBrief {
@@ -341,7 +378,81 @@ pub fn evaluate(
         (None, Confidence::Declared) if by_toc => Confidence::Likely,
         (None, confidence) => confidence,
     };
+    latest.older = between(record, entry, best, facts, target);
     UpdateStatus::UpdateAvailable { latest, confidence }
+}
+
+/// The releases between `record`'s installed one and `newest` (RG-82), the newest first:
+/// those this machine saw as `entry`'s newest before it saw `newest`, each with its own
+/// first sight. A release is left out when
+///
+/// - its source cannot be asked for a release by its tag (only GitHub and WowAce can; a
+///   git branch's earlier commit is no release);
+/// - it is not newer than the installed one: by version numbers where they say, else by
+///   having been seen after it;
+/// - it is not older than `newest` (one that was pulled since);
+/// - a skip mark covers it, or a plan verified that it does not load on `target`.
+///
+/// Whether an author still offers it is not known here: the fetch by its tag says.
+pub fn between(
+    record: &AddonRecord,
+    entry: &MemoEntry,
+    newest: &Candidate,
+    facts: &FactIndex,
+    target: &Target,
+) -> Vec<OlderRelease> {
+    use crate::sources::OlderReleases::{ByRevision, ByTag};
+    if !matches!(
+        SourceId::of(&record.r#ref).older_releases(),
+        ByTag | ByRevision
+    ) {
+        return Vec::new();
+    }
+    let Some(newest_key) = ReleaseKey::of_candidate(newest) else {
+        return Vec::new();
+    };
+    let (Some(newest_seen), Some((of, _))) = (
+        memo::first_seen(entry, &newest_key),
+        split_release_id(&newest.release_id),
+    ) else {
+        return Vec::new();
+    };
+    let installed = ReleaseKey::of_record(record);
+    let installed_seen = installed
+        .as_ref()
+        .and_then(|key| memo::first_seen(entry, key));
+    let newer_than_installed = |tag: &str, seen: Timestamp| {
+        match compare_release_versions((tag, None), (&record.version, record.release_id.as_deref()))
+        {
+            Some(Ordering::Greater) => true,
+            Some(Ordering::Less) => false,
+            // One version, or none that can be read: seen after it.
+            Some(Ordering::Equal) | None => installed_seen.is_some_and(|at| at < seen),
+        }
+    };
+    let mut older: Vec<OlderRelease> = entry
+        .seen_releases
+        .iter()
+        .filter(|s| {
+            let tag = s.release.tag.as_str();
+            s.release.source == newest_key.source
+                && tag != newest_key.tag
+                && installed.as_ref().is_none_or(|key| key.tag != tag)
+                && s.first_seen_at < newest_seen
+                && compare_versions(tag, &newest.version) != Some(Ordering::Greater)
+                && newer_than_installed(tag, s.first_seen_at)
+                && skip_covering(record, Some(&s.release), tag).is_none()
+        })
+        .map(|s| OlderRelease {
+            release_id: format!("{of}@{}", s.release.tag),
+            version: s.release.tag.clone(),
+            revision: s.release.revision,
+            first_seen_at: s.first_seen_at,
+        })
+        .filter(|o| record.any_flavor || !facts.refused(&o.release_id, target))
+        .collect();
+    older.sort_by_key(|o| std::cmp::Reverse(o.first_seen_at));
+    older
 }
 
 /// The mark on `record` that covers the release `latest` names, its revision included
@@ -440,6 +551,7 @@ fn brief(best: &Candidate, release: Option<&Release>, entry: Option<&MemoEntry>)
         revision: best.revision,
         retagged: false,
         asset: Some(best.asset.filename.clone()),
+        older: Vec::new(),
     }
 }
 
@@ -773,6 +885,36 @@ impl AutoClock {
             AutoGate::TooNew { eligible_at } => Some(eligible_at),
             AutoGate::Take => None,
         }
+    }
+
+    /// The releases of `older` ([`between`]'s, newest first) that `update --auto` may take
+    /// while the newest waits (RG-82): each has itself settled, by the same gate, so
+    /// nothing unaged is ever among them. None until newer releases have kept the addon
+    /// waiting [`AUTO_OLDER_RELEASE_WAITS`] waits, counted from the first of them: a
+    /// release replaced within its wait was most often broken, and its one replacement
+    /// settles before that.
+    pub fn settled<'o>(
+        &self,
+        older: &'o [OlderRelease],
+    ) -> impl Iterator<Item = &'o OlderRelease> + use<'o> {
+        let Self { now, min_age } = *self;
+        let kept_waiting = min_age.saturating_mul(AUTO_OLDER_RELEASE_WAITS);
+        let first = older.iter().map(|o| o.first_seen_at).min();
+        let starved = matches!(auto_gate(now, kept_waiting, first), AutoGate::Take);
+        older.iter().filter(move |o| {
+            starved
+                && matches!(
+                    auto_gate(now, min_age, Some(o.first_seen_at)),
+                    AutoGate::Take
+                )
+        })
+    }
+
+    /// The release `update --auto` would take now instead of `status`'s update, which is
+    /// too new for it ([`Self::settled`]). A prediction, as [`Self::eligible_at`] is.
+    pub fn takes_instead<'s>(&self, status: &'s UpdateStatus) -> Option<&'s OlderRelease> {
+        self.eligible_at(status)?;
+        self.settled(&status.latest()?.older).next()
     }
 }
 
@@ -1340,6 +1482,7 @@ mod tests {
                 revision,
                 retagged,
                 asset: Some("Foo.zip".into()),
+                older: Vec::new(),
             };
             let value = serde_json::to_value(&brief).unwrap();
             let mut keys: Vec<&str> = value
@@ -1571,6 +1714,7 @@ mod tests {
             revision: None,
             retagged: false,
             asset: Some("Foo.zip".into()),
+            older: Vec::new(),
         };
         let failed = Error::new(
             ErrorCode::NotFound,
@@ -2082,5 +2226,235 @@ mod tests {
             auto_gate(min, Duration::from_secs(1), None),
             too_new(min + second)
         );
+    }
+
+    // ---- A release that has settled, while the newest has not (RG-82) -----------------
+
+    /// The memo's entry with `seen` (tag, hour of 2026-12-01 it was first seen at) and
+    /// the last of them its newest.
+    fn seen_entry(seen: &[(&str, i8)]) -> MemoEntry {
+        let (newest, _) = seen.last().unwrap();
+        let assets = vec![asset("Foo.zip", Confidence::Declared)];
+        let mut entry = entry(release(newest, Channel::Stable, None, assets), Vec::new());
+        entry.seen_releases = seen
+            .iter()
+            .map(|(tag, hour)| crate::state::memo::SeenRelease {
+                release: ReleaseKey::parse(&format!("{FOO}@{tag}"), None).unwrap(),
+                first_seen_at: at(&format!("2026-12-01T{hour:02}:00:00Z")),
+                blob_sha256: None,
+            })
+            .collect();
+        entry
+    }
+
+    /// The versions of the releases between `record`'s and `entry`'s newest.
+    fn older(record: &AddonRecord, entry: &MemoEntry, facts: &[CandidateFact]) -> Vec<String> {
+        match eval(record, Some(entry), facts) {
+            UpdateStatus::UpdateAvailable { latest, .. } => {
+                latest.older.into_iter().map(|o| o.version).collect()
+            }
+            other => panic!("{other:?}"), // ubs:ignore — the test's own failure
+        }
+    }
+
+    #[test]
+    fn the_releases_between_are_those_seen_after_the_installed_one_newest_first() {
+        let installed = |tag: &str| record(Some(tag), tag);
+        let four = seen_entry(&[("v1", 1), ("v2", 2), ("v3", 3), ("v4", 4)]);
+        let v1 = installed("v1");
+        assert_eq!(older(&v1, &four, &[]), ["v3", "v2"]);
+        assert_eq!(older(&installed("v2"), &four, &[]), ["v3"]);
+        assert_eq!(
+            older(&installed("v3"), &four, &[]),
+            Vec::<String>::new(),
+            "none between"
+        );
+
+        let cases: Vec<(&str, AddonRecord, MemoEntry, &[&str])> = vec![
+            (
+                "an installed release no sight is kept of: by version",
+                installed("v1.5"),
+                four.clone(),
+                &["v3", "v2"],
+            ),
+            (
+                "versions that say nothing: those seen after the installed one",
+                installed("Foo-a"),
+                seen_entry(&[("Foo-x", 0), ("Foo-a", 1), ("Foo-b", 2), ("Foo-c", 3)]),
+                &["Foo-b"],
+            ),
+            (
+                "versions that say nothing, no sight of the installed one",
+                installed("Foo-z"),
+                seen_entry(&[("Foo-a", 1), ("Foo-b", 2), ("Foo-c", 3)]),
+                &[],
+            ),
+            (
+                "lower versions seen later (gone back to, then published again)",
+                installed("v2"),
+                seen_entry(&[("v2", 1), ("v1", 2), ("v3", 3)]),
+                &[],
+            ),
+            (
+                "pulled: the newest is the one before it again",
+                installed("v1"),
+                seen_entry(&[("v1", 1), ("v3", 3), ("v2", 2)]),
+                &[],
+            ),
+            (
+                "pulled, and seen before the newest",
+                installed("v1"),
+                seen_entry(&[("v1", 1), ("v5", 2), ("v4", 4)]),
+                &[],
+            ),
+            (
+                "skipped",
+                AddonRecord {
+                    skipped_releases: vec![mark(Some("gh:o/foo@v2"), None, "v2")],
+                    ..installed("v1")
+                },
+                four.clone(),
+                &["v3"],
+            ),
+        ];
+        for (case, record, entry, want) in cases {
+            assert_eq!(older(&record, &entry, &[]), want, "{case}");
+        }
+
+        // What a plan found not to load here is left out, unless `--any-flavor` installs
+        // it all the same.
+        let refused = [fact("v3", "Foo.zip", false, false, 11_509)];
+        assert_eq!(older(&v1, &four, &refused), ["v2"]);
+        let mixed = [
+            fact("v3", "Foo.zip", false, false, 11_509),
+            fact("v3", "Foo-mainline.zip", true, false, 120_105),
+        ];
+        assert_eq!(older(&v1, &four, &mixed), ["v3", "v2"]);
+        let any = AddonRecord {
+            any_flavor: true,
+            ..v1.clone()
+        };
+        assert_eq!(older(&any, &four, &refused), ["v3", "v2"]);
+
+        // A source that serves only its current file has nothing to go between.
+        let mut wowi = four.clone();
+        let of = |tag: &str| ReleaseKey::parse(&format!("wowi:5995@{tag}"), None).unwrap();
+        for s in &mut wowi.seen_releases {
+            s.release = of(&s.release.tag);
+        }
+        let current_only = AddonRecord {
+            r#ref: "wowi:5995".parse().unwrap(),
+            release_id: Some("wowi:5995@v1".into()),
+            ..v1
+        };
+        let newest = Candidate {
+            release_id: "wowi:5995@v4".into(),
+            version: "v4".into(),
+            channel: Channel::Stable,
+            asset: asset("Foo.zip", Confidence::Declared),
+            rank: RankReason::Unannotated,
+            revision: None,
+        };
+        assert_eq!(
+            between(
+                &current_only,
+                &wowi,
+                &newest,
+                &FactIndex::default(),
+                &retail()
+            ),
+            Vec::new()
+        );
+    }
+
+    /// The order of the waits (RG-82): nothing younger than the wait is ever taken, and
+    /// nothing at all until newer releases have kept the addon waiting for two.
+    #[test]
+    fn a_settled_release_is_taken_only_once_an_addon_was_kept_waiting_twice_the_wait() {
+        // At 23:30 with the six-hour wait: settled is seen by 17:30, kept waiting is the
+        // first newer release seen by 11:30.
+        let clock = AutoClock {
+            now: at("2026-12-01T23:30:00Z"),
+            min_age: Duration::from_secs(6 * 3600),
+        };
+        // What it is, each release with the hour it was first seen, and the one taken.
+        type Case<'a> = (&'a str, &'a [(&'a str, i8)], Option<&'a str>);
+        let v1 = record(Some("v1"), "v1");
+        let cases: &[Case<'_>] = &[
+            (
+                "one hotfix: its own fix settles first",
+                &[("v1", 1), ("v2", 13), ("v3", 18)],
+                None,
+            ),
+            (
+                "kept waiting, the newest settled of two",
+                &[("v1", 1), ("v2", 9), ("v3", 14), ("v4", 20)],
+                Some("v3"),
+            ),
+            (
+                "kept waiting, and only the first has settled",
+                &[("v1", 1), ("v2", 11), ("v3", 18), ("v4", 20)],
+                Some("v2"),
+            ),
+            (
+                "not kept waiting long enough yet",
+                &[("v1", 1), ("v2", 12), ("v3", 18), ("v4", 20)],
+                None,
+            ),
+            (
+                "the newest has settled: nothing goes in its place",
+                &[("v1", 1), ("v2", 9), ("v3", 14)],
+                None,
+            ),
+            ("nothing between", &[("v1", 1), ("v2", 20)], None),
+        ];
+        for (case, seen, want) in cases {
+            let entry = seen_entry(seen);
+            let status = eval(&v1, Some(&entry), &[]);
+            assert_eq!(
+                clock.takes_instead(&status).map(|o| o.version.as_str()),
+                *want,
+                "{case}"
+            );
+        }
+
+        // The wait off, or a clock that went back: none.
+        let entry = seen_entry(&[("v1", 1), ("v2", 9), ("v3", 14), ("v4", 20)]);
+        let status = eval(&v1, Some(&entry), &[]);
+        for (case, off) in [
+            (
+                "the wait off",
+                AutoClock {
+                    min_age: Duration::ZERO,
+                    ..clock
+                },
+            ),
+            (
+                "before any of them",
+                AutoClock {
+                    now: at("2026-11-30T00:00:00Z"),
+                    ..clock
+                },
+            ),
+        ] {
+            assert_eq!(off.takes_instead(&status), None, "{case}");
+        }
+
+        // Whatever the sights, what may be taken is at least the wait old.
+        for hour in 0..24_i8 {
+            let seen = [("v1", 0), ("v2", hour / 3), ("v3", hour / 2), ("v4", hour)];
+            let entry = seen_entry(&seen);
+            let found = older(&v1, &entry, &[]).len();
+            let UpdateStatus::UpdateAvailable { latest, .. } = eval(&v1, Some(&entry), &[]) else {
+                panic!("hour {hour}"); // ubs:ignore — the test's own failure
+            };
+            assert_eq!(latest.older.len(), found);
+            for o in clock.settled(&latest.older) {
+                assert!(
+                    clock.now.duration_since(o.first_seen_at) >= SignedDuration::from_hours(6),
+                    "hour {hour}: {o:?}"
+                );
+            }
+        }
     }
 }

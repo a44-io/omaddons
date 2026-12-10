@@ -7583,6 +7583,32 @@ describe("plans from the binary", () => {
     expect(M.autoAfterText(null, now)).toBe("")
   })
 
+  // RG-82: Foo's v3 waits and its settled v2 goes meanwhile, which the list names by its
+  // id; Bar's v3 waits alone. The row still offers v3, which Update takes.
+  test("an automatic update expects the settled release that goes while the newest waits", () => {
+    const lists = M.reduceList(fixture("auto-older-list"))
+    const rows = M.updateRows(lists, "", [], { nowMs: Date.now() })
+    expect(rows.filter((r) => r.kind === "update").map((r) => [r.name, r.latest, r.autoRelease, !!r.autoEligibleAt]))
+      .toEqual([["Bar", "v3", null, true], ["Foo", "v3", "gh:o/foo@v2", true]])
+    expect(M.updateRequest("", rows, []).shown.map((r) => [r.addon, r.to_version])).toEqual([["Bar", "v3"], ["Foo", "v3"]])
+    const shown = everyRow("auto-older-list")
+    expect(shown.map((r) => [r.addon, r.release_id, r.from_version])).toEqual([["Foo", "gh:o/foo@v2", "v1"]])
+    // Matched by its id: another release is left, as is a plan that says less than the
+    // list could not; and what a list did not say is not forgiven on any other row.
+    const other = [{ ...shown[0], release_id: "gh:o/foo@v3" }]
+    const silent = [{ ...shown[0], unsaid: undefined }]
+    const more = [{ ...shown[0], from_version: null }]
+    table([
+      ["exactly Foo's v2", [shown, "auto-older-preview"], "run"],
+      ["another release of Foo", [other, "auto-older-preview"], "leave"],
+      ["a row that only lacks them", [silent, "auto-older-preview"], "leave"],
+      ["a field it never said it lacks", [more, "auto-older-preview"], "leave"],
+    ], ([rows, preview]) => autoAct(rows, preview))
+    const plan = M.approvalOf(fixture("auto-older-preview").data.approval).selection
+    expect(M.selectionMatches(shown, plan)).toBe(true)
+    expect(M.selectionMatches(shown, [{ ...plan[0], asset: null }])).toBe(false)
+  })
+
   test("an automatic update applies only a routine plan that is exactly the rows", () => {
     const rows = everyRow("plan-list-after")
     table([
