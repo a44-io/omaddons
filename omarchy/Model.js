@@ -3358,7 +3358,8 @@ function changedRows(env) {
   return out
 }
 
-var RESULT_VERBS = { "update": "Updated", "install": "Installed", "remove": "Removed", "pin": "Pinned", "unpin": "Unpinned" }
+var RESULT_VERBS = { "update": "Updated", "install": "Installed", "remove": "Removed", "pin": "Pinned", "unpin": "Unpinned",
+  "adopt": copy("result.verb.adopt") }
 
 function reloadOf(targets) {
   var reload = "none"
@@ -3541,11 +3542,16 @@ function failedItems(env) {
 }
 
 // A failed item as a result line says it (omad-8c50i.18): "{addon}: {title}" when its
-// code has words, else "{addon} failed: {message}".
-function failedItemText(failed, ctx) {
+// code has words, else "{addon} failed: {message}". `several` is whether the result
+// covers more than one client: then the addon is "{addon} on {client}", unless the title
+// names that client itself (omad-take-over-follow-ups-hh9z7.5).
+function failedItemText(failed, ctx, several) {
   var c = ctx && typeof ctx === "object" ? ctx : {}
   var words = errorWords(failed.error, { "targets": c.targets, "home": c.home, "target": failed.target, "addon": failed.name })
-  return words ? failed.name + ": " + words.title : copy("result.item_failed", { "addon": failed.name, "why": str(failed.error.message) })
+  var client = several ? sheetClient(c.targets, failed.target, "") : ""
+  var said = words ? words.title : ""
+  var addon = client !== "" && said.indexOf(client) === -1 ? copy("result.item_on", { "addon": failed.name, "client": client }) : failed.name
+  return words ? addon + ": " + said : copy("result.item_failed", { "addon": addon, "why": str(failed.error.message) })
 }
 
 // `text`, and how many more it stands for when there are some: "… (and 2 more)".
@@ -3728,7 +3734,7 @@ function resultLine(env, context, targets, asked, history) {
   var verb = RESULT_VERBS[env.command] || "Done:"
   var failed = failedItems(env)
   var own = commandResultLine(env.command, data, ctx)
-  var failure = failed.length > 0 ? failedItemText(failed[0], ctx) : ""
+  var failure = failed.length > 0 ? failedItemText(failed[0], ctx, targets.length > 1) : ""
   var line = own ? own
     : !reportsItems && failed.length === 0 && !RESULT_VERBS[env.command] ? copy("result.done")
     : changed === 0 && failed.length === 0 && env.command === "update" ? copy("result.up_to_date")

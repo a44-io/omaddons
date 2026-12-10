@@ -3998,7 +3998,7 @@ TestCase {
     log.step("Yes: taken over on both clients")
     confirmSheet(mouse)
     answerChange("apply", "adopt-all-apply")
-    noCommandLine(resultLine())
+    log.compare(resultLine(), "Took over 3 addons on 2 clients", "the result")
     log.sees("the result")
 
     log.step("Addons: what was taken over, on each client")

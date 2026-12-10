@@ -680,6 +680,7 @@ var COPY = {
   // `addons` and `clients` counted ("3 addons").
   "result.done": "Done",
   "result.up_to_date": "Everything was up to date",
+  "result.verb.adopt": "Took over",
   "result.changed": "{verb} {addons}",
   "result.changed.clients": "{verb} {addons} on {clients}",
   // One addon on one client (omad-sm4a4); a removal says "from", as its plan sheet asks.
@@ -687,6 +688,8 @@ var COPY = {
   "result.changed.one.remove": "{verb} {addon} from {client}",
   "result.changed.failed": "{verb} {n} of {total}; {failure}",
   "result.item_failed": "{addon} failed: {why}",
+  // The addon that failed, in a result of several clients (omad-take-over-follow-ups-hh9z7.5).
+  "result.item_on": "{addon} on {client}",
   "result.backups_pruned": { "one": "Deleted 1 backup", "other": "Deleted {n} backups" },
   "result.and_more": "{text} (and {n} more)",
   // A repair's result line (doctorResultLine) and each change it makes or undoes

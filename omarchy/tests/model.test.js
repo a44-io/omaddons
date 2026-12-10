@@ -5583,7 +5583,7 @@ describe("the other reducers", () => {
 
   // omad-sm4a4: a change of one addon on one client names both, as the activity line and
   // the plan sheet do ("from" for a removal, as its sheet asks); every other count, a
-  // partial failure and a command outside the five keep today's lines word for word.
+  // partial failure and a command outside RESULT_VERBS keep today's lines word for word.
   test("a change of one addon on one client names the addon and the client; any other count keeps its line", () => {
     const status = M.reduceStatus(fixture("status-updates"), NOW).targets
     const clone = (x) => JSON.parse(JSON.stringify(x))
@@ -5615,7 +5615,10 @@ describe("the other reducers", () => {
       ["two addons on one client", twoAddons, "Updated 2 addons"],
       ["one addon on each of two clients", twoClients, "Updated 2 addons on 2 clients"],
       ["one installed, one failed", partial, "Installed 1 of 2; Qux: Couldn't connect"],
-      ["a take-over", M.applyResult(fixture("adopt-apply")), "Done: 2 addons"],
+      // A take-over (omad-take-over-follow-ups-hh9z7.5).
+      ["a take-over of one addon", M.applyResult(fixture("adopt-one-apply")), "Took over MyAddon on Retail"],
+      ["a take-over of several", M.applyResult(fixture("adopt-apply")), "Took over 2 addons"],
+      ["a take-over on two clients", M.applyResult(fixture("adopt-all-apply")), "Took over 3 addons on 2 clients"],
     ]
     for (const [name, env, line] of rows) {
       expect([name, M.resultLine(env, null, status)]).toEqual([name, line])
@@ -5623,6 +5626,46 @@ describe("the other reducers", () => {
     }
     // A client no status read names: its id, as every other result line says it.
     expect(M.resultLine(bar())).toBe("Installed Bar on retail")
+  })
+
+  // omad-take-over-follow-ups-hh9z7.5: a result of several clients says which one to look
+  // at, once; a result of one client says it as ever (the panel's scope names the client).
+  test("a partial result over several clients names the client of the addon that failed", () => {
+    const status = M.reduceStatus(fixture("status-updates"), NOW).targets
+    const failed = (item, error) => ({ ...item, status: "failed", error })
+    // Classic Era's two addons failed with `error`, Retail's one changed.
+    const partial = (command, error) => {
+      const v = JSON.parse(JSON.stringify(fixture("update")))
+      v.command = command
+      v.partial = true
+      const [era, retail] = v.data.targets
+      expect([era.target.id, retail.target.id]).toEqual(["era", "retail"])
+      era.items = era.items.map((i) => failed(i, error))
+      retail.items = retail.items.slice(0, 1)
+      return v
+    }
+    const io = { code: "io", message: "era: No space left on device" }
+    const rows = [
+      [partial("update", io), "Updated 1 of 3; Bar on Classic Era: Couldn't read or write a file (and 1 more)"],
+      [partial("adopt", io), "Took over 1 of 3; Bar on Classic Era: Couldn't read or write a file (and 1 more)"],
+      // Words that name the client already.
+      [partial("update", { code: "game_running", message: "x", details: { target: "era" } }),
+        "Updated 1 of 3; Bar: Quit Classic Era first (and 1 more)"],
+      // A code with no words: its message.
+      [partial("update", { code: "from_a_newer_omaddons", message: "it broke" }), "Updated 1 of 3; Bar on Classic Era failed: it broke (and 1 more)"],
+    ]
+    for (const [env, line] of rows) expect(M.resultLine(env, null, status)).toBe(line)
+    // Nothing changed anywhere.
+    const none = partial("update", io)
+    none.data.targets[1].items = none.data.targets[1].items.map((i) => failed(i, io))
+    expect(M.resultLine(none, null, status)).toBe("Bar on Classic Era: Couldn't read or write a file (and 2 more)")
+    // One client: as it was, in either shape a result has.
+    const one = partial("update", io)
+    one.data.targets = one.data.targets.slice(0, 1)
+    one.data.targets[0].items[1] = fixture("update").data.targets[0].items[1]
+    expect(M.resultLine(one, null, status)).toBe("Updated 1 of 2; Bar: Couldn't read or write a file")
+    // A client no status read names: its id.
+    expect(M.resultLine(partial("update", io))).toBe("Updated 1 of 3; Bar on era: Couldn't read or write a file (and 1 more)")
   })
 
   test("an undo and a dismissal say what they did, never \"0 addons\"", () => {
@@ -5686,19 +5729,19 @@ describe("the other reducers", () => {
     // A code a newer omaddons added (no words here): its message.
     items[0].error = { code: "a_newer_code", message: "the download stopped", fix: "omaddons update -t era -- Plater",
       fix_argv: ["omaddons", "update", "-t", "era", "--", "Plater"], alternatives: [], retryable: true, details: {} }
-    expect(M.resultLine(partial)).toBe("Updated 3 of 4; Plater failed: the download stopped")
+    expect(M.resultLine(partial)).toBe("Updated 3 of 4; Plater on era failed: the download stopped")
     // A code with words (omad-8c50i.19): its title.
     const worded = JSON.parse(JSON.stringify(partial))
     worded.data.targets[0].items[0].error.code = "http_status"
     worded.data.targets[0].items[0].error.details = { status: 503 }
-    expect(M.resultLine(worded)).toBe("Updated 3 of 4; Plater: The server answered with an error")
+    expect(M.resultLine(worded)).toBe("Updated 3 of 4; Plater on era: The server answered with an error")
     expect(M.itemFixes(partial).map((f) => f.argv)).toEqual([["omaddons", "update", "-t", "era", "--", "Plater"]])
     items[1].status = "failed"
     items[1].error = { code: "x", message: "y", fix: "rm -rf /", fix_argv: ["rm", "-rf", "/"], alternatives: [], retryable: false, details: {} }
-    expect(M.resultLine(partial)).toBe("Updated 2 of 4; Plater failed: the download stopped (and 1 more)")
+    expect(M.resultLine(partial)).toBe("Updated 2 of 4; Plater on era failed: the download stopped (and 1 more)")
     expect(M.itemFixes(partial).length).toBe(1)
     for (const item of partial.data.targets.flatMap((t) => t.items)) item.status = "failed"
-    expect(M.resultLine(partial).startsWith("Plater failed: the download stopped")).toBe(true)
+    expect(M.resultLine(partial).startsWith("Plater on era failed: the download stopped")).toBe(true)
     expect(M.itemFixes(fixture("update"))).toEqual([])
   })
 
