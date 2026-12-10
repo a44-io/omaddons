@@ -1013,7 +1013,8 @@ var COPY = {
   "installed.unmanaged.take_over": "Take over",
   "installed.unmanaged.take_over.tip": "omaddons will manage {addon} from now on, after a confirmation.",
   "installed.unmanaged.leave": "Don't ask again",
-  "installed.unmanaged.leave.tip": "omaddons will leave {addon} as it is and won't offer to take it over again. Ask again under Left alone.",
+  // On two lines: the kit's button tooltip doesn't wrap.
+  "installed.unmanaged.leave.tip": "omaddons will leave {addon} as it is and won't offer to take it over again.\nAsk again under Left alone.",
   "installed.unmanaged.ask": "Ask again",
   "installed.unmanaged.ask.tip": "omaddons will offer to take over {addon} again.",
   // One nothing identifies: no take-over is offered for it, before or after.

@@ -1623,7 +1623,7 @@ TestCase {
     compare([findChild(dbm, "rowButton_take_over").text, findChild(dbm, "rowButton_take_over").tooltipText],
       ["Take over", "omaddons will manage DBM from now on, after a confirmation. (Enter)"])
     compare([findChild(dbm, "rowButton_leave_alone").text, findChild(dbm, "rowButton_leave_alone").tooltipText],
-      ["Don't ask again", "omaddons will leave DBM as it is and won't offer to take it over again. Ask again under Left alone. (n)"])
+      ["Don't ask again", "omaddons will leave DBM as it is and won't offer to take it over again.\nAsk again under Left alone. (n)"])
     verify(!findChild(dbm, "versions").visible, "no version: none is recorded")
 
     // Enter, then its button: that addon alone, previewed.
@@ -1725,6 +1725,49 @@ TestCase {
       "addons": [addon("Bar", "v1", "v1", "current")], "unmanaged_addons": [unmanaged("DBM", true, true)] }]))
     compare(json(kinds()), json(["addon Bar", "left_alone_title Left alone (1)"]))
     compare(findAll(content(), "unmanagedSection").filter(function(s) { return s.text !== "" }).length, 0)
+  }
+
+  // The cursor goes with an addon taken over or asked about again, whose row moves once
+  // that lands, so the next key is never another addon's; unless the player went on to
+  // another row. After Don't ask again it stays, on the next addon.
+  function test_the_cursor_follows_an_addon_whose_row_moves() {
+    var managed = [addon("Bar", "v1", "v1", "current"), addon("Foo", "v1", "v1", "current")]
+    unmanagedScene(true, managed)
+    keyClick("2")
+    view.setFilter("retail")
+    view.moveCursor(4)
+    keyClick(Qt.Key_Return)
+    var at = function() { return content().rows[view.cursor].kind + " " + content().rows[view.cursor].name }
+    var moved = function(alone, rows) {
+      unmanagedScene(alone, rows)
+      return [view.cursorActive, at()]
+    }
+    // Ask again: MyAddon, from Left alone to the others.
+    view.moveCursor(5)
+    compare(at(), "left_alone MyAddon")
+    keyClick(Qt.Key_Return)
+    compare(moved(true, managed), [true, "left_alone MyAddon"], "a read before it lands moves nothing")
+    compare(moved(false, managed), [true, "unmanaged MyAddon"])
+    // Don't ask again: MyAddon goes, and the cursor is on what is there now.
+    var index = view.cursor
+    keyClick("n")
+    moved(true, managed)
+    compare(view.cursor, index)
+    // Ask again, and off to another row before it lands: it stays there.
+    view.moveCursor(5)
+    keyClick(Qt.Key_Return)
+    view.moveCursor(0)
+    compare(moved(false, managed), [true, "addon Bar"])
+    // Take over, its button: DBM, to the managed rows.
+    findChild(row("installedRow", 2), "rowButton_take_over").clicked()
+    compare(at(), "unmanaged DBM")
+    svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail", "counts": { "unmanaged": 3 },
+      "addons": managed.concat([addon("DBM", "v1", "v2", "update_available")]),
+      "unmanaged_addons": [unmanaged("Loose", false, false), unmanaged("MyAddon", true, false)] }]))
+    compare([view.cursor, at()], [0, "addon DBM"])
+    // A later read moves it no more.
+    keyClick("j")
+    compare(moved(false, managed), [true, "addon Foo"])
   }
 
   // With nothing managed, the take-over sentence stays on top and the section follows.

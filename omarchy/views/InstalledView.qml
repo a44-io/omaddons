@@ -44,8 +44,21 @@ Item {
   property string sort: "name"
   // The clients whose Left alone group the player opened or closed, `{<id>: bool}`.
   property var leftAlone: ({})
+  // The addon being taken over or asked about again (runUnmanaged), whose row moves once
+  // that is done: `{target, name, key, at}`, its row's key and the cursor then; or null.
+  property var moving: null
   readonly property var rows: Model.installedRows(svc ? svc.lists : null, filter, statusTargets,
     { "query": query, "sort": sort, "leftAlone": leftAlone })
+  onRowsChanged: {
+    if (!moving || !frame) return
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].target !== moving.target || rows[i].name !== moving.name || rows[i].key === moving.key) continue
+      // Unless the player went on to another row meanwhile.
+      if (frame.cursorActive && frame.cursor === moving.at) frame.cursor = i
+      moving = null
+      return
+    }
+  }
   readonly property var count: Model.installedCount(svc ? svc.lists : null, filter, query)
   // What the view says around its rows (design doc §7): loading, a read that failed, no
   // addons yet (and where to find some). A filter that matches nothing is no empty
@@ -93,20 +106,20 @@ Item {
     if (name === "enter") {
       if (row) frame.openAddon(row.name, row.ref)
       else if (unmanaged && unmanaged.kind === "left_alone_title") toggleLeftAlone(unmanaged)
-      else if (unmanaged) run(Model.rowAction(unmanaged, Model.unmanagedEnter(unmanaged)))
+      else if (unmanaged) runUnmanaged(unmanaged, Model.unmanagedEnter(unmanaged))
       else if (Model.offersTakeOver(viewState)) frame.stateAction("see_take_over")
       return true
     }
     // `n`: on an addon omaddons doesn't manage, Don't ask again.
     if (name === "not_now") {
       if (unmanaged) {
-        if (unmanaged.kind === "unmanaged") run(Model.rowAction(unmanaged, "leave_alone"))
+        if (unmanaged.kind === "unmanaged") runUnmanaged(unmanaged, "leave_alone")
       } else if (!row && Model.offersTakeOver(viewState)) frame.stateAction("not_now")
       return true
     }
     // That addon's buttons.
     if (name === "take_over" || name === "leave_alone" || name === "ask_again") {
-      if (unmanaged) run(Model.rowAction(unmanaged, name))
+      if (unmanaged) runUnmanaged(unmanaged, name)
       return true
     }
     // The cursored row's Repair (a problem's): its files put back, previewed first.
@@ -179,6 +192,16 @@ Item {
   function run(action) {
     if (!canChange || !action) return false
     return frame.report(svc.run(action.template, action.slots, action.label, action.shown, undefined, undefined, action.addon))
+  }
+
+  // What can be done with `row`, an addon omaddons doesn't manage (Model.rowAction's
+  // `which`). Taken over or asked about again, its row moves, and the cursor goes with it
+  // (onRowsChanged). After Don't ask again the cursor stays, on the next addon, so that
+  // several go one after the other.
+  function runUnmanaged(row, which) {
+    if (run(Model.rowAction(row, which)) && which !== "leave_alone") {
+      moving = { "target": row.target, "name": row.name, "key": row.key, "at": frame.cursor }
+    }
   }
 
   // Opens or closes a client's Left alone group, the cursor kept on its title.

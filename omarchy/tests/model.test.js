@@ -3495,7 +3495,7 @@ describe("the Updates and Installed views", () => {
         ["", "", "unmanaged", "MyAddon", "2 folders", ["take_over", "leave_alone"]]])
       expect(rows[1].buttons.map((b) => [b.text, b.tooltip])).toEqual([
         ["Take over", "omaddons will manage DBM from now on, after a confirmation. (Enter)"],
-        ["Don't ask again", "omaddons will leave DBM as it is and won't offer to take it over again. Ask again under Left alone. (n)"]])
+        ["Don't ask again", "omaddons will leave DBM as it is and won't offer to take it over again.\nAsk again under Left alone. (n)"]])
       // Nothing to update, pin, repair or remove, and no page: only their own buttons.
       expect(rows.slice(1).every((r) => r.actions.length === 0 && r.ref === null && !r.problem && !r.updateAvailable && r.band === "")).toBe(true)
       // One, in the singular; on a client that manages nothing.
