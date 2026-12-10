@@ -2359,6 +2359,26 @@ TestCase {
     shoot("history-change-page")
   }
 
+  // RG-64: an update that Lua errors began after, its row and its page, at 540 and at 400 px.
+  function test_history_linked() {
+    var widths = [540, 400]
+    for (var i = 0; i < widths.length; i++) {
+      closePanel()
+      panelWidth = widths[i]
+      var scene = everyday()
+      scene.history = the("history-linked")
+      open(scene, "history")
+      var row = frame.currentView.rows[0]
+      verify(row.note !== "", "the update is marked")
+      frame.currentView.select(0)
+      var suffix = widths[i] === 540 ? "" : "-400"
+      shoot("history-linked" + suffix)
+      frame.openChange(row.key, row.title)
+      verify(findChild(frame.current, "linked").visible)
+      shoot("history-change-page-linked" + suffix)
+    }
+  }
+
   // omad-8c50i.66: an undo's page (the everyday scene's "Undid removing Bar"): its title,
   // when and by whom under it, what it did in the past tense with a chevron to the addon's
   // page, the cursor on that line, and its redo named; at 540 and at 400 px. A whole

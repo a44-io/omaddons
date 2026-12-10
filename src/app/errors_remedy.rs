@@ -12,13 +12,15 @@ use std::cell::OnceCell;
 use std::path::Path;
 
 use crate::app::errors::{AfterChange, LinkState};
+use crate::app::errors_ledger::still_installed;
 use crate::app::list::Latest;
 use crate::contract::actions::Action;
 use crate::engine::blobs::BlobCache;
 use crate::engine::plan::{Restorable, restorable};
 use crate::error::CommandHint;
 use crate::errors::attribute::Confidence;
-use crate::model::{TransitionChange, TxId};
+use crate::errors::ledger::ChangeMark;
+use crate::model::{InstalledRelease, TransitionChange, TxId};
 use crate::resolve::updates::StatusKind;
 use crate::state::history::{HistoryEntry, HistoryFilter};
 use crate::state::paths::Paths;
@@ -78,8 +80,76 @@ pub fn qualifies(link: &AfterChange, new: bool) -> bool {
         && link.changed.first().is_some_and(|c| c.still_installed)
 }
 
+/// Whether `link`, on an error that is `new` or not, may say that going back did not help
+/// (RG-42): as [`qualifies`], but its first changed addon has moved on.
+fn moved_on(link: &AfterChange, new: bool) -> bool {
+    new && link.state == LinkState::Current
+        && matches!(link.confidence, Confidence::High | Confidence::Medium)
+        && link.changed.first().is_some_and(|c| !c.still_installed)
+}
+
+/// What this read and the ledger show of an error since its change (RG-42): the marks of
+/// the changes made while its database was the one it appeared in, and the newest session
+/// that one of its appearance's errors occurred in, as the file has it now.
+#[derive(Debug, Clone)]
+pub struct Recurrence<'a> {
+    pub marks: Vec<&'a ChangeMark>,
+    pub session: u32,
+}
+
+/// The rollback of `link`'s change that did not help (RG-42, design 7.4.2): its
+/// transaction, when all four hold.
+///
+/// 1. It is later, and took the link's first addon from the release the change left it at
+///    to the one before, by the release keys.
+/// 2. The addon is still where it left it, and the mark that passes over the release gone
+///    back from is its own.
+/// 3. omaddons looked at the error's database at that rollback: a settled look, its
+///    session and whether the client ran both known.
+/// 4. The error occurred in a session that began after it, so one that loaded the earlier
+///    release from its start: at least the session after the one looked at, and one more
+///    when the client was running.
+///
+/// It counts against the link and proves nothing: the error may have two causes, and
+/// settings the newer release rewrote may still be in place.
+fn recurred(
+    link: &AfterChange,
+    record: &TargetRecord,
+    history: &[HistoryEntry],
+    again: &Recurrence<'_>,
+) -> Option<TxId> {
+    let changed = link.changed.first()?;
+    let before = changed.from_release.as_ref()?;
+    let left = changed.to_release.as_ref()?;
+    let addon = record
+        .addons
+        .get(&TargetRecord::addon_key(&changed.addon))?;
+    let skipped = addon
+        .skipped_releases
+        .iter()
+        .find(|s| s.release.as_ref() == Some(left))?;
+    let rollback = history
+        .iter()
+        .find(|e| e.tx == skipped.tx && e.at > link.at)?;
+    let back = rollback
+        .transitions
+        .iter()
+        .find(|t| t.addon.eq_ignore_ascii_case(&changed.addon))?;
+    let key = |r: &'_ Option<InstalledRelease>| r.as_ref().and_then(|r| r.release.clone());
+    if key(&back.from).as_ref() != Some(left)
+        || key(&back.to).as_ref() != Some(before)
+        || !still_installed(Some(record), back, rollback.tx)
+    {
+        return None;
+    }
+    let run = rollback.run?;
+    let mark = again.marks.iter().find(|m| m.run == run && m.settled)?;
+    let first = mark.session?.checked_add(1 + u32::from(mark.running?))?;
+    (again.session >= first).then_some(rollback.tx)
+}
+
 /// What one client's ways back are worked out against. History is read once, and only
-/// when a link needs to know whether its transaction can be undone.
+/// when a link needs to know whether its transaction can be undone, or was gone back from.
 pub struct Remedies<'a> {
     paths: &'a Paths,
     client_dir: &'a Path,
@@ -140,14 +210,23 @@ impl<'a> Remedies<'a> {
 
     /// Fills `link.commands` (and `link.undo_also`) with its ways back, best first;
     /// nothing when it does not qualify (`new`: the error is new). `latest` is what the
-    /// release memo says is newest for an addon.
+    /// release memo says is newest for an addon. A link gone back from already, whose
+    /// error came back all the same (`again`), gets the one command that offers its
+    /// release again.
     pub fn fill(
         &self,
         link: &mut AfterChange,
         new: bool,
         latest: &dyn Fn(&str) -> Option<(String, Latest)>,
+        again: &dyn Fn() -> Option<Recurrence<'a>>,
     ) {
         link.commands.clear();
+        if moved_on(link, new) {
+            let rollback = again().and_then(|a| recurred(link, self.record?, self.history()?, &a));
+            link.commands
+                .extend(rollback.map(|tx| offer_again(tx, self.target)));
+            return;
+        }
         if !qualifies(link, new) {
             return;
         }
@@ -216,12 +295,30 @@ fn way_back(step: Step, addon: &str, tx: TxId, target: &str) -> CommandHint {
     }
 }
 
+/// The command that clears the marks the rollback `tx` made on `target`, and no others:
+/// `unskip --tx <tx>`.
+fn offer_again(tx: TxId, target: &str) -> CommandHint {
+    CommandHint::new(
+        Action::Unskip,
+        [
+            "omaddons",
+            "unskip",
+            "--tx",
+            tx.to_string().as_str(),
+            "-t",
+            target,
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::errors::ChangedNow;
     use crate::errors::suspect::{Evidence, Relation};
-    use crate::model::{Actor, TxKind};
+    use crate::model::{
+        Actor, AddonRecord, ReleaseKey, ReleaseTransition, SkipOrigin, SkippedRelease, TxKind,
+    };
 
     /// A link of `confidence` in `state`, its first addon still installed or not.
     fn link(confidence: Confidence, state: LinkState, still_installed: bool) -> AfterChange {
@@ -270,10 +367,11 @@ mod tests {
             for state in [Current, Expired, DatabaseReplaced] {
                 for new in [false, true] {
                     for still in [false, true] {
-                        let want = new && state == Current && confidence != Low && still;
+                        let strong = new && state == Current && confidence != Low;
+                        let link = link(confidence, state, still);
                         assert_eq!(
-                            qualifies(&link(confidence, state, still), new),
-                            want,
+                            (qualifies(&link, new), moved_on(&link, new)),
+                            (strong && still, strong && !still),
                             "{confidence:?} {state:?} new={new} still={still}"
                         );
                     }
@@ -283,6 +381,267 @@ mod tests {
         let mut none = link(High, Current, true);
         none.changed.clear();
         assert!(!qualifies(&none, true), "a link that names no addon");
+        assert!(!moved_on(&none, true), "a link that names no addon");
+    }
+
+    /// Foo's record at `version`, installed by `tx`.
+    fn foo(version: &str, tx: TxId) -> AddonRecord {
+        AddonRecord {
+            r#ref: "gh:o/foo".parse().unwrap(),
+            name: "Foo".into(),
+            version: version.into(),
+            version_confidence: crate::model::VersionConfidence::Release,
+            release_id: Some(format!("gh:o/foo@{version}")),
+            channel: crate::model::Channel::Stable,
+            pinned: false,
+            reason: crate::model::AddonReason::Explicit,
+            required_by: vec![],
+            folders: vec![crate::model::FolderName::new("Foo").unwrap()],
+            state: crate::model::AddonState::Ok,
+            installed_at: at(0),
+            tx_id: tx,
+            blob_sha256: None,
+            revision: None,
+            left_out: Vec::new(),
+            any_flavor: false,
+            skipped_releases: Vec::new(),
+        }
+    }
+
+    fn at(seconds: i64) -> jiff::Timestamp {
+        jiff::Timestamp::from_second(seconds).unwrap()
+    }
+
+    /// What `recurred` decides from, with every condition of design 7.4.2 met: Foo's
+    /// update 1 → 2 (the link, at 100), gone back from at 200 with the client closed,
+    /// session 5 in the file; the error is in session 6.
+    struct Scene {
+        link: AfterChange,
+        record: TargetRecord,
+        history: Vec<HistoryEntry>,
+        mark: ChangeMark,
+        session: u32,
+    }
+
+    impl Scene {
+        fn new() -> Self {
+            let (change, back, run) = (TxId::new(), TxId::new(), crate::model::RunId::new());
+            let (one, two) = (foo("1", change), foo("2", change));
+            let mut link = link(Confidence::High, LinkState::Current, false);
+            link.tx = change;
+            link.at = at(100);
+            link.changed[0].from_release = ReleaseKey::of_record(&one);
+            link.changed[0].to_release = ReleaseKey::of_record(&two);
+            let mut now = foo("1", back);
+            now.skipped_releases = vec![SkippedRelease {
+                at: at(200),
+                tx: back,
+                ..SkippedRelease::pending(
+                    ReleaseKey::of_record(&two),
+                    "2".to_owned(),
+                    SkipOrigin::Rollback,
+                )
+            }];
+            let key = "01JB8Q2V9W0000000000000000";
+            let mut record = TargetRecord::empty(key.parse().unwrap());
+            record.addons.insert(TargetRecord::addon_key("Foo"), now);
+            let mut rollback: HistoryEntry = serde_json::from_value(serde_json::json!({
+                "schema_version": crate::state::history::CURRENT, "tx": back, "kind": "skip",
+                "at": at(200).to_string(), "target": key, "actor": "human",
+                "argv": ["omaddons"], "ops": [], "result": "committed", "run": run,
+            }))
+            .unwrap();
+            rollback.transitions = vec![ReleaseTransition {
+                addon: "Foo".to_owned(),
+                change: TransitionChange::Updated,
+                from: Some(InstalledRelease::of(&two)),
+                to: Some(InstalledRelease::of(&one)),
+            }];
+            Self {
+                link,
+                record,
+                history: vec![rollback],
+                mark: ChangeMark {
+                    run,
+                    at: at(199),
+                    generation: crate::errors::ledger::DbGeneration("g".to_owned()),
+                    stamp: "s".to_owned(),
+                    session: Some(5),
+                    running: Some(false),
+                    settled: true,
+                },
+                session: 6,
+            }
+        }
+
+        fn foo(&mut self) -> &mut AddonRecord {
+            self.record.addons.get_mut("foo").unwrap()
+        }
+
+        fn back(&mut self) -> &mut ReleaseTransition {
+            &mut self.history[0].transitions[0]
+        }
+
+        fn recurred(&self) -> Option<TxId> {
+            let again = Recurrence {
+                marks: vec![&self.mark],
+                session: self.session,
+            };
+            recurred(&self.link, &self.record, &self.history, &again)
+        }
+    }
+
+    /// Design 7.4.2: the error came back after going back only when all four conditions
+    /// hold, and then it names the rollback. Each row breaks or keeps one.
+    #[test]
+    fn going_back_did_not_help_only_when_all_four_conditions_hold() {
+        type Edit = fn(&mut Scene);
+        let cases: &[(&str, Edit, bool)] = &[
+            ("all four hold", |_| {}, true),
+            // 1. A later rollback of exactly this change.
+            ("no such line", |s| s.history.clear(), false),
+            (
+                "a rollback from before the change",
+                |s| s.history[0].at = at(100),
+                false,
+            ),
+            (
+                "it went back from another release",
+                |s| s.back().from = Some(InstalledRelease::of(&foo("3", TxId::new()))),
+                false,
+            ),
+            (
+                "it went back to another release",
+                |s| s.back().to = Some(InstalledRelease::of(&foo("0", TxId::new()))),
+                false,
+            ),
+            ("it removed the addon", |s| s.back().to = None, false),
+            (
+                "it moved another addon",
+                |s| s.back().addon = "Bar".to_owned(),
+                false,
+            ),
+            (
+                "a link whose release has no key",
+                |s| s.link.changed[0].to_release = None,
+                false,
+            ),
+            (
+                "a link whose earlier release has no key",
+                |s| s.link.changed[0].from_release = None,
+                false,
+            ),
+            // 2. Still where it left the addon, with its own mark.
+            (
+                "the addon moved on since",
+                |s| {
+                    let skipped = s.foo().skipped_releases.clone();
+                    *s.foo() = foo("3", TxId::new());
+                    s.foo().skipped_releases = skipped;
+                },
+                false,
+            ),
+            (
+                "the addon removed since",
+                |s| s.record.addons.clear(),
+                false,
+            ),
+            (
+                "no mark: offered again already",
+                |s| s.foo().skipped_releases.clear(),
+                false,
+            ),
+            (
+                "another transaction's mark",
+                |s| s.foo().skipped_releases[0].tx = TxId::new(),
+                false,
+            ),
+            (
+                "a mark on another release",
+                |s| {
+                    s.foo().skipped_releases[0].release =
+                        ReleaseKey::of_record(&foo("3", TxId::new()))
+                },
+                false,
+            ),
+            // 3. A settled look at the database at that rollback, all of it known.
+            (
+                "a line with no run to find its mark by",
+                |s| s.history[0].run = None,
+                false,
+            ),
+            (
+                "a look at another change",
+                |s| s.mark.run = crate::model::RunId::new(),
+                false,
+            ),
+            (
+                "a look that did not settle",
+                |s| s.mark.settled = false,
+                false,
+            ),
+            ("no session there", |s| s.mark.session = None, false),
+            (
+                "whether the client ran unknown",
+                |s| s.mark.running = None,
+                false,
+            ),
+            // 4. A session that loaded the earlier release from its start.
+            ("the session looked at", |s| s.session = 5, false),
+            ("a later one still", |s| s.session = 9, true),
+            (
+                "the one that was running, saved after it",
+                |s| s.mark.running = Some(true),
+                false,
+            ),
+            (
+                "the one after the one that was running",
+                |s| {
+                    s.mark.running = Some(true);
+                    s.session = 7;
+                },
+                true,
+            ),
+            (
+                "a session number at its very end",
+                |s| s.mark.session = Some(u32::MAX),
+                false,
+            ),
+        ];
+        for (case, edit, holds) in cases {
+            let mut scene = Scene::new();
+            edit(&mut scene);
+            let want = holds.then(|| scene.history[0].tx);
+            assert_eq!(scene.recurred(), want, "{case}");
+        }
+    }
+
+    /// The one command it offers clears that rollback's marks on that client.
+    #[test]
+    fn offering_a_release_again_names_the_rollback() {
+        use clap::Parser;
+
+        use crate::cli::{Cli, Command};
+        let tx = TxId::new();
+        let got = offer_again(tx, "retail");
+        assert_eq!((got.action(), got.destructive()), (Action::Unskip, false));
+        assert_eq!(
+            got.argv(),
+            [
+                "omaddons",
+                "unskip",
+                "--tx",
+                &tx.to_string(),
+                "-t",
+                "retail"
+            ]
+        );
+        match Cli::try_parse_from(got.argv()).map(|cli| cli.command) {
+            Ok(Some(Command::Unskip(args))) => {
+                assert_eq!((args.tx, args.addons), (Some(tx.to_string()), Vec::new()));
+            }
+            other => panic!("{other:?}"), // ubs:ignore — the test's own failure
+        }
     }
 
     /// Design 7.4.1's table over every combination of its inputs.

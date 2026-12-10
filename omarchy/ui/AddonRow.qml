@@ -23,6 +23,9 @@ Item {
   // A line between the title and the meta line (a search result's summary, 1n2p.25):
   // one line, elided; it drops at 400 wide (design doc §2.3), and "" draws none.
   property string detail: ""
+  // A line under the detail that a player should not miss (the errors that began after a
+  // change, RG-64): in the foreground, wrapped, at every width; "" draws none.
+  property string note: ""
   // Chips: [{text, urgent}] (client, source, channel, state words).
   property var chips: []
   // "urgent", "accent" or "" (no band).
@@ -76,7 +79,7 @@ Item {
 
   Accessible.role: Accessible.ListItem
   Accessible.name: title + (toVersion !== "" ? ", " + Model.copy(fromVersion !== "" ? "row.versions" : "row.version",
-    { "from": fromVersion, "to": toVersion }) : "") + (metaShown !== "" ? ", " + metaShown : "")
+    { "from": fromVersion, "to": toVersion }) : "") + (note !== "" ? ", " + note : "") + (metaShown !== "" ? ", " + metaShown : "")
 
   CursorSurface {
     anchors.fill: parent
@@ -212,6 +215,18 @@ Item {
       font.family: root.fontFamily
       font.pixelSize: Style.font.bodySmall
       text: root.detail
+    }
+
+    PlainLabel {
+      objectName: "note"
+      width: parent.width
+      visible: root.note !== ""
+      wrapMode: Text.WordWrap
+      elide: Text.ElideNone
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      text: root.note
     }
 
     // The second line: the meta line (or, while a change runs, the spinner and the

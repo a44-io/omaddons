@@ -1075,6 +1075,176 @@ fn r6_every_offered_command_parses_and_each_rollback_and_unskip_does_what_it_say
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// RG-42: going back did not help (design 5.8 and 7.4.2).
+
+/// Runs the rollback `errors` offers for Foo's regression: Foo is back at v1. Its
+/// transaction.
+fn go_back(s: &Scene) -> String {
+    let (code, done) = run_offered(s, &first_of(&errors(s), "rollback"), &[]);
+    assert_eq!(code, 0, "{done}");
+    assert_eq!(foo_version(s), "v1");
+    done["data"]["targets"][0]["tx"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// Whether `errors` says that going back did not help: in words, by the offer on the
+/// error's link, and by the one at the top, all three or none.
+fn says_returned(s: &Scene) -> bool {
+    let v = errors(s);
+    let unskips = |commands: &Value| {
+        let all = commands.as_array().into_iter().flatten();
+        all.filter(|c| c["action"] == "unskip").count()
+    };
+    let link = unskips(&foo_at(&v, 12)["after_change"]["commands"]);
+    let top = unskips(&v["commands"]);
+    let said = errors_text(s).contains("also observed after returning to");
+    assert_eq!((link, top), (usize::from(said), usize::from(said)), "{v}");
+    said
+}
+
+#[test]
+fn g1_an_error_that_comes_back_after_going_back_offers_the_release_again() {
+    let log = common::tlog::tlog!();
+    let (s, _) = after_regression();
+    log.env(&s);
+    log.step("v3, skipped by hand: a mark no rollback made");
+    s.ok(&["skip", "Foo", "--version", "v3", "-t", "retail"]);
+    log.step("back to v1, the error's file not written since: nothing to say");
+    let back = go_back(&s);
+    assert!(!says_returned(&s));
+    log.step("the next session loads v1 from its start, and has the error");
+    session(&s, 7, &[foo_error(12, 7, a_second_later(), 8)]);
+    let history = || fs::read(s.home.state().join("history.jsonl")).unwrap();
+    let before = history();
+    let v = errors(&s);
+    let offer = ["omaddons", "unskip", "--tx", &back, "-t", "retail"].map(str::to_owned);
+    log.json("the link", &foo_at(&v, 12)["after_change"]);
+    let commands = &foo_at(&v, 12)["after_change"]["commands"];
+    assert_eq!(
+        (&commands[0]["argv"], &commands[0]["destructive"]),
+        (&json!(offer), &json!(false))
+    );
+    assert!(says_returned(&s));
+    let text = errors_text(&s);
+    log.note(&text);
+    contains(
+        &text,
+        "also observed after returning to v1: v2 may not be the cause",
+    );
+    contains(
+        &text,
+        &format!("Next: omaddons unskip --tx {back} -t retail    # offer v2 again"),
+    );
+    assert!(
+        !text
+            .replace("may not be the cause", "")
+            .contains("not the cause"),
+        "never that v2 is cleared: {text}"
+    );
+    assert_eq!(history(), before, "it stores nothing in history");
+    log.step("run as offered: that rollback's mark alone is gone, and nothing more to say");
+    let (code, done) = run_offered(&s, &offer, &[]);
+    assert_eq!(code, 0, "{done}");
+    let marks = foo_marks(&s);
+    assert_eq!((marks.len(), &marks[0]["version"]), (1, &json!("v3")));
+    assert_eq!(foo_version(&s), "v1");
+    assert!(!says_returned(&s));
+}
+
+#[test]
+fn g2_while_the_client_runs_only_a_session_after_its_own_counts() {
+    let log = common::tlog::tlog!();
+    let (mut s, _) = after_regression();
+    log.env(&s);
+    s.home.retail_running();
+    log.step("back to v1 while the game runs: it still has v2 loaded");
+    go_back(&s);
+    session(&s, 7, &[foo_error(12, 7, a_second_later(), 8)]);
+    assert!(
+        !says_returned(&s),
+        "that session may have thrown it with v2"
+    );
+    log.step("a reload, and the error again");
+    session(&s, 8, &[foo_error(12, 8, a_second_later(), 9)]);
+    assert!(says_returned(&s));
+}
+
+#[test]
+fn g3_an_undo_that_did_not_help_counts_as_going_back() {
+    let log = common::tlog::tlog!();
+    let (s, tx) = after_regression();
+    log.env(&s);
+    errors(&s);
+    s.ok(&["undo", &tx]);
+    assert_eq!(foo_version(&s), "v1");
+    session(&s, 7, &[foo_error(12, 7, a_second_later(), 8)]);
+    assert!(says_returned(&s));
+}
+
+#[test]
+fn g4_nothing_is_said_without_the_rollback_s_mark_or_of_another_change() {
+    let log = common::tlog::tlog!();
+    let again = |s: &Scene| session(s, 7, &[foo_error(12, 7, a_second_later(), 8)]);
+
+    log.step("the ledger deleted: no mark of the rollback, and no link");
+    let (s, _) = after_regression();
+    log.env(&s);
+    go_back(&s);
+    let ledger_of = |s: &Scene| s.home.env.cache().join("omaddons/errors_ledger.json");
+    fs::remove_file(ledger_of(&s)).unwrap();
+    again(&s);
+    assert!(!says_returned(&s));
+
+    log.step("the marks alone lost: the link stands, and nothing is said");
+    let (s, _) = after_regression();
+    go_back(&s);
+    let ledger = ledger_of(&s);
+    let mut kept: Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
+    let mut dropped = 0;
+    for target in kept["targets"].as_object_mut().unwrap().values_mut() {
+        for db in target["databases"].as_object_mut().unwrap().values_mut() {
+            dropped += db["marks"].as_array().map_or(0, Vec::len);
+            db["marks"] = json!([]);
+        }
+    }
+    assert!(dropped > 0, "{kept}");
+    fs::write(&ledger, serde_json::to_vec(&kept).unwrap()).unwrap();
+    again(&s);
+    assert!(!says_returned(&s));
+    assert_eq!(
+        foo_at(&errors(&s), 12)["after_change"]["changed"][0]["still_installed"],
+        json!(false),
+        "the link to the update is still there"
+    );
+
+    log.step("gone back from a later update, past the one the link names");
+    let (s, _) = after_regression();
+    errors(&s);
+    s.release("foo", "v3", &[folder("Foo", &[])]);
+    s.ok(&["update", "-t", "retail", "--refresh"]);
+    s.ok(&["skip", "Foo", "--back", "--to", "v1", "-t", "retail"]);
+    assert_eq!(foo_version(&s), "v1");
+    again(&s);
+    assert!(!says_returned(&s));
+
+    log.step("BugGrabber's file put back since: another generation");
+    let (s, _) = after_regression();
+    errors(&s);
+    let created = s.ok(&["backup", "create", "-t", "retail"]);
+    let id = created["data"]["targets"][0]["backup"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    go_back(&s);
+    s.ok(&["backup", "restore", &id, "-t", "retail"]);
+    errors(&s);
+    again(&s);
+    assert!(!says_returned(&s));
+}
+
 /// omad-4ec21 (design 5.2): an old error that is new again has no link and no way back,
 /// and the view still ends with how to acknowledge it; once dismissed, it offers nothing.
 #[test]

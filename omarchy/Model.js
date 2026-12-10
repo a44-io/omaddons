@@ -88,6 +88,12 @@ var HISTORY_SKIP_CHANGES = View.HISTORY_SKIP_CHANGES
 var historyRef = View.historyRef
 var skipVersions = View.skipVersions
 var reduceHistory = View.reduceHistory
+var historyLinked = View.historyLinked
+var historyLinks = View.historyLinks
+var CONFIDENCE_RANK = View.CONFIDENCE_RANK
+var confidenceRank = View.confidenceRank
+var confidenceWord = View.confidenceWord
+var historyLinkText = View.historyLinkText
 var FOLDER_MOVES = View.FOLDER_MOVES
 var historyMoved = View.historyMoved
 var historyStanding = View.historyStanding
@@ -3018,7 +3024,6 @@ function reduceSearch(env) {
 
 // `errors`: per target, per addon. Accounts are never read (M3-D21); the CLI already
 // redacts what it prints.
-var CONFIDENCE_RANK = { "high": 3, "medium": 2, "low": 1 }
 
 // The `commands[]` entry with `action` for client `id` (its argv names it after -t).
 function targetCommand(env, action, id) {
@@ -3106,7 +3111,7 @@ function linkOf(l) {
     "unknowns": unknowns,
     "unknownWords": unknowns.map(function(u) { return "errors.unknown." + u }),
     // One per way back, best first: `rollback` (Go back), `undo` (Undo that change),
-    // `update` (Update); `run` is the classified argv the page's button runs.
+    // `update` (Update), or `unskip` (Offer it again) alone; `run` is the classified argv the page's button runs.
     "commands": (Array.isArray(l.commands) ? l.commands : []).filter(function(c) {
       return c && Array.isArray(c.argv)
     }).map(function(c) {
@@ -3153,7 +3158,7 @@ function reduceErrors(env) {
           var reduced = errors.map(function(e) {
             var attribution = e.attribution && typeof e.attribution === "object" ? e.attribution : {}
             var c = str(attribution.confidence)
-            if ((CONFIDENCE_RANK[c] || 0) > (CONFIDENCE_RANK[confidence] || 0)) confidence = c
+            if (confidenceRank(c) > confidenceRank(confidence)) confidence = c
             var raw = e.raw && typeof e.raw === "object" ? e.raw : null
             var seen = e.last_seen && typeof e.last_seen === "object" ? e.last_seen : {}
             return {
@@ -6877,6 +6882,7 @@ if (typeof module !== "undefined") {
     HISTORY_FIXED_WHY: HISTORY_FIXED_WHY,
     RUN_PATTERN: RUN_PATTERN,
     reduceHistory: reduceHistory,
+    historyLinks: historyLinks,
     historyStanding: historyStanding,
     historyItemText: historyItemText,
     historyTitle: historyTitle,

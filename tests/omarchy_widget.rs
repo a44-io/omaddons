@@ -6626,6 +6626,18 @@ fn error_link_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         status["data"]["targets"][0]["errors"]["top_addons"][0]["after_change"].is_object(),
         "{status}"
     );
+    // The update marked in History (RG-64), by what `errors` just recorded.
+    let history = write_fixture(
+        dir,
+        "history-linked",
+        &s.home.exec(&fill(t, "history", &[])),
+        0,
+    );
+    assert_eq!(
+        history["data"]["entries"][0]["linked_errors"],
+        json!([{ "addon": "Foo", "errors": 1, "confidence": "high" }]),
+        "{history}"
+    );
     let related = nil("core.lua", 14, 7, later());
     save(
         &s,
@@ -6655,6 +6667,31 @@ fn error_link_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     s.ok(&["update", "-t", "retail", "--refresh"]);
     let stale = write_fixture(dir, "skip-back-stale", &s.home.exec(&back), 1);
     assert_eq!(stale["error"]["code"], "plan_stale", "{stale}");
+
+    // Gone back from with the client closed, and the error is in the next session all the
+    // same (RG-42): the link says so, and offers the release again.
+    let s = installed();
+    save(&s, &BugDb::new(Writer::Modern, 5));
+    errors(&s).expect(0);
+    s.release("foo", "v2", &[folder("Foo", &[])]);
+    s.ok(&["update", "-t", "retail", "--refresh"]);
+    let regression = nil("core.lua", 12, 6, later());
+    save(&s, &BugDb::new(Writer::Modern, 6).entry(regression));
+    let linked = s.ok(&["errors", "-t", "retail"]);
+    let tx = first(&linked, "core.lua:12")["after_change"]["tx"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.ok(&["skip", "Foo", "--back", "--tx", &tx, "-t", "retail"]);
+    let again = nil("core.lua", 12, 7, later()).counter(2);
+    save(&s, &BugDb::new(Writer::Modern, 7).entry(again));
+    let returned = write_fixture(dir, "errors-returned", &errors(&s), 0);
+    let commands = &first(&returned, "core.lua:12")["after_change"]["commands"];
+    assert_eq!(
+        (&commands[0]["action"], commands[1].is_null()),
+        (&json!("unskip"), true),
+        "{returned}"
+    );
 
     // Read whole once first: on a file's first read, what a degraded read meets is a
     // baseline, not unknown.

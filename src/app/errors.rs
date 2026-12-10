@@ -792,6 +792,14 @@ fn link_lines(e: &ErrorInfo, link: &AfterChange, began: String) -> Vec<String> {
             });
         }
     }
+    // Gone back from, and the error came back all the same (RG-42, design 5.8).
+    if let Some(x) = link.changed.first().filter(|_| offers_again(link)) {
+        lines.push(format!(
+            "also observed after returning to {}: {} may not be the cause",
+            x.from_version.as_deref().unwrap_or("the release before"),
+            x.to_version.as_deref().unwrap_or("that release")
+        ));
+    }
     match link.state {
         LinkState::Current => {}
         LinkState::DatabaseReplaced => lines.push(format!(
@@ -804,6 +812,11 @@ fn link_lines(e: &ErrorInfo, link: &AfterChange, began: String) -> Vec<String> {
         )),
     }
     lines
+}
+
+/// Whether a link's command offers its release again: going back from it did not help.
+fn offers_again(link: &AfterChange) -> bool {
+    link.commands.iter().any(|c| c.action() == Action::Unskip)
 }
 
 /// What a link's change did, and how it connects to the error when not by its own addon.
@@ -1160,11 +1173,12 @@ impl Outcome for ErrorsOutcome {
         if !updates.is_empty() {
             writeln!(w, "Update them: {}", updates.join(" · "))?;
         }
-        // The strongest link's way back on each client (design 5.1), with what it does.
+        // The strongest link's way back on each client (design 5.1), and each release gone
+        // back from in vain (5.8), with what it does.
         for c in self
             .commands
             .iter()
-            .filter(|c| matches!(c.action(), Action::Rollback | Action::Undo))
+            .filter(|c| matches!(c.action(), Action::Rollback | Action::Undo | Action::Unskip))
         {
             let link = self
                 .data
@@ -1179,6 +1193,10 @@ impl Outcome for ErrorsOutcome {
                     "go back to {}, and pass over {}",
                     x.from_version.as_deref().unwrap_or("the release before"),
                     x.to_version.as_deref().unwrap_or("this one")
+                ),
+                (Action::Unskip, Some(x)) => format!(
+                    "offer {} again",
+                    x.to_version.as_deref().unwrap_or("that release")
                 ),
                 _ if l.undo_also.is_empty() => {
                     format!("undo that {}", super::history::kind_name(l.kind))
@@ -1873,11 +1891,15 @@ impl View<'_> {
         // The ways back of the client's strongest link come first (design 7.4.1): the
         // higher grade, then the newer change. Each link keeps its own; only this one is
         // copied here, so eight broken addons do not print eight rollbacks.
-        let strongest = addons
-            .iter()
-            .flat_map(|a| &a.errors)
-            .filter_map(|e| e.after_change.as_ref())
-            .filter(|l| !l.commands.is_empty())
+        let links = || {
+            addons
+                .iter()
+                .flat_map(|a| &a.errors)
+                .filter_map(|e| e.after_change.as_ref())
+                .filter(|l| !l.commands.is_empty())
+        };
+        let strongest = links()
+            .filter(|l| !offers_again(l))
             .max_by_key(|l| (grade(l.confidence), l.at));
         let mut updated_by_link: Option<&str> = None;
         if let Some(link) = strongest {
@@ -1885,6 +1907,16 @@ impl View<'_> {
                 if c.action() == Action::Update {
                     updated_by_link = link.changed.first().map(|c| c.addon.as_str());
                 }
+                self.commands.push(c.clone());
+            }
+        }
+        // A release gone back from in vain is no way back, so it never stands in for one:
+        // each is offered again after it, once.
+        for c in links()
+            .filter(|l| offers_again(l))
+            .flat_map(|l| &l.commands)
+        {
+            if !self.commands.contains(c) {
                 self.commands.push(c.clone());
             }
         }
@@ -2166,7 +2198,14 @@ impl View<'_> {
                     let mut link = link_of(e.shown);
                     // Each qualifying link carries its own ways back (design 7.4.1).
                     if let Some(after) = link.0.as_mut() {
-                        remedies.fill(after, e.new, newest_of);
+                        remedies.fill(after, e.new, newest_of, &|| {
+                            known.recurrence(
+                                &db_key(&db.path),
+                                &e.shown.fingerprint,
+                                observation,
+                                e.shown.database,
+                            )
+                        });
                     }
                     // r152 keeps its frames in the message, after the first line; a
                     // warning embeds them after `Stack:`, as attribution reads them.

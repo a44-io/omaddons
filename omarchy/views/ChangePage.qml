@@ -8,7 +8,8 @@ import "../Model.js" as Model
 
 // A change's page (1n2p.30, design doc §2.4), pushed from History by Enter: what the
 // change did, then when and by whom, and why when someone said; each client's addons, one
-// line each (Model.historyPage); and its undo: all of it, and with several clients each
+// line each (Model.historyPage); the Lua errors that began after it (RG-64); and its undo:
+// all of it, and with several clients each
 // client's alone, previewed in the plan sheet first. A change undo never reverts, or one
 // already undone, says why instead, except a backup's and an export's, which changed
 // nothing to undo (omad-8c50i.64). Every line that opens something is a link that says
@@ -296,6 +297,43 @@ Item {
 
           Component.onCompleted: if (line.item) root.lineItems[line.modelData.index] = itemSurface
           Component.onDestruction: if (line.item && root.lineItems[line.modelData.index] === itemSurface) delete root.lineItems[line.modelData.index]
+        }
+      }
+    }
+
+    // The Lua errors that began after it (RG-64), a line per addon with its grade. Words
+    // alone: the way back is on the error's page, beside the evidence.
+    Column {
+      objectName: "linked"
+      visible: !!root.page && root.page.linked.length > 0
+      width: parent.width
+      spacing: Style.spacing.xs
+
+      PlainLabel {
+        objectName: "linkedHeading"
+        width: parent.width
+        wrapMode: Text.WordWrap
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+        text: Model.copy("history.linked.heading")
+      }
+
+      Repeater {
+        model: root.page ? root.page.linked : []
+
+        PlainLabel {
+          required property string modelData
+          required property int index
+          objectName: "linkedLine_" + index
+          x: Style.spacing.lg
+          width: column.width - x
+          wrapMode: Text.WordWrap
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          text: modelData
         }
       }
     }

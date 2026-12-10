@@ -9,8 +9,8 @@ import "../Model.js" as Model
 // The History view (1n2p.30, design doc §2.3): every change omaddons recorded, newest
 // first and under its day, from `history -v` (Model.historyRows). Each row is one run
 // (the transactions of one command): what it did in words ("Updated 3 addons"), its
-// clients as chips under All (§2.2: History interleaves them), the addons it changed,
-// and when, by whom and why. Ctrl+Z undoes the cursored change (`undo --run`, previewed
+// clients as chips under All (§2.2: History interleaves them), the addons it changed, the
+// addons whose Lua errors began after it (RG-64), and when, by whom and why. Ctrl+Z undoes the cursored change (`undo --run`, previewed
 // in the plan sheet first; a change already undone says so, the undo of an undo is a
 // Redo); Enter opens its page (ChangePage), with each client's addons and an undo per
 // client. `/` filters by what it did, the addons, the clients, who or why. The keys are
@@ -228,6 +228,7 @@ Item {
           title: entry.modelData.title
           chips: entry.modelData.chips
           detail: entry.modelData.detail
+          note: entry.modelData.note
           meta: entry.modelData.meta
           band: entry.modelData.band
           actions: entry.modelData.actions

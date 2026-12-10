@@ -414,6 +414,52 @@ TestCase {
     compare(launched("undo").length, 0, launchLog())
   }
 
+  // RG-64: the update a Lua error began after says so on its row, whole at 540 and at 400
+  // px (where the detail line drops), and on its page, as words alone.
+  function test_a_change_that_errors_followed_says_so() {
+    keyClick("7")
+    var scene = answers()
+    scene.history = the("history-linked")
+    settle(scene)
+    tryVerify(function() { return frame.currentView && frame.currentView.rowCount === 2 }, 2000, "the linked scene's two changes")
+    var history = frame.currentView
+    var widths = [540, 400]
+    for (var i = 0; i < widths.length; i++) {
+      frame.width = widths[i]
+      verify(waitForPolish(testCase.Window.window))
+      var at = "at " + widths[i]
+      var row = findChild(history.rowItem(0), "changeRow")
+      var note = findChild(row, "note")
+      compare([note.visible, note.text], [true, "Lua errors began after this: Foo (likely)"], at)
+      verify(!note.truncated, at + ": whole")
+      var left = note.mapToItem(row, 0, 0)
+      verify(left.x >= 0 && left.x + note.width <= row.width + 0.5, at + ": inside its row")
+      verify(left.y + note.height <= row.height + 0.5, at + ": the row is tall enough for it")
+      compare(note.height, note.implicitHeight, at)
+      verify(row.Accessible.name.indexOf(", Lua errors began after this: Foo (likely)") !== -1, row.Accessible.name)
+      verify(!findChild(findChild(history.rowItem(1), "changeRow"), "note").visible, at + ": the install has none")
+    }
+    history.select(0)
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return !!frame.current && frame.current !== history })
+    for (i = 0; i < widths.length; i++) {
+      frame.width = widths[i]
+      verify(waitForPolish(testCase.Window.window))
+      var section = findChild(frame.current, "linked")
+      compare([section.visible, findChild(section, "linkedHeading").text, findChild(section, "linkedLine_0").text],
+        [true, "Lua errors that began after this", "Foo: 1 error (likely)"])
+      verify(!findChild(section, "linkedHeading").truncated && !findChild(section, "linkedLine_0").truncated)
+    }
+    // Words alone: its one cursorable line is the addon's, and its one button the undo.
+    compare([frame.current.rowCount, frame.current.page.undos.length], [1, 1])
+    keyClick("h")
+    tryCompare(frame.pages, "length", 0)
+    history.select(1)
+    keyClick(Qt.Key_Return)
+    tryVerify(function() { return !!frame.current && frame.current !== history })
+    verify(!findChild(frame.current, "linked").visible, "the install's page has no such section")
+  }
+
   // Enter: the change's page, each client's addons; its buttons undo all of it or one
   // client's part; an addon line opens that addon's page; back returns to the row.
   function test_enter_opens_the_change_page() {

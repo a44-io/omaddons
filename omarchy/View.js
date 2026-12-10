@@ -131,12 +131,66 @@ function reduceHistory(env) {
           "from": strOrNull(item.from_version), "to": strOrNull(item.to_version),
           "skipsMarked": skipVersions(item.skips_marked), "skipsCleared": skipVersions(item.skips_cleared) }
       }),
+      "linked": historyLinked(l.linked_errors),
       "backup": l.backup && typeof l.backup === "object" ? { "id": str(l.backup.id), "kind": str(l.backup.kind) } : null
     })
   }
   var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && typeof w === "object" ? str(w.code) : "" }) : []
   return { "failed": false, "entries": entries, "truncated": env.data.truncated === true,
     "skipped": codes.indexOf("history_lines_skipped") !== -1 }
+}
+
+// The addons whose Lua errors began after a change and are linked to it (RG-64): a line's
+// `linked_errors` as `{addon, errors, confidence}` each; null where the line has none to
+// read. An order in time, never a cause.
+function historyLinked(list) {
+  if (!Array.isArray(list)) return null
+  return list.filter(function(l) { return l && typeof l === "object" && str(l.addon) !== "" }).map(function(l) {
+    return { "addon": str(l.addon), "errors": num(l.errors), "confidence": str(l.confidence) }
+  })
+}
+
+// Several lines' links as one list: each addon once, its errors added up and its highest
+// confidence, the most confident first, then by name.
+function historyLinks(lines) {
+  var byAddon = {}
+  var out = []
+  lines.forEach(function(line) {
+    (line.linked || []).forEach(function(l) {
+      var key = "addon:" + l.addon
+      if (!byAddon.hasOwnProperty(key)) {
+        byAddon[key] = { "addon": l.addon, "errors": 0, "confidence": l.confidence }
+        out.push(byAddon[key])
+      }
+      byAddon[key].errors += l.errors
+      if (confidenceRank(l.confidence) > confidenceRank(byAddon[key].confidence)) byAddon[key].confidence = l.confidence
+    })
+  })
+  return out.sort(function(a, b) {
+    return confidenceRank(b.confidence) - confidenceRank(a.confidence) || (a.addon < b.addon ? -1 : a.addon > b.addon ? 1 : 0)
+  })
+}
+
+var CONFIDENCE_RANK = { "high": 3, "medium": 2, "low": 1 }
+function confidenceRank(confidence) {
+  return CONFIDENCE_RANK.hasOwnProperty(confidence) ? CONFIDENCE_RANK[confidence] : 0
+}
+
+// A link's grade, as `errors` prints it ("likely"); one this build doesn't know, as it is.
+function confidenceWord(confidence) {
+  var id = "errors.confidence." + confidence
+  return COPY.hasOwnProperty(id) ? copy(id) : confidence
+}
+
+// A change's links on its History row, two addons and how many more: "Lua errors began
+// after this: DBM (likely)"; "" with none.
+function historyLinkText(links) {
+  if (!links.length) return ""
+  var shown = links.slice(0, 2).map(function(l) {
+    return copy("history.linked.addon", { "addon": l.addon, "confidence": confidenceWord(l.confidence) })
+  })
+  if (links.length > 2) shown.push(copy("history.item.more", { "n": links.length - 2 }))
+  return copy("history.linked.row", { "addons": shown.join(", ") })
 }
 
 // How many of a line's ops on `addon` moved a folder (added, replaced or removed it), as
@@ -423,7 +477,8 @@ function historyActor(actor) {
 
 // History's runs, newest first: the transactions of one command run together (a line
 // from before runs, alone). Each is `{key, run, tx, kind, at, actor, reason, plan,
-// targets, clients, items, title, what, state, why, whyOnPage}`: `state` is `undoable`,
+// targets, clients, items, title, what, state, why, whyOnPage, linked}`: `linked` is the
+// addons whose Lua errors began after it (historyLinks), and `state` is `undoable`,
 // `redo` (an undo that stands, whose undo makes the change it undid again; a redo's own
 // undo undoes that change again, so a redo is `undoable`, omad-8c50i.66), `undone`
 // (nothing of it stands), `fixed` (a backup or a settings change, which undo never
@@ -478,7 +533,7 @@ function historyRuns(history, statusTargets) {
       "key": key, "run": main.run, "tx": main.tx, "kind": main.kind, "at": main.at, "actor": main.actor,
       "reason": main.reason, "plan": main.plan, "targets": targets, "clients": clients, "items": items,
       "title": historyTitle(main.kind, items, undid), "what": undid ? undid.what : undoWhat(main.kind, items),
-      "state": state, "why": why, "whyOnPage": why !== "" && whyOnPage,
+      "state": state, "why": why, "whyOnPage": why !== "" && whyOnPage, "linked": historyLinks(lines),
       "restoredFrom": main.kind === "restore" ? str(main.restoredFrom) : ""
     }
   })
@@ -564,7 +619,7 @@ function historyRows(history, filter, statusTargets, view) {
   for (var i = 0; i < runs.length; i++) {
     var r = runs[i]
     var actor = historyActor(r.actor)
-    var addons = r.items.map(function(item) { return str(item.addon) })
+    var addons = r.items.map(function(item) { return str(item.addon) }).concat(r.linked.map(function(l) { return l.addon }))
     if (query !== "" && !filterMatches(query, [r.title, actor, str(r.reason)].concat(r.clients, addons))) continue
     var chips = filter ? [] : r.clients.map(function(c) { return { "text": c, "urgent": false } })
     if (r.state === "undone") chips.push({ "text": copy("history.chip.undone"), "urgent": false })
@@ -585,6 +640,7 @@ function historyRows(history, filter, statusTargets, view) {
     for (var k in r) if (r.hasOwnProperty(k)) row[k] = r[k]
     row.chips = chips
     row.detail = shown.join(" · ")
+    row.note = historyLinkText(r.linked)
     row.meta = meta.filter(function(m) { return m !== "" }).join(" · ")
     row.band = ""
     row.actorWords = actor
@@ -614,7 +670,8 @@ function historyCount(history, filter, statusTargets, query, nowMs) {
 // the run's `whyOnPage`; `undoWhy`, what Ctrl+Z says). An undo's lines say what it did to
 // each addon, in the past tense (omad-8c50i.66). A restore's page links the backup it came
 // from (`backup`), and a backup's each backup it made (`made`, `{id, target, client,
-// text}` in its clients' order, omad-8c50i.64). Null when `key` names no run read.
+// text}` in its clients' order, omad-8c50i.64). `linked`: the Lua errors that began after
+// it, a line per addon (RG-64). Null when `key` names no run read.
 function historyPage(history, key, statusTargets, nowMs) {
   var runs = historyRuns(history, statusTargets)
   var run = null
@@ -657,6 +714,16 @@ function historyPage(history, key, statusTargets, nowMs) {
       lines.push(line)
     })
   })
+  // The errors that began after it, each client's addons, the client named with several.
+  var linked = []
+  run.targets.forEach(function(id, at) {
+    historyLinks(entries.filter(function(e) {
+      return (run.run ? e.run === run.run : e.tx === run.tx) && e.targets.some(function(t) { return t.id === id })
+    })).forEach(function(l) {
+      linked.push(copy(run.targets.length > 1 ? "history.linked.line_on" : "history.linked.line",
+        { "n": l.errors, "addon": l.addon, "client": run.clients[at], "confidence": confidenceWord(l.confidence) }))
+    })
+  })
   var undos = []
   var whole = historyUndo(run, "")
   if (whole) {
@@ -694,7 +761,7 @@ function historyPage(history, key, statusTargets, nowMs) {
       m.open = withKey(copy("history.page.backup.open"), "enter", "page")
     })
   }
-  return { "key": run.key, "run": run, "title": run.title, "meta": meta, "notes": notes, "lines": lines, "items": items,
+  return { "key": run.key, "run": run, "title": run.title, "meta": meta, "notes": notes, "lines": lines, "items": items, "linked": linked,
     "undos": undos, "why": run.whyOnPage ? run.why : "", "undoWhy": run.why, "state": run.state, "backup": backup, "made": made }
 }
 
@@ -2477,7 +2544,12 @@ function changeSection(link, nowMs) {
   else if (typeof link.cleanSessions === "number" && link.cleanSessions > 0) facts.push(copy("errors.change.clean", { "n": link.cleanSessions }))
   if (link.clientUpdate) facts.push(copy("errors.change.game_updated", { "from": link.clientUpdate.from, "to": link.clientUpdate.to }))
   facts = facts.concat(link.unknownWords.map(function(id) { return copy(id) }))
-  var strong = link.current && (link.confidence === "high" || link.confidence === "medium")
+  // Gone back from, and the error came back all the same (RG-42): the binary says so by
+  // the one command it gives, which offers the release again.
+  var first = link.changed.length ? link.changed[0] : null
+  var slots = { "from": first && first.fromVersion || "?", "to": first && first.toVersion || "?" }
+  if (link.commands.some(function(c) { return c.action === "unskip" })) facts.push(copy("errors.change.returned", slots))
+  var strong =link.current && (link.confidence === "high" || link.confidence === "medium")
   return {
     "heading": copy("errors.change.heading"),
     "when": copy("errors.change.when", { "kind": link.kind, "when": link.at ? (sinceText(link.at, nowMs) || dateText(link.at)) : "" }),
@@ -2488,7 +2560,7 @@ function changeSection(link, nowMs) {
     "facts": facts,
     "state": link.stateWords ? copy(link.stateWords, { "date": link.judgedAt ? dateText(link.judgedAt) : "" }) : "",
     "buttons": strong ? link.commands.filter(function(c) { return !!c.run && c.run.runnable }).map(function(c) {
-      return { "action": c.action, "label": copy("errors.change.action." + c.action), "run": c.run }
+      return { "action": c.action, "label": copy("errors.change.action." + c.action, slots), "run": c.run }
     }) : []
   }
 }

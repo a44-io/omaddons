@@ -55,6 +55,7 @@ use crate::app::errors::{
     AfterChange, ChangedNow, FirstSeenBasis, FirstSeenInfo, FirstSeenReason, JudgmentInfo,
     JudgmentStanding, LinkState,
 };
+use crate::app::errors_remedy::Recurrence;
 use crate::app::history::LinkedErrors;
 use crate::app::history_items::{Reader, transitions_of};
 use crate::errors::ack::db_key;
@@ -1154,6 +1155,36 @@ impl<'a> ClientLedger<'a> {
             _ => None,
         };
         (link, Some(judgment))
+    }
+
+    /// What bears on whether going back helped (RG-42, design 7.4.2), for the local error
+    /// `fingerprint` in `database`, the one at `index` in `observation`: the marks of the
+    /// changes made in the generation its appearance is of, and the newest session one of
+    /// that appearance's errors is in now. `None` for an error no appearance holds, or
+    /// that no session is known of.
+    pub fn recurrence(
+        &self,
+        database: &str,
+        fingerprint: &str,
+        observation: &Observation,
+        index: usize,
+    ) -> Option<Recurrence<'a>> {
+        let cluster = self.member(database, fingerprint)?;
+        let session = observation
+            .local()
+            .filter(|e| e.database == index)
+            .filter(|e| cluster.fingerprints.contains(&e.fingerprint))
+            .filter_map(|e| e.entry.session)
+            .max()?;
+        let marks = self
+            .ledger?
+            .databases
+            .get(database)?
+            .marks
+            .iter()
+            .filter(|m| m.generation == cluster.appearance.generation)
+            .collect();
+        Some(Recurrence { marks, session })
     }
 
     /// A stored suspect, with what is true now: whether the link still stands, and

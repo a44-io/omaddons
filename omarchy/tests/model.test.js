@@ -4449,6 +4449,24 @@ describe("the way back from an error", () => {
     expect(M.errorPageAction(lowPage)).toBe(null)
   })
 
+  // RG-42: gone back from v2, and the error came back in a session that loaded v1 from its
+  // start. The page says so beside the grade, and its one button offers v2 again.
+  test("an error that came back after going back says so, and offers the release again", () => {
+    const page = (env) => M.errorPage(M.errorRows(M.errorSections(M.reduceErrors(env), [], "", NOW)).find((r) => r.addon === "Foo"), NOW)
+    const change = (env) => page(env).errors.find((e) => e.location.endsWith("core.lua:12")).change
+    const returned = change(fixture("errors-returned"))
+    expect([returned.lines, returned.word, returned.facts]).toEqual([["Foo v1 → v2"], "likely",
+      ["Also seen after going back to v1, so v2 may not be the cause"]])
+    expect(returned.buttons.map((b) => [b.action, b.label])).toEqual([["unskip", "Offer v2 again"]])
+    const run = M.errorPageAction(page(fixture("errors-returned"))).run
+    expect([run.runnable, run.destructive, run.argv.slice(0, 3), run.argv.slice(4)]).toEqual([true, false,
+      ["omaddons", "unskip", "--tx"], ["-t", "retail"]])
+    // Its click previews first, as every change that stores a plan does.
+    expect(M.storesPlan("unskip")).toBe(true)
+    // A link with another way back says nothing of the kind.
+    expect(change(fixture("errors-link")).facts).toEqual([])
+  })
+
   test("the classifier admits skip as a destructive, plan-storing path: a rollback previews", () => {
     const argv = ["omaddons", "skip", "Foo", "--back", "--tx", "01M8Q2VA00000000000000000A", "-t", "retail"]
     const verdict = M.classifyCliArgv(argv)
@@ -9037,6 +9055,64 @@ describe("History", () => {
       ["nothing", "zzz", []],
     ], (query) => M.historyRows(history(), "", [], { query, nowMs: soon() }).map((r) => r.title))
     expect(M.historyCount(history(), "", [], "elvui", soon())).toMatchObject({ shown: 1, total: 13, text: "1 of 13", none: false })
+  })
+
+  // RG-64: the change that Lua errors followed is marked, on its row and on its page, each
+  // addon with its grade as a printed word; nothing is offered there for it.
+  test("a change that errors followed: what the line says of it", () => {
+    const entry = (change) => {
+      const env = structuredClone(fixture("history-linked"))
+      change(env.data.entries[0])
+      return M.reduceHistory(env).entries[0].linked
+    }
+    const foo = { addon: "Foo", errors: 1, confidence: "high" }
+    table([
+      ["as_the_binary_wrote_it", () => {}, [foo]],
+      ["no_field", (l) => { delete l.linked_errors }, null],
+      ["not_a_list", (l) => { l.linked_errors = "Foo" }, null],
+      ["none", (l) => { l.linked_errors = [] }, []],
+      ["ones_that_name_no_addon", (l) => { l.linked_errors = [null, "Foo", {}, { addon: "" }, foo] }, [foo]],
+      ["a_count_and_a_grade_that_are_not", (l) => { l.linked_errors = [{ addon: "Foo", errors: "2", confidence: 3 }] },
+        [{ addon: "Foo", errors: 0, confidence: "" }]],
+    ], entry)
+    // The install before it: the binary looked, and nothing followed.
+    expect(M.reduceHistory(fixture("history-linked")).entries.map((e) => [e.kind, e.linked])).toEqual([["update", [foo]], ["install", []]])
+  })
+
+  test("a change that errors followed: its row and its page", () => {
+    const real = M.reduceHistory(fixture("history-linked"))
+    const now = Date.parse(fixture("history-linked").data.entries[0].at) + 30 * 60000
+    const rows = M.historyRows(real, "", [], { nowMs: now })
+    expect(rows.map((r) => [r.title, r.note])).toEqual([["Updated Foo", "Lua errors began after this: Foo (likely)"], ["Installed Foo", ""]])
+    expect(rows[0].actions.map((a) => a.name)).toEqual(["undo"])
+    const page = (key) => M.historyPage(real, key, [], now)
+    expect([page(rows[0].key).linked, page(rows[0].key).items.length, page(rows[0].key).undos.length]).toEqual([["Foo: 1 error (likely)"], 1, 1])
+    expect(page(rows[1].key).linked).toEqual([])
+    // An older line says nothing, and neither does its row.
+    expect(M.historyRows(history(), "", [], { nowMs: soon() }).every((r) => r.note === "")).toBe(true)
+
+    // One update of two clients: each addon once on the row, its highest grade, the
+    // likely first, two named; on the page each client's own, the client named.
+    const targets = [{ id: "retail", displayName: "Retail" }, { id: "era", displayName: "Classic Era" }]
+    const links = { era: [["Bar", 1, "medium"], ["Aux", 3, "medium"]], retail: [["Bar", 2, "high"], ["Zed", 1, "high"]] }
+    const env = structuredClone(fixture("history"))
+    for (const line of env.data.entries.filter((e) => e.kind === "update")) {
+      line.linked_errors = links[line.target.id].map(([addon, errors, confidence]) => ({ addon, errors, confidence }))
+    }
+    const both = M.reduceHistory(env)
+    const run = M.historyRuns(both, targets).find((r) => r.kind === "update")
+    expect(run.linked).toEqual([{ addon: "Bar", errors: 3, confidence: "high" }, { addon: "Zed", errors: 1, confidence: "high" },
+      { addon: "Aux", errors: 3, confidence: "medium" }])
+    expect(M.historyRows(both, "", targets, { nowMs: soon() }).find((r) => r.kind === "update").note)
+      .toBe("Lua errors began after this: Bar (likely), Zed (likely), 1 more")
+    expect(M.historyPage(both, run.key, targets, soon()).linked).toEqual([
+      "Aux on Classic Era: 3 errors (possible)", "Bar on Classic Era: 1 error (possible)",
+      "Bar on Retail: 2 errors (likely)", "Zed on Retail: 1 error (likely)"])
+    // The filter finds it by an addon its row names.
+    expect(M.historyRows(both, "", targets, { query: "zed", nowMs: soon() }).map((r) => r.title)).toEqual(["Updated 2 addons"])
+    // A grade this build has no word for shows as it is.
+    expect(M.historyLinks([{ linked: [{ addon: "Foo", errors: 1, confidence: "certain" }] }, { linked: null }]))
+      .toEqual([{ addon: "Foo", errors: 1, confidence: "certain" }])
   })
 
   test("undo names the run, whole or on one client, and previews first", () => {

@@ -900,6 +900,13 @@ var COPY = {
   "history.change.undid.as_was": "Put {addon} back as it was",
   "history.change.whole.settings_restored": "Restored every setting",
   "history.change.whole.reverted": "Put every setting back as it was",
+  // The Lua errors linked to a change (RG-64): what came after it, never what it caused.
+  // The grade is the `errors.confidence.` words.
+  "history.linked.row": "Lua errors began after this: {addons}",
+  "history.linked.addon": "{addon} ({confidence})",
+  "history.linked.heading": "Lua errors that began after this",
+  "history.linked.line": { "one": "{addon}: 1 error ({confidence})", "other": "{addon}: {n} errors ({confidence})" },
+  "history.linked.line_on": { "one": "{addon} on {client}: 1 error ({confidence})", "other": "{addon} on {client}: {n} errors ({confidence})" },
   "history.reason": "“{reason}”",
   "history.filter": "Filter by addon, client, who or why",
   "history.chip.undone": "undone",
@@ -1187,6 +1194,10 @@ var COPY = {
   "errors.change.action.rollback": "Go back",
   "errors.change.action.undo": "Undo that change",
   "errors.change.action.update": "Update",
+  // Gone back from, and the error came back (RG-42): it weakens the link, and clears no
+  // release.
+  "errors.change.returned": "Also seen after going back to {from}, so {to} may not be the cause",
+  "errors.change.action.unskip": "Offer {to} again",
   "errors.capture.unknown": "Lua errors aren't recorded on {client}, and no BugGrabber build for it is known.",
   "errors.capture.install": "Install BugGrabber",
   "errors.none": "No Lua errors",
