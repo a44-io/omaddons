@@ -1,6 +1,7 @@
 //! `omaddons list [-t T] [--unmanaged] [--protected] [--deep]`: the managed addons of
 //! each target and counts of every folder class; on request the unmanaged (plus shared,
-//! linked and invalid) and protected folders. With `-v` (stat-first) or `--deep` (every file
+//! linked and invalid) and protected folders, and the addons the unmanaged ones make,
+//! grouped as `status` groups them. With `-v` (stat-first) or `--deep` (every file
 //! re-hashed), each addon's drift; with `-v`, whose settings each client's backups hold
 //! and whose it has now. Read-only on addons and records: no lock, no network; with `-v`,
 //! it may write the backup settings cache (a derived file), never ringing the doorbell.
@@ -14,8 +15,9 @@ use serde::Serialize;
 
 use super::backup::FoldersFrom;
 use super::drift::DriftSummary;
+use super::info::toc_text;
 use super::remembered::Remembered;
-use super::status::left_alone;
+use super::status::{UnmanagedGroup, unmanaged_groups};
 use super::world::World;
 use crate::backup::settings::{Held, Owners, sv_file_name};
 use crate::backup::{self, AddonsFile};
@@ -88,6 +90,10 @@ pub struct ListTarget {
     /// With `--unmanaged`: unmanaged, shared, linked and invalid folders by key; else
     /// `null`.
     pub unmanaged: Option<Vec<FolderInfo>>,
+    /// With `--unmanaged`: the addons its `unmanaged` folders make, grouped offline as
+    /// `status` counts `adoptable_addons`, sorted by name ignoring case; a managed
+    /// addon's leftover folders make none. Else `null`.
+    pub unmanaged_addons: Option<Vec<UnmanagedAddon>>,
     /// With `--protected`; else `null`.
     pub protected: Option<Vec<ProtectedFolder>>,
     /// With `-v`: how many restorable backups the client has; `null` when its backups
@@ -232,6 +238,49 @@ pub struct ListCounts {
     pub ignored: u32,
 }
 
+/// An addon a take-over would make of unmanaged folders, as far as is known offline
+/// (omad-take-over-follow-ups-hh9z7.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UnmanagedAddon {
+    /// The catalog's name for it, else its primary folder's TOC title without colour
+    /// codes, else that folder's name.
+    pub name: String,
+    /// Its folders, the primary one first: `adopt` and `ignore` take any of them.
+    pub folders: Vec<String>,
+    /// What `adopt --apply` would adopt it as; `null` when nothing identifies it offline.
+    #[serde(rename = "ref")]
+    pub r#ref: Option<Ref>,
+    /// Whether `adopt --apply` would adopt it, as far as is known offline: those that are
+    /// and are not `ignored` are the client's `adoptable_addons` in `status`.
+    pub identified: bool,
+    /// The player leaves it alone (`omaddons ignore`), so a take-over never offers it.
+    pub ignored: bool,
+}
+
+impl UnmanagedAddon {
+    fn of(
+        group: &UnmanagedGroup,
+        inv: &Inventory,
+        catalog: &FolderRefs,
+        ignored: &BTreeSet<String>,
+    ) -> Self {
+        let named = group.r#ref.as_ref().and_then(|r| catalog.name_of(r));
+        let folders = group.primary_first(named.as_deref());
+        let primary = folders.first().cloned().unwrap_or_default();
+        let title = || {
+            let toc = inv.folders.iter().find(|e| e.name == primary)?.toc.as_ref();
+            toc_text(toc?.title.as_deref())
+        };
+        Self {
+            name: named.or_else(title).unwrap_or(primary),
+            folders,
+            r#ref: group.r#ref.clone(),
+            identified: group.r#ref.is_some(),
+            ignored: group.left_alone(ignored),
+        }
+    }
+}
+
 /// A folder and what its TOC says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct FolderInfo {
@@ -330,7 +379,7 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
     let mut targets = Vec::new();
     // `-v` alone reads and writes the backup settings cache, as `backup list -v` does.
     let mut held = verbose.then(|| Held::load(&world.paths));
-    // The catalog's folder index, once a client leaves an addon alone.
+    // The catalog's folder index, once a client's unmanaged folders are grouped.
     let mut folder_refs: Option<FolderRefs> = None;
     for d in world.select_many(ctx)? {
         let record = match d.target.key {
@@ -364,15 +413,27 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
                 .map(|r| &r.status);
             latest_of(status, &a.r#ref, &clock)
         };
-        // The folders left alone, grouped as `status` groups them; nothing read while the
-        // client's list names none.
+        // The unmanaged folders in the addons they make, as `status` groups them, and the
+        // folders of those left alone; nothing read while neither is asked for.
         let ignored = world.config.ignored(&d.target.id, d.target.key.as_ref());
-        let alone = if ignored.is_empty() {
-            BTreeSet::new()
-        } else {
+        let mut alone = BTreeSet::new();
+        let mut unmanaged_addons = args.unmanaged.then(Vec::new);
+        if inv.counts.unmanaged > 0 && (args.unmanaged || !ignored.is_empty()) {
             let refs = folder_refs.get_or_insert_with(|| FolderRefs::load(&world.paths).0);
-            left_alone(&inv, &d.target, record.as_ref(), refs, &ignored)
-        };
+            for group in unmanaged_groups(&inv, &d.target, record.as_ref(), refs) {
+                if let Some(addons) = unmanaged_addons.as_mut()
+                    && !group.leftover
+                {
+                    addons.push(UnmanagedAddon::of(&group, &inv, refs, &ignored));
+                }
+                if group.left_alone(&ignored) {
+                    alone.extend(group.folders.into_keys());
+                }
+            }
+        }
+        if let Some(addons) = unmanaged_addons.as_mut() {
+            addons.sort_by_cached_key(|a| (a.name.to_lowercase(), a.folders.clone()));
+        }
         let mut listed = list_target(
             d,
             record
@@ -386,6 +447,7 @@ pub fn run(ctx: &Context, args: ListArgs) -> Result<ListOutcome> {
             verbose,
             &world.table,
         );
+        listed.unmanaged_addons = unmanaged_addons;
         if unreadable {
             // No folder was looked for, so none is known to be missing.
             listed.addons_unreadable = true;
@@ -520,6 +582,7 @@ fn list_target(
             })
             .collect()
         }),
+        unmanaged_addons: None,
         protected: args.protected.then(|| {
             of(&[FolderClass::Protected])
                 .map(|e| ProtectedFolder {

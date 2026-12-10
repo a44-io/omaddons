@@ -44,15 +44,18 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// `OUT_DIR/catalog_folders.rs`: each folder the built-in catalog's entries name, by its
 /// ASCII case-folded key (as `FolderName` compares), sorted, with the refs of the entries
-/// naming it in entry order (omad-7mw6). `status` counts adoptable folders from it, so a
-/// run with no `catalog.d` file parses no catalog TOML; `src/resolve/catalog.rs` holds it
-/// equal to the parsed catalog in a unit test. The build id covers `catalog/` already.
+/// naming it in entry order (omad-7mw6); and each entry's ref with its name, in entry
+/// order (omad-take-over-follow-ups-hh9z7.3). `status` counts adoptable folders from
+/// them, and `list --unmanaged` names what a take-over would make, so a run with no
+/// `catalog.d` file parses no catalog TOML; `src/resolve/catalog.rs` holds both equal to
+/// the parsed catalog in unit tests. The build id covers `catalog/` already.
 fn catalog_folders() -> Result<(), Box<dyn Error>> {
     const CATALOG: &str = "catalog/catalog.toml";
     println!("cargo::rerun-if-changed={CATALOG}");
     let table: toml::Table = fs::read_to_string(CATALOG)?.parse()?;
     let mut index: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
+    let mut names: Vec<(String, String)> = Vec::new();
     let entries = table
         .get("addon")
         .and_then(toml::Value::as_array)
@@ -62,6 +65,11 @@ fn catalog_folders() -> Result<(), Box<dyn Error>> {
             .get("ref")
             .and_then(toml::Value::as_str)
             .ok_or("a catalog entry without a ref")?;
+        let name = entry
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .ok_or("a catalog entry without a name")?;
+        names.push((r#ref.to_owned(), name.to_owned()));
         let folders = entry.get("folders").and_then(toml::Value::as_array);
         for folder in folders.into_iter().flatten() {
             let folder = folder
@@ -80,6 +88,15 @@ fn catalog_folders() -> Result<(), Box<dyn Error>> {
     );
     for (folder, refs) in &index {
         out.push_str(&format!("    ({folder:?}, &{refs:?}),\n"));
+    }
+    out.push_str(
+        "];\n\n\
+         /// Each built-in catalog entry's ref, as written, with its name, in entry order\n\
+         /// (`build.rs`, from `catalog/catalog.toml`).\n\
+         pub static BUILTIN_NAMES: &[(&str, &str)] = &[\n",
+    );
+    for (source, name) in &names {
+        out.push_str(&format!("    ({source:?}, {name:?}),\n"));
     }
     out.push_str("];\n");
     fs::write(

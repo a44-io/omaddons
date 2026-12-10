@@ -190,6 +190,19 @@ fn ignore_records_the_whole_addon_and_status_stops_offering_it() {
     );
     let human = home.exec(&["status".to_owned()]);
     assert!(human.stdout.contains("· 2 ignored"), "{}", human.context());
+    // `list` says the same of the two addons, named as the player's own catalog names them.
+    let listed = home.run(&["list", "--unmanaged", "-t", "retail"]).expect(0);
+    let addons: Vec<Value> = listed["data"]["targets"][0]["unmanaged_addons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| json!([a["name"], a["identified"], a["ignored"]]))
+        .collect();
+    assert_eq!(
+        addons,
+        [json!(["Bar", true, false]), json!(["Dbm", true, true])],
+        "{listed}"
+    );
 
     // Asked again: nothing changes, and the file is not rewritten.
     let again = home

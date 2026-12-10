@@ -281,6 +281,145 @@ fn an_unmanaged_folder_below_the_client_floor_does_not_load() {
     );
 }
 
+/// omad-take-over-follow-ups-hh9z7.3: `--unmanaged` gives the addons a client's unmanaged
+/// folders make, grouped offline as a take-over would group them: a catalog entry's
+/// folders, then those a TOC identifies, then those nothing identifies. Linked and
+/// invalid folders, and a managed addon's leftovers, are only in the per-folder list.
+#[test]
+fn unmanaged_folders_are_grouped_into_the_addons_they_make() {
+    let env = TestEnv::new();
+    let addons = retail(&env);
+    let folder = |name: &str, lines: &[&str]| {
+        addon_folder(
+            &addons,
+            name,
+            &[(&format!("{name}.toc"), &toc("120105", lines))],
+            &[],
+        );
+    };
+    // The catalog's DBM, whose name outranks its folders' titles.
+    folder("DBM-Core", &["## Title: Deadly Boss Mods Core"]);
+    folder("DBM-StatusBarTimers", &[]);
+    // The catalog's Plater, whose TOC names another addon: the catalog wins.
+    folder("Plater", &["## X-Website: https://github.com/o/not-plater"]);
+    // Identified by its TOC, its options joining it by their dependency.
+    folder(
+        "MyMod",
+        &[
+            "## Title: |cff00ff00My|r Mod",
+            "## X-Website: https://github.com/o/mymod",
+        ],
+    );
+    folder("MyMod_Options", &["## Dependencies: MyMod"]);
+    // Identified by nothing: one addon of two folders, and one alone.
+    folder("Loose", &["## Title: Loose Ends"]);
+    folder("Loose_Config", &["## Dependencies: Loose"]);
+    // Leftovers: the catalog's WeakAuras and the Details this TOC names are managed here.
+    folder("WeakAurasTemplates", &[]);
+    folder(
+        "DetailsCopy",
+        &["## X-Website: https://github.com/tercioo/details-damage-meter"],
+    );
+    // A name no addon folder can have: an invalid folder.
+    fs::create_dir_all(addons.join("Not\\AnAddon")).unwrap();
+
+    let (code, envelope) = list(&env, &["--unmanaged"]);
+    assert_eq!(code, 0, "{envelope}");
+    let t = target(&envelope, "retail");
+    let entry = |name: &str, folders: &[&str], source: Option<&str>, ignored: bool| {
+        serde_json::json!({
+            "name": name,
+            "folders": folders,
+            "ref": source,
+            "identified": source.is_some(),
+            "ignored": ignored,
+        })
+    };
+    let expected = |ignored: bool| {
+        serde_json::json!([
+            entry(
+                "DBM",
+                &["DBM-Core", "DBM-StatusBarTimers"],
+                Some("gh:DeadlyBossMods/DeadlyBossMods"),
+                false
+            ),
+            entry("Loose Ends", &["Loose", "Loose_Config"], None, false),
+            entry(
+                "My Mod",
+                &["MyMod", "MyMod_Options"],
+                Some("gh:o/mymod"),
+                ignored
+            ),
+            entry("Old Addon", &["OldAddon"], None, false),
+            entry(
+                "Plater",
+                &["Plater"],
+                Some("gh:Tercioo/Plater-Nameplates"),
+                false
+            ),
+        ])
+    };
+    assert_eq!(t["unmanaged_addons"], expected(false), "{t}");
+    let listed = |t: &Value| -> Vec<String> {
+        t["unmanaged"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["folder"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for only_listed in [
+        "WeakAurasTemplates",
+        "DetailsCopy",
+        "MyAddon",
+        "Not\\AnAddon",
+    ] {
+        assert!(
+            listed(t).contains(&only_listed.to_owned()),
+            "{only_listed}: {t}"
+        );
+    }
+
+    // `status` counts the same addons.
+    let adoptable_addons = || {
+        let output = env
+            .command()
+            .args(["status", "--cached", "--json"])
+            .output()
+            .unwrap();
+        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        target(&envelope, "retail")["adoptable_addons"].clone()
+    };
+    assert_eq!(adoptable_addons(), 3);
+
+    // Left alone by one of its folders: the addon and both its folders.
+    let ignore = env
+        .command()
+        .args(["ignore", "MyMod_Options", "-t", "retail", "--json"])
+        .output()
+        .unwrap();
+    assert!(ignore.status.success(), "{ignore:?}");
+    let (_, envelope) = list(&env, &["--unmanaged"]);
+    let t = target(&envelope, "retail");
+    assert_eq!(t["unmanaged_addons"], expected(true), "{t}");
+    let left_alone: Vec<&Value> = t["unmanaged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["ignored"] == true)
+        .map(|f| &f["folder"])
+        .collect();
+    assert_eq!(left_alone, ["MyMod", "MyMod_Options"], "{t}");
+    assert_eq!(adoptable_addons(), 2);
+
+    // Only on request.
+    for args in [&[][..], &["-v"][..]] {
+        let (_, envelope) = list(&env, args);
+        let t = target(&envelope, "retail");
+        assert!(t["unmanaged_addons"].is_null(), "{args:?}: {t}");
+    }
+}
+
 #[test]
 fn protected_folders_on_a_private_server_client() {
     let env = TestEnv::new();

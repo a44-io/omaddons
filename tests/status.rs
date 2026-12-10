@@ -782,6 +782,23 @@ mod updates {
         fs::read(home.state().join("net.log")).unwrap_or_default()
     }
 
+    /// Asserts that `list --unmanaged` gives, for every client, as many addons identified
+    /// and not left alone as `envelope` (`status`'s) counts `adoptable_addons`
+    /// (omad-take-over-follow-ups-hh9z7.3).
+    pub fn list_agrees(home: &Home, envelope: &Value) {
+        let listed = home.run(&["list", "--unmanaged"]).expect(0);
+        for t in envelope["data"]["targets"].as_array().unwrap() {
+            let id = t["id"].as_str().unwrap();
+            let offered = target(&listed, id)["unmanaged_addons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["identified"] == true && a["ignored"] == false)
+                .count();
+            assert_eq!(t["adoptable_addons"], offered, "{id}: {listed}");
+        }
+    }
+
     /// `status --cached --json`, asserting it asked nothing.
     pub fn cached(home: &Home) -> Value {
         let before = net_log_bytes(home);
@@ -946,6 +963,7 @@ mod updates {
             (&json!(1), &json!(3)),
             "{envelope}"
         );
+        list_agrees(&home, &envelope);
         // Recommendations in order: adopt (instead of a look at unmanaged folders), then
         // the check.
         let order = actions(&envelope);
@@ -990,6 +1008,7 @@ mod updates {
             );
             // Both are WeakAuras: one addon.
             assert_eq!(retail["adoptable_addons"], 1, "{envelope}");
+            list_agrees(&home, &envelope);
         }
     }
 
@@ -1021,6 +1040,7 @@ mod updates {
                 (&json!(3), &json!(6)),
                 "{envelope}"
             );
+            list_agrees(&home, &envelope);
             assert!(
                 actions(&envelope).contains(&"adopt".to_owned()),
                 "{envelope}"
@@ -1096,6 +1116,7 @@ mod updates {
                 "{envelope}"
             );
             assert_eq!(target(&envelope, "classic")["adoptable_addons"], 0);
+            list_agrees(&home, &envelope);
         }
         // omad-8c50i.25: the human line counts the same three addons, as the widget's Take
         // over does, never the 15 folders.
@@ -1192,6 +1213,7 @@ mod updates {
                 (&json!(0), &json!(0), &json!(5), &json!(6)),
                 "{envelope}"
             );
+            list_agrees(&home, &envelope);
             assert!(
                 !actions(&envelope).contains(&"adopt".to_owned()),
                 "{envelope}"

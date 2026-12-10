@@ -52,9 +52,21 @@ pub fn builtin_refs_naming(folder: &FolderName) -> Vec<Ref> {
         .unwrap_or_default()
 }
 
-/// Which catalog entries name a folder, for counting adoptable folders (omad-7mw6): with
-/// no `catalog.d` file, the built-in index, so no TOML is parsed; else the catalog with
-/// its overrides, as `adopt` would find them.
+/// The name of the first built-in entry whose ref is `source` (as refs compare, so a
+/// GitHub ref in another case is the same), from the index `build.rs` makes of the
+/// embedded catalog, without parsing the catalog (omad-take-over-follow-ups-hh9z7.3). A
+/// unit test holds it equal to the parsed catalog.
+pub fn builtin_name_of(source: &Ref) -> Option<&'static str> {
+    BUILTIN_NAMES
+        .iter()
+        .find(|(raw, _)| raw.parse::<Ref>().is_ok_and(|r| &r == source))
+        .map(|(_, name)| *name)
+}
+
+/// Which catalog entries name a folder, for counting adoptable folders (omad-7mw6), and
+/// an entry's name by its ref (omad-take-over-follow-ups-hh9z7.3): with no `catalog.d`
+/// file, the built-in index, so no TOML is parsed; else the catalog with its overrides,
+/// as `adopt` would find them.
 #[derive(Debug)]
 pub enum FolderRefs {
     Builtin,
@@ -82,6 +94,19 @@ impl FolderRefs {
                 .into_iter()
                 .map(|e| e.r#ref.clone())
                 .collect(),
+        }
+    }
+
+    /// The name of the first entry whose ref is `source`, in catalog order; `None` when
+    /// no entry has it.
+    pub fn name_of(&self, source: &Ref) -> Option<String> {
+        match self {
+            Self::Builtin => builtin_name_of(source).map(str::to_owned),
+            Self::Loaded(catalog) => catalog
+                .entries()
+                .iter()
+                .find(|e| &e.r#ref == source)
+                .map(|e| e.name.clone()),
         }
     }
 }
@@ -663,6 +688,28 @@ mod tests {
         }
         let nobody = FolderName::try_from("NoCatalogEntryNamesThis".to_owned()).unwrap();
         assert_eq!(builtin_refs_naming(&nobody), Vec::<Ref>::new());
+    }
+
+    /// omad-take-over-follow-ups-hh9z7.3: an entry's name by its ref, in any case, is the
+    /// same from the built-in index as from the parsed catalog.
+    #[test]
+    fn the_builtin_names_answer_as_the_parsed_catalog() {
+        let loaded = FolderRefs::Loaded(Catalog::builtin().unwrap());
+        let FolderRefs::Loaded(catalog) = &loaded else {
+            unreachable!()
+        };
+        assert_eq!(catalog.entries().len(), BUILTIN_NAMES.len());
+        for entry in catalog.entries() {
+            let name = FolderRefs::Builtin.name_of(&entry.r#ref);
+            assert!(name.is_some(), "{}", entry.r#ref);
+            assert_eq!(name, loaded.name_of(&entry.r#ref), "{}", entry.r#ref);
+        }
+        let shouted: Ref = "gh:WEAKAURAS/WEAKAURAS2".parse().unwrap();
+        let nobody: Ref = "gh:o/no-entry".parse().unwrap();
+        for refs in [&FolderRefs::Builtin, &loaded] {
+            assert_eq!(refs.name_of(&shouted).as_deref(), Some("WeakAuras"));
+            assert_eq!(refs.name_of(&nobody), None);
+        }
     }
 
     /// omad-7mw6: with no `catalog.d` file the lookup is the built-in index (nothing

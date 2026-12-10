@@ -332,7 +332,7 @@ impl InstalledToc {
 /// One TOC field, written by the addon's author: its UI escapes (colour codes, textures,
 /// atlases, links) removed, then made one safe line cut at `TOC_TEXT_MAX_CHARS` (then
 /// `…`); `None` when nothing is left.
-fn toc_text(raw: Option<&str>) -> Option<String> {
+pub(super) fn toc_text(raw: Option<&str>) -> Option<String> {
     raw.map(|r| {
         source_line(
             &crate::text::strip_ui_escapes(r),

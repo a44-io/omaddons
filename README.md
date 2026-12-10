@@ -967,6 +967,8 @@ omaddons list --deep                       # drift by content: every managed fil
 
 `list` never asks a source. Each addon carries `latest`, the newest release remembered from earlier checks with its status as `outdated` would judge it (the column shows `→ <version>`, `(blocked)`, `(skipped)` or `check failed`), plus `reason` (`explicit` or `dependency`), `required_by`, `orphan`, `any_flavor` and `installed_at`. `-v` adds each addon's `skipped_releases`, folder names and `drift`. Under `--unmanaged`, each folder's load verdict is `compatible`, `out_of_date`, `wrong_flavor` or `no_toc`.
 
+`--unmanaged` also gives, in JSON only, each client's **`unmanaged_addons`**: the addons its unmanaged folders make, grouped offline as `status` counts `adoptable_addons`. Each has a `name` (the catalog's, else its primary folder's TOC title, else that folder's name), its `folders` with the primary one first, the `ref` [`adopt --apply`](#adopt) would adopt it as (`null` when nothing identifies it offline), `identified`, and `ignored` when you [leave it alone](#ignore-folder-and-unignore-folder). Those identified and not ignored are the ones `status` counts. A shared, linked or invalid folder is never in one, and neither is a managed addon's leftover.
+
 `-v` also says, in JSON only, whose settings can be put back:
 
 - **Per addon:**

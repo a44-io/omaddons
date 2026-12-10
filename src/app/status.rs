@@ -53,6 +53,7 @@ use crate::doctor::selection::{Selection, Skipped};
 use crate::doctor::view::{DoctorView, Journals, Seed, ViewDiscovery, ViewOptions, read_record};
 use crate::drift::{AddonDrift, DriftMode, DriftReport, DriftState};
 use crate::engine::journal;
+use crate::engine::plan::{primary_by_shape, primary_folder};
 use crate::engine::retention::{self, RetentionLimits};
 use crate::error::{CommandHint, Error, ErrorCode, Result, Suggestion, Warning, WarningCode};
 use crate::errors::observe::{Observe, read_target};
@@ -1598,9 +1599,38 @@ pub(crate) struct UnmanagedGroup {
     /// The ref `adopt --apply` would adopt it as; `None` when nothing identifies it
     /// offline, and `adopt --apply` leaves it.
     pub r#ref: Option<Ref>,
+    /// A managed addon's leftover (`adopt` reports it `already_managed`): the catalog
+    /// entry naming one of its folders, or the addon its TOC names, is installed here.
+    /// Never one a ref adopts.
+    pub leftover: bool,
 }
 
 impl UnmanagedGroup {
+    /// Its folders as its AddOns folder spells them, the primary first, as [`identify`]
+    /// picks it: the folder named like the catalog's `name` for it or its repository,
+    /// else the one the folders' own names point at.
+    pub(crate) fn primary_first(&self, name: Option<&str>) -> Vec<String> {
+        let folders: Vec<FolderName> = self
+            .folders
+            .values()
+            .filter_map(|f| FolderName::try_from(f.clone()).ok())
+            .collect();
+        let primary = match &self.r#ref {
+            Some(r) => primary_folder(r, &folders, name),
+            None => primary_by_shape(&folders),
+        }
+        .map(|f| f.key());
+        let (first, rest): (Vec<_>, Vec<_>) = self
+            .folders
+            .iter()
+            .partition(|(key, _)| Some(key.as_str()) == primary);
+        first
+            .into_iter()
+            .chain(rest)
+            .map(|(_, folder)| folder.clone())
+            .collect()
+    }
+
     /// Whether the player leaves it alone: `ignored` names one of its folders.
     pub(crate) fn left_alone(&self, ignored: &BTreeSet<String>) -> bool {
         self.folders.keys().any(|k| ignored.contains(k))
@@ -1680,8 +1710,22 @@ pub(crate) fn unmanaged_groups(
         })
         .filter(|c| c.toc.is_some())
         .collect();
-    // The TOC groups nothing identifies, by key.
-    let mut unidentified: Vec<Vec<String>> = Vec::new();
+    // The folders only entries installed here name: leftovers, whatever their TOCs say.
+    let spare: BTreeSet<&str> = inv
+        .folders
+        .iter()
+        .filter(|e| e.class == FolderClass::Unmanaged)
+        .filter(|e| {
+            FolderName::try_from(e.name.clone()).is_ok_and(|name| {
+                let refs = catalog.naming(&name);
+                !refs.is_empty() && refs.iter().all(installed)
+            })
+        })
+        .map(|e| e.key.as_str())
+        .collect();
+    // The TOC groups nothing identifies, by key, each with whether its TOC names an addon
+    // installed here.
+    let mut unidentified: Vec<(Vec<String>, bool)> = Vec::new();
     if !candidates.is_empty() {
         let lookups = AdoptLookups {
             family: target.family,
@@ -1705,7 +1749,10 @@ pub(crate) fn unmanaged_groups(
                         .or_insert_with(|| r.clone());
                 }
             } else {
-                unidentified.push(group.folders.iter().map(|f| f.key().to_owned()).collect());
+                unidentified.push((
+                    group.folders.iter().map(|f| f.key().to_owned()).collect(),
+                    claimed.is_some_and(installed),
+                ));
             }
         }
     }
@@ -1734,9 +1781,12 @@ pub(crate) fn unmanaged_groups(
         .map(|(r, folders)| UnmanagedGroup {
             folders,
             r#ref: Some(r.clone()),
+            leftover: false,
         })
         .collect();
-    for keys in &unidentified {
+    let is_spare =
+        |folders: &BTreeMap<String, String>| folders.keys().any(|k| spare.contains(k.as_str()));
+    for (keys, named_here) in &unidentified {
         let folders: BTreeMap<String, String> = keys
             .iter()
             .filter(|k| placed.insert(k.as_str()))
@@ -1744,6 +1794,7 @@ pub(crate) fn unmanaged_groups(
             .collect();
         if !folders.is_empty() {
             out.push(UnmanagedGroup {
+                leftover: *named_here || is_spare(&folders),
                 folders,
                 r#ref: None,
             });
@@ -1752,8 +1803,10 @@ pub(crate) fn unmanaged_groups(
     // A folder with no TOC to group it by, or one of a case pair: alone.
     for &key in names.keys() {
         if placed.insert(key) {
+            let folders = BTreeMap::from([spelled(key)]);
             out.push(UnmanagedGroup {
-                folders: BTreeMap::from([spelled(key)]),
+                leftover: is_spare(&folders),
+                folders,
                 r#ref: None,
             });
         }
@@ -2690,6 +2743,33 @@ mod tests {
         );
         let (commands, first) = recommendations(&[target("retail", 0, &[], 0)], false, false);
         assert!(commands.is_empty() && first.is_none());
+    }
+
+    /// omad-take-over-follow-ups-hh9z7.3: an unmanaged addon's folders come primary
+    /// first: the one its catalog name or repository names, else the one the others
+    /// extend, then the rest by key.
+    #[test]
+    fn an_unmanaged_addon_lists_its_primary_folder_first() {
+        let group = |folders: &[&str], source: Option<&str>| UnmanagedGroup {
+            folders: folders
+                .iter()
+                .map(|f| (f.to_ascii_lowercase(), (*f).to_owned()))
+                .collect(),
+            r#ref: source.map(|r| r.parse().unwrap()),
+            leftover: false,
+        };
+        let repository = group(&["Addon", "Zed", "Zed_Core"], Some("gh:o/zed"));
+        assert_eq!(repository.primary_first(None), ["Zed", "Addon", "Zed_Core"]);
+        assert_eq!(
+            repository.primary_first(Some("Addon")),
+            ["Addon", "Zed", "Zed_Core"],
+            "the catalog's name outranks the repository's"
+        );
+        assert_eq!(
+            group(&["Mod_Config", "Mod"], None).primary_first(None),
+            ["Mod", "Mod_Config"]
+        );
+        assert_eq!(group(&["Alone"], None).primary_first(None), ["Alone"]);
     }
 
     /// omad-take-over-follow-ups-hh9z7.2: folders left alone earn no take-over and no

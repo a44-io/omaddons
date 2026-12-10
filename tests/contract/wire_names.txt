@@ -9500,6 +9500,14 @@ output list data.targets[].unmanaged[].owned_on[].target string!
 output list data.targets[].unmanaged[].title string?!
 output list data.targets[].unmanaged[].verdict string?!
 output list data.targets[].unmanaged[].version string?!
+output list data.targets[].unmanaged_addons array?!
+output list data.targets[].unmanaged_addons[] object
+output list data.targets[].unmanaged_addons[].folders array!
+output list data.targets[].unmanaged_addons[].folders[] string
+output list data.targets[].unmanaged_addons[].identified boolean!
+output list data.targets[].unmanaged_addons[].ignored boolean!
+output list data.targets[].unmanaged_addons[].name string!
+output list data.targets[].unmanaged_addons[].ref string?!
 output list data.targets[].version string!
 output net-log data object
 output net-log data.entries array!

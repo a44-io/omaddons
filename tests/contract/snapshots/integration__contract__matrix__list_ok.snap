@@ -26,6 +26,7 @@ expression: s.stable(&c.envelope)
         "label": "classic (battlenet)",
         "protected": null,
         "unmanaged": null,
+        "unmanaged_addons": null,
         "version": "5.5.4.63854"
       },
       {
@@ -75,6 +76,7 @@ expression: s.stable(&c.envelope)
         "label": "retail (battlenet)",
         "protected": null,
         "unmanaged": null,
+        "unmanaged_addons": null,
         "version": "12.1.5.70391"
       }
     ]
