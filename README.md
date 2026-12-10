@@ -1366,6 +1366,7 @@ mise upgrade github:a44-io/omaddons            # upgrade omaddons; the widget ke
 #### How the widget works
 
 - **Seven views.** They are Updates, Addons, Search, Errors, Issues, Backups and History, each scoped to one client or All, with a page per addon, error, problem, backup and change.
+- **Addons omaddons does not manage.** After each client's own addons, the Addons view lists the ones put there by hand or by another addon manager, from [`list --unmanaged`](#list). Take over (`Enter`) adopts that one addon through the plan sheet, and shows only where something says where the addon comes from. Don't ask again (`n`) is [`omaddons ignore`](#ignore-folder-and-unignore-folder): the addon stays as it is, no take-over offers it again, and it moves to Left alone, a closed group at the end of the client's list, where Ask again is `omaddons unignore`. They are never counted as problems or updates.
 - **The plan sheet.** Every update, install, reinstall, pasted addon list and destructive action first runs its command's dry run, storing a plan. Anything that is not a routine update exactly as its row showed opens a plan sheet listing every item and each effect the CLI's [approval summary](#the-approval-summary) names. An undo's sheet leads with what the undo does, addon by addon, from History's record of the change (what it removes, puts back or takes back to which version, which addon settings go back with it, and which releases updates then pass over), and lists each effect the approval summary names under Details (`d`). Only a fresh key press confirms, running `omaddons apply <plan_id>` of exactly that plan. A stale plan runs nothing and the sheet returns with a new preview. A pasted list your clients already match opens no sheet: the corner says so, and nothing changes.
 - **A version to try.** A release chosen in an addon page's Versions (`v`) installs unpinned (`install --version V --no-pin`), and its sheet says the next update brings back the newest. Once it is in, when a newer release on the channel it follows would come back with the next update, the panel asks "Pin <addon> at <version>?". Pin it runs `pin` (undoable), and Not now or Esc leaves it unpinned and says nothing.
 - **Refreshes.** It watches the [doorbell](#architecture) instead of polling, and reads `status --cached` when it rings. Hyprland's window events show a game's start and exit within a second. Opening the panel makes no network request.
@@ -1411,8 +1412,8 @@ The mouse does what the keys do. A click on a row acts as Enter, and nothing nee
 | `m` | Updates | with its release notes open (e), open their page, the More on link after them |
 | `S` | Updates | skip the release waiting, or offer a skipped one again |
 | `/` | Updates | filter the updates by name, source or state |
-| `Enter` `Space` | Addons | open the addon's page; with nothing managed, see what can be taken over |
-| `n` | Addons | with nothing managed, stop offering the addons already there, for good |
+| `Enter` `Space` | Addons | open the addon's page; on an addon omaddons doesn't manage, take it over, or ask about it again; with nothing managed, see what can be taken over |
+| `n` | Addons | on an addon omaddons doesn't manage, don't ask about it again; with nothing managed, stop offering the addons already there, for good |
 | `u` | Addons | update this addon |
 | `p` | Addons | pin or unpin it |
 | `x` | Addons | remove it, after a confirmation |

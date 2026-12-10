@@ -555,7 +555,11 @@ TestCase {
       }
       lists[i % lists.length].push(a)
     }
-    for (var k = 0; k < lists.length; k++) env.data.targets[k].addons = lists[k]
+    // These addons alone: not the scene's own that omaddons doesn't manage.
+    for (var k = 0; k < lists.length; k++) {
+      env.data.targets[k].addons = lists[k]
+      env.data.targets[k].unmanaged_addons = []
+    }
     return { "text": text(env) }
   }
 
@@ -1165,6 +1169,68 @@ TestCase {
     scene.list = the("list-markers")
     open(scene, "installed")
     shoot("installed-short")
+  }
+
+  // omad-take-over-follow-ups-hh9z7.4: the addons omaddons doesn't manage, after a
+  // client's own; the group of the ones left alone closed, then open; every client's
+  // section under All; and the narrowest panel, at the largest text zoom too.
+  function unmanagedScene(name) {
+    var scene = everyday()
+    scene.status = the("status-" + name)
+    scene.list = the("list-" + name)
+    return scene
+  }
+
+  function leftAloneOpened() {
+    var view = frame.currentView
+    var at = view.rows.map(function(r) { return r.kind }).indexOf("left_alone_title")
+    verify(at >= 0, "a Left alone title")
+    frame.moveCursor(at)
+    view.handleKey("enter", at)
+    compare(view.rows[at + 1].kind, "left_alone", "the group opened")
+  }
+
+  function test_installed_unmanaged() {
+    open(unmanagedScene("unmanaged"), "installed", "retail")
+    compare(frame.currentView.rows.map(function(r) { return r.name }).join(), "Baz,DBM,Loose,MyAddon")
+    frame.moveCursor(1)
+    shoot("installed-unmanaged")
+  }
+
+  function test_installed_unmanaged_all() {
+    open(unmanagedScene("unmanaged"), "installed")
+    shoot("installed-unmanaged-all")
+  }
+
+  function test_installed_left_alone() {
+    open(unmanagedScene("left-alone"), "installed", "retail")
+    shoot("installed-left-alone")
+    leftAloneOpened()
+    shoot("installed-left-alone-open")
+  }
+
+  function test_installed_left_alone_400() {
+    panelWidth = 400
+    open(unmanagedScene("left-alone"), "installed", "retail")
+    leftAloneOpened()
+    shoot("installed-left-alone-400")
+  }
+
+  function test_installed_unmanaged_400_zoomed() {
+    panelWidth = 400
+    open(unmanagedScene("unmanaged"), "installed", "retail")
+    frame.uiScale = 2.0
+    var flick = findChild(frame, "contentFlick")
+    wait(30)
+    flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+    shoot("installed-unmanaged-400-x20")
+  }
+
+  // A client that manages nothing: the take-over sentence, then what is there.
+  function test_installed_unmanaged_none_managed() {
+    open(unmanagedScene("unmanaged"), "installed", "era")
+    verify(findChild(frame.currentView, "stateEmpty").visible, "the empty state above the section")
+    shoot("installed-unmanaged-none-managed")
   }
 
   function test_installed_long() {

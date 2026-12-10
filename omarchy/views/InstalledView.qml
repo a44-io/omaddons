@@ -20,8 +20,12 @@ import "../Model.js" as Model
 // settings (the restore chooser) where a backup can put them back or clear them, and
 // says why elsewhere (omad-8c50i.74). The keys are Model.KEYMAP's installed and filter
 // rows.
-// Folders omaddons does not manage are not listed here: Issues suggests taking over
-// those a take-over would adopt (omad-3oru).
+// After each client's addons come the ones omaddons doesn't manage there, put there by
+// hand or by another manager (omad-take-over-follow-ups-hh9z7.4): Take over (Enter) takes
+// over that one, where something says where it comes from, through the plan sheet; Don't
+// ask again (`n`) leaves it alone for good (`omaddons ignore`), which only records the
+// choice, so no sheet asks. Those go to Left alone, a group at the client's end that is
+// closed until the player opens it, where Ask again takes the choice back.
 // Sharing (1n2p.37) is the view's header, at the top right as Updates' and Backups'
 // header actions are, so it is on screen however long the list (omad-8c50i.10): Copy list
 // (`y`) puts the chosen client's set, or every client's, on the clipboard as `export`
@@ -38,14 +42,18 @@ Item {
   // The filter's text and the order, in memory only (M3-D3).
   property string query: ""
   property string sort: "name"
-  readonly property var rows: Model.installedRows(svc ? svc.lists : null, filter, statusTargets, { "query": query, "sort": sort })
+  // The clients whose Left alone group the player opened or closed, `{<id>: bool}`.
+  property var leftAlone: ({})
+  readonly property var rows: Model.installedRows(svc ? svc.lists : null, filter, statusTargets,
+    { "query": query, "sort": sort, "leftAlone": leftAlone })
   readonly property var count: Model.installedCount(svc ? svc.lists : null, filter, query)
   // What the view says around its rows (design doc §7): loading, a read that failed, no
   // addons yet (and where to find some). A filter that matches nothing is no empty
-  // view: its count says "0 of 42".
-  readonly property var viewState: Model.viewState("installed", { "service": svc, "filter": filter,
-    "rows": query.trim() !== "" ? count.total : rows.length,
-    "allRows": filter ? Model.installedRows(svc ? svc.lists : null, "").length : rows.length, "nowMs": frame ? frame.nowMs : Date.now() })
+  // view: its count says "0 of 42". With nothing managed it says so above the addons
+  // already there.
+  readonly property var viewState: Model.viewState("installed", { "service": svc, "filter": filter, "rows": count.managed,
+    "allRows": filter ? Model.installedCount(svc ? svc.lists : null, "", "").managed : count.managed,
+    "nowMs": frame ? frame.nowMs : Date.now() })
   readonly property int rowCount: rows.length
   // Past LONG_LIST_ROWS the rows are a VirtualList that builds only those in view and
   // scrolls itself (1n2p.38): the frame asks it to position the cursor's row.
@@ -74,16 +82,31 @@ Item {
   function positionCursor() { rowList.positionCursor() }
 
   function handleKey(name, cursor) {
-    var row = cursor >= 0 && cursor < rows.length ? rows[cursor] : null
+    var at = cursor >= 0 && cursor < rows.length ? rows[cursor] : null
+    // The row as a managed addon, and as one omaddons doesn't manage: only one the cursor
+    // is on, so a key on a view just opened never changes anything there.
+    var row = at && at.kind === "addon" ? at : null
+    var unmanaged = at && !row && frame.cursorActive ? at : null
     // Enter: the addon's page (1n2p.23), with every action on each client. With nothing
-    // managed, Enter and `n` are the take-over sentence's two buttons (omad-8c50i.39).
+    // managed and no row under the cursor, Enter and `n` are the take-over sentence's two
+    // buttons (omad-8c50i.39).
     if (name === "enter") {
       if (row) frame.openAddon(row.name, row.ref)
+      else if (unmanaged && unmanaged.kind === "left_alone_title") toggleLeftAlone(unmanaged)
+      else if (unmanaged) run(Model.rowAction(unmanaged, Model.unmanagedEnter(unmanaged)))
       else if (Model.offersTakeOver(viewState)) frame.stateAction("see_take_over")
       return true
     }
+    // `n`: on an addon omaddons doesn't manage, Don't ask again.
     if (name === "not_now") {
-      if (!row && Model.offersTakeOver(viewState)) frame.stateAction("not_now")
+      if (unmanaged) {
+        if (unmanaged.kind === "unmanaged") run(Model.rowAction(unmanaged, "leave_alone"))
+      } else if (!row && Model.offersTakeOver(viewState)) frame.stateAction("not_now")
+      return true
+    }
+    // That addon's buttons.
+    if (name === "take_over" || name === "leave_alone" || name === "ask_again") {
+      if (unmanaged) run(Model.rowAction(unmanaged, name))
       return true
     }
     // The cursored row's Repair (a problem's): its files put back, previewed first.
@@ -155,7 +178,12 @@ Item {
 
   function run(action) {
     if (!canChange || !action) return false
-    return frame.report(svc.run(action.template, action.slots, action.label, action.shown))
+    return frame.report(svc.run(action.template, action.slots, action.label, action.shown, undefined, undefined, action.addon))
+  }
+
+  // Opens or closes a client's Left alone group, the cursor kept on its title.
+  function toggleLeftAlone(row) {
+    keepCursor(function() { root.leftAlone = Model.toggledLeftAlone(root.leftAlone, row, root.query) })
   }
 
   function select(index) {
@@ -367,6 +395,8 @@ Item {
         objectName: "installedRow_" + index
         width: column.width
         spacing: Style.spacing.sm
+        readonly property bool title: modelData.kind === "left_alone_title"
+        readonly property bool cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === index
         // While a change runs on it, its phase; just after, what happened (1n2p.18).
         readonly property var rowState: Model.activityRow(root.svc ? root.svc.activity : null, modelData.key,
           root.svc ? root.svc.doneRows : null)
@@ -384,22 +414,108 @@ Item {
           fontFamily: root.fontFamily
         }
 
-        // A dependency sits under the addon that needs it, indented.
+        // What the addons from here on are, above a client's first one that omaddons
+        // doesn't manage (omad-take-over-follow-ups-hh9z7.4).
+        Item {
+          visible: sectionText.text !== ""
+          width: parent.width
+          height: sectionText.implicitHeight + Style.spacing.lg
+
+          PlainLabel {
+            id: sectionText
+            objectName: "unmanagedSection"
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: implicitHeight
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            text: String(entry.modelData.section || "")
+          }
+        }
+
+        // "Left alone (2)": the addons of this client the player said not to ask about,
+        // behind a chevron (U+F0142 right, U+F0140 down). A click anywhere on it opens or
+        // closes them, as Enter does.
+        CursorSurface {
+          id: leftAloneTitle
+          objectName: "leftAloneTitle"
+          visible: entry.title
+          width: parent.width
+          implicitHeight: leftAloneText.implicitHeight + Style.spacing.md * 2
+          height: implicitHeight
+          hasCursor: visible && entry.cursored
+          foreground: root.foreground
+          accent: root.accent
+          Accessible.role: Accessible.Button
+          Accessible.name: entry.title ? entry.modelData.name : ""
+          Accessible.description: Model.copy(entry.title && entry.modelData.open ? "installed.left_alone.hide" : "installed.left_alone.show")
+
+          PlainLabel {
+            id: leftAloneText
+            objectName: "leftAloneText"
+            anchors.left: parent.left
+            anchors.right: leftAloneChevron.left
+            anchors.leftMargin: Style.spacing.rowPaddingX
+            anchors.rightMargin: Style.spacing.lg
+            anchors.verticalCenter: parent.verticalCenter
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+            text: entry.title ? entry.modelData.name : ""
+          }
+
+          PlainLabel {
+            id: leftAloneChevron
+            anchors.right: parent.right
+            anchors.rightMargin: Style.spacing.rowPaddingX
+            anchors.verticalCenter: parent.verticalCenter
+            width: implicitWidth
+            elide: Text.ElideNone
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            text: String.fromCodePoint(entry.title && entry.modelData.open ? 0xF0140 : 0xF0142)
+            Accessible.ignored: true
+          }
+
+          MouseArea {
+            id: leftAloneArea
+            anchors.fill: parent
+            hoverEnabled: true
+            onPositionChanged: function(mouse) {
+              if (!root.frame || root.frame.pointerGate.moved(leftAloneArea, mouse)) root.select(entry.index)
+            }
+            onClicked: {
+              root.select(entry.index)
+              root.handleKey("enter", entry.index)
+            }
+          }
+        }
+
+        // A dependency sits under the addon that needs it, indented, as the addons left
+        // alone are under their title.
         AddonRow {
           id: addonRow
           objectName: "addonRow"
-          x: entry.modelData.depth > 0 ? Style.spacing.xl : 0
+          visible: !entry.title
+          x: entry.modelData.depth > 0 || entry.modelData.kind === "left_alone" ? Style.spacing.xl : 0
           width: parent.width - x
           title: entry.modelData.name
-          fromVersion: entry.modelData.version || "?"
+          fromVersion: entry.modelData.kind === "addon" ? entry.modelData.version || "?" : ""
           toVersion: entry.modelData.updateAvailable && entry.modelData.latest ? entry.modelData.latest : ""
+          buttons: entry.modelData.buttons || []
+          buttonsEnabled: root.canChange
           chips: entry.modelData.chips
           meta: entry.rowState && !entry.rowState.pending ? entry.rowState.text : entry.modelData.meta
           pending: !!entry.rowState && entry.rowState.pending
           pendingText: entry.rowState ? entry.rowState.text : ""
           band: entry.modelData.band
           actions: entry.modelData.actions
-          cursored: !!root.frame && root.frame.cursorActive && root.frame.cursor === entry.index
+          cursored: entry.cursored
           foreground: root.foreground
           dim: root.dim
           urgent: root.urgent

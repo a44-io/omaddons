@@ -340,6 +340,12 @@ var INSTALLED_SORTS = View.INSTALLED_SORTS
 var nextSort = View.nextSort
 var installedRows = View.installedRows
 var installedCount = View.installedCount
+var unmanagedIn = View.unmanagedIn
+var unmanagedRows = View.unmanagedRows
+var unmanagedRow = View.unmanagedRow
+var unmanagedBase = View.unmanagedBase
+var unmanagedEnter = View.unmanagedEnter
+var toggledLeftAlone = View.toggledLeftAlone
 var rowAction = View.rowAction
 // an undo's sheet
 var UNDO_EFFECTS = View.UNDO_EFFECTS
@@ -915,14 +921,16 @@ var WIDGET_PASTE_DEADLINE_MS = 3000
 // addon set (1n2p.37): `export_*` read the set to copy (export without `--write` writes
 // nothing, so they are reads), and `sync_*` preview a pasted list, which they take on
 // standard input (`stdin: "list"`, checked by pastedList) and only as that preview: Yes
-// applies its plan, which holds the text. RG-36 adds `skip_release` and `unskip_release`
+// applies its plan, which holds the text. `adopt_folder` takes over one addon, `ignore`
+// leaves it alone for good and `unignore` takes that back (the Addons view's unmanaged
+// addons, omad-take-over-follow-ups-hh9z7.4). RG-36 adds `skip_release` and `unskip_release`
 // (the Updates view's Skip this release and Offer again), each with a `_rev` form for a
 // release whose source numbers revisions: confirmed previews that name the row's release
 // by its id (`{release_id}`) and revision (`{revision}`), never a version label.
 var COMMANDS = {
   "status":         { "argv": ["status", "--cached", "-v"],                         "mutates": false, "lane": "local" },
   "status_full":    { "argv": ["status", "-v"],                                     "mutates": false, "lane": "local" },
-  "list":           { "argv": ["list", "-v"],                                       "mutates": false, "lane": "local" },
+  "list":           { "argv": ["list", "-v", "--unmanaged"],                        "mutates": false, "lane": "local" },
   "changelog":      { "argv": ["info", "-t", "{target}", "--changelog", "--", "{addon}"], "mutates": false, "lane": "network" },
   "addon_info":     { "argv": ["info", "--changelog", "--", "{ref}"],               "mutates": false, "lane": "network" },
   "addon_releases": { "argv": ["info", "--releases", "--", "{ref}"],                "mutates": false, "lane": "network" },
@@ -963,6 +971,9 @@ var COMMANDS = {
   "targets_add":       { "argv": ["targets", "add", "--", "{path}"],               "mutates": true },
   "adopt_target":      { "argv": ["adopt", "--apply", "-t", "{target}"],           "mutates": true, "preview": "confirm" },
   "adopt_all":         { "argv": ["adopt", "--apply"],                             "mutates": true, "preview": "confirm" },
+  "adopt_folder":      { "argv": ["adopt", "-t", "{target}", "--", "{folder}"],    "mutates": true, "preview": "confirm" },
+  "ignore":            { "argv": ["ignore", "-t", "{target}", "--", "{folder}"],   "mutates": true },
+  "unignore":          { "argv": ["unignore", "-t", "{target}", "--", "{folder}"], "mutates": true },
   "history":           { "argv": ["history", "-v", "--limit", "100"],              "mutates": false, "lane": "local", "actor": false },
   "undo_run":          { "argv": ["undo", "--run={run}"],                          "mutates": true, "preview": "confirm" },
   "undo_run_target":   { "argv": ["undo", "-t", "{target}", "--run={run}"],        "mutates": true, "preview": "confirm" },
@@ -1075,7 +1086,10 @@ var OWN_FOLDER_PATHS = ["omarchy install", "omarchy remove"]
 // What a row that shows an irreversible command says about it.
 var IRREVERSIBLE_NOTE = "It deletes omaddons' backups and undo snapshots for good, so it runs only from a terminal, after its preview."
 var SLOTS = { "target": true, "addon": true, "ref": true, "backup": true, "query": true, "fm": true, "path": true, "run": true, "value": true,
-  "name": true, "version": true, "channel": true, "release_id": true, "revision": true }
+  "name": true, "version": true, "channel": true, "release_id": true, "revision": true, "folder": true }
+// An AddOns folder, by its name alone: one path component, no separator, no control
+// character, and never a directory's own "." or "..".
+var FOLDER_PATTERN = /^(?!\.{1,2}$)[^\/\\\u0000-\u001f\u007f]+$/
 // A client's own settings in `config set` (the settings sheet's Clients, 1n2p.31): the
 // only elements a slot sits inside, the client named by its key (a ULID: no dot to
 // split the key path). Each is `config set`'s key, right after `set`.
@@ -1253,6 +1267,9 @@ function checkSlot(name, slot, value, template, part) {
   }
   if (slot === "path" && (!PATH_PATTERN.test(value) || utf8Length(value) > PATH_MAX_BYTES)) {
     throw refuse("bad_path", name + ": " + JSON.stringify(value) + " is no absolute path")
+  }
+  if (slot === "folder" && !FOLDER_PATTERN.test(value)) {
+    throw refuse("bad_folder", name + ": " + JSON.stringify(value) + " is no AddOns folder's name")
   }
   if (slot === "run" && !RUN_PATTERN.test(value)) {
     throw refuse("bad_run", name + ": " + JSON.stringify(value) + " is no run id")
@@ -1487,7 +1504,7 @@ function shareButtons(lists, targets, filter, summary) {
   var live = liveTargets(all)
   var known = !!summary || all.length > 0
   var present = !known || (f ? !!targetById(live, f) : live.length > 0)
-  return { "copy": present && installedRows(lists, f).length > 0, "paste": present }
+  return { "copy": present && installedCount(lists, f, "").managed > 0, "paste": present }
 }
 
 // No client on this computer to act on (omad-8c50i.15): the welcome card's state
@@ -2880,7 +2897,8 @@ function clientPath(text, home) {
   return { "path": s, "error": "" }
 }
 
-// `list -v`: one row per managed addon, per target.
+// `list -v --unmanaged`: one row per managed addon, per target, and the addons there
+// that omaddons does not manage (omad-take-over-follow-ups-hh9z7.4).
 function reduceList(env) {
   if (!envelopeOk(env) || !env.ok || !env.data || !Array.isArray(env.data.targets)) return { "targets": [] }
   return {
@@ -2892,6 +2910,14 @@ function reduceList(env) {
         "label": str(t.label) || str(t.id),
         "counts": t.counts && typeof t.counts === "object" ? t.counts : {},
         "unmanaged": t.counts && typeof t.counts === "object" ? num(t.counts.unmanaged) : 0,
+        // The addons omaddons does not manage there (`--unmanaged`); none from a binary
+        // that does not say. `folders` names the primary folder first.
+        "unmanagedAddons": (Array.isArray(t.unmanaged_addons) ? t.unmanaged_addons : []).filter(function(u) {
+          return !!u && typeof u === "object" && stringList(u.folders).length > 0
+        }).map(function(u) {
+          var folders = stringList(u.folders)
+          return { "name": str(u.name) || folders[0], "folders": folders, "identified": u.identified === true, "ignored": u.ignored === true }
+        }),
         // `-v`'s settings facts (omad-8c50i.73): how many restorable backups the client has,
         // and the folders whose settings one of them holds; null when its backups folder
         // could not be listed, or from a binary that never printed them.
@@ -3392,6 +3418,17 @@ function commandResultLine(command, data, ctx) {
   // missing client's card. The status read before it still names it.
   if (command === "targets rm" && data.dry_run !== true && str(data.id) !== "") {
     return copy("result.forgot", { "client": clientNames(known, [str(data.id)]) })
+  }
+  // An addon left alone for good, or asked about again (omad-take-over-follow-ups-hh9z7.4):
+  // by the name its row showed, else by the folder the command was given.
+  if (command === "ignore" || command === "unignore") {
+    var asked = []
+    var lists = Array.isArray(data.targets) ? data.targets : []
+    lists.forEach(function(t) {
+      if (t) asked = asked.concat(listOf(t.added), listOf(t.removed), listOf(t.unchanged))
+    })
+    var addon = str(ctx && ctx.addon) || (asked.length > 0 && asked[0] ? str(asked[0].named) : "")
+    if (addon !== "") return copy(command === "ignore" ? "result.ignore" : "result.unignore", { "addon": addon })
   }
   if (command === "undo" && data.kind === "repair") {
     var undone = data.reverted && typeof data.reverted === "object" ? data.reverted : {}
@@ -3920,8 +3957,9 @@ function askedOf(r) {
   // no argv, and its `apply` names nothing.
   var template = typeof spec.template === "string" && COMMANDS.hasOwnProperty(spec.template) ? COMMANDS[spec.template] : null
   // An install names its addon by the name the view showed (Service.run's `addon`,
-  // omad-8c50i.85), never a slot: its template takes a ref.
-  return { "argv": argv, "target": str(slots.target), "addon": str(slots.addon) || str(spec.addon), "ref": str(slots.ref),
+  // omad-8c50i.85), never a slot: its template takes a ref. A change that previews
+  // nothing carries it on the request itself.
+  return { "argv": argv, "target": str(slots.target), "addon": str(slots.addon) || str(spec.addon) || str(req.addon), "ref": str(slots.ref),
     "path": template ? pathOf(template.argv) : "" }
 }
 
@@ -4886,7 +4924,7 @@ function planFrom(env) {
 function shownForAddon(lists, target, addon) {
   var wanted = asciiLower(str(addon))
   var rows = target ? installedRows(lists, target) : []
-  for (var i = 0; i < rows.length; i++) if (asciiLower(str(rows[i].name)) === wanted) return [shownOf(rows[i])]
+  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "addon" && asciiLower(str(rows[i].name)) === wanted) return [shownOf(rows[i])]
   return [shownOf({ "target": target, "name": addon })]
 }
 
@@ -5196,7 +5234,8 @@ function commonEffects(env, items, effects) {
 // What an adopting preview says of its addons and of the folders it leaves (omad-kbtn),
 // from its typed `identifications` and `left_unmanaged`: `sure`, each adopted addon's
 // `{tier, reason}` by "<client id>/<addon>", and `left`, each client's groups left
-// unmanaged (`{target, primary, reason}`), or null from an omaddons that does not say.
+// unmanaged (`{target, primary, reason}`; none for a take-over of one addon), or null
+// from an omaddons that does not say.
 function adoptionOf(data) {
   var sure = {}
   var left = null
@@ -5208,7 +5247,12 @@ function adoptionOf(data) {
     identified.forEach(function(i) {
       if (i && typeof i === "object") sure[id + "/" + str(i.addon)] = { "tier": str(i.tier), "reason": str(i.reason) }
     })
-    if (!Array.isArray(t.left_unmanaged)) return
+    // One addon's take-over says how sure it is and nothing of what it leaves: it was
+    // asked about that addon alone (omad-take-over-follow-ups-hh9z7.4).
+    if (!Array.isArray(t.left_unmanaged)) {
+      if (Array.isArray(t.identifications)) left = left || []
+      return
+    }
     left = left || []
     t.left_unmanaged.forEach(function(g) {
       if (g && typeof g === "object") left.push({ "target": id, "primary": str(g.primary), "reason": str(g.reason) })
@@ -6543,6 +6587,8 @@ if (typeof module !== "undefined") {
     installedRows: installedRows,
     installedRow: installedRow,
     installedCount: installedCount,
+    unmanagedEnter: unmanagedEnter,
+    toggledLeftAlone: toggledLeftAlone,
     filterMatches: filterMatches,
     nextSort: nextSort,
     INSTALLED_SORTS: INSTALLED_SORTS,

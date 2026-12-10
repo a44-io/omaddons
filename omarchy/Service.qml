@@ -1372,9 +1372,10 @@ Item {
   // the view showed of the change, for a `match` preview. `input` is a pasted addon list
   // for a template that takes one on standard input (1n2p.37); buildArgv checks it again.
   // `done(ok, line, how)` hears how it ended, once (answerDone), when it was taken.
-  // `addon` is the name the view showed for a template that takes a ref, not a name
-  // (`install`): never a slot, so never in the argv, only in its failure's words
-  // (Model.askedOf, omad-8c50i.85). Returns "" or why it was refused.
+  // `addon` is the name the view showed for a template that takes a ref or a folder, not a
+  // name (`install`, `ignore`): never a slot, so never in the argv, only in its result's
+  // and its failure's words (Model.askedOf, omad-8c50i.85). Returns "" or why it was
+  // refused.
   function run(name, slots, label, shown, input, done, addon) {
     if (!canAct) return incompatibleText || Model.copy("service.not_ready")
     var template = templates.hasOwnProperty(name) ? templates[name] : null
@@ -1397,7 +1398,7 @@ Item {
       previewOf(spec, "", false)
     } else {
       mutation({ "resource": name, "template": name, "slots": spec.slots, "label": spec.label, "priority": spec.priority,
-        "done": answer })
+        "addon": spec.addon || "", "done": answer })
     }
     return ""
   }

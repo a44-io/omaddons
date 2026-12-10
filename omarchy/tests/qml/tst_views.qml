@@ -1411,12 +1411,13 @@ TestCase {
     inside(pasteButton, "Paste alone")
   }
 
-  // Folders omaddons does not manage are not Addons' to list (omad-3oru): Issues suggests
-  // the take-over where there is something to take over.
-  function test_unmanaged_folders_are_not_listed_and_an_empty_client_says_how_to_add() {
+  // From a binary that counts the folders omaddons does not manage and does not group
+  // them into addons (no `unmanaged_addons`): no section for them, and nothing errors.
+  function test_unmanaged_folders_alone_are_not_listed_and_an_empty_client_says_how_to_add() {
     keyClick("2")
-    compare(findChild(content(), "unmanaged"), null, "no line for Retail's 2 unmanaged folders")
-    compare(findChild(content(), "takeOver"), null, "no Take over in Addons")
+    compare(findAll(content(), "unmanagedSection").filter(function(s) { return s.text !== "" }).length, 0,
+      "no section for Retail's 2 unmanaged folders")
+    compare(findChild(content(), "rowButton_take_over"), null, "no Take over in Addons")
     // No text in the view reads as a command line.
     var texts = []
     var collect = function(item) {
@@ -1572,6 +1573,192 @@ TestCase {
       compare(json(svc.runs[svc.runs.length - 1]), json(["adopt_target", { "target": scope[0] }, scope[3]]))
     }
     view.setFilter("")
+  }
+
+  // ---- the addons omaddons doesn't manage (omad-take-over-follow-ups-hh9z7.4)
+
+  // One of `list --unmanaged`'s groups; with no `folders`, the one named as the addon is.
+  function unmanaged(name, identified, ignored, folders) {
+    return { "name": name, "folders": folders || [name], "ref": identified ? "gh:o/" + name.toLowerCase() : null, "identified": identified, "ignored": ignored }
+  }
+
+  // Retail manages `managed` (Bar and Foo) and has DBM, Loose and MyAddon beside them,
+  // MyAddon left alone when `alone` is true.
+  function unmanagedScene(alone, managed) {
+    svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail", "counts": { "unmanaged": 5 },
+      "addons": managed || [addon("Bar", "v1", "v1", "current"), addon("Foo", "v1", "v2", "update_available")],
+      "unmanaged_addons": [unmanaged("DBM", true, false, ["DBM-Core", "DBM-StatusBarTimers"]), unmanaged("Loose", false, false),
+        unmanaged("MyAddon", true, alone === true, ["MyAddon", "MyAddon_Options"])] }]))
+  }
+
+  function kinds() {
+    return content().rows.map(function(r) { return r.kind + " " + r.name })
+  }
+
+  function lastRun() {
+    return svc.runs.length ? svc.runs[svc.runs.length - 1] : null
+  }
+
+  // The section after a client's own rows: its sentence, and each addon's buttons, whose
+  // tooltips say what they do and name their key. Enter takes over the addon under the
+  // cursor and `n` leaves it alone, each naming its primary folder; nothing happens on a
+  // row nothing identifies, nor for a key that only a managed addon takes.
+  function test_addons_lists_what_omaddons_does_not_manage_with_what_can_be_done() {
+    unmanagedScene(false)
+    keyClick("2")
+    view.setFilter("retail")
+    compare(json(kinds()), json(["addon Foo", "addon Bar", "unmanaged DBM", "unmanaged Loose", "unmanaged MyAddon"]))
+    laidOut()
+    var section = findChild(row("installedRow", 2), "unmanagedSection")
+    compare(section.text, "3 addons here were installed by hand or by another addon manager.")
+    verify(section.visible && section.height > 0)
+    for (var i of [0, 1, 3, 4]) compare(findChild(row("installedRow", i), "unmanagedSection").text, "", "no sentence at " + i)
+    var buttons = function(i) {
+      return ["take_over", "leave_alone", "ask_again"].filter(function(n) { return findChild(row("installedRow", i), "rowButton_" + n) !== null })
+    }
+    compare(json([0, 1, 2, 3, 4].map(buttons)),
+      json([[], [], ["take_over", "leave_alone"], ["leave_alone"], ["take_over", "leave_alone"]]))
+    var dbm = row("installedRow", 2)
+    compare([findChild(dbm, "meta").text, findChild(row("installedRow", 3), "meta").text], ["2 folders", "omaddons can't tell where it comes from"])
+    compare([findChild(dbm, "rowButton_take_over").text, findChild(dbm, "rowButton_take_over").tooltipText],
+      ["Take over", "omaddons will manage DBM from now on, after a confirmation. (Enter)"])
+    compare([findChild(dbm, "rowButton_leave_alone").text, findChild(dbm, "rowButton_leave_alone").tooltipText],
+      ["Don't ask again", "omaddons will leave DBM as it is and won't offer to take it over again. Ask again under Left alone. (n)"])
+    verify(!findChild(dbm, "versions").visible, "no version: none is recorded")
+
+    // Enter, then its button: that addon alone, previewed.
+    view.moveCursor(2)
+    keyClick(Qt.Key_Return)
+    compare(json(lastRun()), json(["adopt_folder", { "target": "retail", "folder": "DBM-Core" }, "Take over DBM"]))
+    compare(json(words(lastRun())), json(["adopt", "-t", "retail", "--", "DBM-Core"]))
+    compare(svc.runAddons[svc.runAddons.length - 1], "DBM", "its name, for the words of how it ends")
+    findChild(row("installedRow", 4), "rowButton_take_over").clicked()
+    compare(json(lastRun()), json(["adopt_folder", { "target": "retail", "folder": "MyAddon" }, "Take over MyAddon"]))
+    compare(view.cursor, 4, "the button's row has the cursor")
+    // `n`, then its button.
+    keyClick("n")
+    compare(json(lastRun()), json(["ignore", { "target": "retail", "folder": "MyAddon" }, "Leave MyAddon alone"]))
+    compare(json(words(lastRun())), json(["ignore", "-t", "retail", "--", "MyAddon"]))
+    findChild(row("installedRow", 3), "rowButton_leave_alone").clicked()
+    compare(json(lastRun()), json(["ignore", { "target": "retail", "folder": "Loose" }, "Leave Loose alone"]))
+    compare(svc.runs.length, 4)
+    // Nothing identifies Loose, so Enter has nothing to run; no key of a managed addon's
+    // acts on it either.
+    compare(view.cursor, 3)
+    for (var key of [Qt.Key_Return, Qt.Key_Space, "u", "p", "x", "r"]) keyClick(key)
+    compare([svc.runs.length, view.topPage, findChild(view, "chooser").opened], [4, null, false])
+    // While a change runs, nothing more starts, and the buttons say so.
+    svc.action = { "label": "Update all", "current": 0, "total": 0, "message": "" }
+    verify(!findChild(row("installedRow", 2), "rowButton_take_over").enabled)
+    keyClick("n")
+    compare(svc.runs.length, 4)
+    svc.action = null
+    verify(findChild(row("installedRow", 2), "rowButton_take_over").enabled)
+    // In every order they come last, and the filter finds them by name.
+    for (var sort = 0; sort < Model.INSTALLED_SORTS.length; sort++) {
+      keyClick("S")
+      compare(json(kinds().slice(2)), json(["unmanaged DBM", "unmanaged Loose", "unmanaged MyAddon"]), content().sort)
+    }
+    content().query = "loo"
+    compare(json(kinds()), json(["unmanaged Loose"]))
+    compare(findChild(content(), "filterCount").text, "1 of 5")
+    content().query = ""
+    // With no row highlighted, as in a panel just opened, a key changes nothing there.
+    unmanagedScene(false, [])
+    svc.settings = Object.assign({}, svc.settings, { "takeOverHint": "Off" })
+    view.cursor = 0
+    view.cursorActive = false
+    compare(kinds()[0], "unmanaged DBM")
+    for (var press of ["n", Qt.Key_Return]) keyClick(press)
+    compare(svc.runs.length, 4)
+  }
+
+  // The addons left alone wait in a closed group at the client's end: Enter, Space and a
+  // click open and close it, the cursor staying on its title; Ask again (Enter) takes the
+  // choice back. A client whose addons are all left alone shows that group alone.
+  function test_addons_left_alone_wait_in_a_closed_group_and_can_be_asked_about_again() {
+    unmanagedScene(true)
+    keyClick("2")
+    view.setFilter("retail")
+    compare(json(kinds().slice(2)), json(["unmanaged DBM", "unmanaged Loose", "left_alone_title Left alone (1)"]))
+    compare(findChild(row("installedRow", 2), "unmanagedSection").text, "2 addons here were installed by hand or by another addon manager.")
+    var title = function() { return findChild(row("installedRow", 4), "leftAloneTitle") }
+    verify(title().visible)
+    verify(!findChild(row("installedRow", 4), "addonRow").visible, "its title, and no addon's row")
+    compare([title().Accessible.role, title().Accessible.name, title().Accessible.description],
+      [Accessible.Button, "Left alone (1)", "Show the addons omaddons leaves alone"])
+    view.moveCursor(4)
+    verify(title().hasCursor)
+    // `n` is no addon's here, and Enter opens the group.
+    keyClick("n")
+    compare(svc.runs.length, 0)
+    keyClick(Qt.Key_Return)
+    compare(json(kinds().slice(4)), json(["left_alone_title Left alone (1)", "left_alone MyAddon"]))
+    compare([view.cursor, title().Accessible.description], [4, "Hide the addons omaddons leaves alone"])
+    keyClick(Qt.Key_Space)
+    compare(content().rows.length, 5, "Space closes it")
+    laidOut()
+    mouseClick(title(), 40, title().height / 2)
+    compare([content().rows.length, view.cursor], [6, 4], "a click opens it")
+    // Ask again, by its button and by Enter; `n` is nothing there.
+    laidOut()
+    var mine = row("installedRow", 5)
+    compare(findChild(mine, "rowButton_take_over"), null, "no Take over on one left alone")
+    var again = findChild(mine, "rowButton_ask_again")
+    compare([again.text, again.tooltipText], ["Ask again", "omaddons will offer to take over MyAddon again. (Enter)"])
+    again.clicked()
+    var asked = ["unignore", { "target": "retail", "folder": "MyAddon" }, "Ask about MyAddon again"]
+    compare(json(lastRun()), json(asked))
+    compare(json(words(lastRun())), json(["unignore", "-t", "retail", "--", "MyAddon"]))
+    view.moveCursor(5)
+    keyClick("n")
+    compare(svc.runs.length, 1)
+    keyClick(Qt.Key_Return)
+    compare([svc.runs.length, json(lastRun())], [2, json(asked)])
+    // The filter shows the one it matches, its group opened for it.
+    content().leftAlone = {}
+    content().query = "myad"
+    compare(json(kinds()), json(["left_alone_title Left alone (1)", "left_alone MyAddon"]))
+    content().query = ""
+    // All of them left alone: the group alone, with no sentence.
+    svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail", "counts": { "unmanaged": 1 },
+      "addons": [addon("Bar", "v1", "v1", "current")], "unmanaged_addons": [unmanaged("DBM", true, true)] }]))
+    compare(json(kinds()), json(["addon Bar", "left_alone_title Left alone (1)"]))
+    compare(findAll(content(), "unmanagedSection").filter(function(s) { return s.text !== "" }).length, 0)
+  }
+
+  // With nothing managed, the take-over sentence stays on top and the section follows.
+  // Enter and `n` are the sentence's buttons until a row has the cursor, and then that
+  // row's: the same key never puts the whole offer away while a player points at one addon.
+  function test_with_nothing_managed_the_section_follows_the_take_over_sentence() {
+    takeOverScene()
+    unmanagedScene(false, [])
+    var requested = []
+    view.settingRequested.connect(function(key, value) { requested.push([key, value]) })
+    keyClick("2")
+    view.setFilter("retail")
+    var empty = findChild(content(), "stateEmpty")
+    verify(empty.visible)
+    compare(empty.actionText, "See what can be taken over")
+    laidOut()
+    var first = row("installedRow", 0)
+    verify(first.mapToItem(content(), 0, 0).y >= empty.mapToItem(content(), 0, empty.height).y, "the section is below the sentence")
+    compare(findChild(first, "unmanagedSection").text, "3 addons here were installed by hand or by another addon manager.")
+    verify(!view.cursorActive)
+    // A row under the cursor: its own.
+    keyClick("j")
+    compare([view.cursorActive, view.cursor], [true, 0])
+    keyClick(Qt.Key_Return)
+    keyClick("n")
+    compare(json(svc.runs.map(function(r) { return r[0] })), json(["adopt_folder", "ignore"]))
+    compare([view.view, requested.length], ["installed", 0])
+    // None: the sentence's.
+    view.cursorActive = false
+    keyClick("n")
+    compare(json(requested), json([["takeOverHint", "Off"]]))
+    view.cursorActive = false
+    keyClick(Qt.Key_Return)
+    compare([view.view, svc.runs.length], ["issues", 2])
   }
 
   function test_an_incompatible_binary_leaves_the_rows_inert() {

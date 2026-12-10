@@ -133,6 +133,10 @@ import "JourneyLog.js" as JourneyLog
 //      nothing managed; Updates' See what can be taken over lands on Issues' one row for
 //      both, Take over all, whose one plan sheet takes over 3 addons on 2 clients; Yes, and
 //      Addons lists Foo on Classic Era and Bar and Foo on Retail.
+//   J23 one addon left alone, then asked about again (omad-take-over-follow-ups-hh9z7.4):
+//      Addons lists what omaddons doesn't manage after each client's own; Don't ask again
+//      on MyAddon, and Issues offers one addon fewer to take over; Left alone opened, Ask
+//      again, and Issues offers all three.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
@@ -227,7 +231,8 @@ TestCase {
       function() { journeySettingsWhereThereAreSome(400, false) }, function() { journeyWhatHistoryCantUndo(400, false) },
       function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) },
       function() { journeyInstallAnyway(400, false) }, function() { journeyAddClientByBrowsing(400, false) },
-      function() { journeyQuickTestOfAVersion(400, false) }, function() { journeyTakeOverAll(400, false) }]
+      function() { journeyQuickTestOfAVersion(400, false) }, function() { journeyTakeOverAll(400, false) },
+      function() { journeyLeaveOneAlone(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -4013,4 +4018,96 @@ TestCase {
   function test_j22_every_clients_take_over_by_keys_400() { journeyTakeOverAll(400, false) }
   function test_j22_every_clients_take_over_by_mouse_540() { journeyTakeOverAll(540, true) }
   function test_j22_every_clients_take_over_by_mouse_400() { journeyTakeOverAll(400, true) }
+
+  // ---- J23 one addon left alone, then asked about again (omad-take-over-follow-ups-hh9z7.4)
+
+  // The take-over Issues suggests, as its row says it.
+  function takeOverOffer() {
+    return frame.currentView.rows.filter(function(r) { return !!r.go && r.go.kind === "adopt" }).map(function(r) { return r.title })
+  }
+
+  // The cursor on row `i`, by the down key (and the first press only shows it).
+  function cursorDownTo(i) {
+    for (var press = 0; press <= i && !(frame.cursorActive && frame.cursor === i); press++) key("j")
+    log.compare([frame.cursorActive, frame.cursor], [true, i], "the cursor on row " + i)
+  }
+
+  function journeyLeaveOneAlone(width, mouse) {
+    journal("J23 one addon left alone, then asked about again", width, mouse)
+    log.step("Addons: what omaddons doesn't manage, after each client's own")
+    var answers = quiet("status-unmanaged")
+    answers.list = the("list-unmanaged")
+    begin(width, answers)
+    var open = function(view, tab) {
+      if (mouse) click(child("tab_" + view))
+      else key(tab)
+      settle(answers)
+    }
+    var said = function() { return frame.currentView.rows.map(function(r) { return r.target + ": " + r.name }) }
+    var rowButton = function(name, i) {
+      var button = child("rowButton_" + name, frame.currentView.rowItem(i))
+      wheelTo(button)
+      click(button)
+    }
+    open("installed", "2")
+    log.compare(said(), ["era: Foo", "retail: Baz", "retail: DBM", "retail: Loose", "retail: MyAddon"], "the rows")
+    log.sees("the Addons view, with what omaddons doesn't manage")
+
+    log.step("Don't ask again on MyAddon: the result says it stays as it is")
+    if (mouse) {
+      rowButton("leave_alone", 4)
+    } else {
+      cursorDownTo(4)
+      key("n")
+    }
+    var ignored = answerChange("ignore", "unmanaged-ignore")
+    log.compare(words(ignored.command), ["ignore", "-t", "retail", "--", "MyAddon"], "MyAddon left alone, with no sheet")
+    waitFor(function() { return !!frame.toastView && frame.toastView.kind === "result" }, 2000, "a result shows")
+    log.compare(child("toastLine").text, "omaddons won't ask about MyAddon again. It stays as it is, unmanaged.", "the result")
+    log.sees("the result")
+
+    log.step("Issues: one addon fewer to take over")
+    answers = quiet("status-left-alone")
+    answers.list = the("list-left-alone")
+    settle(answers)
+    open("issues", "5")
+    log.compare(takeOverOffer(), ["2 addons on 2 clients were installed by hand or by another addon manager."], "the take-over suggested")
+
+    log.step("Addons: Left alone, opened")
+    open("installed", "2")
+    log.compare(said(), ["era: Foo", "retail: Baz", "retail: DBM", "retail: Loose", "retail: Left alone (1)"], "the group closed")
+    if (mouse) {
+      var title = child("leftAloneTitle", frame.currentView.rowItem(4))
+      wheelTo(title)
+      click(title)
+    } else {
+      cursorDownTo(4)
+      key(Qt.Key_Return)
+    }
+    log.compare(said().slice(4), ["retail: Left alone (1)", "retail: MyAddon"], "the group open")
+    log.sees("Left alone, open")
+
+    log.step("Ask again on MyAddon: Issues offers it with the others again")
+    if (mouse) {
+      rowButton("ask_again", 5)
+    } else {
+      cursorDownTo(5)
+      key(Qt.Key_Return)
+    }
+    var asked = answerChange("unignore", "unmanaged-unignore")
+    log.compare(words(asked.command), ["unignore", "-t", "retail", "--", "MyAddon"], "asked about again, with no sheet")
+    waitFor(function() { return child("toastLine").text === "omaddons will ask about MyAddon again." }, 2000, "the result shows")
+    answers = quiet("status-unmanaged")
+    answers.list = the("list-unmanaged")
+    settle(answers)
+    log.compare(said().slice(2), ["retail: DBM", "retail: Loose", "retail: MyAddon"], "back among the others")
+    open("issues", "5")
+    log.compare(takeOverOffer(), ["3 addons on 2 clients were installed by hand or by another addon manager."], "the take-over suggested")
+    log.sees("Issues, MyAddon counted again")
+  }
+
+  function test_j23_one_addon_left_alone_by_keys_540() { journeyLeaveOneAlone(540, false) }
+  function test_j23_one_addon_left_alone_by_keys_400() { journeyLeaveOneAlone(400, false) }
+  function test_j23_one_addon_left_alone_by_mouse_540() { journeyLeaveOneAlone(540, true) }
+  function test_j23_one_addon_left_alone_by_mouse_400() { journeyLeaveOneAlone(400, true) }
 }

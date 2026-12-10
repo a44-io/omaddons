@@ -2086,7 +2086,7 @@ TestCase {
     // In the order asked: background reads queue behind each other, the scan last.
     compare(words(lastRun("errors").command), ["errors", "--limit", "10"])
     answer(lastRun("errors"), envelope("errors", { "targets": [] }))
-    compare(words(lastRun("list").command), ["list", "-v"])
+    compare(words(lastRun("list").command), ["list", "-v", "--unmanaged"])
     answer(lastRun("list"), envelope("list", { "targets": [] }))
     var full = lastRun("status")
     compare(words(full.command), ["status", "-v"], "the scan, none having been made")
@@ -2217,7 +2217,7 @@ TestCase {
     verify(errors !== null, "the open's errors read follows its status")
     compare(words(errors.command), ["errors", "--limit", "10"])
     answer(errors, envelope("errors", { "targets": [] }))
-    compare(words(lastRun("list").command), ["list", "-v"])
+    compare(words(lastRun("list").command), ["list", "-v", "--unmanaged"])
     answer(lastRun("list"), envelope("list", { "targets": [] }))
     var full = lastRun("status")
     compare(words(full.command), ["status", "-v"], "the scan, none having been made")

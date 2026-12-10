@@ -29,6 +29,10 @@ Item {
   property string band: ""
   // [{name, glyph, tooltip}]: shown on the cursored row only, as icon buttons.
   property var actions: []
+  // [{name, text, tooltip}]: what can be done with the row, in words, below it on every
+  // row (an addon omaddons doesn't manage, omad-take-over-follow-ups-hh9z7.4).
+  property var buttons: []
+  property bool buttonsEnabled: true
   property bool cursored: false
   property bool pending: false
   property string pendingText: ""
@@ -273,6 +277,36 @@ Item {
             Accessible.name: String(modelData.tooltip || modelData.name || "")
             onClicked: root.action(String(modelData.name || ""))
           }
+        }
+      }
+    }
+
+    // Its buttons, on as many lines as they need: never past the row's edge at any width
+    // or text size.
+    Flow {
+      objectName: "buttons"
+      width: parent.width
+      visible: root.buttons.length > 0 && !root.pending
+      spacing: Style.spacing.sm
+
+      Repeater {
+        model: root.buttons
+
+        Button {
+          required property var modelData
+          objectName: "rowButton_" + String(modelData.name || "")
+          text: String(modelData.text || "")
+          tooltipText: String(modelData.tooltip || "")
+          Accessible.role: Accessible.Button
+          Accessible.name: text
+          width: Math.min(implicitWidth, column.width)
+          enabled: root.buttonsEnabled && !root.inert
+          opacity: enabled ? 1.0 : 0.4
+          bordered: true
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          fontSize: Style.font.bodySmall
+          onClicked: root.action(String(modelData.name || ""))
         }
       }
     }

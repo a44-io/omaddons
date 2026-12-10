@@ -589,6 +589,7 @@ var COPY = {
   "sheet.adopt.why.cf_only": "only CurseForge knows it",
   "sheet.adopt.why.unknown": "nothing says where it comes from",
   "sheet.adopt.why.already_managed": "left over from an addon omaddons manages",
+  "sheet.adopt.why.ignored": "left alone",
   "sheet.adopt.why.other": "not identified",
   "sheet.adopt.exact": "exactly its newest release",
   "sheet.adopt.identified": "likely",
@@ -672,6 +673,9 @@ var COPY = {
   "result.backup.failed": "{clients} failed: {why}",
   // A client forgotten (`targets rm`, omad-8c50i.54), by its player name.
   "result.forgot": "Forgot {client}",
+  // An addon left alone for good, or asked about again (omad-take-over-follow-ups-hh9z7.4).
+  "result.ignore": "omaddons won't ask about {addon} again. It stays as it is, unmanaged.",
+  "result.unignore": "omaddons will ask about {addon} again.",
   // A change's result line (Model.resultLine, omad-8c50i.24): `verb` is RESULT_VERBS',
   // `addons` and `clients` counted ("3 addons").
   "result.done": "Done",
@@ -993,6 +997,30 @@ var COPY = {
   "installed.take_over.label": "Take over the addons on {client}",
   // Every client's take-over at once (omad-take-over-follow-ups-hh9z7.1).
   "installed.take_over.label.all": "Take over the addons on every client",
+  // The addons omaddons doesn't manage, after each client's own rows
+  // (omad-take-over-follow-ups-hh9z7.4): the section's sentence in a client's scope and
+  // under All, what one row says, its buttons with their tooltips, and the addons a player
+  // chose to leave alone, with theirs.
+  "installed.unmanaged": {
+    "one": "1 addon here was installed by hand or by another addon manager.",
+    "other": "{n} addons here were installed by hand or by another addon manager."
+  },
+  "installed.unmanaged.client": {
+    "one": "1 addon on {client} was installed by hand or by another addon manager.",
+    "other": "{n} addons on {client} were installed by hand or by another addon manager."
+  },
+  "installed.unmanaged.unknown": "omaddons can't tell where it comes from",
+  "installed.unmanaged.take_over": "Take over",
+  "installed.unmanaged.take_over.tip": "omaddons will manage {addon} from now on, after a confirmation.",
+  "installed.unmanaged.leave": "Don't ask again",
+  "installed.unmanaged.leave.tip": "omaddons will leave {addon} as it is and won't offer to take it over again. Ask again under Left alone.",
+  "installed.unmanaged.ask": "Ask again",
+  "installed.unmanaged.ask.tip": "omaddons will offer to take over {addon} again.",
+  // One nothing identifies: no take-over is offered for it, before or after.
+  "installed.unmanaged.ask.tip.unknown": "omaddons will list {addon} with the addons it doesn't manage again.",
+  "installed.left_alone": "Left alone ({n})",
+  "installed.left_alone.show": "Show the addons omaddons leaves alone",
+  "installed.left_alone.hide": "Hide the addons omaddons leaves alone",
   // Sharing an addon set (1n2p.37): the Addons view's share line, the copy's and the
   // paste's labels and what each says, and the sheet of a pasted list.
   "share.copy": "Copy list",
@@ -1605,6 +1633,10 @@ var COPY = {
   "activity.label.remove": "Remove {addon}",
   "activity.label.pin": "Pin {addon}",
   "activity.label.unpin": "Unpin {addon}",
+  // An addon omaddons doesn't manage (omad-take-over-follow-ups-hh9z7.4).
+  "activity.label.take_over": "Take over {addon}",
+  "activity.label.leave_alone": "Leave {addon} alone",
+  "activity.label.ask_again": "Ask about {addon} again",
   "activity.label.forget": "Forget {client}",
   "activity.label.undo": "Undo",
   "activity.label.repair": "Repair: {problem}",

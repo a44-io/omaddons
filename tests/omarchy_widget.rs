@@ -593,11 +593,23 @@ fn every_template_is_a_registry_command_with_safe_slots() {
                     "version",
                     "channel",
                     "release_id",
-                    "revision"
+                    "revision",
+                    "folder"
                 ]
                 .contains(&slot),
                 "{name}: unknown slot {part}"
             );
+            // An addon omaddons doesn't manage, by its folder (the Addons view's Take over,
+            // Don't ask again and Ask again, omad-take-over-follow-ups-hh9z7.4): the one
+            // positional of `adopt`, `ignore` and `unignore`, after --, on one client.
+            if slot == "folder" {
+                assert!(
+                    part == "{folder}"
+                        && ["adopt", "ignore", "unignore"].contains(&path.as_str())
+                        && argv[1..] == ["-t", "{target}", "--", "{folder}"],
+                    "{name}: {{folder}} outside an unmanaged addon's change ({part} on {path})"
+                );
+            }
             // A release (RG-36) is `skip --release=` or `unskip --release=` and its revision
             // their `--revision=`: Skip this release and Offer again, nothing else's.
             if slot == "release_id" || slot == "revision" {
@@ -1163,7 +1175,12 @@ fn the_output_cap_bounds_every_template() {
                     + CLIENTS * ADDONS * support::FINDING_ROW
                     + ANSWER,
             )
-        } else if argv.contains("{addon}") || argv.contains("{ref}") {
+        } else if matches!(name.as_str(), "ignore" | "unignore") {
+            // One client's list of folders left alone, at worst every folder there, and
+            // the folders the run added or removed (omad-take-over-follow-ups-hh9z7.4).
+            Some(2 * ADDONS * ROW + ANSWER)
+        } else if name == "adopt_folder" || argv.contains("{addon}") || argv.contains("{ref}") {
+            // One addon's change; a take-over's is one addon too, whatever its folders.
             Some(base + slope)
         } else {
             None
@@ -3309,6 +3326,211 @@ fn adopt_clients_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
         dir,
         "list-adopted-clients",
         &home.exec(&fill(t, "list", &[])),
+        0,
+    );
+}
+
+/// Addons omaddons does not manage, beside one it does (omad-take-over-follow-ups-hh9z7.4).
+/// Retail has Baz installed and, put there by hand, the catalog's DBM (two folders),
+/// MyAddon (its TOC names its repository, its options depend on it) and Loose, which
+/// nothing identifies; Classic Era manages nothing and has Foo. `list` and `status` as
+/// the Addons and Issues views read them, then MyAddon left alone (the widget's
+/// `ignore`), asked about again (`unignore`), and taken over alone (`adopt_folder`).
+#[cfg(test)]
+fn unmanaged_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    use common::addons::{addon_folder, toc};
+    use support::{apply_of, planned, preview_of};
+
+    const MYADDON: &str = "https://github.com/o/myaddon";
+    let log = tlog!();
+    let home = Home::new(&["wow", "wow_classic_era"]);
+    let baz = Rel::new("Baz", "v1");
+    let mine = Rel::with_line(
+        "MyAddon",
+        "v1",
+        "## X-Website: https://github.com/o/myaddon",
+    );
+    for (base, rel) in [(support::BAZ, &baz), (MYADDON, &mine)] {
+        gh_release(&home.http, base, "v1", &rel.assets());
+        gh_latest(&home.http, base, "v1");
+    }
+    home.run(&["install", "gh:o/baz", "-t", "retail"]).expect(0);
+    let retail = home.addons("_retail_");
+    mine.place(&retail, None);
+    for (name, line) in [
+        ("MyAddon_Options", "## Dependencies: MyAddon"),
+        ("DBM-Core", "## Title: Deadly Boss Mods Core"),
+        ("DBM-StatusBarTimers", "## Title: DBM Bars"),
+        ("Loose", "## Title: Loose"),
+    ] {
+        addon_folder(
+            &retail,
+            name,
+            &[(&format!("{name}.toc"), &toc("120105", &[line]))],
+            &[],
+        );
+    }
+    Rel::with_line("Foo", "v1", "## X-Website: https://github.com/o/foo")
+        .place(&home.addons("_classic_era_"), None);
+    home.run(&["status"]).expect(0);
+
+    // What each client's `list` says of them, as `(name, folders, identified, ignored)`.
+    type Listed = Vec<(String, Vec<String>, bool, bool)>;
+    let listed = |list: &Value, id: &str| -> Listed {
+        let target = list["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap();
+        target["unmanaged_addons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                let folders = a["folders"].as_array().unwrap();
+                (
+                    a["name"].as_str().unwrap().to_owned(),
+                    folders
+                        .iter()
+                        .map(|f| f.as_str().unwrap().to_owned())
+                        .collect(),
+                    a["identified"].as_bool().unwrap(),
+                    a["ignored"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let addon = |name: &str, folders: &[&str], identified: bool, ignored: bool| {
+        (
+            name.to_owned(),
+            folders.iter().map(|f| (*f).to_owned()).collect(),
+            identified,
+            ignored,
+        )
+    };
+    // The widget's two reads as fixtures `list-<scene>` and `status-<scene>`: Retail's
+    // addons as listed, and how many `status` counts to take over on each client.
+    let read = |scene: &str, ignored: bool, adoptable: [u64; 2]| {
+        let list = write_fixture(
+            dir,
+            &format!("list-{scene}"),
+            &home.exec(&fill(t, "list", &[])),
+            0,
+        );
+        assert_eq!(
+            listed(&list, "retail"),
+            [
+                addon("DBM", &["DBM-Core", "DBM-StatusBarTimers"], true, false),
+                addon("Loose", &["Loose"], false, false),
+                addon("MyAddon", &["MyAddon", "MyAddon_Options"], true, ignored),
+            ],
+            "{scene}: {list}"
+        );
+        assert_eq!(
+            listed(&list, "era"),
+            [addon("Foo", &["Foo"], true, false)],
+            "{scene}: {list}"
+        );
+        let status = write_fixture(
+            dir,
+            &format!("status-{scene}"),
+            &home.exec(&fill(t, "status", &[])),
+            0,
+        );
+        let counts: Vec<u64> = status["data"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["adoptable_addons"].as_u64().unwrap())
+            .collect();
+        assert_eq!(counts, adoptable, "{scene}, era then retail: {status}");
+    };
+    read("unmanaged", false, [1, 2]);
+
+    // Don't ask again on MyAddon, then Ask again: the widget's own runs.
+    let mine_on_retail = [("target", "retail"), ("folder", "MyAddon")];
+    let folders = |envelope: &Value, part: &str| -> Vec<String> {
+        envelope["data"]["targets"][0][part]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["folder"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let ignored = write_fixture(
+        dir,
+        "unmanaged-ignore",
+        &home.exec(&fill(t, "ignore", &mine_on_retail)),
+        0,
+    );
+    assert_eq!(
+        folders(&ignored, "added"),
+        ["MyAddon", "MyAddon_Options"],
+        "{ignored}"
+    );
+    read("left-alone", true, [1, 1]);
+    let asked = write_fixture(
+        dir,
+        "unmanaged-unignore",
+        &home.exec(&fill(t, "unignore", &mine_on_retail)),
+        0,
+    );
+    assert_eq!(
+        folders(&asked, "removed"),
+        ["MyAddon", "MyAddon_Options"],
+        "{asked}"
+    );
+
+    // Take over on MyAddon: that addon alone, and nothing said of the ones it leaves.
+    let preview = plan_fixture(
+        &log,
+        &home,
+        dir,
+        "adopt-one-preview",
+        &preview_of(fill(t, "adopt_folder", &mine_on_retail)),
+        0,
+    );
+    let selection: Vec<(&str, &str, &str)> = preview["data"]["approval"]["selection"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["target_id"].as_str().unwrap(),
+                s["addon"].as_str().unwrap(),
+                s["op"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(selection, [("retail", "MyAddon", "adopt")], "{preview}");
+    assert!(
+        preview["data"]["targets"][0]
+            .get("left_unmanaged")
+            .is_none(),
+        "{preview}"
+    );
+    let id = planned(&preview);
+    plan_fixture(&log, &home, dir, "adopt-one-apply", &apply_of(&id), 0);
+    let list = write_fixture(
+        dir,
+        "list-adopted-one",
+        &home.exec(&fill(t, "list", &[])),
+        0,
+    );
+    list_row(&list, "retail", "MyAddon");
+    assert_eq!(
+        listed(&list, "retail"),
+        [
+            addon("DBM", &["DBM-Core", "DBM-StatusBarTimers"], true, false),
+            addon("Loose", &["Loose"], false, false),
+        ],
+        "{list}"
+    );
+    write_fixture(
+        dir,
+        "status-adopted-one",
+        &home.exec(&fill(t, "status", &[])),
         0,
     );
 }
@@ -7200,6 +7422,7 @@ fn write_widget_fixtures() {
     first_run_fixtures(&dir, &t);
     adopt_fixtures(&dir, &t);
     adopt_clients_fixtures(&dir, &t);
+    unmanaged_fixtures(&dir, &t);
     settings_fixtures(&dir, &t);
     versions_fixtures(&dir, &t);
     share_fixtures(&dir, &t);

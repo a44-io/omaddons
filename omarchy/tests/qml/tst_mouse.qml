@@ -451,6 +451,61 @@ TestCase {
       "every client's: " + JSON.stringify(argv))
   }
 
+  // ---- the addons omaddons doesn't manage, in Addons (omad-take-over-follow-ups-hh9z7.4)
+
+  // Each button by the pointer does what its key does: Don't ask again runs `ignore` with
+  // no sheet, Take over previews that addon's take-over, and Ask again, in the group the
+  // title's click opens, runs `unignore`.
+  function test_an_unmanaged_addons_buttons_by_mouse() {
+    var answers = quiet("status-unmanaged")
+    answers.list = the("list-unmanaged")
+    begin(answers)
+    frame.setFilter("retail")
+    var view = show("installed", answers)
+    compare(view.rows.map(function(r) { return r.name }), ["Baz", "DBM", "Loose", "MyAddon"])
+    var press = function(name, at) {
+      laidOut()
+      var button = child("rowButton_" + name, view.rowItem(at))
+      frame.ensureCursorVisible()
+      mouseClick(button, button.width / 2, button.height / 2)
+    }
+    press("leave_alone", 3)
+    var ignored = null
+    tryVerify(function() { ignored = runningOf("ignore"); return ignored !== null }, 1000)
+    compare(words(ignored.command), ["ignore", "-t", "retail", "--", "MyAddon"])
+    verify(ignored.command.indexOf("--dry-run") === -1 && service.confirm === null, "no sheet asks")
+    ignored.process.finish(0, Fixtures.text("unmanaged-ignore"), "streamFirst")
+    tryVerify(function() { return service.lastResult !== null }, 1000)
+    compare(service.lastResult.line, "omaddons won't ask about MyAddon again. It stays as it is, unmanaged.")
+    // The lists are read again: MyAddon is left alone, its group closed.
+    answers = quiet("status-left-alone")
+    answers.list = the("list-left-alone")
+    settle(answers)
+    compare(view.rows.map(function(r) { return r.name }), ["Baz", "DBM", "Loose", "Left alone (1)"])
+    laidOut()
+    var title = child("leftAloneTitle", view.rowItem(3))
+    mouseClick(title, 30, title.height / 2)
+    compare(view.rows.map(function(r) { return r.name }), ["Baz", "DBM", "Loose", "Left alone (1)", "MyAddon"])
+    press("ask_again", 4)
+    var asked = null
+    tryVerify(function() { asked = runningOf("unignore"); return asked !== null }, 1000)
+    compare(words(asked.command), ["unignore", "-t", "retail", "--", "MyAddon"])
+    asked.process.finish(0, Fixtures.text("unmanaged-unignore"), "streamFirst")
+    tryVerify(function() { return service.lastResult.line === "omaddons will ask about MyAddon again." }, 1000, "the result line")
+    answers = quiet("status-unmanaged")
+    answers.list = the("list-unmanaged")
+    settle(answers)
+    press("take_over", 3)
+    var preview = null
+    tryVerify(function() { preview = runningOf("adopt"); return preview !== null }, 1000)
+    compare(words(preview.command), ["adopt", "-t", "retail", "--", "MyAddon"])
+    verify(preview.command.indexOf("--dry-run") !== -1, "previewed first")
+    preview.process.finish(0, Fixtures.text("adopt-one-preview"), "streamFirst")
+    tryVerify(function() { return service.confirm !== null }, 1000, "the plan sheet")
+    compare(service.confirm.sheet.title, "Take over MyAddon on Retail?")
+    compare(frame.topPage, null, "the buttons' clicks are not the row's")
+  }
+
   // ---- Search's chooser
 
   function test_searchs_chooser_follows_the_pointer_and_installs_on_one_click() {

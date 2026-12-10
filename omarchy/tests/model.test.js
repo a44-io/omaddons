@@ -595,6 +595,7 @@ const BENIGN = {
   channel: "beta",
   release_id: "wowace:bug-grabber@v12.1.1",
   revision: "1402",
+  folder: "DBM-Core",
 }
 
 // What a template needs beyond its slots to build: a planned template builds as its
@@ -617,7 +618,7 @@ function withInput(name, extra) {
 }
 
 // The templates whose real run is refused: they run as their preview, then apply.
-const PREVIEWED = ["adopt_all", "adopt_target", "install", "install_version", "prune_backup", "reinstall", "remove", "restore", "restore_addon", "skip_release", "skip_release_rev", "sync_all", "sync_target", "undo_run", "undo_run_target", "unskip_release", "unskip_release_rev", "update_addon", "update_all", "update_all_auto", "update_channel", "update_target"]
+const PREVIEWED = ["adopt_all", "adopt_folder", "adopt_target", "install", "install_version", "prune_backup", "reinstall", "remove", "restore", "restore_addon", "skip_release", "skip_release_rev", "sync_all", "sync_target", "undo_run", "undo_run_target", "unskip_release", "unskip_release_rev", "update_addon", "update_all", "update_all_auto", "update_channel", "update_target"]
 // The templates bound to their preview's token (G2): their real run needs it.
 const BOUND_PREVIEWS = ["doctor_fix", "doctor_fix_target"]
 
@@ -3448,10 +3449,166 @@ describe("the Updates and Installed views", () => {
     const named = M.installedRows(M.reduceList(env), "", [{ id: "retail", key: "", displayName: "Retail" }])
     expect(named[2].restore).toEqual({ offered: false, folder: false, why: "No backup of Retail can be restored." })
     const plain = M.installedRows(M.reduceList(fixture("list")), "retail")
-    // Waiting updates before the rest.
-    expect(plain.map((r) => [r.name, r.primary, r.band])).toEqual([["Bar", "update", "accent"], ["Foo", "update", "accent"], ["Baz", "", ""]])
-    // The folders omaddons does not manage are no row of Addons' (omad-3oru).
-    expect(M.unmanagedRows).toBeUndefined()
+    // Waiting updates before the rest, then the addon omaddons does not manage here.
+    expect(plain.map((r) => [r.kind, r.name, r.primary, r.band])).toEqual([["addon", "Bar", "update", "accent"],
+      ["addon", "Foo", "update", "accent"], ["addon", "Baz", "", ""], ["unmanaged", "Loose", undefined, ""]])
+  })
+
+  // omad-take-over-follow-ups-hh9z7.4: the addons omaddons does not manage, after each
+  // client's own rows, from `list --unmanaged`'s groups.
+  describe("the addons omaddons does not manage", () => {
+    const clients = [{ id: "era", key: "", displayName: "Classic Era" }, { id: "retail", key: "", displayName: "Retail" }]
+    // The scene the binary wrote: Retail manages Baz beside DBM, Loose and MyAddon;
+    // Classic Era manages nothing beside Foo.
+    const lists = () => M.reduceList(fixture("list-unmanaged"))
+    const alone = () => M.reduceList(fixture("list-left-alone"))
+    const rowsOf = (l, filter, view) => M.installedRows(l, filter, clients, view)
+    const shape = (r) => [r.group, r.section, r.kind, r.name, r.meta, (r.buttons || []).map((b) => b.name)]
+
+    test("reduceList reads them, and none from a binary that does not list them", () => {
+      const era = lists().targets.find((t) => t.id === "era")
+      expect(era.unmanagedAddons).toEqual([{ name: "Foo", folders: ["Foo"], identified: true, ignored: false }])
+      const env = fixture("list-unmanaged")
+      for (const [what, value] of [["no field", undefined], ["null", null], ["no array", "x"], ["no entry", [null, 3, {}]], ["no folders", [{ name: "Foo", folders: [] }]]]) {
+        const old = JSON.parse(JSON.stringify(env))
+        for (const t of old.data.targets) {
+          if (value === undefined) delete t.unmanaged_addons
+          else t.unmanaged_addons = value
+        }
+        const reduced = M.reduceList(old)
+        expect([what, reduced.targets.map((t) => t.unmanagedAddons)]).toEqual([what, [[], []]])
+        // No section, and the managed rows as ever.
+        expect(rowsOf(reduced, "").map((r) => [r.group, r.kind, r.name])).toEqual([["Retail", "addon", "Baz"]])
+      }
+      // An entry without a name goes by its primary folder.
+      const bare = JSON.parse(JSON.stringify(env))
+      bare.data.targets[0].unmanaged_addons = [{ folders: ["Odd", "Odd_Options"] }]
+      expect(M.reduceList(bare).targets[0].unmanagedAddons).toEqual([{ name: "Odd", folders: ["Odd", "Odd_Options"], identified: false, ignored: false }])
+    })
+
+    test("a client's section follows its own rows, each addon with what can be done", () => {
+      const rows = rowsOf(lists(), "retail")
+      expect(rows.map(shape)).toEqual([
+        ["", undefined, "addon", "Baz", "GitHub", []],
+        ["", "3 addons here were installed by hand or by another addon manager.", "unmanaged", "DBM", "2 folders", ["take_over", "leave_alone"]],
+        ["", "", "unmanaged", "Loose", "omaddons can't tell where it comes from", ["leave_alone"]],
+        ["", "", "unmanaged", "MyAddon", "2 folders", ["take_over", "leave_alone"]]])
+      expect(rows[1].buttons.map((b) => [b.text, b.tooltip])).toEqual([
+        ["Take over", "omaddons will manage DBM from now on, after a confirmation. (Enter)"],
+        ["Don't ask again", "omaddons will leave DBM as it is and won't offer to take it over again. Ask again under Left alone. (n)"]])
+      // Nothing to update, pin, repair or remove, and no page: only their own buttons.
+      expect(rows.slice(1).every((r) => r.actions.length === 0 && r.ref === null && !r.problem && !r.updateAvailable && r.band === "")).toBe(true)
+      // One, in the singular; on a client that manages nothing.
+      expect(rowsOf(lists(), "era").map(shape)).toEqual([
+        ["", "1 addon here was installed by hand or by another addon manager.", "unmanaged", "Foo", "", ["take_over", "leave_alone"]]])
+    })
+
+    test("under All each client's section is its own, named", () => {
+      const rows = rowsOf(lists(), "")
+      expect(rows.map((r) => [r.group, r.groupCount, r.section || "", r.name])).toEqual([
+        ["Classic Era", "", "1 addon on Classic Era was installed by hand or by another addon manager.", "Foo"],
+        ["Retail", "1 addon", "", "Baz"],
+        ["", "", "3 addons on Retail were installed by hand or by another addon manager.", "DBM"],
+        ["", "", "", "Loose"], ["", "", "", "MyAddon"]])
+      expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length)
+      expect(rows.map((r) => r.target)).toEqual(["era", "retail", "retail", "retail", "retail"])
+    })
+
+    test("one left alone is in a closed group at the end, which opens", () => {
+      const closed = rowsOf(alone(), "retail")
+      expect(closed.slice(1).map((r) => [r.section, r.kind, r.name, r.open])).toEqual([
+        ["2 addons here were installed by hand or by another addon manager.", "unmanaged", "DBM", false],
+        ["", "unmanaged", "Loose", false],
+        ["", "left_alone_title", "Left alone (1)", false]])
+      const title = closed[closed.length - 1]
+      const open = M.toggledLeftAlone({}, title, "")
+      expect(open).toEqual({ retail: true })
+      const opened = rowsOf(alone(), "retail", { leftAlone: open })
+      expect(opened.slice(3).map((r) => [r.kind, r.name, r.open, r.meta, r.buttons.map((b) => [b.name, b.text, b.tooltip])])).toEqual([
+        ["left_alone_title", "Left alone (1)", true, "", []],
+        ["left_alone", "MyAddon", false, "2 folders", [["ask_again", "Ask again", "omaddons will offer to take over MyAddon again. (Enter)"]]]])
+      // Closed again, and another client's left as it was.
+      expect(M.toggledLeftAlone(Object.assign({ era: true }, open), opened[3], "")).toEqual({ era: true })
+      expect(opened[3].key).toBe(title.key)
+      // All of a client's left alone: its group alone, with no sentence.
+      const all = alone()
+      for (const u of all.targets.find((t) => t.id === "retail").unmanagedAddons) u.ignored = true
+      expect(rowsOf(all, "retail").slice(1).map((r) => [r.section, r.kind, r.name])).toEqual([["", "left_alone_title", "Left alone (3)"]])
+      // One nothing identifies is listed again, never offered: there is nothing to offer.
+      const loose = rowsOf(all, "retail", { leftAlone: { retail: true } }).find((r) => r.name === "Loose")
+      expect([loose.meta, loose.buttons[0].tooltip]).toEqual(["omaddons can't tell where it comes from",
+        "omaddons will list Loose with the addons it doesn't manage again. (Enter)"])
+    })
+
+    test("they come last in every order, and the filter finds them by name", () => {
+      for (const sort of M.INSTALLED_SORTS) {
+        expect([sort, rowsOf(lists(), "retail", { sort }).map((r) => r.kind)]).toEqual([sort, ["addon", "unmanaged", "unmanaged", "unmanaged"]])
+      }
+      const found = (l, query, leftAlone) => rowsOf(l, "retail", { query, leftAlone }).map((r) => [r.kind, r.name])
+      expect(found(lists(), "dbm")).toEqual([["unmanaged", "DBM"]])
+      // The sentence counts what is there, not what the filter shows.
+      expect(rowsOf(lists(), "retail", { query: "dbm" })[0].section).toBe("3 addons here were installed by hand or by another addon manager.")
+      // By its name alone: never by what its row says.
+      expect(found(lists(), "folders")).toEqual([])
+      // One left alone is shown, its group open, until the player closes it.
+      expect(found(alone(), "myad")).toEqual([["left_alone_title", "Left alone (1)"], ["left_alone", "MyAddon"]])
+      const title = rowsOf(alone(), "retail", { query: "myad" })[0]
+      const shut = M.toggledLeftAlone({}, title, "myad")
+      expect([shut, found(alone(), "myad", shut)]).toEqual([{ retail: false }, [["left_alone_title", "Left alone (1)"]]])
+      // The box's count: every addon listed, the title not one of them.
+      const count = (l, query) => { const c = M.installedCount(l, "retail", query); return [c.shown, c.total, c.managed, c.none] }
+      expect([count(lists(), ""), count(lists(), "dbm"), count(alone(), "myad"), count(lists(), "zzz")])
+        .toEqual([[4, 4, 1, false], [1, 4, 1, false], [1, 4, 1, false], [0, 4, 1, true]])
+    })
+
+    test("each button's run names the addon's primary folder and its client", () => {
+      const rows = rowsOf(alone(), "retail", { leftAlone: { retail: true } })
+      const row = (name) => rows.find((r) => r.name === name)
+      expect(M.rowAction(row("DBM"), "take_over")).toEqual({ template: "adopt_folder", slots: { target: "retail", folder: "DBM-Core" }, label: "Take over DBM", addon: "DBM" })
+      expect(M.rowAction(row("Loose"), "leave_alone")).toEqual({ template: "ignore", slots: { target: "retail", folder: "Loose" }, label: "Leave Loose alone", addon: "Loose" })
+      expect(M.rowAction(row("MyAddon"), "ask_again")).toEqual({ template: "unignore", slots: { target: "retail", folder: "MyAddon" }, label: "Ask about MyAddon again", addon: "MyAddon" })
+      // A managed addon's row, and the group's title, have none of them.
+      expect([M.rowAction(row("Baz"), "leave_alone"), M.rowAction(row("Left alone (1)"), "ask_again")]).toEqual([null, null])
+      // Enter: the take-over where there is one, the way back on one left alone.
+      expect(["DBM", "Loose", "MyAddon", "Left alone (1)"].map((n) => M.unmanagedEnter(row(n)))).toEqual(["take_over", "", "ask_again", ""])
+      const built = (name, slots, more) => M.buildArgv(name, slots, opts(more)).argv.slice(-5)
+      expect(built("adopt_folder", { target: "retail", folder: "DBM-Core" }, { preview: true })).toEqual(["adopt", "-t", "retail", "--", "DBM-Core"])
+      expect(built("ignore", { target: "retail", folder: "DBM-Core" })).toEqual(["ignore", "-t", "retail", "--", "DBM-Core"])
+      expect(built("unignore", { target: "retail", folder: "-odd" })).toEqual(["unignore", "-t", "retail", "--", "-odd"])
+      // A folder's name, and nothing that could be a path.
+      for (const bad of ["", ".", "..", "a/b", "a\\b", "/etc", "a\nb", "a\u0000b"]) {
+        expect([bad, reasonOf(() => M.buildArgv("ignore", { target: "retail", folder: bad }, opts()))]).toEqual([bad, bad === "" || bad.includes("\u0000") ? "bad_value" : "bad_folder"])
+      }
+      for (const good of ["...", "..DBM", "!BugGrabber", "My Addon (dev)", "Плагин"]) {
+        expect(M.buildArgv("ignore", { target: "retail", folder: good }, opts()).argv.slice(-1)).toEqual([good])
+      }
+    })
+
+    test("the result says what happens to it from now on, by the name its row showed", () => {
+      const line = (name, addon) => M.resultLine(fixture(name), null, clients, M.askedOf({ addon }))
+      expect(line("unmanaged-ignore", "My Addon")).toBe("omaddons won't ask about My Addon again. It stays as it is, unmanaged.")
+      expect(line("unmanaged-unignore", "My Addon")).toBe("omaddons will ask about My Addon again.")
+      // By the folder asked about when the request named no addon.
+      expect(line("unmanaged-ignore", "")).toBe("omaddons won't ask about MyAddon again. It stays as it is, unmanaged.")
+    })
+
+    test("they are no addon to copy, to show a plan against, or to say the view is empty for", () => {
+      const era = { id: "era", present: true }
+      expect(M.shareButtons(lists(), [era], "era", null)).toEqual({ copy: false, paste: true })
+      expect(M.installedCount(lists(), "era", "")).toMatchObject({ shown: 1, total: 1, managed: 0 })
+      const state = M.viewState("installed", { service: { lists: lists(), targets: clients }, filter: "era", rows: 0, allRows: 1, nowMs: NOW })
+      expect([state.state, state.sentence]).toEqual(["filteredEmpty", "No addons on Classic Era yet. Find some in Search."])
+    })
+  })
+
+  // A take-over of one addon (omad-take-over-follow-ups-hh9z7.4): its sheet is about that
+  // addon, and says nothing of the others it was not asked about.
+  test("one addon's take-over sheet names that addon and no other", () => {
+    const decided = M.previewDecision({ mode: "confirm", path: "adopt", shown: [], targets: [{ id: "retail", key: "", displayName: "Retail" }] }, fixture("adopt-one-preview"))
+    expect(decided.sheet.title).toBe("Take over MyAddon on Retail?")
+    const said = decided.sheet.effects.map((e) => e.text)
+    expect(said[0]).toBe("Nothing is reinstalled or moved: omaddons starts keeping track of these folders as they are, and can undo that.")
+    expect(said.filter((t) => /unmanaged/.test(t))).toEqual([])
   })
 
   // omad-8c50i.47: no row has a state glyph; each marker is its row's first chip, in
@@ -3520,9 +3677,9 @@ describe("the Updates and Installed views", () => {
     expect(shape(M.installedRows(lists, "retail", [], { query: "needed weak" }))).toEqual(["LibA"])
     expect(shape(M.installedRows(lists, "retail", [], { query: "tukui" }))).toEqual(["Zed"])
     expect(shape(M.installedRows(lists, "retail", [], { query: "nothing like this" }))).toEqual([])
-    expect(M.installedCount(lists, "retail", "lib")).toEqual({ shown: 2, total: 5, text: "2 of 5", none: false })
-    expect(M.installedCount(lists, "retail", "zzz")).toEqual({ shown: 0, total: 5, text: "0 of 5", none: true })
-    expect(M.installedCount(lists, "retail", "")).toEqual({ shown: 5, total: 5, text: "5 of 5", none: false })
+    expect(M.installedCount(lists, "retail", "lib")).toEqual({ shown: 2, total: 5, managed: 5, text: "2 of 5", none: false })
+    expect(M.installedCount(lists, "retail", "zzz")).toEqual({ shown: 0, total: 5, managed: 5, text: "0 of 5", none: true })
+    expect(M.installedCount(lists, "retail", "")).toEqual({ shown: 5, total: 5, managed: 5, text: "5 of 5", none: false })
   })
 
   test("a filter word is a subsequence of one field, ignoring case", () => {

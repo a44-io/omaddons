@@ -816,8 +816,8 @@ var KEYMAP = [
   { "keys": ["m"], "context": "updates", "action": "more", "label": "with its release notes open (e), open their page, the More on link after them", "hint": "m", "nothing": "No release notes page here" },
   { "keys": ["S"], "context": "updates", "action": "skip", "label": "skip the release waiting, or offer a skipped one again", "hint": "S", "nothing": "Nothing to skip here" },
   { "keys": ["/"], "context": "updates", "action": "filter", "label": "filter the updates by name, source or state", "hint": "/", "nothing": "Nothing to filter here" },
-  { "keys": ["Enter", "Space"], "context": "installed", "action": "enter", "label": "open the addon's page; with nothing managed, see what can be taken over", "hint": "Enter" },
-  { "keys": ["n"], "context": "installed", "action": "not_now", "label": "with nothing managed, stop offering the addons already there, for good", "hint": "n", "nothing": "Nothing to put away here" },
+  { "keys": ["Enter", "Space"], "context": "installed", "action": "enter", "label": "open the addon's page; on an addon omaddons doesn't manage, take it over, or ask about it again; with nothing managed, see what can be taken over", "hint": "Enter" },
+  { "keys": ["n"], "context": "installed", "action": "not_now", "label": "on an addon omaddons doesn't manage, don't ask about it again; with nothing managed, stop offering the addons already there, for good", "hint": "n", "nothing": "Nothing to put away here" },
   { "keys": ["u"], "context": "installed", "action": "update", "label": "update this addon", "hint": "u", "nothing": "Nothing to update here" },
   { "keys": ["p"], "context": "installed", "action": "pin", "label": "pin or unpin it", "hint": "p", "nothing": "Nothing to pin here" },
   { "keys": ["x"], "context": "installed", "action": "remove", "label": "remove it, after a confirmation", "hint": "x", "nothing": "Nothing to remove here" },
@@ -1705,7 +1705,7 @@ function installedRow(t, a, client) {
   if (restore.offered) actions.push({ "name": "restore", "glyph": String.fromCodePoint(0xF006F), "tooltip": withKey(copy("installed.action.restore"), "restore", "installed") })
   actions.push({ "name": "remove", "glyph": String.fromCodePoint(0xF01B4), "tooltip": withKey(copy("installed.action.remove"), "remove", "installed") })
   return {
-    "key": t.id + "/" + a.name, "target": t.id, "client": client, "name": a.name, "ref": a.ref, "version": a.version, "source": a.source,
+    "kind": "addon", "key": t.id + "/" + a.name, "target": t.id, "client": client, "name": a.name, "ref": a.ref, "version": a.version, "source": a.source,
     "sourceWord": meta[0], "markers": markers, "chips": chips, "meta": meta.join(" · "), "problem": problem,
     "band": problem ? "urgent" : (a.updateAvailable ? "accent" : ""),
     "pinned": a.pinned, "updateAvailable": a.updateAvailable === true, "primary": primary, "actions": actions,
@@ -4125,6 +4125,10 @@ function nextSort(sort) {
 // (`status`'s clients; the id without them). Enter on a row repairs a problem, else
 // updates, else nothing (`primary`): what the addon page's Enter does on its client line;
 // Enter on the row opens that page (1n2p.23).
+// After a client's managed addons come the ones omaddons doesn't manage there
+// (unmanagedRows), in every order; `view.leftAlone` says which clients' Left alone
+// groups the player opened or closed. A row's `kind` tells them apart: "addon" for a
+// managed one.
 function installedRows(lists, filter, statusTargets, view) {
   var options = view && typeof view === "object" ? view : {}
   var sort = INSTALLED_SORTS.indexOf(str(options.sort)) >= 0 ? str(options.sort) : "name"
@@ -4175,8 +4179,10 @@ function installedRows(lists, filter, statusTargets, view) {
     for (var s = 0; s < shown.length; s++) {
       if (shown[s].depth === 1 && shown.filter(function(r) { return r.name === parentOf(shown[s]) }).length === 0) shown[s].depth = 0
     }
+    var managed = shown.length
+    shown = shown.concat(unmanagedRows(t, client, filter, query, options.leftAlone))
     if (!filter && shown.length > 0) {
-      var group = clientGroup(statusTargets, t.id, plural(shown.length, "addon"))
+      var group = clientGroup(statusTargets, t.id, managed > 0 ? plural(managed, "addon") : "")
       shown[0].group = group.title
       shown[0].groupCount = group.count
     }
@@ -4186,19 +4192,120 @@ function installedRows(lists, filter, statusTargets, view) {
 }
 
 // How many addons the Addons view shows of how many in the filter: the filter box's
-// "2 of 42", urgent at none.
+// "2 of 42", urgent at none. `managed` is how many of them all omaddons manages: with
+// none the view says so above what it lists (omad-take-over-follow-ups-hh9z7.4).
 function installedCount(lists, filter, query) {
+  var managed = 0
   var total = 0
   var targets = listTargets(lists, filter)
-  for (var i = 0; i < targets.length; i++) total += targets[i].addons.length
-  var shown = str(query).trim() === "" ? total : installedRows(lists, filter, [], { "query": query }).length
-  return { "shown": shown, "total": total, "text": copy("installed.count", { "shown": shown, "total": total }), "none": total > 0 && shown === 0 }
+  for (var i = 0; i < targets.length; i++) {
+    managed += targets[i].addons.length
+    total += targets[i].addons.length + unmanagedIn(targets[i]).length
+  }
+  var shown = str(query).trim() === "" ? total
+    : installedRows(lists, filter, [], { "query": query }).filter(function(r) { return r.kind !== "left_alone_title" }).length
+  return { "shown": shown, "total": total, "managed": managed, "text": copy("installed.count", { "shown": shown, "total": total }),
+    "none": total > 0 && shown === 0 }
 }
 
-// A row's action, as a template run: Enter's, and `p`'s pin or unpin.
+// ------------------------- the addons omaddons does not manage (omad-take-over-follow-ups-hh9z7.4)
+//
+// What `list --unmanaged` groups of a client's AddOns folder that omaddons did not
+// install: put there by hand or by another manager. Never a problem and never counted as
+// one: the Addons view lists them after the client's own rows, and each can be taken over
+// alone, or left alone for good (`omaddons ignore`), which Ask again takes back.
+
+// Client `t`'s (a reduceList target's), [] from a binary that does not list them.
+function unmanagedIn(t) {
+  return t && Array.isArray(t.unmanagedAddons) ? t.unmanagedAddons : []
+}
+
+// Client `t`'s section of the Addons view, as rows: the addons to take over or leave
+// alone, the first carrying the section's sentence (`section`, which counts them all,
+// whatever the filter hides); then, when the player left some alone, a title row that
+// opens and closes their group, and while it is open, theirs. `query` keeps the rows
+// whose name it matches, and opens the group to show them. `leftAlone` (`{<client id>:
+// bool}`) is what the player opened or closed, which wins.
+function unmanagedRows(t, client, filter, query, leftAlone) {
+  var all = unmanagedIn(t)
+  var offered = all.filter(function(u) { return !u.ignored })
+  var matches = function(u) { return query === "" || filterMatches(query, [u.name]) }
+  var rows = offered.filter(matches).map(function(u) { return unmanagedRow(t, u, client) })
+  if (rows.length > 0) {
+    rows[0].section = copy(filter ? "installed.unmanaged" : "installed.unmanaged.client", { "n": offered.length, "client": client })
+  }
+  var alone = all.filter(function(u) { return u.ignored && matches(u) })
+  if (alone.length === 0) return rows
+  var chosen = leftAlone && typeof leftAlone === "object" ? leftAlone : {}
+  var open = chosen.hasOwnProperty(t.id) ? chosen[t.id] === true : query !== ""
+  var title = unmanagedBase(t, client, "left_alone_title", copy("installed.left_alone", { "n": alone.length }), "")
+  title.open = open
+  rows.push(title)
+  return open ? rows.concat(alone.map(function(u) { return unmanagedRow(t, u, client) })) : rows
+}
+
+// One addon omaddons doesn't manage: its name, how many folders it is and whether
+// anything says where it comes from, and what can be done with it. A take-over is
+// offered only where one would adopt it (omad-3oru: never one that finds nothing).
+function unmanagedRow(t, u, client) {
+  var row = unmanagedBase(t, client, u.ignored ? "left_alone" : "unmanaged", u.name, u.folders[0])
+  var meta = []
+  if (u.folders.length > 1) meta.push(plural(u.folders.length, "folder"))
+  if (!u.identified) meta.push(copy("installed.unmanaged.unknown"))
+  row.meta = meta.join(" · ")
+  row.identified = u.identified
+  var add = function(name, id, key, tip) {
+    row.buttons.push({ "name": name, "text": copy(id), "tooltip": withKey(copy(tip, { "addon": u.name }), key, "installed") })
+  }
+  if (u.ignored) {
+    add("ask_again", "installed.unmanaged.ask", "enter",
+      u.identified ? "installed.unmanaged.ask.tip" : "installed.unmanaged.ask.tip.unknown")
+  } else {
+    if (u.identified) add("take_over", "installed.unmanaged.take_over", "enter", "installed.unmanaged.take_over.tip")
+    add("leave_alone", "installed.unmanaged.leave", "not_now", "installed.unmanaged.leave.tip")
+  }
+  return row
+}
+
+// What every row of the section has: none is a managed addon, so nothing is pinned,
+// updated, repaired or removed from it. `folder` is the one that names the addon to the
+// CLI, whose `adopt` and `ignore` take every folder of its addon.
+function unmanagedBase(t, client, kind, name, folder) {
+  return { "kind": kind, "key": t.id + "/" + kind + "/" + folder, "target": t.id, "client": client, "name": name, "folder": folder, "ref": null,
+    "meta": "", "chips": [], "band": "", "actions": [], "buttons": [], "section": "", "identified": false, "open": false,
+    "problem": false, "updateAvailable": false, "pinned": false, "depth": 0, "group": "", "groupCount": "" }
+}
+
+// What Enter does on a row of the section, as rowAction names it: "" for an addon nothing
+// identifies, which has no take-over, and for the Left alone title, which opens and
+// closes its group.
+function unmanagedEnter(row) {
+  if (row.kind === "left_alone") return "ask_again"
+  return row.kind === "unmanaged" && row.identified ? "take_over" : ""
+}
+
+// `leftAlone` after the player opened or closed `row`'s group (a Left alone title). One
+// closed with no filter is forgotten, as it starts closed; under a filter, which opens
+// it, it stays closed.
+function toggledLeftAlone(leftAlone, row, query) {
+  var next = {}
+  for (var id in leftAlone) if (leftAlone.hasOwnProperty(id) && id !== row.target) next[id] = leftAlone[id]
+  if (!row.open || str(query).trim() !== "") next[row.target] = !row.open
+  return next
+}
+
+// A row's action, as a template run: Enter's, and `p`'s pin or unpin; on an addon
+// omaddons doesn't manage, its take-over, leaving it alone, or asking about it again.
 function rowAction(row, which) {
   var slots = { "target": row.target, "addon": row.name }
   var named = { "addon": row.name }
+  var unmanaged = { "take_over": ["adopt_folder", "activity.label.take_over"], "leave_alone": ["ignore", "activity.label.leave_alone"],
+    "ask_again": ["unignore", "activity.label.ask_again"] }
+  if (unmanaged.hasOwnProperty(which)) {
+    if (!row.folder) return null
+    return { "template": unmanaged[which][0], "slots": { "target": row.target, "folder": row.folder },
+      "label": copy(unmanaged[which][1], named), "addon": row.name }
+  }
   if (which === "pin") return row.pinned ? { "template": "unpin", "slots": slots, "label": copy("activity.label.unpin", named) }
     : { "template": "pin", "slots": slots, "label": copy("activity.label.pin", named) }
   if (which === "update") return { "template": "update_addon", "slots": slots, "label": copy("activity.label.update", named), "shown": [shownOf(row)] }
