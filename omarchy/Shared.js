@@ -232,7 +232,7 @@ var SHEET_GLYPHS = {
   "dependency_added": 0xF0431, "folders_removed": 0xF0258, "local_changes_replaced": 0xF0DC9,
   "source_changed": 0xF059F, "channel_changed": 0xF0093, "while_running": 0xF040A, "reinstall": 0xF006F,
   "force": 0xF0026, "downgrade": 0xF02DA, "still_required": 0xF0026, "changed_since": 0xF02DA,
-  "restore_scope": 0xF006F, "kept_backup": 0xF003C, "verified": 0xF05E0, "undo_last": 0xF054C,
+  "restore_scope": 0xF006F, "kept_backup": 0xF003C, "verified": 0xF05E0,
   "delegated": 0xF04E6, "unpinned": 0xF0404, "note": 0xF02FD, "played": 0xF02DA, "any_flavor": 0xF0026
 }
 // `played`: an undo puts back addon settings the game changed since (omad-8c50i.65).

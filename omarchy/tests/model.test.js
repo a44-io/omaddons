@@ -3606,9 +3606,10 @@ describe("the Updates and Installed views", () => {
   test("one addon's take-over sheet names that addon and no other", () => {
     const decided = M.previewDecision({ mode: "confirm", path: "adopt", shown: [], targets: [{ id: "retail", key: "", displayName: "Retail" }] }, fixture("adopt-one-preview"))
     expect(decided.sheet.title).toBe("Take over MyAddon on Retail?")
-    const said = decided.sheet.effects.map((e) => e.text)
-    expect(said[0]).toBe("Nothing is reinstalled or moved: omaddons starts keeping track of these folders as they are, and can undo that.")
-    expect(said.filter((t) => /unmanaged/.test(t))).toEqual([])
+    // How sure omaddons is of it, in the lead: one addon has no item line (omad-8c50i.88).
+    expect(decided.sheet.lead).toBe("omaddons starts managing MyAddon v1 (likely: its folders differ from the release) on Retail. "
+      + "Nothing is reinstalled or moved, and Undo reverts it.")
+    expect([decided.sheet.items, decided.sheet.effects, decided.sheet.details]).toEqual([[], [], []])
   })
 
   // omad-8c50i.47: no row has a state glyph; each marker is its row's first chip, in
@@ -4459,8 +4460,11 @@ describe("the way back from an error", () => {
     const env = fixture("skip-back-preview")
     const sheet = M.previewDecision({ mode: "match", shown: [], again: false, path: "skip", context: CONTEXT, targets: [] }, env).sheet
     expect([sheet.title, sheet.confirmLabel]).toEqual(["Take Foo back on retail?", "Go back"])
-    expect(sheet.items.map((i) => i.text)).toEqual(["Foo goes back to v1: the files that were installed before; v2 is skipped"])
+    expect([sheet.lead, sheet.items, sheet.effects, sheet.details]).toEqual([
+      "This takes Foo on retail from v2 back to v1, with the files that were installed before. Updates then pass over v2.", [], [], []])
     expect(sheet.destructive).toBe(true)
+    // The item a sheet of several would list.
+    expect(sheet.named.map((i) => i.text)).toEqual(["Foo goes back to v1: the files that were installed before; v2 is skipped"])
   })
 
   test("a stale rollback's preview is the envelope's own refusal", () => {
@@ -5118,21 +5122,24 @@ describe("the Backups view and the restore chooser", () => {
   test("one addon's restore from a backup without its settings reads as a clear", () => {
     const targets = [{ id: "retail", key: "", displayName: "Retail" }]
     const clears = "This backup has none of !BugGrabber's settings, so they go back to the addon's defaults. Undo brings them back."
+    const dated = (text) => text.replace(/\d{4}-\d\d-\d\d \d\d:\d\d/, "…")
     const sheetOf = (env) => {
       const s = M.confirmSheet("restore_addon", env, CONTEXT, targets)
-      return [s.title.replace(/ from \d{4}-\d\d-\d\d \d\d:\d\d\?$/, " from …?"), s.confirmLabel, s.items.map((i) => i.detail),
-        s.effects.filter((e) => e.kind === "clears").map((e) => e.text)]
+      return [dated(s.title), s.confirmLabel, dated(s.lead), s.items.map((i) => i.detail),
+        s.effects.filter((e) => e.kind === "clears").map((e) => e.text), s.details.map((e) => e.text)]
     }
+    const note = "Settings written by WeakAuras 5.19.2; installed now: 5.20.0."
+    const files = ["2 files replaced, 0 back, 0 added since (moved aside)", "0 files replaced, 0 back, 1 added since (moved aside)"]
     expect(sheetOf(fixture("restore-addon-preview"))).toEqual(["Restore WeakAuras' settings on Retail from …?", "Restore WeakAuras' settings",
-      ["2 files replaced, 0 back, 0 added since (moved aside)"], []])
+      "This puts WeakAuras' settings on Retail back from the backup of …. Undo brings today's back.", [], [], [files[0], note]])
     expect(sheetOf(fixture("restore-addon-clear-preview"))).toEqual(["Clear !BugGrabber's settings on Retail?", "Clear !BugGrabber's settings",
-      ["0 files replaced, 0 back, 1 added since (moved aside)"], [clears]])
-    // Two addons, one clearing: its line says so, and the sheet stays a restore.
+      "This backup has none of !BugGrabber's settings, so they go back to the addon's defaults on Retail. Undo brings them back.", [], [], [files[1]]])
+    // Two addons, one clearing: both are listed, its line says so, and the sheet stays a
+    // restore.
     const both = JSON.parse(JSON.stringify(fixture("restore-addon-preview")))
     both.data.addons.push(fixture("restore-addon-clear-preview").data.addons[0])
-    const two = sheetOf(both)
-    expect([two[0], two[1], two[3]]).toEqual(["Restore WeakAuras and !BugGrabber's settings on Retail from …?",
-      "Restore WeakAuras and !BugGrabber's settings", [clears]])
+    expect(sheetOf(both)).toEqual(["Restore WeakAuras and !BugGrabber's settings on Retail from …?", "Restore WeakAuras and !BugGrabber's settings",
+      "This puts WeakAuras and !BugGrabber's settings on Retail back from the backup of …. Undo brings today's back.", files, [clears], []])
     // Nothing moved aside and nothing put back is no clear (the CLI refuses that one).
     const nothing = JSON.parse(JSON.stringify(fixture("restore-addon-clear-preview")))
     nothing.data.addons[0].files.created_since = 0
@@ -5252,14 +5259,18 @@ describe("the Backups view and the restore chooser", () => {
     const addon = M.confirmSheet("restore_addon", fixture("restore-addon-preview"), CONTEXT, targets)
     expect(addon.title).toMatch(/^Restore WeakAuras' settings on Retail from \d{4}-\d\d-\d\d \d\d:\d\d\?$/)
     expect(addon.confirmLabel).toBe("Restore WeakAuras' settings")
-    expect(addon.items.map((i) => [i.name, i.detail])).toEqual([["WeakAuras", "2 files replaced, 0 back, 0 added since (moved aside)"]])
-    expect(addon.effects.map((e) => e.text)).toEqual(["Settings written by WeakAuras 5.19.2; installed now: 5.20.0."])
+    // One addon is in the title and the lead, and its files under Details (omad-8c50i.88).
+    expect(addon.lead).toMatch(/^This puts WeakAuras' settings on Retail back from the backup of \d{4}-\d\d-\d\d \d\d:\d\d\. Undo brings today's back\.$/)
+    const version = "Settings written by WeakAuras 5.19.2; installed now: 5.20.0."
+    expect([addon.items, addon.effects.map((e) => e.text), addon.details.map((e) => e.text)]).toEqual([[], [version],
+      ["2 files replaced, 0 back, 0 added since (moved aside)", version]])
     const notIn = JSON.parse(JSON.stringify(fixture("restore-addon-preview")))
     notIn.data.addons[0].new_folders = ["WeakAurasOptions"]
     expect(M.dialogText(M.confirmSheet("restore_addon", notIn))).toContain("WeakAurasOptions isn't in this backup and stays as it is.")
     const whole = M.confirmSheet("restore", fixture("restore-preview"), CONTEXT, targets)
     expect(whole.title).toMatch(/^Restore all of Retail's settings from \d{4}-\d\d-\d\d \d\d:\d\d\?$/)
-    expect(whole.items.map((i) => i.text)).toEqual(["5 files back, 2 differ now, 0 added since (moved aside)"])
+    expect(whole.lead).toMatch(/^This puts all of Retail's settings back from the backup of \d{4}-\d\d-\d\d \d\d:\d\d\. Undo brings today's back\.$/)
+    expect([whole.items, whole.details[0].text]).toEqual([[], "5 files back, 2 differ now, 0 added since (moved aside)"])
     // What else a whole restore changes is urgent, so it comes first. The preview says
     // itself whether the run keeps a backup first: the fixture's home cannot clone files,
     // so the binary's dry run warns it would keep none, and the sheet never promises one.
@@ -5273,26 +5284,38 @@ describe("the Backups view and the restore chooser", () => {
     const keptFirst = ["kept_backup", "normal", "Your current settings are kept as a backup first."]
     // Each case is the binary's preview with what one filesystem or backup changes in it:
     // where the filesystem clones the preview carries no warning and a backup is kept,
-    // and a backup that holds hashes is checked against them.
+    // and a backup that holds hashes is checked against them. What costs the player nothing
+    // shows under Details alone (omad-8c50i.88).
+    const files = ["note", "normal", "5 files back, 2 differ now, 0 added since (moved aside)"]
     const sheets = [
-      { name: "not kept", warnings: null, integrity: null, effects: [scope, notKept] },
-      { name: "kept", warnings: [], integrity: null, effects: [scope, keptFirst] },
-      { name: "kept, verified", warnings: [], integrity: "verified",
-        effects: [scope, keptFirst, ["verified", "normal", "Checked against the backup's checksums."]] },
+      { name: "not kept", warnings: null, integrity: null, effects: [scope, notKept], details: [files, scope, notKept] },
+      { name: "kept", warnings: [], integrity: null, effects: [scope], details: [files, scope, keptFirst] },
+      { name: "kept, verified", warnings: [], integrity: "verified", effects: [scope],
+        details: [files, scope, keptFirst, ["verified", "normal", "Checked against the backup's checksums."]] },
     ]
+    const read = (lines) => lines.map((e) => [e.kind, e.severity, e.text])
     for (const c of sheets) {
       const preview = JSON.parse(JSON.stringify(fixture("restore-preview")))
       if (c.warnings) preview.warnings = c.warnings
       if (c.integrity) preview.data.backup.integrity = c.integrity
       const sheet = M.confirmSheet("restore", preview, CONTEXT, targets)
-      expect([c.name, sheet.effects.map((e) => [e.kind, e.severity, e.text])]).toEqual([c.name, c.effects])
+      expect([c.name, read(sheet.effects), read(sheet.details)]).toEqual([c.name, c.effects, c.details])
       expect([c.name, M.dialogText(sheet).includes("restart")]).toEqual([c.name, false])
     }
     expect(whole.effects.map((e) => e.text)).toEqual([scope[2], notKept[2]])
     // The warning's code decides the line, never its text.
     expect(M.dialogText(whole)).not.toContain("undo snapshot")
     const prune = M.confirmSheet("prune_backup", fixture("prune-preview"), CONTEXT, targets)
-    expect([prune.title, prune.confirmLabel, prune.items.map((i) => i.text)]).toEqual(["Delete a backup on Retail?", "Delete", ["made by you, 1.2 kB"]])
+    expect([prune.title, prune.confirmLabel, prune.lead, prune.items, prune.details]).toEqual(["Delete a backup on Retail?", "Delete",
+      "This deletes a backup on Retail (made by you, 1.2 kB), and can't be undone.", [], []])
+    // Several are listed, and one in use, which it keeps, is under Details.
+    const several = JSON.parse(JSON.stringify(fixture("prune-preview")))
+    several.data.targets[0].pruned.push(Object.assign({}, several.data.targets[0].pruned[0], { id: "01M9F14DAV0WF51MKBCTRPVC1Q" }))
+    several.data.targets[0].busy_backups = ["01M9F14DAV0WF51MKBCTRPVC1R"]
+    const pruned = M.confirmSheet("prune_backup", several, CONTEXT, targets)
+    expect([pruned.lead, pruned.items.map((i) => i.text), pruned.effects, pruned.details.map((e) => e.text)]).toEqual([
+      "This deletes 2 backups on Retail, and can't be undone.", ["made by you, 1.2 kB", "made by you, 1.2 kB"], [],
+      ["01M9F14DAV0WF51MKBCTRPVC1R is in use and is kept."]])
     // An owner as possessive() writes it, the client by player name (omad-8c50i.22); no
     // status, its id.
     expect(M.resultLine(Object.assign({}, fixture("restore-addon-preview")), null, targets)).toBe("Restored WeakAuras' settings on Retail")
@@ -6276,8 +6299,12 @@ describe("the other reducers", () => {
     expect(reverts.title).toBe("Undo the restore on Retail?")
     expect(reverts.effects.map((e) => [e.severity, e.text])).toEqual([
       ["urgent", "Also undoes every play session since the restore: 3 files the game changed (undo data keeps them)."]])
-    // Details says it too, in the same words (omad-8c50i.65).
-    expect(reverts.details.map((e) => e.text)).toEqual(["Also undoes every play session since the restore: 3 files the game changed (undo data keeps them)."])
+    // Details says it too, in the same words (omad-8c50i.65), beside what the approval
+    // names; with nothing else to say there are none (omad-8c50i.88).
+    expect(reverts.details).toEqual([])
+    const named = { ...undoRestore, data: { ...undoRestore.data, approval: { routine: false, reasons: ["destructive"], selection: [], scope: {} } } }
+    expect(M.confirmSheet("undo", named, CONTEXT, targets).details.map((e) => e.text)).toEqual(["Undoes the change. Redo, in History, makes it again.",
+      "Also undoes every play session since the restore: 3 files the game changed (undo data keeps them)."])
     const uncounted = { ...undoRestore, data: { ...undoRestore.data, changed_since: null } }
     expect(M.confirmSheet("undo", uncounted).effects.map((e) => e.text))
       .toEqual(["Also undoes every play session since the restore (the files it changed can't be counted)."])
@@ -6290,9 +6317,10 @@ describe("the other reducers", () => {
     const forget = M.confirmSheet("targets_rm", rm, CONTEXT, [{ id: "wotlk", key: "", displayName: "Wrath 3.3.5a private server" }])
     expect([forget.title, forget.confirmLabel, forget.destructive, forget.glyph, M.dialogText(forget)]).toEqual([
       "Forget Wrath 3.3.5a private server?", "Forget Wrath 3.3.5a private server", true, 0xF01B4,
-      "Forget Wrath 3.3.5a private server?\nNothing in its folder is touched.\nomaddons keeps its record of 2 managed addons."])
+      "Forget Wrath 3.3.5a private server?\nThis takes Wrath 3.3.5a private server off omaddons' list of clients. Nothing in its folder is touched.\n"
+        + "Details:\nomaddons keeps its record of 2 managed addons."])
     expect(M.dialogText(M.confirmSheet("targets_rm", { ...rm, data: { ...rm.data, managed_addons: 0 } })))
-      .toBe("Forget wotlk?\nNothing in its folder is touched.")
+      .toBe("Forget wotlk?\nThis takes wotlk off omaddons' list of clients. Nothing in its folder is touched.")
     // A preview that failed says so, and lists nothing.
     expect(M.confirmSheet("remove", { ...shape, ok: false, command: "remove", exit_code: 4, error: { code: "game_running", message: "x" } }).title)
       .toBe("omaddons couldn't say what this would do")
@@ -6641,6 +6669,7 @@ describe("previewDecision", () => {
     { routine: false, reasons: ["folders_removed", "destructive"], scope: scopeOf({ folders_removed: ["Baz"] }) },
     [offer(PLAN_ID, { destructive: true })], { target: { id: "retail" }, items: [{ name: "Baz", version: "v1", folders: ["Baz"] }] })
   removal.command = "remove"
+  const fooUpdate = "Update Foo on retail?\nThis updates Foo on retail from v1 to v2."
 
   test("the table", () => {
     const cases = [
@@ -6652,19 +6681,21 @@ describe("previewDecision", () => {
       ["not_stored", match([shownItem()]), notStored, refused(M.copy("decision.not_kept"), "previews are kept again as plans expire")],
       ["offer_mismatch", match([shownItem()]), previewOf([item()], {}, [offer("01M8Q2YYYYYYYYYYYYYYYYYYYY")]), refused(M.copy("decision.no_offer"))],
       ["confirm", { mode: "confirm", path: "remove" }, removal, decision({
-        text: "Remove Baz from retail?\nBaz v1 (1 folder)\nRemoves the folder Baz. Undo brings it back.", confirm: "Remove Baz", destructive: true })],
+        text: "Remove Baz from retail?\nThis removes Baz v1 and its folder from retail. Undo brings it back.\n"
+          + "Details:\nRemoves the folder Baz. Undo brings it back.", confirm: "Remove Baz", destructive: true })],
       ["match_equal_routine", match([shownItem()]), previewOf([item()]), decision({ kind: "direct" })],
       // The dependency it adds is an effect, never an item.
-      ["match_equal_not_routine", match([shownItem()]), withDependency, update("Update Foo on retail?\nFoo v1 → v2\nAlso installs LibFoo 1.0, which Foo needs.")],
+      ["match_equal_not_routine", match([shownItem()]), withDependency, update(fooUpdate + "\nAlso installs LibFoo 1.0, which Foo needs.")],
       ["match_different", match([shownItem()]), previewOf([item({ to_version: "v3", release_id: "gh:o/foo@v3", asset: "Foo-v3.zip" })]), update(
-        "Update Foo on retail?\nChanged since you looked: Foo v3 is now the newest\nFoo v1 → v3", { heading: "Changed since you looked: Foo v3 is now the newest" })],
-      ["match_empty_shown", match([]), previewOf([item()]), update("Update Foo on retail?\nFoo v1 → v2")],
-      ["match_no_shown", { mode: "match", path: "update" }, previewOf([item()]), update("Update Foo on retail?\nFoo v1 → v2")],
-      ["match_equal_routine_again", match([shownItem()], { again: true }), previewOf([item()]), update("Update Foo on retail?\nFoo v1 → v2")],
+        "Update Foo on retail?\nChanged since you looked: Foo v3 is now the newest\nThis updates Foo on retail from v1 to v3.",
+        { heading: "Changed since you looked: Foo v3 is now the newest" })],
+      ["match_empty_shown", match([]), previewOf([item()]), update(fooUpdate)],
+      ["match_no_shown", { mode: "match", path: "update" }, previewOf([item()]), update(fooUpdate)],
+      ["match_equal_routine_again", match([shownItem()], { again: true }), previewOf([item()]), update(fooUpdate)],
       // The offer's own `destructive` makes the verb urgent; the path table never does.
       ["match_equal_routine_destructive_offer", match([shownItem()]), previewOf([item()], {}, [offer(PLAN_ID, { destructive: true })]),
-        update("Update Foo on retail?\nFoo v1 → v2", { destructive: true })],
-      ["unknown_mode_is_never_direct", { mode: "auto", shown: [shownItem()], path: "update" }, previewOf([item()]), update("Update Foo on retail?\nFoo v1 → v2")],
+        update(fooUpdate, { destructive: true })],
+      ["unknown_mode_is_never_direct", { mode: "auto", shown: [shownItem()], path: "update" }, previewOf([item()]), update(fooUpdate)],
     ]
     for (const [name, spec, env, expected] of cases) expect([name, pick(M.previewDecision(spec, env))]).toEqual([name, expected])
   })
@@ -6685,8 +6716,9 @@ describe("previewDecision", () => {
   test("the item list has no cap", () => {
     const forty = Array.from({ length: 40 }, (_, i) => item({ addon: "Addon" + String(i).padStart(2, "0"), release_id: "gh:o/a" + i + "@v2" }))
     const sheet = M.previewDecision(match([]), previewOf(forty)).sheet
-    expect([sheet.items.length, sheet.items[39].text, sheet.title]).toEqual([40, "Addon39 v1 → v2", "Update 40 addons on retail?"])
-    expect(M.dialogText(sheet).split("\n").length).toBe(41)
+    expect([sheet.items.length, sheet.items[39].text, sheet.title, sheet.lead]).toEqual([40, "Addon39 v1 → v2", "Update 40 addons on retail?",
+      "This updates 40 addons on retail."])
+    expect(M.dialogText(sheet).split("\n").length).toBe(42)
   })
 
   test("a reinstall is a repair of files, and the costly effects come first", () => {
@@ -6695,9 +6727,26 @@ describe("previewDecision", () => {
     reinstall.command = "install"
     const sheet = M.previewDecision({ mode: "confirm", path: "install", shown: [] }, reinstall).sheet
     expect([sheet.title, sheet.confirmLabel, sheet.destructive]).toEqual(["Repair Foo on retail?", "Repair Foo", false])
-    expect(sheet.effects.map((e) => [e.severity, e.text])).toEqual([
-      ["urgent", "Replaces 2 files you changed in Foo. Undo brings them back."],
-      ["normal", "Puts back Foo's files exactly as released."]])
+    // What the lead says, no line repeats (omad-8c50i.88).
+    expect(sheet.lead).toBe("This puts Foo's files on retail back exactly as released.")
+    expect(sheet.effects.map((e) => [e.severity, e.text])).toEqual([["urgent", "Replaces 2 files you changed in Foo. Undo brings them back."]])
+    expect(sheet.details).toEqual([])
+    // Two effects: the costly one first, whatever the approval's order.
+    const gone = previewOf([item()], { routine: false, reasons: ["dependency_added", "folders_removed"],
+      scope: scopeOf({ dependencies_added: ["LibFoo"], folders_removed: ["Foo_Options"] }) })
+    expect(M.previewDecision(match([]), gone).sheet.effects.map((e) => [e.severity, e.text])).toEqual([
+      ["urgent", "Removes the folder Foo_Options. Undo brings it back."], ["normal", "Also installs LibFoo, which Foo needs."]])
+  })
+
+  // omad-8c50i.88: an update that drops several folders says so once, and names each under
+  // Details; one that drops one names it.
+  test("several folders a change removes are one line, each under Details", () => {
+    const gone = previewOf([item()], { routine: false, reasons: ["folders_removed"], scope: scopeOf({ folders_removed: ["Foo_A", "Foo_B"] }) })
+    const sheet = M.previewDecision(match([]), gone).sheet
+    expect([sheet.lead, sheet.effects.map((e) => [e.severity, e.text])]).toEqual(["This updates Foo on retail from v1 to v2.",
+      [["urgent", "Removes 2 folders. Undo brings them back."]]])
+    expect(sheet.details.map((e) => [e.severity, e.text])).toEqual([["urgent", "Removes 2 folders. Undo brings them back."],
+      ["urgent", "Removes the folder Foo_A. Undo brings it back."], ["urgent", "Removes the folder Foo_B. Undo brings it back."]])
   })
 
   test("a take-over lists what it adopts and says nothing moves, over the binary's preview (1n2p.32)", () => {
@@ -6712,9 +6761,9 @@ describe("previewDecision", () => {
     expect(sheet.items.map((i) => [i.op, i.addon, i.text])).toEqual([
       ["adopt", "Bar", "Bar v1 · likely: its files differ from the release"],
       ["adopt", "Foo", "Foo v1 · exactly its newest release"]])
-    expect(sheet.effects.slice(0, 2).map((e) => e.text)).toEqual([
-      "Nothing is reinstalled or moved: omaddons starts keeping track of these folders as they are, and can undo that.",
-      "Stay as they are, unmanaged: Curse (only CurseForge knows it) and Loose (nothing says where it comes from)."])
+    expect(sheet.lead).toBe("omaddons starts managing Bar and Foo on Retail. Nothing is reinstalled or moved, and Undo reverts it.")
+    expect([sheet.effects, sheet.details.map((e) => e.text)]).toEqual([[],
+      ["Stay as they are, unmanaged: Curse (only CurseForge knows it) and Loose (nothing says where it comes from)."]])
     // Its Yes is the stored plan's apply.
     expect(decision.plan.argv).toEqual(["omaddons", "apply", env.data.plan_id])
     // The take-over is a confirmed preview, never run without its sheet.
@@ -6739,20 +6788,19 @@ describe("previewDecision", () => {
       return M.previewDecision({ mode: "confirm", path: "adopt", shown: [], targets }, env).sheet
     }
     const older = sheetOf((t) => { delete t.identifications; delete t.left_unmanaged })
-    expect([older.items.map((i) => i.text), older.effects[1].text]).toEqual([["Bar v1", "Foo v1"],
-      "Folders nothing identifies stay as they are, unmanaged."])
+    expect([older.items.map((i) => i.text), older.details.map((e) => e.text)]).toEqual([["Bar v1", "Foo v1"],
+      ["Folders nothing identifies stay as they are, unmanaged."]])
     const nothingLeft = sheetOf((t) => { t.left_unmanaged = [] })
-    expect(nothingLeft.effects.map((e) => e.text)).not.toContain("Folders nothing identifies stay as they are, unmanaged.")
-    expect(nothingLeft.effects.some((e) => /unmanaged:/.test(e.text))).toBe(false)
+    expect([nothingLeft.effects, nothingLeft.details]).toEqual([[], []])
     const one = sheetOf((t) => { t.left_unmanaged = [{ folders: ["Old"], primary: "Old", reason: "already_managed" }] })
-    expect(one.effects[1].text).toBe("Stays as it is, unmanaged: Old (left over from an addon omaddons manages).")
+    expect(one.details.map((e) => e.text)).toEqual(["Stays as it is, unmanaged: Old (left over from an addon omaddons manages)."])
     const newer = sheetOf((t) => {
       t.identifications = [{ addon: "Bar", primary: "Bar", tier: "identified", reason: "some_new_reason" },
         { addon: "Foo", primary: "Foo", tier: "some_new_tier", reason: null }]
       t.left_unmanaged = [{ folders: ["X"], primary: "X", reason: "some_new_reason" }]
     })
-    expect([newer.items.map((i) => i.text), newer.effects[1].text]).toEqual([["Bar v1 · likely", "Foo v1"],
-      "Stays as it is, unmanaged: X (not identified)."])
+    expect([newer.items.map((i) => i.text), newer.details.map((e) => e.text)]).toEqual([["Bar v1 · likely", "Foo v1"],
+      ["Stays as it is, unmanaged: X (not identified)."]])
     // Two clients: a line each, by the client's name. The message text never decides.
     const env = JSON.parse(JSON.stringify(fixture("adopt-preview")))
     const era = JSON.parse(JSON.stringify(env.data.targets[0]))
@@ -6760,7 +6808,7 @@ describe("previewDecision", () => {
     era.left_unmanaged = [{ folders: ["Guessed"], primary: "Guessed", reason: "guess" }]
     env.data.targets.push(era)
     const two = M.previewDecision({ mode: "confirm", path: "adopt", shown: [], targets }, env).sheet
-    expect(two.effects.slice(1, 3).map((e) => e.text)).toEqual([
+    expect(two.details.map((e) => e.text)).toEqual([
       "Stay as they are on Retail, unmanaged: Curse (only CurseForge knows it) and Loose (nothing says where it comes from).",
       "Stays as it is on era, unmanaged: Guessed (only a guess at where it comes from)."])
   })
@@ -6769,15 +6817,16 @@ describe("previewDecision", () => {
     const needed = JSON.parse(JSON.stringify(removal))
     needed.warnings = [{ code: "still_required", message: "LittleWigs still requires Baz", fix: null, fix_argv: null }]
     const sheet = M.previewDecision({ mode: "confirm", path: "remove", shown: [] }, needed).sheet
-    expect(sheet.effects.map((e) => [e.kind, e.severity, e.text])).toEqual([
-      ["folders_removed", "urgent", "Removes the folder Baz. Undo brings it back."],
-      ["still_required", "urgent", "Other addons still need Baz and won't load without it."]])
+    const still = ["still_required", "urgent", "Other addons still need Baz and won't load without it."]
+    expect(sheet.effects.map((e) => [e.kind, e.severity, e.text])).toEqual([still])
+    expect(sheet.details.map((e) => [e.kind, e.severity, e.text])).toEqual([
+      ["folders_removed", "urgent", "Removes the folder Baz. Undo brings it back."], still])
     expect(M.dialogText(sheet)).not.toContain("LittleWigs")
   })
 
   test("dialogText writes the sheet a line each", () => {
     expect(M.dialogText(M.previewDecision(match([shownItem()]), withDependency)))
-      .toBe("Update Foo on retail?\nFoo v1 → v2\nAlso installs LibFoo 1.0, which Foo needs.")
+      .toBe(fooUpdate + "\nAlso installs LibFoo 1.0, which Foo needs.")
     expect(M.dialogText(null)).toBe("")
     expect(M.dialogText({ kind: "refuse", sheet: null })).toBe("")
     // The banner of a preview made again, under the title, unless the sheet says what changed.
@@ -6852,7 +6901,13 @@ describe("previewDecision", () => {
     expect(sheets.map((d) => d.kind)).toEqual(["dialog", "dialog"])
     const sheet = M.eachSheet("Qux", sheets.map((d) => d.sheet), [])
     expect([sheet.title, sheet.confirmLabel, sheet.destructive]).toEqual(["Install Qux on Retail and Classic Era?", "Install on 2 clients", false])
+    expect(sheet.lead).toBe("This installs Qux on Retail and Classic Era.")
     expect(sheet.items.map((i) => [i.header, i.text])).toEqual([["Retail", "Qux v1 (new)"], ["Classic Era", "Qux v1 (new)"]])
+    expect([sheet.effects.map((e) => e.text), sheet.details]).toEqual([["Also installs LibFoo 1.0, which Qux needs."], []])
+    // One client left to install on: its own lead, and no list of one.
+    const alone = M.eachSheet("Qux", [sheets[0].sheet], ["Classic Era: Qux is already installed"])
+    expect([alone.title, alone.lead, alone.items, alone.effects.map((e) => e.text), alone.details]).toEqual(["Install Qux on Retail?",
+      "This installs Qux v1 on Retail.", [], ["Also installs LibFoo 1.0, which Qux needs.", "Classic Era: Qux is already installed"], []])
     // An effect every client's sheet has shows once; one only some have, under their names;
     // a client left out says why.
     const effect = (text) => ({ kind: "note", severity: "normal", text })
@@ -6860,16 +6915,224 @@ describe("previewDecision", () => {
     const b = Object.assign({}, sheets[1].sheet, { effects: [effect("Also installs LibQux.")] })
     expect(M.eachSheet("Qux", [a, b], ["Forever: Qux is already installed"]).effects.map((e) => e.text)).toEqual([
       "Also installs LibQux.", "Retail: Then restart the game.", "Forever: Qux is already installed"])
+    // Details the same way, with what a client's sheet shows there alone.
+    const c = Object.assign({}, a, { details: a.effects.concat([effect("Removes the folder Qux_Old. Undo brings it back.")]) })
+    const both = M.eachSheet("Qux", [c, b], [])
+    expect([both.effects.map((e) => e.text), both.details.map((e) => e.text)]).toEqual([
+      ["Also installs LibQux.", "Retail: Then restart the game."],
+      ["Also installs LibQux.", "Retail: Then restart the game.", "Retail: Removes the folder Qux_Old. Undo brings it back."]])
     // Three or fewer clients by name, more by count.
     const four = M.eachSheet("Qux", [0, 1, 2, 3].map((n) => Object.assign({}, sheets[0].sheet, {
-      items: [Object.assign({}, sheets[0].sheet.items[0], { client: "C" + n, clientKey: "c" + n })] })), [])
-    expect(four.title).toBe("Install Qux on 4 clients?")
+      named: [Object.assign({}, sheets[0].sheet.named[0], { client: "C" + n, clientKey: "c" + n })] })), [])
+    expect([four.title, four.lead, four.items.length]).toEqual(["Install Qux on 4 clients?", "This installs Qux on 4 clients.", 4])
     // The result: where it installed, the one that failed and why, the ones not reached.
     expect(M.eachInstallLine("Qux", ["Retail", "Classic Era"], null, [])).toBe(
       "Installed Qux on Retail and Classic Era · Undo takes back Classic Era's install; History has each")
     expect(M.eachInstallLine("Qux", ["Retail"], { client: "Classic Era", why: "the game is running" }, ["Forever"])).toBe(
       "Installed Qux on Retail; Classic Era failed: the game is running; not run on Forever")
     expect(M.eachInstallLine("Qux", [], { client: "Retail", why: "x" }, ["Classic Era"])).toBe("Retail failed: x; not run on Classic Era")
+  })
+})
+
+// omad-8c50i.88: every sheet reads as an undo's does (omad-8c50i.65): one sentence saying
+// what the click does and where, the items only when there are several, the lines that
+// could change the player's mind, and every effect under Details.
+describe("one style of plan sheet (omad-8c50i.88)", () => {
+  const targets = [{ id: "era", key: "", displayName: "Classic Era" }, { id: "retail", key: "", displayName: "Retail" }]
+  const context = CONTEXT
+  const preview = (path, name) => M.previewDecision({ mode: "confirm", path, shown: [], again: false, context, targets }, fixture(name)).sheet
+  const confirmed = (name, template) => M.confirmSheet(template, fixture(name), context, targets, M.reduceHistory(fixture("history")))
+  const each = () => M.eachSheet("Qux", ["retail", "era"].map((c) => preview("install", "plan-install-two-" + c)), [])
+  const repair = () => M.doctorPreviewDecision({ template: "doctor_fix", slots: { fm: "fm-secrets-credential-file-mode" } },
+    fixture("repair-preview"), context, targets).sheet
+  // A date as the sheet writes it, which the fixtures' clock sets.
+  const dated = (text) => text.replace(/\d{4}-\d\d-\d\d \d\d:\d\d/, "…")
+  const texts = (lines) => lines.map((l) => l.text)
+
+  // Every kind of sheet the panel opens, over the binary's own previews: its lead, the
+  // lines it shows, and what Details adds.
+  const SHEETS = [
+    ["install", () => preview("install", "plan-install-one-retail"), ["This installs Bar v1 on Retail.", [], []]],
+    ["install with a dependency", () => preview("install", "plan-install-dependency"),
+      ["This installs Bar v1 on Retail.", ["Also installs LibFoo 1.0, which Bar needs."], []]],
+    ["install not made for its client", () => preview("install", "any-flavor-preview"),
+      ["This installs Baz v1 on Classic Era.", ["Not made for Classic Era: it may not load."], []]],
+    ["install on several clients", each,
+      ["This installs Qux on Retail and Classic Era.", ["Also installs LibFoo 1.0, which Qux needs."], []]],
+    ["an older version", () => preview("install", "versions-install-preview"), ["This takes Foo on Retail from v3 back to v1.", [], []]],
+    ["update", () => preview("update", "plan-update-routine"), ["This updates Foo on Retail from v1 to v2.", [], []]],
+    ["update all", () => preview("update", "plan-update-all"), ["This updates Bar and Foo on Classic Era and Retail.", [], []]],
+    ["update that replaces edits", () => preview("update", "plan-update-local-edits"),
+      ["This updates Foo on Retail from v1 to v2.", ["Replaces 1 file you changed in Foo. Undo brings it back."], []]],
+    ["update that drops a folder", () => preview("update", "plan-update-removal"),
+      ["This updates Foo on Retail from v1 to v2.", ["Removes the folder Foo_Options. Undo brings it back."], []]],
+    ["channel", () => preview("update", "versions-channel-preview"),
+      ["This updates Foo on Retail from v2 to v3.", ["Foo switches to beta releases."], []]],
+    ["remove", () => preview("remove", "plan-remove"),
+      ["This removes Bar v1 and its folder from Retail. Undo brings it back.", [], ["Removes the folder Bar. Undo brings it back."]]],
+    ["skip", () => preview("skip", "skip-skip-preview"), ["This skips Foo v2 on Retail, so updates pass it over.", [], []]],
+    ["unskip", () => preview("unskip", "skip-unskip-preview"), ["This offers Foo v2 on Retail again.", [], []]],
+    ["go back", () => preview("skip", "skip-back-preview"),
+      ["This takes Foo on Retail from v2 back to v1, with the files that were installed before. Updates then pass over v2.", [], []]],
+    ["take over one", () => preview("adopt", "adopt-one-preview"), ["omaddons starts managing MyAddon v1 (likely: its folders differ from the release) "
+      + "on Retail. Nothing is reinstalled or moved, and Undo reverts it.", [], []]],
+    ["take over all", () => preview("adopt", "adopt-all-preview"),
+      ["omaddons starts managing Foo and Bar on Classic Era and Retail. Nothing is reinstalled or moved, and Undo reverts it.", [], []]],
+    ["pasted list", () => preview("sync", "share-sync-preview"),
+      ["This makes 3 changes on Classic Era and Retail to match the list. Addons the list doesn't have stay as they are.",
+        ["Part of the list is for a client that isn't on this computer; it's left out."], []]],
+    ["restore", () => preview("backup restore", "restore-preview"),
+      ["This puts all of Retail's settings back from the backup of …. Undo brings today's back.",
+        ["Also restores your game options, keybindings, macros, chat and every other addon's settings.",
+          "Today's settings won't be backed up first (this drive can't share files); undo still brings them back."],
+        ["5 files back, 2 differ now, 0 added since (moved aside)"]]],
+    ["restore one addon", () => preview("backup restore", "restore-addon-preview"),
+      ["This puts WeakAuras' settings on Retail back from the backup of …. Undo brings today's back.",
+        ["Settings written by WeakAuras 5.19.2; installed now: 5.20.0."], ["2 files replaced, 0 back, 0 added since (moved aside)"]]],
+    ["clear one addon", () => preview("backup restore", "restore-addon-clear-preview"),
+      ["This backup has none of !BugGrabber's settings, so they go back to the addon's defaults on Retail. Undo brings them back.", [],
+        ["0 files replaced, 0 back, 1 added since (moved aside)"]]],
+    ["delete a backup", () => preview("backup prune", "prune-preview"),
+      ["This deletes a backup on Retail (made by you, 1.2 kB), and can't be undone.", [], []]],
+    ["forget a client", () => confirmed("targets-rm-preview", "targets_rm"),
+      ["This takes anniversary off omaddons' list of clients. Nothing in its folder is touched.", [], []]],
+    ["repair", repair, ["This makes the change below to repair it. Undo last reverts it.", [], []]],
+    ["pin it", () => M.pinAskSheet("Foo", "v1"), ["Pinned, it stays at this version until you unpin it.", [], []]],
+    ["undo", () => confirmed("history-undo-remove-preview", "undo"), ["This puts Foo v2 back on Classic Era.", [],
+      ["Undoes the change. Redo, in History, makes it again.", "Puts back the folder Foo as it was."]]],
+    ["redo", () => confirmed("history-redo-remove-preview", "undo"), ["This removes Bar v2 from Retail.", [],
+      ["Removes the folder Bar. Undo, in History, puts it back.", "Makes the change again. Undo, in History, undoes it again."]]],
+  ]
+
+  test("each sheet leads with what the click does, shows what could change your mind, and has the rest under Details", () => {
+    for (const [name, sheet, expected] of SHEETS) {
+      const s = sheet()
+      const shown = texts(s.effects)
+      expect([name, dated(s.lead), shown, texts(s.details).filter((t) => shown.indexOf(t) === -1)]).toEqual([name, ...expected])
+    }
+  })
+
+  test("a sheet of one addon names it in the lead, with no list; several are listed", () => {
+    for (const [name, sheet] of SHEETS) {
+      const s = sheet()
+      // A repair lists its changes, which are no addon's, whatever their count.
+      const listed = name === "repair" || s.named.length > 1 ? s.named.length : 0
+      expect([name, s.items.length]).toEqual([name, listed])
+      if (s.named.length === 1 && s.named[0].addon && !/pasted/.test(name)) expect([name, s.lead.includes(s.named[0].addon)]).toEqual([name, true])
+    }
+  })
+
+  // Closing Details hides nothing: each reason the CLI's approval names is in the lead, on
+  // a line the sheet shows, or under Details.
+  test("every effect the approval names is said", () => {
+    const SAID = { dependency_added: /^Also installs /, folders_removed: /^Removes (the folder|\d+ folders)/, local_changes_replaced: /^Replaces /,
+      channel_changed: / switches to /, downgrade: /^This takes .* back to |^Goes back to an older version/, reinstall: / exactly as released\.$/,
+      while_running: / running/, destructive: /^(This (removes|deletes|skips|takes|puts)|This backup|Undoes|Makes)/ }
+    const names = { install: ["plan-install-one-retail", "plan-install-dependency", "versions-install-preview", "any-flavor-preview"],
+      update: ["plan-update-local-edits", "plan-update-removal", "plan-update-dependency", "versions-channel-preview", "plan-update-all"],
+      remove: ["plan-remove", "remove-preview"], skip: ["skip-skip-preview", "skip-back-preview"], unskip: ["skip-unskip-preview"],
+      adopt: ["adopt-preview", "adopt-one-preview", "adopt-all-preview"], sync: ["share-sync-preview"], "backup prune": ["prune-preview"],
+      "backup restore": ["restore-preview", "restore-addon-preview", "restore-addon-clear-preview"], undo: ["history-undo-preview"] }
+    for (const path of Object.keys(names)) {
+      for (const name of names[path]) {
+        const s = preview(path, name)
+        const lines = [s.lead].concat(texts(s.effects), texts(s.details))
+        const unsaid = fixture(name).data.approval.reasons.filter((r) => !SAID[r] || !lines.some((l) => SAID[r].test(l)))
+        expect([name, unsaid]).toEqual([name, []])
+      }
+    }
+  })
+
+  // The owner's finding (omad-8c50i.3, finding 4): removing DBM, four folders, and undoing
+  // that looked like two different things.
+  test("a removal and its undo are one style", () => {
+    const four = ["DBM-Core", "DBM-GUI", "DBM-StatusBarTimers", "DBM-Test"]
+    const removal = JSON.parse(JSON.stringify(fixture("plan-remove")))
+    removal.data.approval.scope.folders_removed = four
+    Object.assign(removal.data.approval.selection[0], { addon: "DBM", from_version: "12.1.26" })
+    Object.assign(removal.data.items[0], { name: "DBM", request: "DBM", version: "12.1.26", folders: four })
+    const remove = M.previewDecision({ mode: "confirm", path: "remove", shown: [], context, targets }, removal).sheet
+    const gone = four.map((f) => ["folders_removed", "urgent", "Removes the folder " + f + ". Undo brings it back."])
+    expect([remove.title, remove.lead, remove.items, remove.effects, remove.details.map((e) => [e.kind, e.severity, e.text]), remove.confirmLabel]).toEqual([
+      "Remove DBM from Retail?", "This removes DBM 12.1.26 and its 4 folders from Retail. Undo brings them back.", [], [], gone, "Remove DBM"])
+    const undo = confirmed("history-undo-remove-preview", "undo")
+    expect([undo.title, undo.lead, undo.items, undo.effects, undo.details.length > 0, undo.confirmLabel]).toEqual([
+      "Undo removing Foo?", "This puts Foo v2 back on Classic Era.", [], [], true, "Put back Foo"])
+  })
+
+  test("Details never only repeats what the sheet shows", () => {
+    const line = (text, extra) => Object.assign({ kind: "note", severity: "normal", glyph: 1, text }, extra || {})
+    const sheet = (effects, details) => {
+      const s = M.finishSheet(Object.assign({ title: "T", effects }, details ? { details } : {}))
+      return [texts(s.effects), texts(s.details)]
+    }
+    table([
+      ["no_effects", [[]], [[], []]],
+      ["all_shown", [[line("a"), line("b")]], [["a", "b"], []]],
+      ["one_aside", [[line("a"), line("b", { aside: true })]], [["a"], ["a", "b"]]],
+      ["all_aside", [[line("a", { aside: true })]], [[], ["a"]]],
+      ["its_own_list", [[line("a")], [line("c"), line("a")]], [["a"], ["c", "a"]]],
+      ["its_own_list_shown", [[line("a"), line("b")], [line("b")]], [["a", "b"], []]],
+    ], ([effects, details]) => sheet(effects, details))
+  })
+
+  test("the lead by kind, one item and several", () => {
+    const at = (addon, client, extra) => Object.assign({ op: "update", addon, client, clientKey: client, from: "v1", to: "v2" }, extra || {})
+    const facts = (extra) => Object.assign({ reasons: [], folders: 0, versions: [], sure: "" }, extra || {})
+    const two = [at("Foo", "Retail"), at("Bar", "Classic Era")]
+    const many = ["A", "B", "C", "D"].map((n) => at(n, "Retail"))
+    table([
+      ["update", ["update", [at("Foo", "Retail")]], "This updates Foo on Retail from v1 to v2."],
+      ["update_same_version", ["update", [at("Foo", "Retail", { from: "v2" })]], "This updates Foo v2 on Retail."],
+      ["update_no_version", ["update", [at("Foo", "Retail", { from: "", to: "" })]], "This updates Foo on Retail."],
+      ["update_back", ["update", [at("Foo", "Retail", { from: "v2", to: "v1" })], { reasons: ["downgrade"] }], "This takes Foo on Retail from v2 back to v1."],
+      ["update_two", ["update", two], "This updates Foo and Bar on Retail and Classic Era."],
+      ["update_many", ["update", many], "This updates 4 addons on Retail."],
+      ["install_edit", ["install", [at("Foo", "Retail", { op: "edit" })]], "This changes Foo v2 on Retail."],
+      ["reinstall", ["reinstall", [at("WeakAuras", "Retail")]], "This puts WeakAuras' files on Retail back exactly as released."],
+      ["reinstall_two", ["reinstall", two], "This puts the files of Foo and Bar on Retail and Classic Era back exactly as released."],
+      ["remove_uncounted", ["remove", [at("Foo", "Retail", { to: "" })]], "This removes Foo v1 from Retail. Undo brings it back."],
+      ["remove_two", ["remove", two], "This removes Foo and Bar and their folders from Retail and Classic Era. Undo brings them back."],
+      ["pin", ["pin", [at("Foo", "Retail", { from: "v1", to: "v1" })]], "This pins Foo v1 on Retail, so updates pass it over."],
+      ["pin_two", ["pin", two], "This pins Foo and Bar on Retail and Classic Era, so updates pass them over."],
+      ["unpin", ["unpin", [at("Foo", "Retail", { from: "v1", to: "v1" })]], "This unpins Foo v1 on Retail, so updates reach it again."],
+      ["unpin_two", ["unpin", two], "This unpins Foo and Bar on Retail and Classic Era, so updates reach them again."],
+      ["skip_two", ["skip", two], "This skips a release of Foo and Bar on Retail and Classic Era, so updates pass it over."],
+      ["unskip_two", ["unskip", two], "This offers the skipped releases of Foo and Bar on Retail and Classic Era again."],
+      ["rollback_no_note", ["rollback", [at("Foo", "Retail", { from: "v2", to: "v1" })]],
+        "This takes Foo on Retail from v2 back to v1, with the files that were installed before."],
+      ["rollback_two", ["rollback", two], "This takes Foo and Bar on Retail and Classic Era back to the files that were installed before."],
+      ["change", ["change", [at("Foo", "Retail")]], "This changes Foo v2 on Retail."],
+      ["change_two", ["change", two], "This changes Foo and Bar on Retail and Classic Era."],
+      ["adopt_unsure", ["adopt", [at("Foo", "Retail", { from: "" })]], "omaddons starts managing Foo v2 on Retail. Nothing is reinstalled or moved, and Undo reverts it."],
+      ["nothing", ["update", []], ""],
+    ], ([kind, items, extra]) => M.selectionLead(kind, items, facts(extra)).lead)
+  })
+
+  // The tense guard (an undo's own is with its sheets): each lead says what the click
+  // does, never what it did or will do.
+  test("the tense guard: every lead is in the present tense", () => {
+    const forms = (entry) => (typeof entry === "string" ? [entry] : [entry.one, entry.other])
+    const ids = Object.keys(M.COPY).filter((id) => /^(sheet\.lead|sheet\.undo\.lead|share\.lead)(\.|$)/.test(id))
+    expect(ids.length).toBeGreaterThan(50)
+    // A lead's second sentence, and the clear's, which starts with why.
+    const other = ["sheet.lead.rollback.skips", "sheet.lead.repair.undo", "sheet.lead.clear_addon", "share.lead.kept"]
+    const broken = []
+    for (const id of ids) {
+      for (const text of forms(M.COPY[id])) {
+        if (/\b(will|would|going to|has been|have been)\b/i.test(text)) broken.push([id, text])
+        if (other.indexOf(id) === -1 && !/^(This|omaddons) [a-z]+s\b/.test(text)) broken.push([id, text])
+        if (!/[.:]$/.test(text)) broken.push([id, text])
+      }
+    }
+    expect(broken).toEqual([])
+    for (const [name, sheet] of SHEETS) {
+      const s = sheet()
+      const lines = [s.lead].concat(texts(s.effects), texts(s.details))
+      expect([name, s.lead !== "", lines.filter((l) => /\{[a-z_]+\}|undefined|  /.test(l))]).toEqual([name, true, []])
+      // Redo is an undo's remedy alone.
+      if (!/^(undo|redo)$/.test(name)) expect([name, lines.filter((l) => /\bRedo\b/.test(l))]).toEqual([name, []])
+    }
   })
 })
 
@@ -7171,8 +7434,8 @@ describe("plans from the binary", () => {
 
   test("a moved release opens the dialog as changed", () => {
     const d = match("plan-moved-list", "plan-update-moved")
-    expect(["plan-update-moved", d.kind, d.sheet.stale, d.sheet.items.map((i) => i.text)])
-      .toEqual(["plan-update-moved", "dialog", "Changed since you looked: Foo v3 is now the newest", ["Foo v1 → v3"]])
+    expect(["plan-update-moved", d.kind, d.sheet.stale, d.sheet.lead, d.sheet.items]).toEqual(["plan-update-moved", "dialog",
+      "Changed since you looked: Foo v3 is now the newest", "This updates Foo on retail from v1 to v3.", []])
   })
 
   test("another asset opens the dialog as changed", () => {
@@ -7191,8 +7454,8 @@ describe("plans from the binary", () => {
 
   test("a dependency added opens the dialog naming it", () => {
     const d = match("plan-dependency-list", "plan-update-dependency")
-    expect(["plan-update-dependency", d.kind, d.heading, d.sheet.items.map((i) => i.text), texts(d)])
-      .toEqual(["plan-update-dependency", "dialog", "", ["Foo v1 → v2"], ["Also installs LibFoo 1.0, which Foo needs."]])
+    expect(["plan-update-dependency", d.kind, d.heading, d.sheet.lead, d.sheet.items, texts(d)]).toEqual(["plan-update-dependency", "dialog", "",
+      "This updates Foo on retail from v1 to v2.", [], ["Also installs LibFoo 1.0, which Foo needs."]])
   })
 
   test("local edits replaced open the dialog", () => {
@@ -7229,8 +7492,8 @@ describe("plans from the binary", () => {
   test("a removal and an undo confirm through apply", () => {
     const removal = decide({ mode: "confirm", shown: [], path: "remove" }, "plan-remove")
     expect(["plan-remove", removal.kind, M.dialogText(removal), removal.sheet.confirmLabel, removal.sheet.destructive, removal.plan.destructive])
-      .toEqual(["plan-remove", "dialog", "Remove Bar from retail?\nBar v1 (1 folder)\nRemoves the folder Bar. Undo brings it back.",
-        "Remove Bar", true, true])
+      .toEqual(["plan-remove", "dialog", "Remove Bar from retail?\nThis removes Bar v1 and its folder from retail. Undo brings it back.\n"
+        + "Details:\nRemoves the folder Bar. Undo brings it back.", "Remove Bar", true, true])
     const undo = decide({ mode: "confirm", shown: [], path: "undo" }, "plan-undo")
     // Without History, the fallback: the change and its clients (omad-8c50i.65), and each
     // folder its two transactions put back, from their own folders (omad-8c50i.82).
@@ -7447,9 +7710,9 @@ describe("repairs from the binary", () => {
     const fix = credentialRow().fix
     const decision = M.doctorPreviewDecision(fix, fixture("repair-preview"), context, targets)
     const sheet = decision.sheet
-    expect([decision.kind, sheet.title, sheet.items.map((i) => i.text), sheet.effects.map((e) => e.text), sheet.confirmLabel, sheet.destructive,
-      decision.token]).toEqual(["dialog", fix.label + "?", ["chmod 0600 <config>/credentials/github (was 0644)"],
-      ["Undo last reverts it."], "Repair", false, fixture("repair-preview").precondition])
+    expect([decision.kind, sheet.title, sheet.lead, sheet.items.map((i) => i.text), sheet.effects, sheet.details, sheet.confirmLabel, sheet.destructive,
+      decision.token]).toEqual(["dialog", fix.label + "?", "This makes the change below to repair it. Undo last reverts it.",
+      ["chmod 0600 <config>/credentials/github (was 0644)"], [], [], "Repair", false, fixture("repair-preview").precondition])
   })
 
   test("the run is a repair the footer can undo", () => {
@@ -7723,12 +7986,13 @@ describe("an addon page's Versions", () => {
     expect(channel.kind).toBe("dialog")
     expect(channel.sheet.effects.map((e) => e.text)).toEqual(["Foo switches to beta releases."])
     const version = M.previewDecision(spec(true), fixture("versions-install-preview"))
+    // The lead says it goes back, so no line does (omad-8c50i.88).
+    expect(version.sheet.lead).toBe("This takes Foo on Retail from v3 back to v1.")
     expect(version.sheet.effects.map((e) => [e.kind, e.severity, e.text])).toEqual([
-      ["downgrade", "normal", "Goes back to an older version (v3 → v1)."],
       ["unpinned", "normal", "Not pinned: the next update brings back the newest version."]])
-    expect(JSON.stringify(version.sheet).indexOf("Pins it")).toBe(-1)
+    expect([version.sheet.details, JSON.stringify(version.sheet).indexOf("Pins it")]).toEqual([[], -1])
     // Any other install says nothing of a pin.
-    expect(M.previewDecision(spec(false), fixture("versions-install-preview")).sheet.effects.map((e) => e.kind)).toEqual(["downgrade"])
+    expect(M.previewDecision(spec(false), fixture("versions-install-preview")).sheet.effects).toEqual([])
   })
 
   // omad-8c50i.87: once the version is in, the panel asks whether to pin it there: its
@@ -9107,6 +9371,7 @@ describe("sharing an addon set", () => {
     expect(all.plan.planId).toBe(fixture("share-sync-preview").data.plan_id)
     expect(M.dialogText(all.sheet).split("\n")).toEqual([
       "Use the pasted addon list on 2 clients?",
+      "This makes 3 changes on Classic Era and Retail to match the list. Addons the list doesn't have stay as they are.",
       "Classic Era · New",
       "Baz v1 (new)",
       "Retail · Conflicts",
@@ -9117,7 +9382,6 @@ describe("sharing an addon set", () => {
       "Retail · Unchanged",
       "Foo v1",
       "Part of the list is for a client that isn't on this computer; it's left out.",
-      "Addons the list doesn't have stay as they are.",
     ])
     expect([all.sheet.confirmLabel, all.sheet.cancelLabel, all.sheet.destructive]).toEqual(["Make 3 changes", "Cancel", false])
     // On one client, the groups alone.
@@ -9125,6 +9389,13 @@ describe("sharing an addon set", () => {
     expect(retail.sheet.title).toBe("Use the pasted addon list on Retail?")
     expect(retail.sheet.items.map((i) => i.header).filter((h) => h !== "")).toEqual(["Conflicts", "New", "Unchanged"])
     expect(retail.sheet.confirmLabel).toBe("Make 2 changes")
+    // A list of one addon: the lead says it, and no list of one (omad-8c50i.88).
+    const only = JSON.parse(JSON.stringify(fixture("share-sync-preview-retail")))
+    only.data.targets[0].items = only.data.targets[0].items.filter((i) => i.status === "installed")
+    only.warnings = []
+    const single = M.previewDecision({ mode: "confirm", path: "sync", targets: targets() }, only).sheet
+    expect([single.lead, single.items, single.effects, single.details]).toEqual([
+      "This makes 1 change on Retail to match the list: Baz v1 (new). Addons the list doesn't have stay as they are.", [], [], []])
     // Nothing to change: no plan, and nothing said (omad-vqkd), for a sync that is no paste.
     expect(decide("share-sync-nothing")).toEqual({ kind: "refresh", plan: null, heading: "", sheet: null,
       line: "", fixText: "" })
@@ -9548,21 +9819,24 @@ describe("doctorPreviewDecision", () => {
     const pick = (d) => ({ kind: d.kind, token: d.token, line: d.line, lines: d.sheet ? M.dialogText(d.sheet).split("\n").slice(1) : [] })
     table([
       ["one_chmod", fixEnvelope({ dryRun: true }), { kind: "dialog", token: TOKEN, line: "",
-        lines: ["chmod 0600 <config>/credentials/github (was 0644)", "Undo last reverts it."] }],
+        lines: ["This makes the change below to repair it. Undo last reverts it.", "chmod 0600 <config>/credentials/github (was 0644)"] }],
       ["bytes_to_back_up", fixEnvelope({ dryRun: true, bytes: 7 }), { kind: "dialog", token: TOKEN, line: "",
-        lines: ["chmod 0600 <config>/credentials/github (was 0644)", "Keeps a copy of 7 B first, for undo.", "Undo last reverts it."] }],
+        lines: ["This makes the change below to repair it. Undo last reverts it.", "chmod 0600 <config>/credentials/github (was 0644)",
+          "Details:", "Keeps a copy of 7 B first, for undo."] }],
       ["a_delegated_recovery_only", fixEnvelope({ dryRun: true, actions: [], delegated: [{ tx: "01TX", family: "folder", phase: "prepared", direction: "roll_back" }] }),
-        { kind: "dialog", token: TOKEN, line: "", lines: ["Also finishes the interrupted change 01TX (roll back).", "Undo last reverts it."] }],
+        { kind: "dialog", token: TOKEN, line: "", lines: ["This finishes an interrupted change to repair it. Undo last reverts it.",
+          "Also finishes the interrupted change 01TX (roll back)."] }],
       ["nothing_planned", fixEnvelope({ dryRun: true, actions: [] }), { kind: "refresh", token: "", line: "", lines: [] }],
+      // A prune is not undone, so its lead says nothing of Undo.
       ["a_prune_only", fixEnvelope({ dryRun: true, actions: [], prunes: [{ fm: CREDENTIAL_FM, target: "era", key: "01KEY", txs: ["01A", "01B"] }] }),
-        { kind: "dialog", token: TOKEN, line: "", lines: ["Delete 2 undo snapshots on era",
+        { kind: "dialog", token: TOKEN, line: "", lines: ["This makes the change below to repair it.", "Delete 2 undo snapshots on era",
           "Those changes can no longer be undone; omaddons would delete these snapshots after its next change anyway."] }],
       // omad-8c50i.27: a dry run that prunes offers its bound run as destructive; the panel
       // previews every repair anyway, so the same sheet, its effect line saying so.
       ["a_prune_whose_bound_run_is_destructive", Object.assign(fixEnvelope({ dryRun: true, actions: [],
         prunes: [{ fm: CREDENTIAL_FM, target: "era", key: "01KEY", txs: ["01A", "01B"] }] }), { commands: [{ action: "doctor_fix",
         command: "omaddons doctor fix --if-match " + TOKEN, argv: ["omaddons", "doctor", "fix", "--if-match", TOKEN], destructive: true }] }),
-        { kind: "dialog", token: TOKEN, line: "", lines: ["Delete 2 undo snapshots on era",
+        { kind: "dialog", token: TOKEN, line: "", lines: ["This makes the change below to repair it.", "Delete 2 undo snapshots on era",
           "Those changes can no longer be undone; omaddons would delete these snapshots after its next change anyway."] }],
       ["a_prune_of_another_failure_mode", fixEnvelope({ dryRun: true, prunes: [{ fm: "fm-other", target: "era", key: "01KEY", txs: ["01A"] }] }),
         { kind: "refuse", token: "", line: M.copy("decision.repair.more"), lines: [] }],
@@ -9575,7 +9849,8 @@ describe("doctorPreviewDecision", () => {
     ], (env) => pick(M.doctorPreviewDecision(spec, env, CONTEXT, [])))
     // Every operation is listed: no cap.
     const many = M.doctorPreviewDecision(spec, fixEnvelope({ dryRun: true, actions: thirteen }), CONTEXT, [])
-    expect([many.sheet.items.length, many.sheet.items[12].text]).toEqual([13, "chmod 0600 <config>/credentials/k12 (was 0644)"])
+    expect([many.sheet.lead, many.sheet.items.length, many.sheet.items[12].text]).toEqual([
+      "This makes the 13 changes below to repair it. Undo last reverts it.", 13, "chmod 0600 <config>/credentials/k12 (was 0644)"])
     expect(M.dialogText(many).split("\n").length).toBe(15)
     // The title is the problem's, from the request's label.
     expect([many.sheet.title, M.doctorPreviewDecision(Object.assign({ label: "Repair: The token file is readable" }, spec), fixEnvelope({ dryRun: true }),
@@ -10196,7 +10471,7 @@ describe("the undo sheet (omad-8c50i.65)", () => {
     ], ([env, history]) => M.undoFallbackWhy(env, history))
   })
 
-  test("the folder line moves to Details on an undo's sheet, and stays on every other", () => {
+  test("the folder line is under Details on an undo's sheet and on a removal's", () => {
     const env = folderUndo({ removed: ["Foo", "Foo_Options"], folders: { removed: ["Foo", "Foo_Options"] } })
     const history = historyOf(line("T1", "install", "forever", [{ addon: "Foo", change: "installed", to: "v1", folders: 2 }]))
     const undo = sheetOf({ env, history, targets: FOREVER })
@@ -10207,7 +10482,7 @@ describe("the undo sheet (omad-8c50i.65)", () => {
     expect(redo.details.filter((e) => e.kind === "folders_removed").map((e) => e.text))
       .toEqual(["Removes the folder Foo. Undo, in History, puts it back."])
     const removal = M.previewDecision({ mode: "confirm", shown: [], path: "remove" }, fixture("plan-remove")).sheet
-    expect([removal.effects.map((e) => e.text), removal.details]).toEqual([["Removes the folder Bar. Undo brings it back."], []])
+    expect([removal.effects, removal.details.map((e) => [e.severity, e.text])]).toEqual([[], [["urgent", "Removes the folder Bar. Undo brings it back."]]])
   })
 
   test("Details: each client's folders and settings under its own name, a failed one's with none (omad-8c50i.82)", () => {
@@ -11294,7 +11569,7 @@ describe("skipped releases (RG-36)", () => {
     expect([action.template, action.slots.release_id, action.slots.revision])
       .toEqual(["skip_release_rev", "wowace:bug-grabber@v12.1.1", "1402"])
     const decision = M.previewDecision({ mode: "confirm", path: "skip", context: CONTEXT, targets: [] }, fixture("skip-rev-skip-preview"))
-    expect([decision.kind, decision.sheet.items.map((i) => i.detail)]).toEqual(["dialog", ["v12.1.1 (skipped)"]])
+    expect([decision.kind, decision.sheet.lead]).toEqual(["dialog", "This skips BugGrabber v12.1.1 on retail, so updates pass it over."])
   })
 
   test("the plan sheets say which release is skipped or offered again, and run its plan", () => {
@@ -11307,11 +11582,11 @@ describe("skipped releases (RG-36)", () => {
       return decision.sheet
     }
     const skip = sheetOf("skip", "skip-skip-preview")
-    expect([skip.title, skip.items.map((i) => i.text), skip.confirmLabel])
-      .toEqual(["Skip this release of Foo on Retail?", ["Foo v2 (skipped)"], "Skip it"])
+    expect([skip.title, skip.lead, skip.items, skip.named.map((i) => i.text), skip.confirmLabel]).toEqual(["Skip this release of Foo on Retail?",
+      "This skips Foo v2 on Retail, so updates pass it over.", [], ["Foo v2 (skipped)"], "Skip it"])
     const offer = sheetOf("unskip", "skip-unskip-preview")
-    expect([offer.title, offer.items.map((i) => i.text), offer.confirmLabel])
-      .toEqual(["Offer Foo's skipped release again on Retail?", ["Foo v2 (offered again)"], "Offer again"])
+    expect([offer.title, offer.lead, offer.items, offer.named.map((i) => i.text), offer.confirmLabel]).toEqual([
+      "Offer Foo's skipped release again on Retail?", "This offers Foo v2 on Retail again.", [], ["Foo v2 (offered again)"], "Offer again"])
     // No sheet ever shows a command line.
     for (const s of [skip, offer]) expect(M.dialogText(s)).not.toMatch(/omaddons |--/)
   })

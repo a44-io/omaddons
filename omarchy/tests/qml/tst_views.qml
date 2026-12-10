@@ -5648,12 +5648,15 @@ TestCase {
     preview[0].process.finish(0, removal("v1"))
     tryVerify(function() { return frame.confirming })
     var sheet = findChild(frame, "planSheet")
-    // The removal by name, its folder, and who else needs it: urgent, first, by the
-    // warning's code (its text never shows).
+    // The removal by name, and who else needs it: urgent, by the warning's code (its text
+    // never shows). Its folder is under Details (omad-8c50i.88).
     var text = Model.dialogText(sheet.plan)
-    compare(text.split("\n").slice(1), ["Baz v1 (1 folder)", "Removes the folder Baz. Undo brings it back.",
-      "Other addons still need Baz and won't load without it."])
     verify(text.indexOf("Remove Baz from ") === 0, text)
+    var client = text.split("\n")[0].slice("Remove Baz from ".length, -1)
+    compare(text.split("\n").slice(1), ["This removes Baz v1 and its folder from " + client + ". Undo brings it back.",
+      "Other addons still need Baz and won't load without it.", "Details:", "Removes the folder Baz. Undo brings it back.",
+      "Other addons still need Baz and won't load without it."])
+    verify(!findChild(sheet, "planDetails").visible, "Details starts closed")
     verify(sheet.destructive)
     compare(findChild(sheet, "sheetConfirm").text, String.fromCodePoint(0xF01B4) + " Remove Baz")
     compare(launches("apply").length, 0, "nothing runs before Yes")
@@ -5676,10 +5679,10 @@ TestCase {
     again.process.finish(0, removal("v2"))
     tryVerify(function() { return frame.confirming })
     // The banner says it changed (a part this build does not know is no word to show),
-    // over the new preview's items.
+    // over the new preview's lead.
     verify(findChild(sheet, "planStale").visible)
     compare(sheet.plan.stale, "Changed since you looked: something it depends on. Nothing ran; here is what would happen now.")
-    compare(sheet.plan.items.map(function(i) { return i.text }), ["Baz v2 (1 folder)"])
+    compare(sheet.plan.lead, "This removes Baz v2 and its folder from " + client + ". Undo brings it back.")
     compare(sheet.selectedIndex, 0)
     compare(launches("apply").length, 1, "apply never runs twice for one preview")
     real.service.destroy()
@@ -5705,7 +5708,9 @@ TestCase {
     // A reinstall is a repair of the addon's files, in the player's words.
     verify(sheet.plan.title.indexOf("Repair Foo on ") === 0, sheet.plan.title)
     compare(sheet.plan.confirmLabel, "Repair Foo")
-    compare(sheet.plan.effects.map(function(e) { return e.text }), ["Puts back Foo's files exactly as released."])
+    var client = sheet.plan.title.slice("Repair Foo on ".length, -1)
+    compare(sheet.plan.lead, "This puts Foo's files on " + client + " back exactly as released.")
+    compare([sheet.plan.items.length, sheet.plan.effects.length, sheet.plan.details.length], [0, 0, 0])
     compare(launches("apply").length, 0, "a reinstall asks first")
     tryVerify(function() { return sheet.keyItem.activeFocus })
     keyClick("y")

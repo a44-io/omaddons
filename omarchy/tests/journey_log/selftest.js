@@ -138,6 +138,9 @@ const J22 = ["Updates: nothing managed on two clients", "See what can be taken o
 // omad-take-over-follow-ups-hh9z7.4.
 const J23 = ["Addons: what omaddons doesn't manage, after each client's own", "Don't ask again on MyAddon: the result says it stays as it is",
   "Issues: one addon fewer to take over", "Addons: Left alone, opened", "Ask again on MyAddon: Issues offers it with the others again"]
+// omad-8c50i.88.
+const J24 = ["Addons: remove DBM, previewed in the plan sheet", "its Details: the four folders", "Yes: removed",
+  "History: undo that removal, previewed in the plan sheet", "its Details: the four folders again", "Yes: DBM is back"]
 
 if (OUT === "" || RUNNER === "") {
   throw new Error("the journey log's self-test runs from scripts/widget-test.sh, which sets OMADDONS_WIDGET_OUT and QML_TEST_RUNNER")
@@ -428,8 +431,9 @@ describe("the suite's own journey logs, from this run", () => {
     [/^Journeys\.test_j21_/, 4, [J21]],
     [/^Journeys\.test_j22_/, 4, [J22]],
     [/^Journeys\.test_j23_/, 4, [J23]],
+    [/^Journeys\.test_j24_/, 4, [J24]],
     [/^Journeys\.test_every_journey_at_400_with_the_text_zoomed$/, 1,
-      [J1, J1F, J2, J3, J3U, J3B, J3C, J4, J4B, J5, J6, J7, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17, J18, J19, J20, J21, J22, J23]],
+      [J1, J1F, J2, J3, J3U, J3B, J3C, J4, J4B, J5, J6, J7, J8, J9, J10, J11, J12, J13, J14, J15, J16, J17, J18, J19, J20, J21, J22, J23, J24]],
   ]
   for (const [pattern, count, journeys] of cases) {
     test(String(pattern) + ": " + count + " passed, each step in order with a sees or an assert", () => {

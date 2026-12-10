@@ -694,7 +694,8 @@ TestCase {
       { "targets": [{ "target": { "id": "retail", "key": "01M8Q2RRRRRRRRRRRRRRRRRRRR" }, "kind": "update",
         "skips_marked": [{ "addon": "Foo", "version": "v2", "release": { "source": "gh:o/foo", "tag": "v2" } }] }] },
       { "destructive": true }))
-    compare(sheetLines().slice(0, 2), ["Take Foo back on retail?", "Foo goes back to v1: the files that were installed before; v2 is skipped"])
+    compare(sheetLines(), ["Take Foo back on retail?",
+      "This takes Foo on retail from v2 back to v1, with the files that were installed before. Updates then pass over v2."])
     compare(service.confirm.sheet.confirmLabel, "Go back")
     compare(service.confirmYes(), "")
     var applied = lastRun("apply")
@@ -726,7 +727,8 @@ TestCase {
     verify(preview.command.indexOf("--if-match") === -1)
     compare(service.action.message, "Checking what it would do…")
     answer(preview, removePreview("v1"))
-    compare(sheetLines(), ["Remove Baz from retail?", "Baz v1 (1 folder)", "Removes the folder Baz. Undo brings it back."])
+    compare(sheetLines(), ["Remove Baz from retail?", "This removes Baz v1 and its folder from retail. Undo brings it back.",
+      "Details:", "Removes the folder Baz. Undo brings it back."])
     compare([service.confirm.sheet.confirmLabel, service.confirm.sheet.destructive], ["Remove Baz", true])
     compare(runs("apply").length, 0, "a removal asks first: " + launchLog())
     compare(service.confirmYes(), "")
@@ -743,7 +745,7 @@ TestCase {
     answer(again, removePreview("v2"))
     var banner = "Changed since you looked: a newer version came out, or the change is different now. Nothing ran; here is what would happen now."
     compare(service.confirm.stale, banner)
-    compare(sheetLines().slice(0, 3), ["Remove Baz from retail?", banner, "Baz v2 (1 folder)"])
+    compare(sheetLines().slice(0, 3), ["Remove Baz from retail?", banner, "This removes Baz v2 and its folder from retail. Undo brings it back."])
     compare(runs("remove").length, 2, launchLog())
     compare(runs("apply").length, 1, "apply never runs twice for one preview: " + launchLog())
   }
@@ -840,7 +842,7 @@ TestCase {
       { "routine": false, "reasons": ["dependency_added"], "scope": scope({ "dependencies_added": ["LibFoo"] }) }))
     compare(runs("apply").length, 0, "a plan that does more asks first: " + launchLog())
     compare(service.confirm.heading, "")
-    compare(sheetLines(), ["Update Foo on retail?", "Foo v1 → v2", "Also installs LibFoo 1.0, which Foo needs."])
+    compare(sheetLines(), ["Update Foo on retail?", "This updates Foo on retail from v1 to v2.", "Also installs LibFoo 1.0, which Foo needs."])
     compare(service.confirm.sheet.confirmLabel, "Update Foo")
     compare(service.confirmYes(), "")
     compare(words(lastRun("apply").command), ["apply", planId], "Yes applies the plan")
@@ -851,7 +853,7 @@ TestCase {
     answer(previewFoo(), planPreview("update", [planItem({ "to_version": "v3", "release_id": "gh:o/foo@v3", "asset": "Foo-v3.zip" })]))
     compare(runs("apply").length, 0, launchLog())
     compare(service.confirm.heading, "Changed since you looked: Foo v3 is now the newest")
-    compare(sheetLines(), ["Update Foo on retail?", "Changed since you looked: Foo v3 is now the newest", "Foo v1 → v3"])
+    compare(sheetLines(), ["Update Foo on retail?", "Changed since you looked: Foo v3 is now the newest", "This updates Foo on retail from v1 to v3."])
   }
 
   function test_a_stale_apply_previews_again_and_never_applies_again() {
@@ -866,7 +868,7 @@ TestCase {
     compare(runs("apply").length, 1, launchLog())
     var banner = "Changed since you looked: that was more than a day ago. Nothing ran; here is what would happen now."
     compare(service.confirm.stale, banner)
-    compare(sheetLines(), ["Update Foo on retail?", banner, "Foo v1 → v2"])
+    compare(sheetLines(), ["Update Foo on retail?", banner, "This updates Foo on retail from v1 to v2."])
   }
 
   function test_a_stale_client_in_an_applied_plan_previews_again() {
@@ -897,7 +899,7 @@ TestCase {
     var preview = lastRun("targets")
     verify(preview.command.indexOf("--dry-run") !== -1)
     answer(preview, envelope("targets rm", { "id": "retail", "managed_addons": 0, "was_default": false, "dry_run": true, "precondition": token }))
-    compare(sheetLines(), ["Forget retail?", "Nothing in its folder is touched."])
+    compare(sheetLines(), ["Forget retail?", "This takes retail off omaddons' list of clients. Nothing in its folder is touched."])
     compare([service.confirm.sheet.confirmLabel, service.confirm.sheet.destructive], ["Forget retail", true])
     compare(service.confirmYes(), "")
     var real = lastRun("targets")
@@ -961,7 +963,8 @@ TestCase {
     compare(state.lastPreview.decision, "dialog")
     // The open plan sheet: its heading and plan as before, its title, and itself as text.
     compare(state.confirm, { "heading": "Changed since you looked: Foo v3 is now the newest", "planId": planId,
-      "title": "Update Foo on retail?", "text": "Update Foo on retail?\nChanged since you looked: Foo v3 is now the newest\nFoo v1 → v3" })
+      "title": "Update Foo on retail?",
+      "text": "Update Foo on retail?\nChanged since you looked: Foo v3 is now the newest\nThis updates Foo on retail from v1 to v3." })
   }
 
   function test_a_destructive_cli_argv_previews_first() {
@@ -1210,7 +1213,8 @@ TestCase {
     answer(preview, fixReport({ "dryRun": true }))
     compare(service.lastError, null, "a planning dry run is no failure")
     verify(service.confirm !== null, "the repair asks first")
-    compare(sheetLines(), ["Repair: the token file?", "chmod 0600 <config>/credentials/github (was 0644)", "Undo last reverts it."])
+    compare(sheetLines(), ["Repair: the token file?", "This makes the change below to repair it. Undo last reverts it.",
+      "chmod 0600 <config>/credentials/github (was 0644)"])
     compare([service.confirm.sheet.confirmLabel, service.confirm.sheet.destructive], ["Repair", false])
     compare(boundRepairs().length, 0, "nothing ran before Yes: " + launchLog())
     compare(service.confirmYes(), "")
@@ -1373,7 +1377,7 @@ TestCase {
     var state = JSON.parse(service.stateJson())
     compare(state.lastPreview, { "resource": "doctor_fix", "decision": "dialog", "planId": null })
     compare(state.confirm, { "heading": "", "planId": null, "title": "Repair: the token file?",
-      "text": "Repair: the token file?\nchmod 0600 <config>/credentials/github (was 0644)\nUndo last reverts it." })
+      "text": "Repair: the token file?\nThis makes the change below to repair it. Undo last reverts it.\nchmod 0600 <config>/credentials/github (was 0644)" })
   }
 
   function test_undo_last_reverts_a_repair_through_its_stored_plan() {

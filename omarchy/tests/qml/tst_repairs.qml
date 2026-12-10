@@ -216,10 +216,12 @@ TestCase {
     answer(preview, "repair-preview")
     var sheet = planSheet()
     var lines = sheetLines(sheet)
-    // Titled by the problem, an item per change, and the verb Repair, never urgent.
+    // Titled by the problem, what Repair does, an item per change, and the verb Repair,
+    // never urgent.
     verify(lines[0].indexOf("Repair: ") === 0 && lines[0].slice(-1) === "?", lines[0])
-    verify(lines[1].indexOf("chmod 0600 ") === 0, lines[1])
-    verify(lines[1].indexOf("credentials/github (was 0644)") !== -1, lines[1])
+    compare(lines[1], "This makes the change below to repair it. Undo last reverts it.")
+    verify(lines[2].indexOf("chmod 0600 ") === 0, lines[2])
+    verify(lines[2].indexOf("credentials/github (was 0644)") !== -1, lines[2])
     compare(findChild(sheet, "sheetConfirm").text, "Repair")
     verify(!sheet.destructive)
     compare(sheet.selectedIndex, 0, "the sheet starts on Cancel")

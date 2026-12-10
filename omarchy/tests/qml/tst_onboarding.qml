@@ -483,12 +483,13 @@ TestCase {
     var sheet = service.confirm.sheet
     compare(sheet.title, "Take over 2 addons on Retail?")
     compare(sheet.items.map(function(i) { return i.addon }), ["Bar", "Foo"])
-    compare(sheet.effects[0].text, Model.copy("sheet.effect.adopt_in_place"))
+    compare(sheet.lead, "omaddons starts managing Bar and Foo on Retail. Nothing is reinstalled or moved, and Undo reverts it.")
     // How sure omaddons is of each, and why the rest stay (omad-kbtn), from the
     // binary's typed tiers and reasons.
     compare(sheet.items.map(function(i) { return i.text }), ["Bar v1 · likely: its files differ from the release",
       "Foo v1 · exactly its newest release"])
-    compare(sheet.effects[1].text,
+    compare([sheet.effects.length, sheet.details.length], [0, 1])
+    compare(sheet.details[0].text,
       "Stay as they are, unmanaged: Curse (only CurseForge knows it) and Loose (nothing says where it comes from).")
     // Yes: exactly the stored plan.
     service.confirmYes()

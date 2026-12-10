@@ -424,8 +424,8 @@ TestCase {
     tryVerify(function() { return sheet.opened })
     compare([findChild(sheet, "sheetTitle").text, findChild(sheet, "sheetConfirm").text],
       ["Clear !BugGrabber's settings on Retail?", "Clear !BugGrabber's settings"])
-    compare(findChild(sheet, "planEffectText").text,
-      "This backup has none of !BugGrabber's settings, so they go back to the addon's defaults. Undo brings them back.")
+    compare([findChild(sheet, "planLead").text, findChild(sheet, "planEffects").count],
+      ["This backup has none of !BugGrabber's settings, so they go back to the addon's defaults on Retail. Undo brings them back.", 0])
   }
 
   // From an addon, the player picked a backup without its settings, and the addon has

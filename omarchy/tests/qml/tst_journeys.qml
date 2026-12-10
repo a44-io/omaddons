@@ -137,6 +137,9 @@ import "JourneyLog.js" as JourneyLog
 //      Addons lists what omaddons doesn't manage after each client's own; Don't ask again
 //      on MyAddon, and Issues offers one addon fewer to take over; Left alone opened, Ask
 //      again, and Issues offers all three.
+//   J24 an addon removed, then put back (omad-8c50i.88): Addons, DBM's remove; its plan
+//      sheet says what it removes, with its four folders under Details; Yes; History's
+//      undo of it asks in a sheet of the same style, and Yes lists DBM again.
 //
 // By mouse (omad-y4f8, after the mouse pass .15), every step clicks the item where it
 // shows (a tab, a row, its button, a page's button, a card's, the chooser's line, the
@@ -232,7 +235,7 @@ TestCase {
       function() { journeyInstallFromAPageOverSearch(400, false) }, function() { journeyRestoreTheBackupCantDo(400, false) },
       function() { journeyInstallAnyway(400, false) }, function() { journeyAddClientByBrowsing(400, false) },
       function() { journeyQuickTestOfAVersion(400, false) }, function() { journeyTakeOverAll(400, false) },
-      function() { journeyLeaveOneAlone(400, false) }]
+      function() { journeyLeaveOneAlone(400, false) }, function() { journeyRemoveThenUndo(400, false) }]
     for (var i = 0; i < journeys.length; i++) {
       cleanup()
       zoom = 1.5
@@ -824,6 +827,7 @@ TestCase {
     answerChange("install", "plan-install-two-era")
     var s = sheet()
     log.verify(s.title.indexOf("Install " + row.name + " on ") === 0, "the sheet's title: " + s.title)
+    log.compare(child("planLead").text, s.title.replace(/^Install/, "This installs").replace(/\?$/, "."), "what Yes does, and where")
     log.compare(s.items.map(function(it) { return it.header }).filter(function(h) { return h !== "" }).length, 2, "both clients")
     log.compare(s.effects.map(function(e) { return e.text }), ["Also installs LibFoo 1.0, which Qux needs."], "its effect")
     log.compare(ran("apply").length, 0, "nothing runs before Yes")
@@ -919,7 +923,8 @@ TestCase {
 
     log.step("the sheet names Retail")
     var s = sheet()
-    log.compare(s.title, "Install Bar on Retail?", "its title")
+    log.compare([s.title, child("planLead").text, s.items.length], ["Install Bar on Retail?", "This installs Bar v1 on Retail.", 0],
+      "its title and lead, and no list of one")
     log.verify(!search.chooserOpen, "no chooser behind it")
     log.compare(ran("install").length, 1, "one preview, on Retail alone")
     log.compare(ran("apply").length, 0, "nothing runs before Yes")
@@ -1360,9 +1365,37 @@ TestCase {
     return answers
   }
 
-  // The plan sheet's lines under its title: its items, then its effects.
-  function sheetLines(s) {
-    return Model.dialogText(s).split("\n").slice(1)
+  // The lines the plan sheet shows under its lead.
+  function effectLines(s) {
+    return s.effects.map(function(e) { return e.text })
+  }
+
+  // The lines under the open sheet's Details, opened by `d` or a click on its toggle;
+  // closed again. Nothing runs, and the cursor stays on Cancel.
+  function detailLines(mouse) {
+    var planSheet = child("planSheet")
+    var toggle = child("planDetailsToggle", planSheet)
+    var details = child("planDetails", planSheet)
+    var launches = ProcessRegistry.launches.length
+    log.compare([toggle.visible, toggle.text, details.visible], [true, "Details", false], "Details, closed")
+    if (mouse) click(toggle)
+    else {
+      waitFor(function() { return planSheet.keyItem.activeFocus }, 5000, "the plan sheet has the keys")
+      key("d")
+    }
+    waitFor(function() { return details.visible }, 2000, "Details opens")
+    var lines = []
+    for (var i = 0; i < details.children.length; i++) {
+      var text = findChild(details.children[i], "planDetailText")
+      if (text) lines.push(text.text)
+    }
+    log.sees("the plan sheet, Details open")
+    if (mouse) click(toggle)
+    else key("d")
+    waitFor(function() { return !details.visible }, 2000, "Details closes")
+    log.compare([toggle.text, frame.confirming, planSheet.selectedIndex, ProcessRegistry.launches.length], ["Details", true, 0, launches],
+      "closed again; nothing ran")
+    return lines
   }
 
   function journeyRestoreThenUndo(width, mouse) {
@@ -1410,10 +1443,13 @@ TestCase {
     var s = sheet()
     log.sees("the plan sheet")
     noCommandLine(s.title)
-    // What else it restores, then whether today's settings are kept first (this scene's
-    // drive cannot share files): the sheet ends there.
-    log.compare(sheetLines(s).slice(1), [Model.copy("sheet.effect.restore_scope"), Model.copy("sheet.effect.before_restore_skipped")],
-      "the sheet's lines after what it puts back")
+    // What it puts back, what else it restores, then whether today's settings are kept
+    // first (this scene's drive cannot share files); the files it writes are under Details.
+    log.compare([child("planLead").text].concat(effectLines(s)), [
+      Model.copy("sheet.lead.restore", { "owner": "Retail's", "date": Model.dateText(previewed.backup.captured_at) }),
+      Model.copy("sheet.effect.restore_scope"), Model.copy("sheet.effect.before_restore_skipped")], "the sheet's lines")
+    log.compare(detailLines(mouse), ["5 files back, 2 differ now, 0 added since (moved aside)",
+      Model.copy("sheet.effect.restore_scope"), Model.copy("sheet.effect.before_restore_skipped")], "and under Details")
     log.verify(Model.dialogText(s).indexOf("restart") === -1, "no line says to restart the game")
     log.compare(ran("apply").length, 0, "nothing runs before Yes")
     log.step("Yes: the restore applied")
@@ -1535,8 +1571,10 @@ TestCase {
     noCommandLine(s.title)
     log.compare(s.title, Model.copy("sheet.title.restore", { "owner": "Classic Era's", "date": Model.dateText(only.captured_at) }),
       "the plan sheet names all of Classic Era's settings and the backup's date")
-    log.compare(sheetLines(s).slice(1), [Model.copy("sheet.effect.restore_scope"), Model.copy("sheet.effect.before_restore_skipped")],
-      "what else it restores, then that today's settings aren't kept first")
+    log.compare([child("planLead").text].concat(effectLines(s)), [
+      Model.copy("sheet.lead.restore", { "owner": "Classic Era's", "date": Model.dateText(only.captured_at) }),
+      Model.copy("sheet.effect.restore_scope"), Model.copy("sheet.effect.before_restore_skipped")],
+      "what it puts back, what else it restores, then that today's settings aren't kept first")
     log.sees("the whole restore's plan sheet, no chooser")
     log.step("Esc")
     var planSheet = child("planSheet")
@@ -1574,10 +1612,11 @@ TestCase {
     noCommandLine(Model.dialogText(a))
     log.compare(a.title, Model.copy("sheet.title.restore_addon", { "owner": "WeakAuras'", "client": "Retail", "date": Model.dateText(held.captured_at) }),
       "the plan sheet names WeakAuras's settings and the backup's date")
-    log.compare(a.items.map(function(i) { return [i.name, i.detail] }), [["WeakAuras", "2 files replaced, 0 back, 0 added since (moved aside)"]],
-      "what it puts back")
-    log.compare(a.effects.map(function(e) { return e.text }), ["Settings written by WeakAuras 5.19.2; installed now: 5.20.0."],
-      "the version that wrote them")
+    var wrote = "Settings written by WeakAuras 5.19.2; installed now: 5.20.0."
+    log.compare([child("planLead").text, a.items.length], [Model.copy("sheet.lead.restore_addon",
+      { "owner": "WeakAuras'", "client": "Retail", "date": Model.dateText(held.captured_at) }), 0], "what it puts back")
+    log.compare(effectLines(a), [wrote], "the version that wrote them")
+    log.compare(detailLines(mouse), ["2 files replaced, 0 back, 0 added since (moved aside)", wrote], "its files under Details")
     log.compare(ran("apply").length, 0, "nothing runs before Yes")
     log.sees("WeakAuras's plan sheet")
     log.step("confirmed")
@@ -2176,7 +2215,7 @@ TestCase {
     log.compare(words(anyway.command), ["install", "gh:o/baz", "-t", "era", "--any-flavor"], "the CLI's own alternative, previewed")
     log.verify(anyway.command.indexOf("--dry-run") !== -1, "a preview first")
     var s = sheet()
-    log.compare(s.title, "Install Baz on Classic Era?", "its title")
+    log.compare([s.title, child("planLead").text], ["Install Baz on Classic Era?", "This installs Baz v1 on Classic Era."], "its title and lead")
     log.compare(s.effects.filter(function(e) { return e.kind === "any_flavor" }).map(function(e) { return [e.severity, e.text] }),
       [["urgent", "Not made for Classic Era: it may not load."]], "the red line")
     noCommandLine(Model.dialogText(s))
@@ -3307,6 +3346,8 @@ TestCase {
     answerChange("targets", "targets-rm-preview")
     var planSheet = child("planSheet")
     waitFor(function() { return planSheet.opened }, 2000, "the plan sheet asks")
+    log.verify(/^This takes .* off omaddons' list of clients\. Nothing in its folder is touched\.$/.test(child("planLead", planSheet).text),
+      "what Yes does: " + child("planLead", planSheet).text)
     log.sees("the plan sheet")
     if (mouse) click(child("sheetCancel", planSheet))
     else {
@@ -3886,7 +3927,7 @@ TestCase {
     log.compare(words(preview.command), ["install", "-t", "retail", "--version=v1", "--no-pin", "--", "gh:o/foo"], "v1, unpinned")
     var s = sheet()
     noCommandLine(Model.dialogText(s))
-    log.compare(s.effects.map(function(e) { return e.text }), ["Goes back to an older version (v3 → v1).",
+    log.compare([child("planLead").text].concat(effectLines(s)), ["This takes Foo on Retail from v3 back to v1.",
       "Not pinned: the next update brings back the newest version."], "what the install does, and that it stays unpinned")
     log.compare(ran("apply").length, 0, "nothing runs before Yes")
     log.sees("the plan sheet")
@@ -4110,4 +4151,99 @@ TestCase {
   function test_j23_one_addon_left_alone_by_keys_400() { journeyLeaveOneAlone(400, false) }
   function test_j23_one_addon_left_alone_by_mouse_540() { journeyLeaveOneAlone(540, true) }
   function test_j23_one_addon_left_alone_by_mouse_400() { journeyLeaveOneAlone(400, true) }
+
+  // ---- J24 an addon removed, then put back: two sheets, one style (omad-8c50i.88)
+
+  function journeyRemoveThenUndo(width, mouse) {
+    journal("J24 an addon removed, then put back", width, mouse)
+    var folders = ["DBM-Core", "DBM-GUI", "DBM-StatusBarTimers", "DBM-Test"]
+    // What a sheet says: its title, its lead, how many items it lists, the lines under
+    // its lead, and its two buttons.
+    var says = function(s) {
+      noCommandLine(Model.dialogText(s))
+      var planSheet = child("planSheet")
+      return [s.title, child("planLead", planSheet).text, s.items.length, effectLines(s),
+        child("sheetCancel", planSheet).text, child("sheetConfirm", planSheet).text.slice(3)]
+    }
+    var named = function() { return frame.currentView.rows.map(function(r) { return r.name }) }
+    log.step("Addons: remove DBM, previewed in the plan sheet")
+    var answers = quiet("removal-status")
+    answers.list = the("removal-list")
+    answers.history = the("history-empty")
+    begin(width, answers)
+    if (mouse) click(child("tab_installed"))
+    else key("2")
+    settle(answers)
+    var at = rowWhere("name", "DBM")
+    log.verify(at >= 0, "DBM is listed: " + named())
+    var row = toRow(at, mouse)
+    // At 400 px a cursored row shows its first button alone, so x removes by mouse too.
+    if (mouse && !row.narrow) click(child("action_remove", row))
+    else key("x")
+    var preview = answerChange("remove", "removal-preview")
+    log.verify(preview.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(words(preview.command), ["remove", "-t", "retail", "--", "DBM"], "DBM, on Retail")
+    log.compare(says(sheet()), ["Remove DBM from Retail?", "This removes DBM 12.1.26 and its 4 folders from Retail. Undo brings them back.", 0, [],
+      "Cancel", "Remove DBM"], "the removal's sheet")
+    log.sees("the removal's plan sheet")
+    log.compare(ran("apply").length, 0, "nothing runs before Yes")
+
+    log.step("its Details: the four folders")
+    log.compare(detailLines(mouse), folders.map(function(f) { return "Removes the folder " + f + ". Undo brings it back." }), "each folder")
+
+    log.step("Yes: removed")
+    confirmSheet(mouse)
+    var removed = answerChange("apply", "removal-apply")
+    log.compare(words(removed.command), ["apply", planOf("removal-preview")], "the preview's plan")
+    log.compare(resultLine(), "Removed DBM from Retail", "the result")
+    answers = quiet("removal-status-after")
+    answers.list = the("removal-list-after")
+    answers.history = the("removal-history")
+    settle(answers)
+    log.compare(rowWhere("name", "DBM"), -1, "DBM is gone from Addons")
+    log.sees("Addons, DBM gone")
+
+    log.step("History: undo that removal, previewed in the plan sheet")
+    if (mouse) click(child("tab_history"))
+    else key("7")
+    settle(answers)
+    var line = rowWhere("title", "Removed DBM")
+    log.verify(line >= 0, "the removal is listed")
+    toRow(line, mouse)
+    if (mouse) {
+      click(rowTarget(line))
+      waitFor(function() { return frame.topPage !== null }, 2000, "the change's page opens")
+      click(child("pageUndo_0", frame.current))
+    } else keys("Ctrl+Z")
+    var undo = answerChange("undo", "removal-undo-preview")
+    log.verify(undo.command.indexOf("--dry-run") !== -1, "a preview first")
+    log.compare(says(sheet()), ["Undo removing DBM?", "This puts DBM 12.1.26 back on Retail.", 0, [], "Cancel", "Put back DBM"],
+      "the undo's sheet, as the removal's")
+    log.sees("the undo's plan sheet")
+
+    log.step("its Details: the four folders again")
+    log.compare(detailLines(mouse), ["Undoes the change. Redo, in History, makes it again."].concat(folders.map(function(f) {
+      return "Puts back the folder " + f + " as it was."
+    })), "each folder")
+
+    log.step("Yes: DBM is back")
+    confirmSheet(mouse)
+    var undone = answerChange("apply", "removal-undo-apply")
+    log.compare(words(undone.command), ["apply", planOf("removal-undo-preview")], "the undo's plan")
+    resultLine()
+    answers = quiet("removal-undone-status")
+    answers.list = the("removal-undone-list")
+    answers.history = the("removal-undone-history")
+    settle(answers)
+    if (mouse) click(child("tab_installed"))
+    else key("2")
+    settle(answers)
+    log.verify(rowWhere("name", "DBM") >= 0, "DBM is listed again: " + named())
+    log.sees("Addons, DBM back")
+  }
+
+  function test_j24_an_addon_removed_then_put_back_by_keys_540() { journeyRemoveThenUndo(540, false) }
+  function test_j24_an_addon_removed_then_put_back_by_keys_400() { journeyRemoveThenUndo(400, false) }
+  function test_j24_an_addon_removed_then_put_back_by_mouse_540() { journeyRemoveThenUndo(540, true) }
+  function test_j24_an_addon_removed_then_put_back_by_mouse_400() { journeyRemoveThenUndo(400, true) }
 }

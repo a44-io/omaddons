@@ -167,8 +167,8 @@ TestCase {
     showList("plan-dependency-list")
     answer(updateFoo(), "plan-update-dependency")
     compare(runs("apply").length, 0, "a plan that adds a dependency asks first: " + launchLog())
-    // The update is the item; the dependency it adds is an effect, named with its version.
-    compare(sheet().items.map(function(i) { return i.text }), ["Foo v1 → v2"])
+    // The lead says the update; the dependency it adds is an effect, named with its version.
+    compare([sheet().lead, sheet().items.length], ["This updates Foo on retail from v1 to v2.", 0])
     compare(effects(), ["Also installs LibFoo 1.0, which Foo needs."])
     compare([sheet().title.indexOf("Update Foo on ") === 0, sheet().confirmLabel, sheet().destructive], [true, "Update Foo", false])
     compare(service.confirm.heading, "")
@@ -206,7 +206,8 @@ TestCase {
     compare(words(second.command), ["install", "-t", "era", "--", "gh:o/qux"])
     answer(second, "plan-install-two-era")
     compare(runs("apply").length, 0, "nothing runs before Yes: " + launchLog())
-    compare([sheet().title, sheet().confirmLabel], ["Install Qux on retail and era?", "Install on 2 clients"])
+    compare([sheet().title, sheet().lead, sheet().confirmLabel],
+      ["Install Qux on retail and era?", "This installs Qux on retail and era.", "Install on 2 clients"])
     compare(sheet().items.map(function(i) { return i.header }), ["retail", "era"])
     compare(service.confirmYes(), "")
   }
@@ -294,8 +295,8 @@ TestCase {
   function test_a_moved_release_opens_the_dialog_with_changed_since_you_looked() {
     showList("plan-moved-list")
     answer(updateFoo(), "plan-update-moved")
-    compare(sheet().stale, "Changed since you looked: Foo v3 is now the newest", "the banner over the new item")
-    compare(sheet().items.map(function(i) { return i.text }), ["Foo v1 → v3"])
+    compare(sheet().stale, "Changed since you looked: Foo v3 is now the newest", "the banner over the new lead")
+    compare(sheet().lead, "This updates Foo on retail from v1 to v3.")
     compare(runs("apply").length, 0, "nothing runs before Yes")
     compare(service.confirmYes(), "")
     compare(words(lastRun("apply").command), ["apply", planIdOf("plan-update-moved")])
@@ -396,9 +397,12 @@ TestCase {
     compare(service.run("remove", { "target": "retail", "addon": "Bar" }, "Remove Bar"), "")
     answer(lastRun("remove"), "plan-remove")
     verify(service.confirm !== null, "the dialog opens")
-    // The removal by name, its version and folders, and the verb urgent.
-    compare([sheet().title, sheet().items.map(function(i) { return i.text }), sheet().confirmLabel, sheet().destructive],
-      ["Remove Bar from retail?", ["Bar v1 (1 folder)"], "Remove Bar", true])
+    // The removal by name, its version and folders, and the verb urgent; each folder under
+    // Details (omad-8c50i.88).
+    compare([sheet().title, sheet().lead, sheet().items.length, effects(), sheet().confirmLabel, sheet().destructive],
+      ["Remove Bar from retail?", "This removes Bar v1 and its folder from retail. Undo brings it back.", 0, [], "Remove Bar", true])
+    compare(sheet().details.map(function(e) { return [e.kind, e.severity, e.text] }),
+      [["folders_removed", "urgent", "Removes the folder Bar. Undo brings it back."]])
     compare(runs("apply").length, 0, "nothing runs before Yes")
     compare(service.confirmYes(), "")
     var apply = lastRun("apply")

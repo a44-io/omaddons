@@ -166,8 +166,8 @@ TestCase {
         confirmGlyph: String.fromCodePoint(0xF01B4)
         selectedIndex: 0
 
-        PlainLabel { width: parent.width; text: "DBM 12.1.15 (1 folder)" }
-        PlainLabel { width: parent.width; text: "Removes the folder DBM-Core. Undo brings it back."; color: Model.dimColor(Commons.Color.foreground, Commons.Color.popups.background) }
+        PlainLabel { width: parent.width; text: "This removes DBM 12.1.15 and its folder from Retail. Undo brings it back." }
+        PlainLabel { width: parent.width; text: "Other addons still need DBM and won't load without it."; color: Model.dimColor(Commons.Color.foreground, Commons.Color.popups.background) }
       }
     }
   }
@@ -2543,6 +2543,88 @@ TestCase {
     settle(scene)
     verify(service.confirm !== null, "the removal's plan sheet")
     shoot("confirm-remove-400")
+  }
+
+  // The owner's finding (omad-8c50i.88): DBM's removal, its four folders under Details, in
+  // red, and the undo of it, in the same style.
+  function test_confirm_remove_four_folders_and_its_undo() {
+    panelWidth = 540
+    var scene = everyday()
+    scene.status = the("removal-status")
+    scene.list = the("removal-list")
+    open(scene, "installed")
+    scene.remove = the("removal-preview")
+    compare(service.run("remove", { "target": "retail", "addon": "DBM" }, "Remove DBM"), "")
+    settle(scene)
+    verify(service.confirm !== null, "the removal's plan sheet")
+    var sheet = findChild(frame, "planSheet")
+    compare(findChild(sheet, "planLead").text, "This removes DBM 12.1.26 and its 4 folders from Retail. Undo brings them back.")
+    shoot("confirm-remove-four")
+    sheet.toggleDetails()
+    wait(30)
+    compare(sheet.plan.details.length, 4)
+    shoot("confirm-remove-four-details")
+    service.confirmNo()
+    scene.undo = the("removal-undo-preview")
+    scene.history = the("removal-history")
+    compare(service.runCliArgv(["omaddons", "undo", "--run", "01M98PANZWFNR7SS2PGKF8T7BG"], "Undo"), "")
+    settle(scene)
+    compare(findChild(sheet, "planLead").text, "This puts DBM 12.1.26 back on Retail.")
+    shoot("confirm-remove-four-undo")
+    sheet.toggleDetails()
+    wait(30)
+    shoot("confirm-remove-four-undo-details")
+  }
+
+  // omad-8c50i.88: every other kind of sheet, over the binary's own previews, at the
+  // panel's narrowest, then with the text zoomed and Details open: its lead is whole and
+  // inside the sheet, and both buttons stay in view.
+  function test_confirm_kinds_at_400_data() {
+    var preview = function(tag, path, name) { return { "tag": tag, "path": path, "name": name } }
+    return [preview("install", "install", "plan-install-dependency"), preview("older", "install", "versions-install-preview"),
+      preview("remove", "remove", "removal-preview"), preview("skip", "skip", "skip-skip-preview"),
+      preview("go-back", "skip", "skip-back-preview"), preview("take-over-one", "adopt", "adopt-one-preview"),
+      preview("take-over", "adopt", "adopt-preview"), preview("restore", "backup restore", "restore-preview"),
+      preview("restore-addon", "backup restore", "restore-addon-preview"), preview("clear", "backup restore", "restore-addon-clear-preview"),
+      preview("delete-backup", "backup prune", "prune-preview"), preview("forget", "", "targets-rm-preview"),
+      preview("repair", "", "repair-preview"), preview("pin", "", "")]
+  }
+
+  function sheetOfKind(row) {
+    var targets = [{ "id": "era", "key": "", "displayName": "Classic Era" }, { "id": "retail", "key": "", "displayName": "Retail" }]
+    if (row.tag === "pin") return Model.pinAskSheet("Foo", "v1")
+    if (row.tag === "forget") return Model.confirmSheet("targets_rm", fixture(row.name), {}, targets)
+    if (row.tag === "repair") return Model.doctorPreviewDecision({ "template": "doctor_fix", "label": "Repair: The token file is readable",
+      "slots": { "fm": "fm-secrets-credential-file-mode" } }, fixture(row.name), {}, targets).sheet
+    return Model.previewDecision({ "mode": "confirm", "shown": [], "again": false, "path": row.path, "context": {}, "targets": targets },
+      fixture(row.name)).sheet
+  }
+
+  function test_confirm_kinds_at_400(row) {
+    panelWidth = 400
+    var scene = everyday()
+    scene.list = the("plan-list")
+    open(scene, "installed")
+    var plan = sheetOfKind(row)
+    verify(!!plan && plan.lead !== "", "it leads with what the click does")
+    service.confirm = { "sheet": plan, "stale": "" }
+    var sheet = findChild(frame, "planSheet")
+    tryVerify(function() { return sheet.opened })
+    for (var zoom of [1, 1.5]) {
+      frame.uiScale = zoom
+      var zoomed = zoom !== 1
+      if (zoomed && plan.details.length) sheet.toggleDetails()
+      wait(30)
+      var lead = findChild(sheet, "planLead")
+      var body = findChild(sheet, "sheetBody")
+      verify(lead.visible && !lead.truncated, "the lead is whole at " + zoom)
+      verify(lead.mapToItem(body, lead.width, 0).x <= body.width + 1, "inside the sheet at " + zoom)
+      for (var name of ["sheetCancel", "sheetConfirm"]) {
+        var button = findChild(sheet, name)
+        verify(button.visible && button.mapToItem(sheet, 0, button.height).y <= sheet.height, name + " in view at " + zoom)
+      }
+      shoot("confirm-kind-" + row.tag + (zoomed ? "-400-x15" : "-400"))
+    }
   }
 
   // omad-8c50i.71: Baz refused on Classic Era, as the binary answers it (its one release is

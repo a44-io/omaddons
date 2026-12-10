@@ -306,7 +306,7 @@ TestCase {
     // Unpinned (omad-8c50i.87): the sheet says the next update brings back the newest.
     compare(words(preview.command), ["install", "-t", "retail", "--version=v1", "--no-pin", "--", "gh:o/foo"])
     var s = sheet()
-    compare(s.effects.map(function(e) { return e.text }), ["Goes back to an older version (v3 → v1).",
+    compare([s.lead].concat(s.effects.map(function(e) { return e.text })), ["This takes Foo on Retail from v3 back to v1.",
       "Not pinned: the next update brings back the newest version."])
     compare(ran("apply").length, 0, "nothing runs before Yes")
     tryVerify(function() { return child("planSheet").keyItem.activeFocus })
@@ -382,7 +382,8 @@ TestCase {
     mouseClick(line, 40, line.height / 2)
     var preview = answerChange("update", "versions-channel-preview")
     compare(words(preview.command), ["update", "-t", "retail", "--channel=beta", "--", "Foo"])
-    compare(sheet().effects.map(function(e) { return e.text }), ["Foo switches to beta releases."])
+    compare([sheet().lead].concat(sheet().effects.map(function(e) { return e.text })),
+      ["This updates Foo on Retail from v2 to v3.", "Foo switches to beta releases."])
     compare(ran("apply").length, 0, "nothing runs before Yes")
     laidOut()
     var confirm = child("sheetConfirm", child("planSheet"))

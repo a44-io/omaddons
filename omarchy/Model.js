@@ -4997,10 +4997,15 @@ function selectionMatches(shown, selection) {
 // the "Changed since you looked" banner, every item (no cap: the sheet scrolls), one line
 // per effect, and Cancel beside the verb. These functions build it from the preview's
 // envelope; PlanSheet.qml draws it, and dialogText writes it as text for IPC's state().
-// A sheet is `{title, stale, items: [{op, addon, client, clientKey, from, to, name,
-// detail, text, header}], effects: [{kind, severity, glyph, text}], confirmLabel,
-// cancelLabel, destructive, glyph}`. An effect's glyph and colour (sheetEffect) are
-// Shared.js's, and an undo's helpers View.js's (omad-xro11).
+// A sheet is `{title, stale, lead, items: [{op, addon, client, clientKey, from, to, name,
+// detail, text, header}], named, effects: [{kind, severity, glyph, text}], details,
+// confirmLabel, cancelLabel, destructive, glyph}`. An effect's glyph and colour
+// (sheetEffect) are Shared.js's, and an undo's helpers View.js's (omad-xro11).
+//
+// Every sheet reads as an undo's does (omad-8c50i.88): the lead, one sentence saying what
+// the click does and where, in the present tense; the items only when there are several
+// (`named` holds every one); the effects that could change the player's mind; and
+// Details, every effect there is, those that show nowhere else included (asideEffect).
 
 // The destructive verb's glyph, by what the sheet changes (design doc §5.4).
 var SHEET_VERB_GLYPHS = { "remove": 0xF01B4, "prune": 0xF01B4, "forget": 0xF01B4, "undo": 0xF054C, "restore": 0xF006F }
@@ -5016,6 +5021,21 @@ function sheetItem(fields) {
   }
   item.text = item.detail ? item.name + " " + item.detail : item.name
   return item
+}
+
+// `effect` under Details alone: the lead sums it up, or it changes nobody's mind.
+function asideEffect(effect) {
+  return Object.assign({}, effect, { "aside": true })
+}
+
+// The items a sheet lists: several. Its lead names one (omad-8c50i.88).
+function listedItems(items) {
+  return items.length > 1 ? items : []
+}
+
+// "Foo v2", or the name alone.
+function versionedName(name, version) {
+  return version ? name + " " + version : name
 }
 
 // One approval selection item as a sheet item (design doc §6.7's item lines).
@@ -5039,32 +5059,11 @@ function selectionItem(item, targets, folders) {
     "clientKey": str(it.target_key) || str(it.target_id), "from": from, "to": to, "name": it.addon, "detail": detail })
 }
 
-// A rollback's sheet item (RG-61): "Foo goes back to v1: the files that were installed
-// before; v2 is skipped", the skipped versions from its client's `skips_marked`.
-function rollbackItem(item, data) {
-  var targets = data && Array.isArray(data.targets) ? data.targets : []
-  var left = []
-  for (var i = 0; i < targets.length; i++) {
-    var t = targets[i] && typeof targets[i] === "object" ? targets[i] : {}
-    var target = t.target && typeof t.target === "object" ? t.target : {}
-    if (str(target.key) !== item.clientKey && str(target.id) !== item.clientKey) continue
-    var notes = Array.isArray(t.skips_marked) ? t.skips_marked : []
-    for (var j = 0; j < notes.length; j++) {
-      var note = notes[j] && typeof notes[j] === "object" ? notes[j] : {}
-      if (asciiLower(str(note.addon)) === asciiLower(item.addon) && str(note.version)) left.push(str(note.version))
-    }
-  }
-  var detail = copy("sheet.item.rollback", { "to": item.to || "?" })
-  if (left.length) detail += copy("sheet.item.rollback.skipped", { "versions": joinNames(left) })
-  return sheetItem({ "op": item.op, "addon": item.addon, "client": item.client, "clientKey": item.clientKey, "from": item.from,
-    "to": item.to, "name": item.name, "detail": detail })
-}
+// The client's notes a skip, a rollback and an unskip leave of the releases they mark.
+var SKIP_NOTES = { "skip": "skips_marked", "rollback": "skips_marked", "unskip": "skips_cleared" }
 
-// A skip's or an unskip's sheet item (RG-36): the versions of the marks its client's
-// `skips_marked` (skip) or `skips_cleared` (unskip) note for the addon, "v2 (skipped)";
-// the item as it was when the run notes none.
-function skipItem(item, data, kind) {
-  var key = kind === "skip" ? "skips_marked" : "skips_cleared"
+// The versions of `item`'s addon that its client's notes `key` (SKIP_NOTES) name.
+function notedVersions(item, data, key) {
   var targets = data && Array.isArray(data.targets) ? data.targets : []
   var versions = []
   for (var i = 0; i < targets.length; i++) {
@@ -5077,6 +5076,24 @@ function skipItem(item, data, kind) {
       if (asciiLower(str(note.addon)) === asciiLower(item.addon) && str(note.version)) versions.push(str(note.version))
     }
   }
+  return versions
+}
+
+// A rollback's sheet item (RG-61): "Foo goes back to v1: the files that were installed
+// before; v2 is skipped", the skipped versions from its client's `skips_marked`.
+function rollbackItem(item, data) {
+  var left = notedVersions(item, data, "skips_marked")
+  var detail = copy("sheet.item.rollback", { "to": item.to || "?" })
+  if (left.length) detail += copy("sheet.item.rollback.skipped", { "versions": joinNames(left) })
+  return sheetItem({ "op": item.op, "addon": item.addon, "client": item.client, "clientKey": item.clientKey, "from": item.from,
+    "to": item.to, "name": item.name, "detail": detail })
+}
+
+// A skip's or an unskip's sheet item (RG-36): the versions of the marks its client's
+// `skips_marked` (skip) or `skips_cleared` (unskip) note for the addon, "v2 (skipped)";
+// the item as it was when the run notes none.
+function skipItem(item, data, kind) {
+  var versions = notedVersions(item, data, SKIP_NOTES[kind])
   if (versions.length === 0) return item
   return sheetItem({ "op": item.op, "addon": item.addon, "client": item.client, "clientKey": item.clientKey, "from": item.from,
     "to": item.to, "name": item.name, "detail": copy("sheet.item." + kind, { "versions": joinNames(versions) }) })
@@ -5267,16 +5284,20 @@ function adoptionOf(data) {
   return { "sure": sure, "left": left }
 }
 
-// An adopted addon's line: its version, then how sure omaddons is of it, in words from
-// its typed tier and reason, never from a message.
+// How sure omaddons is of an addon it adopts, in words from its typed tier and reason,
+// never from a message; "" when nothing says.
+function adoptWords(sure) {
+  if (!sure) return ""
+  if (sure.tier === "exact") return copy("sheet.adopt.exact")
+  if (sure.tier === "guess") return copy("sheet.adopt.guess")
+  if (sure.tier !== "identified") return ""
+  return COPY.hasOwnProperty("sheet.adopt.identified." + sure.reason) ? copy("sheet.adopt.identified." + sure.reason)
+    : copy("sheet.adopt.identified")
+}
+
+// An adopted addon's line: its version, then how sure omaddons is of it.
 function adoptItem(item, sure) {
-  if (!sure) return item
-  var words = ""
-  if (sure.tier === "exact") words = copy("sheet.adopt.exact")
-  else if (sure.tier === "identified") {
-    words = COPY.hasOwnProperty("sheet.adopt.identified." + sure.reason) ? copy("sheet.adopt.identified." + sure.reason)
-      : copy("sheet.adopt.identified")
-  } else if (sure.tier === "guess") words = copy("sheet.adopt.guess")
+  var words = adoptWords(sure)
   if (!words) return item
   return sheetItem(Object.assign({}, item, { "detail": item.detail ? item.detail + " · " + words : words }))
 }
@@ -5300,6 +5321,57 @@ function adoptStays(left, targets) {
     var slots = { "n": named[id].length, "folders": joinNames(named[id]), "client": sheetClient(targets, id, "") }
     return sheetEffect("note", copy(order.length > 1 ? "sheet.effect.adopt_stays.client" : "sheet.effect.adopt_stays", slots))
   })
+}
+
+// The lead of a change's sheet, by its kind and items (omad-8c50i.88): one item by its
+// addon's name, version and client; several by name, up to three of each, or counted.
+// `{lead, said}`, `said` the kinds of effect the lead says already. `facts` is
+// `{reasons, folders, versions, sure}`: the approval's reasons, how many folders a removal
+// removes (0 when nothing says), the releases one addon's skip marks, and how sure a
+// take-over is of one.
+function selectionLead(kind, items, facts) {
+  var said = { "remove": ["folders_removed"], "reinstall": ["reinstall"], "rollback": ["downgrade"] }[kind] || []
+  var lead = function(id, slots) { return { "lead": copy(id, slots), "said": said } }
+  // What an undo's lead says in the same words.
+  var prefix = kind === "unpin" || kind === "unskip" ? "sheet.undo.lead." : "sheet.lead."
+  if (items.length !== 1 || !items[0].addon) {
+    var addons = []
+    items.forEach(function(i) { if (i.addon && addons.indexOf(i.addon) === -1) addons.push(i.addon) })
+    if (!addons.length) return { "lead": "", "said": [] }
+    return lead(prefix + kind + ".several", { "n": addons.length, "addons": namedOrCounted(addons, "addon"),
+      "clients": namedOrCounted(sheetClients(items), "client") })
+  }
+  var one = items[0]
+  var slots = { "addon": versionedName(one.addon, one.to || one.from), "client": one.client, "owner": possessive(one.addon),
+    "now": one.from, "then": one.to, "n": facts.folders }
+  if (kind === "update" || kind === "install") {
+    if (one.op === "install") return lead("sheet.lead.install", slots)
+    if (one.op !== "update") return lead("sheet.lead.change", slots)
+    if (!one.from || !one.to || one.from === one.to) return lead("sheet.lead.update.unversioned", slots)
+    slots.addon = one.addon
+    if (facts.reasons.indexOf("downgrade") === -1) return lead("sheet.lead.update", slots)
+    said = ["downgrade"]
+    return lead("sheet.undo.lead.back", slots)
+  }
+  if (kind === "remove" && facts.folders === 0) return lead("sheet.lead.remove.uncounted", slots)
+  if (kind === "adopt" && facts.sure) slots.addon = copy("sheet.adopt.sure", { "addon": slots.addon, "sure": facts.sure })
+  if (kind === "skip" || kind === "unskip") slots.addon = versionedName(one.addon, joinNames(facts.versions))
+  if (kind === "rollback") {
+    slots.addon = one.addon
+    var back = lead("sheet.lead.rollback", slots)
+    if (facts.versions.length) back.lead += " " + copy("sheet.lead.rollback.skips", { "versions": joinNames(facts.versions) })
+    return back
+  }
+  return lead(prefix + kind, slots)
+}
+
+// The folders a change removes besides what its lead says, in one line when there are
+// several: each is under Details.
+function foldersTogether(effects) {
+  var removed = effects.filter(function(e) { return e.kind === "folders_removed" })
+  if (removed.length < 2) return effects
+  return [sheetEffect("folders_removed", copy("sheet.effect.folders_removed.several", { "n": removed.length }))]
+    .concat(effects.map(function(e) { return e.kind === "folders_removed" ? asideEffect(e) : e }))
 }
 
 // The items, titled and labelled by kind, for a preview whose approval lists the
@@ -5328,16 +5400,27 @@ function selectionSheet(path, env, approval, targets) {
   if (kind === "skip" || kind === "unskip") items = items.map(function(item) { return skipItem(item, data, kind) })
   if (kind === "rollback") items = items.map(function(item) { return rollbackItem(item, data) })
   var effects = reasonEffects(approval, items, targets, data)
-  // A take-over (1n2p.32): the player's main worry first. Nothing moves; each addon says
-  // how sure omaddons is of it, and the folders it leaves say why (omad-kbtn).
+  var scope = approval.scope && typeof approval.scope === "object" ? approval.scope : {}
+  var facts = { "reasons": approval.reasons, "folders": stringList(scope.folders_removed).length,
+    "versions": items.length === 1 && SKIP_NOTES.hasOwnProperty(kind) ? notedVersions(items[0], data, SKIP_NOTES[kind]) : [], "sure": "" }
+  // A take-over (1n2p.32): the lead says the player's main worry, that nothing moves; each
+  // addon says how sure omaddons is of it, and the folders it leaves say why, under
+  // Details (omad-kbtn).
   if (kind === "adopt") {
     var adoption = adoptionOf(data)
-    items = items.map(function(item, n) {
-      return adoptItem(item, adoption.sure[str(requested[n].target_id) + "/" + str(requested[n].addon)])
-    })
-    effects = [sheetEffect("note", copy("sheet.effect.adopt_in_place"))].concat(adoptStays(adoption.left, targets)).concat(effects)
+    var sureOf = function(n) { return adoption.sure[str(requested[n].target_id) + "/" + str(requested[n].addon)] }
+    if (items.length === 1) facts.sure = adoptWords(sureOf(0))
+    items = items.map(function(item, n) { return adoptItem(item, sureOf(n)) })
+    effects = adoptStays(adoption.left, targets).map(asideEffect).concat(effects)
   }
-  return { "title": countedTitle(kind, items), "items": items, "effects": effects.concat(commonEffects(env, items, effects)),
+  effects = effects.concat(commonEffects(env, items, effects))
+  // What the lead says goes unsaid, but for a removal's folders: Details names each.
+  var says = selectionLead(kind, items, facts)
+  var folded = says.said.indexOf("folders_removed") !== -1
+  effects = folded ? effects.map(function(e) { return e.kind === "folders_removed" ? asideEffect(e) : e }) : foldersTogether(effects)
+  effects = effects.filter(function(e) { return e.kind === "folders_removed" || says.said.indexOf(e.kind) === -1 })
+  // An item no lead could name stays listed.
+  return { "title": countedTitle(kind, items), "lead": says.lead, "items": says.lead ? listedItems(items) : items, "named": items, "effects": effects,
     "confirmLabel": countedConfirm(kind, items), "glyph": kind === "remove" ? SHEET_VERB_GLYPHS.remove : 0 }
 }
 
@@ -5438,11 +5521,15 @@ function syncSheet(env, approval, targets) {
   var codes = Array.isArray(env.warnings) ? env.warnings.map(function(w) { return w && w.code }) : []
   if (codes.indexOf("desired_unknown_target") !== -1) effects.push(sheetEffect("note", copy("share.effect.unknown_target")))
   if (codes.indexOf("desired_unknown_key") !== -1) effects.push(sheetEffect("note", copy("share.effect.unknown_key")))
-  effects.push(sheetEffect("note", copy("share.effect.kept")))
+  effects = foldersTogether(effects.concat(commonEffects(env, items, effects)))
   var clients = sheetClients(items)
+  // How many changes it makes and where; a list of one addon says which. The addons the
+  // list does not have stay (it is never `--prune`).
+  var slots = { "n": changes.length, "clients": namedOrCounted(sheetClients(changes), "client"), "item": items.length === 1 ? items[0].text : "" }
   return {
     "title": clients.length <= 1 ? copy("share.title.client", { "client": clients[0] || "" }) : copy("share.title.clients", { "m": clients.length }),
-    "items": items, "effects": effects.concat(commonEffects(env, items, effects)),
+    "lead": copy(items.length === 1 ? "share.lead.one" : "share.lead", slots) + " " + copy("share.lead.kept"),
+    "items": listedItems(items), "named": items, "effects": effects,
     "confirmLabel": copy("share.confirm", { "n": changes.length }), "glyph": 0
   }
 }
@@ -5670,31 +5757,40 @@ function restoreSheet(env, targets) {
     var clears = addons.length > 0 && addons.every(restoreClears)
     sheet.title = copy(clears ? "sheet.title.clear_addon" : "sheet.title.restore_addon", { "owner": owner, "client": client, "date": date })
     sheet.confirmLabel = copy(clears ? "sheet.confirm.clear_addon" : "sheet.confirm.restore_addon", { "owner": owner })
+    sheet.lead = copy(clears ? "sheet.lead.clear_addon" : "sheet.lead.restore_addon", { "owner": owner, "client": client, "date": date })
     addons.forEach(function(a) {
       var f = a.files && typeof a.files === "object" ? a.files : {}
       items.push(sheetItem({ "op": "restore", "addon": a.addon, "client": client, "name": a.addon,
         "detail": copy("sheet.item.restore_addon", { "replaced": plural(num(f.replaced), "file"), "restored": num(f.restored),
           "created": num(f.created_since) }) }))
-      if (restoreClears(a)) effects.push(sheetEffect("clears", copy("sheet.effect.clears", { "owner": possessive(str(a.addon)) })))
+      // One addon's files, which no item lists; and, beside an addon it restores, one it
+      // clears (the lead says so when it clears every one).
+      if (addons.length === 1) effects.push(asideEffect(sheetEffect("note", items[0].detail)))
+      if (restoreClears(a) && !clears) effects.push(sheetEffect("clears", copy("sheet.effect.clears", { "owner": possessive(str(a.addon)) })))
       var captured = str(a.captured_version)
       var installed = str(a.installed_version)
       if (captured && installed && captured !== installed) {
         effects.push(sheetEffect("note", copy("sheet.effect.settings_version", { "addon": str(a.addon), "captured": captured, "installed": installed })))
       }
-      stringList(a.new_folders).forEach(function(folder) { effects.push(sheetEffect("note", copy("sheet.effect.not_in_backup", { "folder": folder }))) })
+      stringList(a.new_folders).forEach(function(folder) {
+        effects.push(asideEffect(sheetEffect("note", copy("sheet.effect.not_in_backup", { "folder": folder }))))
+      })
     })
   } else {
     var files = data.files && typeof data.files === "object" ? data.files : {}
     sheet.title = copy("sheet.title.restore", { "owner": possessive(client), "date": date })
+    sheet.lead = copy("sheet.lead.restore", { "owner": possessive(client), "date": date })
     sheet.confirmLabel = copy("sheet.confirm.restore")
     items.push(sheetItem({ "op": "restore", "client": client, "name": copy("sheet.item.restore",
       { "files": plural(num(files.restored), "file"), "differed": num(files.differed), "created": num(files.created_since) }) }))
+    effects.push(asideEffect(sheetEffect("note", items[0].name)))
     effects.push(sheetEffect("restore_scope", copy("sheet.effect.restore_scope")))
     effects.push(codes.indexOf("before_restore_skipped") !== -1 ? sheetEffect("note", copy("sheet.effect.before_restore_skipped"))
-      : sheetEffect("kept_backup", copy("sheet.effect.kept_backup")))
+      : asideEffect(sheetEffect("kept_backup", copy("sheet.effect.kept_backup"))))
   }
-  if (backup.integrity === "verified") effects.push(sheetEffect("verified", copy("sheet.effect.verified")))
-  sheet.items = items
+  if (backup.integrity === "verified") effects.push(asideEffect(sheetEffect("verified", copy("sheet.effect.verified"))))
+  sheet.items = listedItems(items)
+  sheet.named = items
   sheet.effects = effects
   sheet.glyph = SHEET_VERB_GLYPHS.restore
   return sheet
@@ -5719,14 +5815,16 @@ function pruneSheet(env, targets) {
           "size": bytesText(num(pruned[j].bytes)) }) }))
     }
     var busy = Array.isArray(t.busy_backups) ? t.busy_backups : []
-    for (var k = 0; k < busy.length; k++) effects.push(sheetEffect("note", copy("sheet.effect.busy", { "id": str(busy[k].id || busy[k]) })))
+    for (var k = 0; k < busy.length; k++) effects.push(asideEffect(sheetEffect("note", copy("sheet.effect.busy", { "id": str(busy[k].id || busy[k]) }))))
   }
   var clients = sheetClients(items)
   return {
+    "lead": items.length === 1 ? copy("sheet.lead.prune", { "client": clients[0], "backup": items[0].name })
+      : copy("sheet.lead.prune.several", { "n": items.length, "clients": namedOrCounted(clients, "client") }),
     "title": items.length === 1 ? copy("sheet.title.prune.one", { "client": clients[0] })
       : clients.length <= 1 ? copy("sheet.title.prune.client", { "n": items.length, "client": clients[0] || "" })
       : copy("sheet.title.prune.clients", { "n": items.length, "m": clients.length }),
-    "items": items, "effects": effects,
+    "items": listedItems(items), "named": items, "effects": effects,
     "confirmLabel": items.length === 1 ? copy("sheet.confirm.prune.one") : copy("sheet.confirm.prune.many", { "n": items.length }),
     "glyph": SHEET_VERB_GLYPHS.prune
   }
@@ -5737,10 +5835,11 @@ function pruneSheet(env, targets) {
 function forgetSheet(env, targets) {
   var data = env.data && typeof env.data === "object" ? env.data : {}
   var client = sheetClient(targets, str(data.id), "")
-  var effects = [sheetEffect("note", copy("sheet.effect.forget_untouched"))]
+  var effects = []
   var managed = num(data.managed_addons)
-  if (managed > 0) effects.push(sheetEffect("note", copy("sheet.effect.forget_record", { "addons": plural(managed, "managed addon") })))
-  return { "title": copy("sheet.title.forget", { "client": client }), "items": [], "effects": effects,
+  if (managed > 0) effects.push(asideEffect(sheetEffect("note", copy("sheet.effect.forget_record", { "addons": plural(managed, "managed addon") }))))
+  return { "title": copy("sheet.title.forget", { "client": client }), "lead": copy("sheet.lead.forget", { "client": client }),
+    "items": [], "effects": effects,
     "confirmLabel": copy("sheet.confirm.forget", { "client": client }), "destructive": true, "glyph": SHEET_VERB_GLYPHS.forget }
 }
 
@@ -5748,12 +5847,18 @@ function forgetSheet(env, targets) {
 // when they span several (`header` on each group's first item), each client's items by
 // their own `group` when they have one ("Retail · New", or "New" on one client), and the
 // effects that cost something first, in their order otherwise. `lead` is the sentence
-// under the title that says what the click does, and `details` every effect the CLI
-// names, listed under Details in its own order (an undo's, omad-8c50i.65); "" and [] for
-// a sheet that has none.
+// under the title that says what the click does, and `details` every effect, listed under
+// Details in the order the builder gives them: an undo's own list (omad-8c50i.65), else
+// every one of `effects`, those under Details alone (asideEffect) included. `details` is
+// [] when it would only repeat the effects the sheet shows.
 function finishSheet(sheet) {
   var s = sheet && typeof sheet === "object" ? sheet : {}
   var items = Array.isArray(s.items) ? s.items : []
+  var all = Array.isArray(s.effects) ? s.effects : []
+  var effects = all.filter(function(e) { return e.aside !== true })
+  var details = Array.isArray(s.details) ? s.details : all
+  var shown = effects.map(function(e) { return e.text })
+  if (details.every(function(e) { return shown.indexOf(e.text) !== -1 })) details = []
   var grouped = sheetClients(items).length > 1
   var last = null
   for (var i = 0; i < items.length; i++) {
@@ -5764,12 +5869,11 @@ function finishSheet(sheet) {
     items[i].header = mark !== last ? title : ""
     last = mark
   }
-  var effects = Array.isArray(s.effects) ? s.effects : []
   var urgent = effects.filter(function(e) { return e.severity === "urgent" })
   return {
     "title": str(s.title) || copy("sheet.title.generic"), "stale": str(s.stale), "lead": str(s.lead), "items": items,
-    "effects": urgent.concat(effects.filter(function(e) { return e.severity !== "urgent" })),
-    "details": Array.isArray(s.details) ? s.details : [],
+    "named": Array.isArray(s.named) ? s.named : items,
+    "effects": urgent.concat(effects.filter(function(e) { return e.severity !== "urgent" })), "details": details,
     "confirmLabel": str(s.confirmLabel) || copy("sheet.confirm.generic"), "cancelLabel": str(s.cancelLabel) || copy("sheet.cancel"),
     "destructive": s.destructive === true, "glyph": typeof s.glyph === "number" ? s.glyph : 0
   }
@@ -5785,36 +5889,46 @@ function pinAskSheet(addon, version) {
 // One sheet for an install on several clients (omad-3rre, Search's "Every client it
 // works on"): every client's items, grouped under its name (finishSheet), each effect
 // once when every client's sheet has it, else once per client that has it, named; then
-// the clients left out, with why (`notes`). Titled with the clients, by name up to three.
+// the clients left out, with why (`notes`). Titled with the clients, by name up to three;
+// Details are every client's, the same way. A sheet's one item is no list of its own
+// (listedItems), so each client's is read from `named`.
 function eachSheet(addon, sheets, notes) {
   var list = Array.isArray(sheets) ? sheets : []
-  var items = []
-  var count = {}
-  list.forEach(function(s) {
-    (s.effects || []).forEach(function(e) { count[e.kind + "\n" + e.text] = (count[e.kind + "\n" + e.text] || 0) + 1 })
-  })
-  var effects = []
-  var seen = {}
-  list.forEach(function(s) {
-    var its = Array.isArray(s.items) ? s.items : []
-    its.forEach(function(it) { items.push(Object.assign({}, it)) })
-    var client = sheetClients(its)[0] || ""
-    ;(s.effects || []).forEach(function(e) {
-      var key = e.kind + "\n" + e.text
-      if (count[key] === list.length) {
-        if (!seen[key]) effects.push(e)
-        seen[key] = true
-      } else {
-        effects.push(Object.assign({}, e, { "text": copy("sheet.each.effect", { "client": client, "text": e.text }) }))
-      }
+  var itemsOf = function(s) { return Array.isArray(s.named) ? s.named : [] }
+  // Every sheet's lines as `linesOf` gives them.
+  var together = function(linesOf) {
+    var count = {}
+    list.forEach(function(s) {
+      linesOf(s).forEach(function(e) { count[e.kind + "\n" + e.text] = (count[e.kind + "\n" + e.text] || 0) + 1 })
     })
-  })
-  ;(Array.isArray(notes) ? notes : []).forEach(function(n) { effects.push(sheetEffect("note", n)) })
+    var out = []
+    var seen = {}
+    list.forEach(function(s) {
+      var client = sheetClients(itemsOf(s))[0] || ""
+      linesOf(s).forEach(function(e) {
+        var key = e.kind + "\n" + e.text
+        if (count[key] === list.length) {
+          if (!seen[key]) out.push(e)
+          seen[key] = true
+        } else {
+          out.push(Object.assign({}, e, { "text": copy("sheet.each.effect", { "client": client, "text": e.text }) }))
+        }
+      })
+    })
+    ;(Array.isArray(notes) ? notes : []).forEach(function(n) { out.push(sheetEffect("note", n)) })
+    return out
+  }
+  var items = []
+  list.forEach(function(s) { itemsOf(s).forEach(function(it) { items.push(Object.assign({}, it)) }) })
   var clients = sheetClients(items)
+  var named = namedOrCounted(clients, "client")
   return finishSheet({
-    "title": copy("sheet.title.install.each", { "addon": addon, "clients": clients.length <= 3 ? joinNames(clients) : plural(clients.length, "client") }),
+    "title": copy("sheet.title.install.each", { "addon": addon, "clients": named }),
+    "lead": list.length === 1 ? str(list[0].lead) : copy("sheet.lead.install.several", { "addons": addon, "clients": named }),
     "stale": list.map(function(s) { return str(s.stale) }).filter(function(t) { return t !== "" }).join(" · "),
-    "items": items, "effects": effects, "confirmLabel": copy("sheet.confirm.install.each", { "n": clients.length }),
+    "items": listedItems(items), "named": items, "effects": together(function(s) { return s.effects || [] }),
+    "details": together(function(s) { return s.details && s.details.length ? s.details : s.effects || [] }),
+    "confirmLabel": copy("sheet.confirm.install.each", { "n": clients.length }),
     "destructive": list.some(function(s) { return s.destructive === true }), "glyph": list.length ? list[0].glyph : 0
   })
 }
@@ -5851,8 +5965,8 @@ function confirmSheet(name, env, context, targets, history) {
 
 // A stored plan's sheet: the command's own items, the effects its approval names, and
 // the urgent verb when the offer says the plan is destructive (never the path table).
-// An undo's sheet says the folders it removes in its lead and items, by addon, and lists
-// the CLI's folder line under Details (omad-8c50i.65); its other effects show as before.
+// An undo's sheet, as a removal's, says the folders it removes in its lead and items, by
+// addon, and lists the CLI's folder line under Details (omad-8c50i.65).
 function previewSheet(path, env, approval, plan, context, targets, history) {
   var sheet = null
   if (path === "undo" || path === "backup restore" || path === "backup prune") {
@@ -6028,7 +6142,11 @@ function previewDecision(spec, env) {
     decision.sheet = previewSheet(s.path, env, approval, plan, s.context, s.targets, s.history)
     // A version from Versions installs unpinned (omad-8c50i.87): the sheet says the next
     // update brings back the newest.
-    if (s.unpinned === true) decision.sheet.effects.push(sheetEffect("unpinned", copy("sheet.effect.unpinned")))
+    if (s.unpinned === true) {
+      var unpinned = sheetEffect("unpinned", copy("sheet.effect.unpinned"))
+      decision.sheet.effects.push(unpinned)
+      if (decision.sheet.details.length) decision.sheet.details.push(unpinned)
+    }
     return decision
   }
   var shown = Array.isArray(s.shown) ? s.shown : []
@@ -6247,9 +6365,12 @@ function doctorPreviewDecision(spec, env, context, targets) {
     return sheetEffect("delegated", copy("sheet.effect.delegated", { "tx": str(d.tx), "direction": str(d.direction).replace(/_/g, " ") }))
   })
   if (result.prunes.length > 0) effects.push(sheetEffect("folders_removed", copy("sheet.effect.prune_final")))
-  if (result.summary.bytesToBackUp > 0) effects.push(sheetEffect("kept_backup", copy("sheet.effect.keeps_copy", { "size": bytesText(result.summary.bytesToBackUp) })))
+  if (result.summary.bytesToBackUp > 0) {
+    effects.push(asideEffect(sheetEffect("kept_backup", copy("sheet.effect.keeps_copy", { "size": bytesText(result.summary.bytesToBackUp) }))))
+  }
+  var lead = copy(items.length ? "sheet.lead.repair" : "sheet.lead.repair.finish", { "n": items.length })
   // A prune is no repair transaction: Undo last never brings snapshots back.
-  if (result.actions.length > 0 || result.delegated.length > 0) effects.push(sheetEffect("undo_last", copy("sheet.effect.undo_last")))
+  if (result.actions.length > 0 || result.delegated.length > 0) lead += " " + copy("sheet.lead.repair.undo")
   var label = str(spec && spec.label)
   // The problem repairRequest's label names, after its own words.
   var named = copy("activity.label.repair", { "problem": "" })
@@ -6257,7 +6378,7 @@ function doctorPreviewDecision(spec, env, context, targets) {
     "title": label.indexOf(named) === 0 && label.length > named.length
       ? copy("sheet.title.repair", { "problem": label.slice(named.length) })
       : copy("sheet.title.repair.unnamed"),
-    "items": items, "effects": effects, "confirmLabel": copy("sheet.confirm.repair")
+    "lead": lead, "items": items, "effects": effects, "confirmLabel": copy("sheet.confirm.repair")
   })
   return decision
 }
@@ -6726,6 +6847,7 @@ if (typeof module !== "undefined") {
     eachInstallLine: eachInstallLine,
     previewSheet: previewSheet,
     commonEffects: commonEffects,
+    selectionLead: selectionLead,
     withStale: withStale,
     planItemLine: planItemLine,
     changeLines: changeLines,

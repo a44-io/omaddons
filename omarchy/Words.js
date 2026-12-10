@@ -100,6 +100,46 @@ var COPY = {
   "sheet.confirm.rollback.one": "Go back",
   "sheet.confirm.rollback.many": "Go back",
   "sheet.item.unskip": "{versions} (offered again)",
+  // The lead of every sheet but an undo's (sheet.undo.lead.*, whose words some of these
+  // share), omad-8c50i.88: what clicking does and where, in the present tense. One item
+  // names its addon with its version, and its client; several name up to three of each, or
+  // count them.
+  "sheet.lead.update": "This updates {addon} on {client} from {now} to {then}.",
+  "sheet.lead.update.unversioned": "This updates {addon} on {client}.",
+  "sheet.lead.update.several": "This updates {addons} on {clients}.",
+  "sheet.lead.install": "This installs {addon} on {client}.",
+  "sheet.lead.install.several": "This installs {addons} on {clients}.",
+  "sheet.lead.reinstall": "This puts {owner} files on {client} back exactly as released.",
+  "sheet.lead.reinstall.several": "This puts the files of {addons} on {clients} back exactly as released.",
+  "sheet.lead.remove": {
+    "one": "This removes {addon} and its folder from {client}. Undo brings it back.",
+    "other": "This removes {addon} and its {n} folders from {client}. Undo brings them back."
+  },
+  "sheet.lead.remove.uncounted": "This removes {addon} from {client}. Undo brings it back.",
+  "sheet.lead.remove.several": "This removes {addons} and their folders from {clients}. Undo brings them back.",
+  "sheet.lead.adopt": "omaddons starts managing {addon} on {client}. Nothing is reinstalled or moved, and Undo reverts it.",
+  "sheet.lead.adopt.several": "omaddons starts managing {addons} on {clients}. Nothing is reinstalled or moved, and Undo reverts it.",
+  "sheet.lead.pin": "This pins {addon} on {client}, so updates pass it over.",
+  "sheet.lead.pin.several": {
+    "one": "This pins {addons} on {clients}, so updates pass it over.",
+    "other": "This pins {addons} on {clients}, so updates pass them over."
+  },
+  "sheet.lead.skip": "This skips {addon} on {client}, so updates pass it over.",
+  "sheet.lead.skip.several": "This skips a release of {addons} on {clients}, so updates pass it over.",
+  "sheet.lead.rollback": "This takes {addon} on {client} from {now} back to {then}, with the files that were installed before.",
+  "sheet.lead.rollback.skips": "Updates then pass over {versions}.",
+  "sheet.lead.rollback.several": "This takes {addons} on {clients} back to the files that were installed before.",
+  "sheet.lead.change": "This changes {addon} on {client}.",
+  "sheet.lead.change.several": "This changes {addons} on {clients}.",
+  "sheet.lead.restore": "This puts all of {owner} settings back from the backup of {date}. Undo brings today's back.",
+  "sheet.lead.restore_addon": "This puts {owner} settings on {client} back from the backup of {date}. Undo brings today's back.",
+  "sheet.lead.clear_addon": "This backup has none of {owner} settings, so they go back to the addon's defaults on {client}. Undo brings them back.",
+  "sheet.lead.prune": "This deletes a backup on {client} ({backup}), and can't be undone.",
+  "sheet.lead.prune.several": "This deletes {n} backups on {clients}, and can't be undone.",
+  "sheet.lead.forget": "This takes {client} off omaddons' list of clients. Nothing in its folder is touched.",
+  "sheet.lead.repair": { "one": "This makes the change below to repair it.", "other": "This makes the {n} changes below to repair it." },
+  "sheet.lead.repair.finish": "This finishes an interrupted change to repair it.",
+  "sheet.lead.repair.undo": "Undo last reverts it.",
 
   // An undo's sheet (omad-8c50i.65): the question names what is undone, from History's
   // record of the change ({what}, `undo.what.*`), and no date. Without History's line it
@@ -546,6 +586,8 @@ var COPY = {
   "sheet.effect.dependency_added.unnamed": "Also installs a new dependency.",
   "sheet.effect.folders_removed": "Removes the folder {folder}. Undo brings it back.",
   "sheet.effect.folders_removed.unnamed": "Removes folders. Undo brings them back.",
+  // Several, on a sheet whose lead doesn't say so: each is under Details.
+  "sheet.effect.folders_removed.several": "Removes {n} folders. Undo brings them back.",
   "sheet.effect.local_changes_replaced": {
     "one": "Replaces 1 file you changed in {folders}. Undo brings it back.",
     "other": "Replaces {n} files you changed in {folders}. Undo brings them back."
@@ -578,7 +620,6 @@ var COPY = {
   "sheet.pin_ask.cancel": "Not now",
   "sheet.effect.unknown": "Also: {words}.",
   "sheet.effect.still_required": "Other addons still need {addon} and won't load without it.",
-  "sheet.effect.adopt_in_place": "Nothing is reinstalled or moved: omaddons starts keeping track of these folders as they are, and can undo that.",
   "sheet.effect.adopt_unknown": "Folders nothing identifies stay as they are, unmanaged.",
   // A take-over's words (omad-kbtn): how sure omaddons is of each addon, and why each
   // folder it leaves stays.
@@ -591,6 +632,7 @@ var COPY = {
   "sheet.adopt.why.already_managed": "left over from an addon omaddons manages",
   "sheet.adopt.why.ignored": "left alone",
   "sheet.adopt.why.other": "not identified",
+  "sheet.adopt.sure": "{addon} ({sure})",
   "sheet.adopt.exact": "exactly its newest release",
   "sheet.adopt.identified": "likely",
   "sheet.adopt.identified.files_differ": "likely: its files differ from the release",
@@ -629,7 +671,6 @@ var COPY = {
   "sheet.effect.not_in_backup": "{folder} isn't in this backup and stays as it is.",
   "sheet.effect.clears": "This backup has none of {owner} settings, so they go back to the addon's defaults. Undo brings them back.",
   "sheet.effect.busy": "{id} is in use and is kept.",
-  "sheet.effect.forget_untouched": "Nothing in its folder is touched.",
   "sheet.effect.forget_record": "omaddons keeps its record of {addons}.",
   "sheet.effect.delegated": "Also finishes the interrupted change {tx} ({direction}).",
   "sheet.item.prune_snapshots": "Delete {snapshots} on {client}",
@@ -738,7 +779,6 @@ var COPY = {
   "plan.item.on": "on {client}",
   "plan.item.from": "from {client}",
   "sheet.effect.keeps_copy": "Keeps a copy of {size} first, for undo.",
-  "sheet.effect.undo_last": "Undo last reverts it.",
 
   "state.loading.updates": "Reading your addons…",
   "state.loading.installed": "Reading your addons…",
@@ -1075,7 +1115,9 @@ var COPY = {
   "share.item.skipped": "left as it is",
   "share.effect.unknown_target": "Part of the list is for a client that isn't on this computer; it's left out.",
   "share.effect.unknown_key": "The list has settings omaddons doesn't know; they're ignored.",
-  "share.effect.kept": "Addons the list doesn't have stay as they are.",
+  "share.lead": { "one": "This makes 1 change on {clients} to match the list.", "other": "This makes {n} changes on {clients} to match the list." },
+  "share.lead.one": "This makes 1 change on {clients} to match the list: {item}.",
+  "share.lead.kept": "Addons the list doesn't have stay as they are.",
   "share.result": { "one": "Matched the addon list: 1 addon changed", "other": "Matched the addon list: {n} addons changed" },
   "share.result.clients": { "one": "Matched the addon list: 1 addon changed on {m} clients", "other": "Matched the addon list: {n} addons changed on {m} clients" },
   "share.result.none": "Matched the addon list: nothing changed",

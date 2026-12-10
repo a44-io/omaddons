@@ -207,6 +207,7 @@ TestCase {
     answer(preview, "share-sync-preview")
     compare(sheetText(), [
       "Use the pasted addon list on 2 clients?",
+      "This makes 3 changes on Classic Era and Retail to match the list. Addons the list doesn't have stay as they are.",
       "Classic Era · New",
       "Baz v1 (new)",
       "Retail · Conflicts",
@@ -216,8 +217,7 @@ TestCase {
       "Baz v1 (new)",
       "Retail · Unchanged",
       "Foo v1",
-      "Part of the list is for a client that isn't on this computer; it's left out.",
-      "Addons the list doesn't have stay as they are."
+      "Part of the list is for a client that isn't on this computer; it's left out."
     ])
     compare(service.confirm.sheet.confirmLabel, "Make 3 changes")
     compare(runs("apply").length, 0, "nothing applies before Yes")
@@ -242,7 +242,8 @@ TestCase {
     compare(words(lastRun("sync").command), ["sync", "-v", "-", "-t", "retail"])
     started(lastRun("sync"))
     answer(lastRun("sync"), "share-sync-preview-retail")
-    compare(sheetText()[0], "Use the pasted addon list on Retail?")
+    compare(sheetText().slice(0, 2), ["Use the pasted addon list on Retail?",
+      "This makes 2 changes on Retail to match the list. Addons the list doesn't have stay as they are."])
     compare(service.confirm.sheet.items.map(function(i) { return i.header }).filter(function(h) { return h !== "" }),
       ["Conflicts", "New", "Unchanged"])
   }

@@ -4248,6 +4248,74 @@ fn undo_sheet_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
     );
 }
 
+/// An addon of four folders removed, then that undone (omad-8c50i.88, the owner's finding
+/// with DBM): what the panel reads before, between and after, and each step's preview and
+/// apply, for the journey whose two sheets look alike.
+#[cfg(test)]
+fn removal_fixtures(dir: &std::path::Path, t: &BTreeMap<String, Value>) {
+    const FOUR: [&str; 4] = ["DBM-Core", "DBM-GUI", "DBM-StatusBarTimers", "DBM-Test"];
+    let log = tlog!();
+    log.step("install DBM 12.1.26, four folders, on a fresh home with one client");
+    let home = Home::new(&["wow"]);
+    let catalog = home.env.config().join("omaddons/catalog.d");
+    fs::create_dir_all(&catalog).unwrap();
+    fs::write(
+        catalog.join("bosses.toml"),
+        "schema_version = \"1.0\"\n\n[[addon]]\nname = \"DBM\"\nref = \"gh:o/dbm\"\nfolders = [\"DBM-Core\"]\n",
+    )
+    .unwrap();
+    let base = "https://github.com/o/dbm";
+    let release = support::CustomRel::new("DBM.zip", "12.1.26", &FOUR.map(|f| (f, &[][..])));
+    gh_release(&home.http, base, "12.1.26", &release.assets());
+    gh_latest(&home.http, base, "12.1.26");
+    log.run(&home, &["install", "gh:o/dbm", "-t", "retail"])
+        .ok();
+    let read = |name: &str, template: &str| {
+        plan_fixture(&log, &home, dir, name, &fill(t, template, &[]), 0)
+    };
+    log.run(&home, &fill(t, "check", &[])).ok();
+    read("removal-status", "status");
+    let list = read("removal-list", "list");
+    assert_eq!(
+        list["data"]["targets"][0]["addons"][0]["name"], "DBM",
+        "{list}"
+    );
+
+    log.step("the removal: its preview, then that plan applied");
+    let remove = fill(t, "remove", &[("target", "retail"), ("addon", "DBM")]);
+    let remove = support::preview_of(remove);
+    let preview = plan_fixture(&log, &home, dir, "removal-preview", &remove, 0);
+    assert_eq!(
+        preview["data"]["approval"]["scope"]["folders_removed"],
+        serde_json::json!(FOUR),
+        "{preview}"
+    );
+    let apply = support::apply_of(&support::planned(&preview));
+    plan_fixture(&log, &home, dir, "removal-apply", &apply, 0);
+    read("removal-status-after", "status");
+    read("removal-list-after", "list");
+    read("removal-history", "history");
+
+    log.step("its undo: its preview, then that plan applied");
+    let run = newest_run(&log, &home, t, "remove");
+    let undo = support::preview_of(fill(t, "undo_run", &[("run", &run)]));
+    let preview = plan_fixture(&log, &home, dir, "removal-undo-preview", &undo, 0);
+    assert_eq!(
+        preview["data"]["folders"]["restored"],
+        serde_json::json!(FOUR),
+        "{preview}"
+    );
+    let apply = support::apply_of(&support::planned(&preview));
+    plan_fixture(&log, &home, dir, "removal-undo-apply", &apply, 0);
+    read("removal-undone-status", "status");
+    read("removal-undone-list", "list");
+    read("removal-undone-history", "history");
+    for folder in FOUR {
+        assert!(home.addons("_retail_").join(folder).is_dir(), "{folder}");
+    }
+    log.note("removal-*: DBM's four folders removed, then put back");
+}
+
 /// The run of the newest History line of `kind` on `home`.
 #[cfg(test)]
 fn newest_run(log: &TestLog, home: &Home, t: &BTreeMap<String, Value>, kind: &str) -> String {
@@ -7416,6 +7484,7 @@ fn write_widget_fixtures() {
     history_fixtures(&dir, &t);
     plans_fixtures(&dir, &t);
     undo_sheet_fixtures(&dir, &t);
+    removal_fixtures(&dir, &t);
     repair_fixtures(&dir, &t);
     clients_fixtures(&dir, &t);
     unreadable_fixtures(&dir, &t);

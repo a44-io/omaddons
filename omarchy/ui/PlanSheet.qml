@@ -9,19 +9,20 @@ import "../Model.js" as Model
 // update, install, repair of files, removal, undo, restore, backup deletion, forgotten
 // client or doctor repair, on the shared Sheet. Model builds what it says (the `sheet` of
 // Model.previewDecision, Model.confirmSheet or Model.doctorPreviewDecision): a title that
-// names the change, the "Changed since you looked" banner over a new preview, every item
-// (each client's under its name when it spans several, never cut: the body scrolls; a
-// long addon name elides, its versions never do), one line per effect with its glyph
-// (the costly ones first, their glyph in the urgent colour), and Cancel beside the verb
+// names the change, the "Changed since you looked" banner over a new preview, the lead,
+// the items when there are several (each client's under its name when they span several,
+// never cut: the body scrolls; a long addon name elides, its versions never do), the
+// effects that could change the player's mind, each with its glyph (the costly ones
+// first, their glyph in the urgent colour), Details, and Cancel beside the verb
 // ("Update 3", "Remove DBM"), urgent for a destructive plan. It opens on Cancel, and the
 // verb takes only a fresh press (the Sheet's keys, M3-D46). Every string is the model's,
 // shown through PlainLabel.
 //
-// An undo's sheet (omad-8c50i.65) also has a lead under the title, the one sentence that
-// says what the click does (the sheet's accessible description too), and Details: every
-// effect the CLI's approval names, under a borderless toggle ("Details", "Hide details";
-// d or a click) below the effects, closed for each new sheet. A sheet without them shows
-// neither.
+// The lead is the one sentence that says what the click does (the sheet's accessible
+// description too). Details is every effect the CLI's approval names, under a borderless
+// toggle ("Details", "Hide details"; d or a click) below the effects, closed for each new
+// sheet. Both were an undo's alone (omad-8c50i.65) until omad-8c50i.88. A sheet with
+// nothing to add under Details has no toggle.
 Sheet {
   id: root
 
