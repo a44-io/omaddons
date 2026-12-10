@@ -840,7 +840,7 @@ fn what_changed(link: &AfterChange) -> String {
 }
 
 /// A grade, in the words of the design's section 5.
-fn confidence_word(c: Confidence) -> &'static str {
+pub(super) fn confidence_word(c: Confidence) -> &'static str {
     match c {
         Confidence::High => "likely",
         Confidence::Medium => "possible",

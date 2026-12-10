@@ -39,6 +39,7 @@ expression: s.stable(&checked.envelope)
           }
         ],
         "kind": "install",
+        "linked_errors": [],
         "ops": [
           {
             "addon": "LittleWigs",
@@ -84,6 +85,7 @@ expression: s.stable(&checked.envelope)
           }
         ],
         "kind": "install",
+        "linked_errors": [],
         "ops": [
           {
             "addon": "WeakAuras",
@@ -126,6 +128,7 @@ expression: s.stable(&checked.envelope)
           }
         ],
         "kind": "install",
+        "linked_errors": [],
         "ops": [
           {
             "addon": "Foo",

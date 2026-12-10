@@ -1132,6 +1132,7 @@ enum history data.entries[].actor agent,human,widget
 enum history data.entries[].backup.kind auto,before_restore,imported,manual,recovered
 enum history data.entries[].items[].change adopted,edited,installed,pinned,reinstalled,removed,reverted,settings_restored,skip_changed,skip_cleared,skip_marked,unpinned,updated
 enum history data.entries[].kind adopt,auth,backup,config,dismiss,export,install,pin,remove,repair,restore,skill,skip,sync,target,undo,update,widget
+enum history data.entries[].linked_errors[].confidence high,low,medium
 enum history data.entries[].ops[].from backup,snapshot
 enum history data.entries[].ops[].op add,record,remove,replace,saved_variables,wtf
 enum history data.entries[].repairs[].op chmod,rename_noreplace,write_file
@@ -8976,6 +8977,11 @@ output history data.entries[].items[].skips_marked[].release.tag string!
 output history data.entries[].items[].skips_marked[].version string!
 output history data.entries[].items[].to_version string?!
 output history data.entries[].kind string!
+output history data.entries[].linked_errors array?
+output history data.entries[].linked_errors[] object
+output history data.entries[].linked_errors[].addon string!
+output history data.entries[].linked_errors[].confidence string!
+output history data.entries[].linked_errors[].errors integer! minimum=0
 output history data.entries[].ops array?
 output history data.entries[].ops[] object
 output history data.entries[].ops[].addon string!

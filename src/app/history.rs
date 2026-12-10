@@ -13,11 +13,16 @@ use jiff::{SignedDuration, Timestamp};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use super::errors::confidence_word;
+use super::errors_ledger;
 use super::history_items::{self, HistoryItem};
 use super::world::World;
 use crate::cli::Context;
+use crate::clock;
 use crate::contract::values::{DurationUnit, ValueSet};
 use crate::error::{Error, ErrorCode, Result, Suggestion, Warning};
+use crate::errors::attribute::Confidence;
+use crate::errors::ledger;
 use crate::model::{Actor, PlanId, RunId, TargetKey, TxId, TxKind};
 use crate::output::{Outcome, Style, table};
 use crate::state::history::{
@@ -86,6 +91,11 @@ pub struct HistoryLine {
     /// a backup, a repair).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<HistoryItem>>,
+    /// `-v`: the addons whose errors first appeared after this change and are linked to
+    /// it with `high` or `medium` confidence, as `errors`' `after_change` says now (its
+    /// `state` `current`); empty when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_errors: Option<Vec<LinkedErrors>>,
     /// The transaction an undo reverted. Omitted on every line but an undo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reverts: Option<TxId>,
@@ -110,6 +120,18 @@ pub struct HistoryLine {
     /// The skill folder a `skill` line installed into. Omitted on every other kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dir: Option<std::path::PathBuf>,
+}
+
+/// One addon's errors that a change is linked to (`history -v`). It is an order in time,
+/// not a proof: `errors` has the evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct LinkedErrors {
+    /// The addon the errors come from, which the change need not have touched.
+    pub addon: String,
+    /// How many distinct errors.
+    pub errors: usize,
+    /// The highest confidence among them.
+    pub confidence: Confidence,
 }
 
 /// A target as history names it: its id now (the key when no longer registered).
@@ -278,11 +300,26 @@ impl Outcome for HistoryOutcome {
                 row
             })
             .collect();
-        // Each row, then (`-v`) what it did to each addon, one line each under it.
+        // Each row, then (`-v`) what it did to each addon, one line each under it, and
+        // the errors linked to it.
         for (row, entry) in table(&rows).lines().zip(&self.data.entries) {
             writeln!(w, "{row}")?;
             for item in entry.items.iter().flatten() {
                 writeln!(w, "    {}", item.human())?;
+            }
+            if let Some(linked) = entry.linked_errors.as_deref().filter(|l| !l.is_empty()) {
+                let addons: Vec<String> = linked
+                    .iter()
+                    .map(|l| {
+                        format!(
+                            "{} ({}, {})",
+                            l.addon,
+                            l.errors,
+                            confidence_word(l.confidence)
+                        )
+                    })
+                    .collect();
+                writeln!(w, "    errors first seen after this: {}", addons.join(", "))?;
             }
         }
         if self.data.truncated {
@@ -420,7 +457,13 @@ pub fn run(ctx: &Context, args: &HistoryArgs, actor: Option<&str>) -> Result<His
         let by_tx: std::collections::BTreeMap<TxId, &HistoryEntry> =
             read.entries.iter().map(|e| (e.tx, e)).collect();
         let mut reader = history_items::Reader::new(&world.paths, &all.entries);
+        // Read now and never stored here: a link is an observation about a change, not
+        // part of it. A ledger this build cannot read says nothing.
+        let mut linked = ledger::load(&world.paths)
+            .map(|l| errors_ledger::linked_errors(&l, clock::now()))
+            .unwrap_or_default();
         for line in &mut entries {
+            line.linked_errors = Some(linked.remove(&line.tx).unwrap_or_default());
             line.items = Some(
                 by_tx
                     .get(&line.tx)
@@ -478,6 +521,7 @@ fn setting_line_with(
         changes: (!verbose).then(ChangeCounts::default),
         ops: verbose.then(Vec::new),
         items: verbose.then(Vec::new),
+        linked_errors: verbose.then(Vec::new),
         reverts: None,
         result: e.result,
         backup: None,
@@ -519,8 +563,10 @@ fn line_with(e: &HistoryEntry, verbose: bool, id_of: &dyn Fn(TargetKey) -> Strin
         argv: e.argv.clone(),
         changes: (!verbose).then(|| ChangeCounts::of(&e.ops)),
         ops: verbose.then(|| e.ops.clone()),
-        // `run` reads them for the lines it shows (`history_items::Reader`).
+        // `run` reads them for the lines it shows (`history_items::Reader`, and the
+        // errors ledger).
         items: verbose.then(Vec::new),
+        linked_errors: verbose.then(Vec::new),
         reverts: e.reverts,
         result: e.result,
         backup: e.backup.clone(),

@@ -55,9 +55,10 @@ use crate::app::errors::{
     AfterChange, ChangedNow, FirstSeenBasis, FirstSeenInfo, FirstSeenReason, JudgmentInfo,
     JudgmentStanding, LinkState,
 };
+use crate::app::history::LinkedErrors;
 use crate::app::history_items::{Reader, transitions_of};
 use crate::errors::ack::db_key;
-use crate::errors::attribute::{self, FolderSet};
+use crate::errors::attribute::{self, Confidence, FolderSet};
 use crate::errors::buggrabber::{BugEntry, DbShape, Origin, evidence};
 use crate::errors::frames;
 use crate::errors::ledger::{
@@ -1158,20 +1159,9 @@ impl<'a> ClientLedger<'a> {
     /// A stored suspect, with what is true now: whether the link still stands, and
     /// whether each addon is still at the release the change left it at.
     fn link(&self, cluster: &Cluster, verdict: &Verdict, suspect: &Suspect) -> AfterChange {
-        let ledger = self.ledger;
-        let current = ledger
-            .and_then(|l| l.databases.get(&cluster.appearance.database))
-            .is_some_and(|db| db.generation == cluster.appearance.generation);
-        let (bounds, _) = onset(&cluster.appearance);
-        let stale = self.now >= bounds.by
-            && self.now.duration_since(bounds.by).unsigned_abs() >= SUSPECT_FRESH_MAX_AGE;
-        let state = if !current {
-            LinkState::DatabaseReplaced
-        } else if stale {
-            LinkState::Expired
-        } else {
-            LinkState::Current
-        };
+        let state = self.ledger.map_or(LinkState::DatabaseReplaced, |l| {
+            link_state(l, cluster, self.now)
+        });
         AfterChange {
             tx: suspect.tx,
             run: suspect.run,
@@ -1280,6 +1270,75 @@ impl<'a> ClientLedger<'a> {
             }),
         }
     }
+}
+
+/// Whether a link of `cluster` still stands at `now` (design 7.3.1): its database is the
+/// one the error appeared in, and the error is still news.
+fn link_state(ledger: &TargetLedger, cluster: &Cluster, now: Timestamp) -> LinkState {
+    let current = ledger
+        .databases
+        .get(&cluster.appearance.database)
+        .is_some_and(|db| db.generation == cluster.appearance.generation);
+    let (bounds, _) = onset(&cluster.appearance);
+    let stale =
+        now >= bounds.by && now.duration_since(bounds.by).unsigned_abs() >= SUSPECT_FRESH_MAX_AGE;
+    if !current {
+        LinkState::DatabaseReplaced
+    } else if stale {
+        LinkState::Expired
+    } else {
+        LinkState::Current
+    }
+}
+
+/// What `history -v` marks (design 7.3.3): by transaction, the addons whose errors a
+/// `current` link of `high` or `medium` confidence names it for, by name, each with how
+/// many distinct errors and the highest confidence among their links. Only a link's
+/// exact members count, as `errors` shows them. A pure function.
+pub fn linked_errors(ledger: &ErrorsLedger, now: Timestamp) -> BTreeMap<TxId, Vec<LinkedErrors>> {
+    let mut by_tx: BTreeMap<TxId, BTreeMap<&str, (BTreeSet<&str>, Confidence)>> = BTreeMap::new();
+    for target in ledger.targets.values() {
+        for cluster in target.clusters.values() {
+            let Some(verdict) = &cluster.judgment else {
+                continue;
+            };
+            let (JudgmentState::Complete, Some(suspect), Some(addon)) =
+                (verdict.state, &verdict.suspect, &cluster.addon)
+            else {
+                continue;
+            };
+            let shown = match suspect.confidence {
+                Confidence::High | Confidence::Medium => true,
+                Confidence::Low => false,
+            };
+            if !shown || link_state(target, cluster, now) != LinkState::Current {
+                continue;
+            }
+            let (errors, confidence) = by_tx
+                .entry(suspect.tx)
+                .or_default()
+                .entry(addon)
+                .or_insert((BTreeSet::new(), suspect.confidence));
+            errors.extend(cluster.fingerprints.iter().map(String::as_str));
+            if grade(suspect.confidence) > grade(*confidence) {
+                *confidence = suspect.confidence;
+            }
+        }
+    }
+    by_tx
+        .into_iter()
+        .map(|(tx, addons)| {
+            let linked = addons
+                .into_iter()
+                .map(|(addon, (errors, confidence))| LinkedErrors {
+                    addon: addon.to_owned(),
+                    errors: errors.len(),
+                    confidence,
+                })
+                .collect();
+            (tx, linked)
+        })
+        .collect()
 }
 
 /// Whether `record` still holds the release `transition` left its addon at (design
@@ -4024,6 +4083,100 @@ mod tests {
         replaced.databases.get_mut("d1").unwrap().generation =
             crate::errors::ledger::DbGeneration("g:later".to_owned());
         assert_eq!(state_at(&replaced, 400), LinkState::DatabaseReplaced);
+    }
+
+    #[test]
+    fn a_change_is_marked_with_the_errors_a_standing_link_names_it_for() {
+        const LATER: &str = "01M9R000000000000000000000";
+        let tx: TxId = TX.parse().unwrap();
+        let later: TxId = LATER.parse().unwrap();
+        // One appearance in "d1": its members, the addon, the change and the grade.
+        let (base, id) = judged(None);
+        let cluster = |errors: &[&str], addon: &str, tx: TxId, confidence| {
+            let mut c = base.clusters[&id].clone();
+            c.fingerprints = errors.iter().map(|&e| e.to_owned()).collect();
+            c.addon = Some(addon.to_owned());
+            c.judgment = Some(verdict(
+                JudgmentState::Complete,
+                Some(Suspect {
+                    confidence,
+                    ..suspect(tx)
+                }),
+            ));
+            c
+        };
+        let ledger = |clusters: Vec<Cluster>| {
+            let mut target = base.clone();
+            target.clusters = (0..).map(|n| format!("c{n}")).zip(clusters).collect();
+            let mut ledger = ErrorsLedger::default();
+            ledger.targets.insert("k".to_owned(), target);
+            ledger
+        };
+        let marks = |ledger: &ErrorsLedger, now: i64| -> Vec<(TxId, String, usize, Confidence)> {
+            linked_errors(ledger, at(now))
+                .into_iter()
+                .flat_map(|(tx, linked)| {
+                    linked
+                        .into_iter()
+                        .map(move |l| (tx, l.addon, l.errors, l.confidence))
+                })
+                .collect()
+        };
+        let (high, medium, low) = (Confidence::High, Confidence::Medium, Confidence::Low);
+
+        // By change, then by addon; the errors counted once each; the highest grade.
+        let grouped = ledger(vec![
+            cluster(&["e:z1"], "Zed", tx, medium),
+            cluster(&["e:b1", "e:b2"], "Foo", tx, medium),
+            cluster(&["e:b2", "e:b3"], "Foo", tx, high),
+            cluster(&["e:b4"], "Foo", tx, medium),
+            cluster(&["e:b5"], "Foo", later, medium),
+        ]);
+        let name = |n: &str| n.to_owned();
+        assert_eq!(
+            marks(&grouped, 400),
+            [
+                (tx, name("Foo"), 4, high),
+                (tx, name("Zed"), 1, medium),
+                (later, name("Foo"), 1, medium),
+            ]
+        );
+
+        // What marks nothing.
+        let one = || cluster(&["e:b1"], "Foo", tx, high);
+        let with = |edit: &dyn Fn(&mut Cluster)| {
+            let mut c = one();
+            edit(&mut c);
+            ledger(vec![c])
+        };
+        assert_eq!(marks(&ledger(vec![one()]), 400).len(), 1);
+        let cases: [(&str, ErrorsLedger); 6] = [
+            (
+                "a low link",
+                ledger(vec![cluster(&["e:b1"], "Foo", tx, low)]),
+            ),
+            ("not judged yet", with(&|c| c.judgment = None)),
+            (
+                "judged, and no change qualified",
+                with(&|c| c.judgment = Some(verdict(JudgmentState::Complete, None))),
+            ),
+            (
+                "a judgment put off",
+                with(&|c| c.judgment = Some(verdict(JudgmentState::Deferred, Some(suspect(tx))))),
+            ),
+            ("no addon named", with(&|c| c.addon = None)),
+            (
+                "its database replaced since",
+                with(&|c| c.appearance.generation = DbGeneration("g:earlier".to_owned())),
+            ),
+        ];
+        for (case, ledger) in cases {
+            assert_eq!(marks(&ledger, 400), [], "{case}");
+        }
+        // Known for longer than a link stays news (its onset is bounded by 150).
+        let thirty_days = 30 * 24 * 60 * 60;
+        assert_eq!(marks(&ledger(vec![one()]), 150 + thirty_days - 1).len(), 1);
+        assert_eq!(marks(&ledger(vec![one()]), 150 + thirty_days), []);
     }
 
     #[test]

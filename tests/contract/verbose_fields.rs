@@ -101,6 +101,13 @@ fn verbose_only_fields_are_optional_and_validate() {
             with_verbose: true,
         },
         Case {
+            name: "history linked errors",
+            argv: words(&["history"]),
+            holders: install_line,
+            key: "linked_errors",
+            with_verbose: true,
+        },
+        Case {
             name: "history changes",
             argv: words(&["history"]),
             holders: install_line,

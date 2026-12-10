@@ -675,6 +675,72 @@ fn s18_an_update_replaced_before_the_error_is_no_candidate() {
     );
 }
 
+/// RG-18: `history -v` marks the change a new error is linked to, for whoever picks what
+/// to undo. The mark is the ledger's, read when it is shown: history says nothing of it.
+#[test]
+fn h1_history_marks_the_change_that_an_error_followed() {
+    let log = common::tlog::tlog!();
+    let s = installed(&[("foo", "Foo", &[]), ("bar", "Bar", &[])], &[]);
+    log.env(&s);
+    let linked = update(&s, "foo", "Foo", &[]);
+    session(&s, 6, &[foo_error(12, 6, a_second_later(), 7)]);
+    let jsonl = || fs::read(s.home.state().join("history.jsonl")).unwrap();
+    let entries = |verbose: &[&str]| -> Vec<Value> {
+        let mut argv = vec!["history", "-t", "retail"];
+        argv.extend_from_slice(verbose);
+        let envelope = checked(&s.home.run(&argv), "history");
+        envelope["data"]["entries"].as_array().unwrap().clone()
+    };
+    let text = |argv: &[&str]| -> String {
+        let run = s
+            .home
+            .exec(&argv.iter().map(|&a| a.to_owned()).collect::<Vec<_>>());
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        run.stdout
+    };
+    let mark = "errors first seen after this: ";
+
+    log.step("nothing has read the error yet: no mark");
+    assert!(
+        entries(&["-v"])
+            .iter()
+            .all(|e| e["linked_errors"] == json!([]))
+    );
+
+    log.step("`errors` links it: that update alone is marked");
+    errors(&s);
+    let before = jsonl();
+    let verbose = entries(&["-v"]);
+    assert_eq!(verbose.len(), 3, "two installs and an update");
+    for e in &verbose {
+        let want = if e["tx"] == json!(linked) {
+            json!([{ "addon": "Foo", "errors": 1, "confidence": "high" }])
+        } else {
+            json!([])
+        };
+        assert_eq!(e["linked_errors"], want, "{e}");
+    }
+    let shown = text(&["history", "-v", "-t", "retail"]);
+    log.json("history -v", &json!(shown));
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = lines.iter().position(|l| l.contains(mark)).unwrap();
+    assert_eq!(
+        lines[at],
+        "    errors first seen after this: Foo (1, likely)"
+    );
+    assert_eq!(lines[at - 1], "    Foo: updated v1 → v2 (1 folder)");
+    assert_eq!(shown.matches(mark).count(), 1, "{shown}");
+
+    log.step("without -v, neither the key nor the line; and history is as it was");
+    assert!(
+        entries(&[])
+            .iter()
+            .all(|e| e.get("linked_errors").is_none())
+    );
+    assert!(!text(&["history", "-t", "retail"]).contains(mark));
+    assert_eq!(jsonl(), before, "history.jsonl is untouched");
+}
+
 // ---------------------------------------------------------------------------------------
 // RG-41: from the error to the way back to the next release, through the real binary.
 
