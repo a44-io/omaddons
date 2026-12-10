@@ -111,7 +111,10 @@ tar -C "$work/pack" --owner=0 --group=0 --numeric-owner -czf "$work/$name.tar.gz
     if [[ -n $candidate_of ]]; then
         echo "mise use -g github:$repo@$version"
     else
-        echo "mise use -g github:$repo"
+        # mise reuses a version it already has (omad-9l6g4), so `use` alone keeps an
+        # earlier release.
+        echo "mise use -g github:$repo      # if you don't have omaddons yet"
+        echo "mise upgrade github:$repo     # if you have an earlier release"
     fi
     echo '```'
     echo

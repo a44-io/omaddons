@@ -35,6 +35,7 @@ Item {
     return out
   }
   readonly property int rowCount: rows.length
+  readonly property bool keepsRow: true
   // What the view says around its client cards (design doc §7): reading, no backups at
   // all, details out of date, a read that failed. A client's own card says when it has
   // none, so the cards are what the view counts.

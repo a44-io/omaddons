@@ -99,7 +99,9 @@ Item {
   // A view (and a page) may offer `frame` (the frame's own views have it from creation;
   // another's and a page get it on load), `rowCount`, `rowItem(i)`,
   // `typing`, `focusSearch()`, `escapeFilter()` (true when it took Esc: a filter it cleared)
-  // and `handleKey(action, cursor)`, which gets KEYMAP's action names.
+  // and `handleKey(action, cursor)`, which gets KEYMAP's action names. A list view sets
+  // `keepsRow`: its `rows` each have a `key`, and the cursor stays on its row by it when
+  // they are read again; `movedKey(key)` is the key of a row that went elsewhere, or "".
   property var viewComponents: ({ "updates": updatesView, "installed": installedView, "errors": errorsView, "issues": issuesView,
     "backups": backupsView, "search": searchView, "history": historyView })
   // Frame-wide view actions a later task registers (backup, dismiss, …): action →
@@ -123,6 +125,17 @@ Item {
   // What the keys act on: the page on top of the stack, else the view.
   readonly property var current: topPage ? pageLoader.item : currentView
   readonly property int rowCount: current && typeof current.rowCount === "number" ? current.rowCount : 0
+  // The rows the cursor keeps its place among by key (followCursor): a list view's that
+  // asks for it (`keepsRow`), or null.
+  readonly property var keptRows: !cardMode && current && current.keepsRow === true ? current.rows : null
+  onKeptRowsChanged: followCursor()
+  onCursorChanged: noteCursor()
+  onCursorActiveChanged: noteCursor()
+  // The cursor's row as it was last seen: the view, its rows then, and the row's key ("":
+  // none highlighted).
+  property var cursorSeen: ({ "view": null, "rows": null, "key": "" })
+  // While followCursor moves the cursor: a long list (VirtualList) doesn't scroll to it.
+  property bool following: false
   // A text field of the view has the keyboard: the key catcher lets it type.
   readonly property bool typing: !!current && current.typing === true
 
@@ -404,7 +417,8 @@ Item {
   function push(page) {
     if (!page || !page.component) return false
     pointerGate.reset()
-    var entry = Object.assign({}, page, { "under": { "cursor": cursor, "active": cursorActive, "y": flick.contentY } })
+    var entry = Object.assign({}, page, { "under": { "cursor": cursor, "active": cursorActive, "y": flick.contentY,
+      "key": cursorSeen.view === current ? cursorSeen.key : "" } })
     pages = pages.concat([entry])
     cursor = 0
     cursorActive = false
@@ -476,7 +490,9 @@ Item {
     pointerGate.reset()
     var under = pages[pages.length - 1].under || { "cursor": 0, "active": false, "y": 0 }
     pages = pages.slice(0, -1)
-    cursor = under.cursor
+    // The row's own place now: the list may have been read again under the page.
+    var at = keptRows ? rowWithKey(keptRows, under.key || "") : -1
+    cursor = at >= 0 ? at : keptRows && keptRows.length > 0 ? Math.min(under.cursor, keptRows.length - 1) : under.cursor
     cursorActive = under.active
     flick.contentY = under.y
     return true
@@ -538,6 +554,59 @@ Item {
     cursorActive = true
     cursor = count > 0 ? Math.max(0, Math.min(count - 1, to)) : 0
     ensureCursorVisible()
+  }
+
+  // The row `key` among `rows`, or -1.
+  function rowWithKey(rows, key) {
+    for (var i = 0; key !== "" && i < rows.length; i++) if (rows[i].key === key) return i
+    return -1
+  }
+
+  // The highlighted row's key remembered, as the player or the pointer moved the cursor
+  // to it. Never while the view has rows followCursor has not seen yet: the cursor's
+  // place is still the one in the rows before them.
+  function noteCursor() {
+    var rows = cursorSeen.rows
+    if (!rows || !current || cursorSeen.view !== current || current.rows !== rows) return
+    cursorSeen = { "view": current, "rows": rows,
+      "key": cursorActive && cursor >= 0 && cursor < rows.length ? String(rows[cursor].key) : "" }
+  }
+
+  // The view's rows were read again (omad-yyrsd): the cursor stays on the row it
+  // highlighted, by its key, so a row that slid into its place is never acted on instead.
+  // When that row is gone the cursor keeps its place in the list, on the row that took
+  // it; a list read as empty for a moment changes nothing. The list is not scrolled: the
+  // player may be reading elsewhere in it.
+  function followCursor() {
+    var seen = cursorSeen
+    var same = !!current && seen.view === current
+    var rows = keptRows
+    if (same && rows && rows.length === 0) {
+      cursorSeen = { "view": current, "rows": rows, "key": seen.key }
+      return
+    }
+    cursorSeen = { "view": current, "rows": rows, "key": "" }
+    if (!rows) return
+    if (same && cursorActive) {
+      var at = rowWithKey(rows, seen.key)
+      // Gone, or listed elsewhere now (an addon taken over): the view knows.
+      if (at < 0 && typeof current.movedKey === "function") at = rowWithKey(rows, current.movedKey(seen.key))
+      following = true
+      cursor = at >= 0 ? at : Math.max(0, Math.min(rows.length - 1, cursor))
+      following = false
+    }
+    noteCursor()
+  }
+
+  // `change` run on what the view lists (its filter or its order): the cursor stays on
+  // the same row, by its key; off the list, at its first, when that row is gone.
+  function relist(change) {
+    var key = cursorSeen.view === current ? cursorSeen.key : ""
+    change()
+    var at = rowWithKey(keptRows || [], key)
+    cursor = Math.max(0, at)
+    if (at < 0) cursorActive = false
+    else if (current.scrollsItself === true) ensureCursorVisible()
   }
 
   // How many rows a page key moves: as many of the cursor's row as the content shows.

@@ -45,6 +45,7 @@ Item {
     "allRows": filter ? Model.problemCount(Model.issueSections(statusTargets, warnings, "", machineIssues, commands)) : Model.problemCount(sections),
     "nowMs": frame ? frame.nowMs : Date.now() })
   readonly property int rowCount: rows.length
+  readonly property bool keepsRow: true
   readonly property bool typing: false
   // The row whose command `y` copied last, by key, said for a moment (the copy flash),
   // and what the flash says: "Copied", or that wl-copy did not take it (UX-36).

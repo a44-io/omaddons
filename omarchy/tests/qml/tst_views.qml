@@ -90,6 +90,7 @@ TestCase {
       property string home: "/home/fixture"
       property string requestedView: ""
       property var lists: null
+      property var history: null
       property var changelog: null
       property var errors: null
       property var statusWarnings: []
@@ -1765,9 +1766,242 @@ TestCase {
       "addons": managed.concat([addon("DBM", "v1", "v2", "update_available")]),
       "unmanaged_addons": [unmanaged("Loose", false, false), unmanaged("MyAddon", true, false)] }]))
     compare([view.cursor, at()], [0, "addon DBM"])
-    // A later read moves it no more.
+    // A later read moves it no more: it stays on the row the player went on to.
     keyClick("j")
-    compare(moved(false, managed), [true, "addon Foo"])
+    compare(at(), "addon Bar")
+    compare(moved(false, managed), [true, "addon Bar"])
+    // Don't ask again on an addon whose take-over was asked for and called off: the
+    // cursor stays in its place, on the next addon.
+    view.moveCursor(2)
+    compare(at(), "unmanaged DBM")
+    keyClick(Qt.Key_Return)
+    keyClick("n")
+    svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail", "counts": { "unmanaged": 3 },
+      "addons": managed, "unmanaged_addons": [unmanaged("DBM", true, true), unmanaged("Loose", false, false)] }]))
+    compare([view.cursor, at()], [2, "unmanaged Loose"])
+  }
+
+  // ------------------------------------------------------------- the cursor and a list read again
+
+  // What the list view `name` shows with `names` on Retail, read again (omad-yyrsd).
+  function listed(name, names) {
+    if (name === "updates" || name === "installed") {
+      svc.lists = Model.reduceList(listEnvelope([{ "id": "retail", "key": "k-retail", "label": "retail", "counts": { "unmanaged": 0 },
+        "addons": names.map(function(n) { return addon(n, "v1", name === "updates" ? "v2" : "v1", name === "updates" ? "update_available" : "current") }) }]))
+    } else if (name === "errors") {
+      var errors = errorsEnvelope(false)
+      var retail = errors.data.targets[1]
+      retail.addons = names.map(function(n) {
+        return Object.assign({}, retail.addons[0], { "addon": n, "count": 200 - n.charCodeAt(0) })
+      })
+      svc.errors = Model.reduceErrors(errors)
+    } else if (name === "issues") {
+      svc.targets = [{ "id": "retail", "displayName": "Retail", "running": false, "runningUnknown": false, "clientDir": "/games/retail",
+        "updates": null, "issues": names.map(function(n) {
+          var argv = ["omaddons", "install", n, "-t", "retail", "--reinstall"]
+          return { "id": "fm-1", "severity": "P2", "urgent": false, "title": n + "'s files changed on disk", "addon": n,
+            "remediation": Model.cliAction(argv.join(" "), argv, false), "explain": null, "forced": false, "autoFixable": false }
+        }) }]
+    } else if (name === "backups") {
+      var backups = backupsEnvelope()
+      var client = backups.data.targets[1]
+      client.backups = names.map(function(n, i) {
+        return Object.assign({}, client.backups[0], { "id": listedId(name, n), "created_at": "2099-12-" + (30 - i) + "T00:00:00Z" })
+      })
+      client.shown = client.total = names.length
+      svc.backups = Model.reduceBackups(backups)
+    } else {
+      svc.history = Model.reduceHistory({ "ok": true, "schema_version": Versions.CONTRACT, "tool_version": Versions.TOOL_VERSION,
+        "command": "history", "exit_code": 0, "partial": false, "warnings": [], "commands": [],
+        "data": { "truncated": false, "entries": names.map(function(n) {
+          return { "tx": listedId(name, n).replace("RUN", "TXN"), "run": listedId(name, n), "kind": "update", "at": "2099-12-31T00:00:00Z",
+            "actor": "cli", "target": { "id": "retail", "key": "k-retail" },
+            "ops": [{ "op": "replace", "addon": n }],
+            "items": [{ "addon": n, "change": "updated", "folders": 1, "from_version": "v1", "to_version": "v2" }] }
+        }) } })
+    }
+  }
+
+  // What names `n`'s row there, and what the key on it acts on: the addon, or the id of
+  // its backup or its change.
+  function listedId(name, n) {
+    return name === "backups" ? "01RET00000000000000000000" + n[0] : name === "history" ? "01RUN00000000000000000000" + n[0] : n
+  }
+
+  function test_a_list_read_again_keeps_the_cursor_on_its_row_data() {
+    return [
+      { "tag": "updates", "key": "u", "modifiers": Qt.NoModifier },
+      { "tag": "installed", "key": "x", "modifiers": Qt.NoModifier },
+      { "tag": "errors", "key": "u", "modifiers": Qt.NoModifier },
+      { "tag": "issues", "key": Qt.Key_Return, "modifiers": Qt.NoModifier },
+      { "tag": "backups", "key": "x", "modifiers": Qt.NoModifier },
+      { "tag": "history", "key": Qt.Key_Z, "modifiers": Qt.ControlModifier }
+    ]
+  }
+
+  // omad-yyrsd: an open panel reads its list again after any change, the panel's own or
+  // the CLI's, and rows come and go. The cursor stays on the row it highlights, by its
+  // key, so the next key acts on the row the player looked at; on the row that took its
+  // place once it is gone, never past the last.
+  function test_a_list_read_again_keeps_the_cursor_on_its_row(data) {
+    view.setFilter("retail")
+    view.showView(data.tag)
+    var keys = function() { return content().rows.map(function(r) { return r.key }) }
+    // The name whose row the cursor is on, its place, and what the key acts on there.
+    var stands = function(names, want, place) {
+      var what = data.tag + " with " + json(names)
+      listed(data.tag, names)
+      compare(keys().length, names.length, what)
+      compare(keys().filter(function(k, i, all) { return all.indexOf(k) === i }).length, names.length, what + ": each row's key is its own")
+      compare([view.cursorActive, view.cursor], [true, place], what)
+      verify(keys()[view.cursor].indexOf(listedId(data.tag, want)) >= 0, what + ": on " + want + ", not " + keys()[view.cursor])
+      var runs = svc.runs.length
+      keyClick(data.key, data.modifiers)
+      compare(svc.runs.length, runs + 1, what + ": the key runs")
+      verify(json(svc.runs[runs][1]).indexOf(listedId(data.tag, want)) >= 0, what + ": the key acts on " + want + ": " + json(svc.runs[runs]))
+    }
+    // Nothing highlighted: a refresh highlights nothing.
+    listed(data.tag, ["Bravo", "Charlie", "Delta"])
+    compare([view.cursorActive, view.cursor], [false, 0])
+    listed(data.tag, ["Alpha", "Bravo", "Charlie", "Delta"])
+    compare([view.cursorActive, view.cursor], [false, 0])
+    listed(data.tag, ["Bravo", "Charlie", "Delta"])
+    view.moveCursor(1)
+    stands(["Alpha", "Bravo", "Charlie", "Delta"], "Charlie", 2)
+    stands(["Charlie", "Delta"], "Charlie", 0)
+    stands(["Alpha", "Bravo", "Charlie", "Delta"], "Charlie", 2)
+    // Its row gone: the one that took its place, then the last.
+    stands(["Alpha", "Bravo", "Delta"], "Delta", 2)
+    stands(["Alpha", "Bravo"], "Bravo", 1)
+    // Empty between two reads.
+    listed(data.tag, [])
+    compare(keys(), [])
+    stands(["Alpha", "Bravo", "Charlie"], "Bravo", 1)
+    // Moved since, by a key: the new row is the one it stays on.
+    keyClick("j")
+    stands(["Bravo", "Charlie"], "Charlie", 1)
+    // Another view and back: the first row, as ever.
+    view.showView("search")
+    view.showView(data.tag)
+    compare(view.cursor, 0)
+    stands(["Alpha", "Bravo", "Charlie"], "Bravo", 1)
+    // Another client, or every one: the first row.
+    view.setFilter("")
+    compare(view.cursor, 0)
+  }
+
+  // Back from a page: on the row that opened it, wherever it is by then.
+  function test_back_from_a_page_is_on_the_row_that_opened_it() {
+    view.setFilter("retail")
+    listed("updates", ["Bravo", "Charlie"])
+    view.moveCursor(1)
+    keyClick(Qt.Key_Return)
+    compare(view.pages.length, 1)
+    listed("updates", ["Alpha", "Bravo", "Charlie"])
+    verify(view.pop())
+    compare([view.cursorActive, view.cursor, content().rows[view.cursor].name], [true, 2, "Charlie"])
+    // Gone under the page: the last row, when its place is past it.
+    keyClick(Qt.Key_Return)
+    listed("updates", ["Alpha"])
+    verify(view.pop())
+    compare([view.cursorActive, view.cursor], [true, 0])
+    // And the cursor still keeps its row after that.
+    listed("updates", ["Aaron", "Alpha"])
+    compare(view.cursor, 1)
+  }
+
+  // Under a still pointer the rows move and the cursor stays on its row; the pointer
+  // takes it again once it moves.
+  function test_rows_read_again_under_a_still_pointer_keep_the_cursor() {
+    view.setFilter("retail")
+    listed("updates", ["Bravo", "Charlie", "Delta"])
+    laidOut()
+    var over = row("updateRow", 1)
+    var at = over.mapToItem(testCase, 40, over.height / 2)
+    mouseMove(testCase, at.x, at.y)
+    mouseMove(testCase, at.x + 6, at.y)
+    compare([view.cursorActive, view.cursor], [true, 1])
+    listed("updates", ["Alpha", "Bravo", "Charlie", "Delta"])
+    laidOut()
+    compare(content().rows[view.cursor].name, "Charlie")
+    mouseMove(testCase, at.x + 6, at.y)
+    compare(content().rows[view.cursor].name, "Charlie", "the pointer is where it was")
+    mouseMove(testCase, at.x + 12, at.y)
+    compare(content().rows[view.cursor].name, "Bravo", "the pointer moved")
+  }
+
+  // A long list (past LONG_LIST_ROWS): the cursor stays on its row, and the list where the
+  // player scrolled it; and after the list was short for a while, the cursor's row still
+  // comes into view.
+  function test_a_long_list_read_again_stays_where_it_is() {
+    view.setFilter("retail")
+    view.showView("installed")
+    var names = []
+    for (var i = 0; i < 80; i++) names.push("Addon" + (100 + i))
+    listed("installed", names)
+    var list = findChild(content(), "rowList")
+    laidOut()
+    view.moveCursor(40)
+    laidOut()
+    verify(list.rowItem(40) !== null, "the cursor's row is in view")
+    // The player reads further down with the wheel, the cursor's row out of view. The row
+    // at the top of what shows, and how far it is scrolled out:
+    var reads = function() {
+      var at = list.indexAt(0, list.contentY)
+      return [content().rows[at].name, Math.round(list.contentY - list.rowItem(at).y)]
+    }
+    // Once the move has settled (VirtualList.positionCursor).
+    wait(300)
+    list.positionViewAtIndex(60, ListView.Beginning)
+    list.contentY += 13
+    laidOut()
+    compare(reads(), ["Addon160", 13])
+    for (var now of [names, ["Aardvark"].concat(names), names.slice(5), ["Aardvark"].concat(names)]) {
+      listed("installed", now)
+      laidOut()
+      var place = now.indexOf("Addon140")
+      compare([view.cursor, list.cursor, content().rows[view.cursor].name], [place, place, "Addon140"], now.length + " addons")
+      compare(reads(), ["Addon160", 13], now.length + " addons: the list stays where it is")
+    }
+    // The row at the top gone: the one that took its place.
+    listed("installed", ["Aardvark"].concat(names).filter(function(n) { return n !== "Addon160" }))
+    laidOut()
+    compare(reads(), ["Addon161", 13])
+    // At the list's top, it stays there, where a new row shows.
+    list.positionViewAtBeginning()
+    listed("installed", names)
+    listed("installed", ["Aardvark"].concat(names))
+    laidOut()
+    compare(reads(), ["Aardvark", 0])
+    // Near its end, it ends with the rows.
+    list.positionViewAtEnd()
+    listed("installed", ["Aardvark"].concat(names.slice(0, 70)))
+    laidOut()
+    var under = list.originY + list.contentHeight - list.contentY - list.height
+    verify(under >= 0 && under <= list.spacing, "the last row is at the bottom: " + under)
+    // Another order is another list: from its top, or where the cursor's row is.
+    listed("installed", ["Aardvark"].concat(names))
+    view.cursorActive = false
+    list.positionViewAtIndex(60, ListView.Beginning)
+    keyClick("S")
+    laidOut()
+    verify(list.atYBeginning)
+    for (var back = 1; back < 3; back++) keyClick("S")
+    compare(content().sort, "name")
+    view.moveCursor(41)
+    // Short, by its filter, then long again.
+    keyClick("/")
+    for (var c of ["1", "4", "0"]) keyClick(c)
+    compare([content().rowCount, content().scrollsItself], [1, false])
+    compare([view.cursorActive, content().rows[view.cursor].name], [true, "Addon140"])
+    keyClick(Qt.Key_Escape)
+    keyClick(Qt.Key_Escape)
+    verify(content().scrollsItself)
+    compare([view.cursor, list.cursor], [41, 41])
+    laidOut()
+    verify(list.rowItem(41) !== null, "the cursor's row is in view")
+    keyClick("G")
+    compare([view.cursor, list.cursor], [80, 80])
   }
 
   // With nothing managed, the take-over sentence stays on top and the section follows.

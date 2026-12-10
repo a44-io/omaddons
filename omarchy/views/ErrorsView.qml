@@ -34,6 +34,7 @@ Item {
   readonly property var viewState: Model.viewState("errors", { "service": svc, "filter": filter, "rows": sections.length,
     "allRows": filter ? Model.errorSections(svc ? svc.errors : null, statusTargets, "", nowMs, svc ? svc.lists : null).length : sections.length, "nowMs": nowMs })
   readonly property int rowCount: rows.length
+  readonly property bool keepsRow: true
   readonly property bool typing: false
   readonly property var plan: Model.dismissPlan(svc ? svc.errors : null, filter)
 

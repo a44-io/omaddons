@@ -56,6 +56,7 @@ Item {
   // button's).
   readonly property bool showsUpdateAll: filter === "" && clientsWithUpdates > 1
   readonly property int rowCount: rows.length
+  readonly property bool keepsRow: true
   // Past LONG_LIST_ROWS the rows are a VirtualList that builds only those in view and
   // scrolls itself (1n2p.38): the frame asks it to position the cursor's row.
   readonly property bool scrollsItself: rows.length > Model.LONG_LIST_ROWS
@@ -162,18 +163,6 @@ Item {
     frame.cursorActive = true
   }
 
-  // A change of the filter, the cursor kept on the same addon (by its key); on the first
-  // row when it is no longer shown.
-  function keepCursor(change) {
-    var before = frame && frame.cursorActive && frame.cursor >= 0 && frame.cursor < rows.length ? rows[frame.cursor].key : ""
-    change()
-    if (!frame) return
-    var at = -1
-    for (var i = 0; before !== "" && i < rows.length; i++) if (rows[i].key === before) at = i
-    frame.cursor = Math.max(0, at)
-    if (at < 0) frame.cursorActive = false
-  }
-
   function focusFilter() {
     filterField.forceActiveFocus()
   }
@@ -182,7 +171,7 @@ Item {
   // there is none, so Esc closes the panel.
   function escapeFilter() {
     if (query === "") return false
-    keepCursor(function() {
+    frame.relist(function() {
       filterField.text = ""
       root.query = ""
     })
@@ -256,7 +245,7 @@ Item {
         Accessible.role: Accessible.EditableText
         Accessible.name: placeholderText
         foreground: root.foreground
-        onTextChanged: if (text !== root.query) root.keepCursor(function() { root.query = filterField.text })
+        onTextChanged: if (text !== root.query) root.frame.relist(function() { root.query = filterField.text })
         Keys.onPressed: function(event) { event.accepted = root.filterKey(event.key, event.text, event.modifiers) }
       }
 
@@ -304,9 +293,11 @@ Item {
         ? Math.max(Style.space(200), (root.frame ? root.frame.contentRoom - root.frame.viewTop : Style.space(480)) - y - column.spacing)
         : 0
       spacing: column.spacing
-      model: root.scrollsItself ? root.rows : []
+      rows: root.scrollsItself ? root.rows : []
+      listing: root.filter + "/" + root.query
       delegate: rowDelegate
       cursor: root.frame && root.frame.cursorActive ? root.frame.cursor : -1
+      still: !!root.frame && root.frame.following
     }
   }
 
