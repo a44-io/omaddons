@@ -604,11 +604,39 @@ pub fn inspect_dir(dir: &Path, limits: &ArchiveLimits, table: &RulesTable) -> Re
             )
         })?
         .to_owned();
+    inspect_trees(vec![(dir, top)], limits, table)
+}
+
+/// Inspects the folders named `names` directly inside `dir` (a transaction's snapshot),
+/// as [`inspect_dir`] does one directory, and nothing else in it. The limits hold for
+/// all of them together.
+pub fn inspect_folders(
+    dir: &Path,
+    names: &[&str],
+    limits: &ArchiveLimits,
+    table: &RulesTable,
+) -> Result<Inspected> {
+    let trees = names
+        .iter()
+        .map(|name| (dir.join(name), (*name).to_owned()))
+        .collect();
+    inspect_trees(trees, limits, table)
+}
+
+/// Inspects the directories `trees`, each with the name it goes by.
+fn inspect_trees(
+    trees: Vec<(PathBuf, String)>,
+    limits: &ArchiveLimits,
+    table: &RulesTable,
+) -> Result<Inspected> {
+    let io_fix = || Suggestion::text("check the directory, then retry");
     let mut tree = Tree::default();
-    tree.add(&top, true)?;
+    for (_, top) in &trees {
+        tree.add(top, true)?;
+    }
     let mut measured = Vec::new();
     let (mut count, mut total) = (0u64, 0u64);
-    let mut stack = vec![(dir.clone(), top)];
+    let mut stack = trees;
     while let Some((at, rel)) = stack.pop() {
         let listing = std::fs::read_dir(&at).map_err(|e| Error::io(&at, &e, io_fix()))?;
         for item in listing {

@@ -1006,21 +1006,26 @@ fn record_path(home: &Home) -> std::path::PathBuf {
 fn state_of(home: &Home) -> (Vec<u8>, Vec<(String, Vec<u8>)>) {
     let record = fs::read(record_path(home)).unwrap();
     let addons = home.client("_retail_").join("Interface/AddOns");
+    (record, tree(&addons))
+}
+
+/// Every file under `root`, by its path there, byte for byte.
+fn tree(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
-    let mut dirs = vec![addons.clone()];
+    let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         for e in fs::read_dir(&dir).unwrap() {
             let path = e.unwrap().path();
             if path.is_dir() {
                 dirs.push(path);
             } else {
-                let rel = path.strip_prefix(&addons).unwrap().display().to_string();
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
                 files.push((rel, fs::read(&path).unwrap()));
             }
         }
     }
     files.sort();
-    (record, files)
+    files
 }
 
 /// The one commands entry of `action`.
@@ -1482,57 +1487,326 @@ fn a_previewed_rollback_applies_exactly_what_it_showed() {
     log.assert_eq("v0", &at(&home, "retail", "foo"), &"v0".to_owned());
 }
 
-/// 26. WoWInterface serves only its current file: an addon goes back from the local
-///     cache while its earlier archive is there, and is `not_found`, with nothing
-///     changed, once that archive is evicted.
-#[test]
-fn back_on_wowinterface_needs_the_cached_archive() {
+/// BugSack (two folders, the second dropped in 1.1) and Atlas, both from WoWInterface,
+/// which serves only its current file: 1.0 of each installed on retail, then one update
+/// of both to 1.1, with BugSack 1.0's archive still in the cache. The home, the update's
+/// transaction and that archive.
+fn on_wowinterface(log: &TestLog) -> (Home, String, std::path::PathBuf) {
     use common::wowi::{details, wowi_details, wowi_file};
-    let log = tlog!();
     let mut home = Home::new(&["wow"]);
     log.env(&home);
-    let bugsack = |scenario: &std::path::Path, version: &str| {
-        let toc = common::addons::toc(
-            "120105",
-            &["## Title: BugSack", &format!("## Version: {version}")],
-        );
-        let core = format!("-- BugSack {version}");
-        let zip = common::archives::zip_text(&[
-            ("BugSack/BugSack.toc", &toc),
-            ("BugSack/core.lua", &core),
-        ]);
-        let md5 = wowi_file(scenario, 5995, &zip);
-        wowi_details(
-            scenario,
-            &[5995],
-            &[details(5995, "BugSack", version, &md5)],
-        );
+    let serve = |scenario: &std::path::Path, version: &str| {
+        let entry = |uid: u64, name: &str, folders: &[&str]| {
+            let files: Vec<(String, String)> = folders
+                .iter()
+                .flat_map(|folder| {
+                    let toc = common::addons::toc(
+                        "120105",
+                        &[
+                            &format!("## Title: {folder}"),
+                            &format!("## Version: {version}"),
+                        ],
+                    );
+                    [
+                        (format!("{folder}/{folder}.toc"), toc),
+                        (
+                            format!("{folder}/core.lua"),
+                            format!("-- {folder} {version}"),
+                        ),
+                    ]
+                })
+                .collect();
+            let files: Vec<(&str, &str)> = files
+                .iter()
+                .map(|(path, text)| (path.as_str(), text.as_str()))
+                .collect();
+            let md5 = wowi_file(scenario, uid, &common::archives::zip_text(&files));
+            details(uid, name, version, &md5)
+        };
+        let bugsack: &[&str] = if version == "1.0" {
+            &["BugSack", "BugSack_Extra"]
+        } else {
+            &["BugSack"]
+        };
+        let both = [
+            entry(5995, "BugSack", bugsack),
+            entry(5996, "Atlas", &["Atlas"]),
+        ];
+        wowi_details(scenario, &[5995], &both[..1]);
+        wowi_details(scenario, &[5996], &both[1..]);
+        wowi_details(scenario, &[5995, 5996], &both);
+        wowi_details(scenario, &[5996, 5995], &both);
     };
-    log.step("1.0 installed, then 1.1 out and installed");
-    bugsack(&home.http, "1.0");
-    json(&log, &home, &["install", "wowi:5995", "-t", "retail"]).ok();
+    log.step("1.0 of both installed, then 1.1 of both out, and one update to it");
+    serve(&home.http, "1.0");
+    for r in ["wowi:5995", "wowi:5996"] {
+        json(log, &home, &["install", r, "-t", "retail"]).ok();
+    }
     let earlier = record(&home, "retail").addons["bugsack"]
         .blob_sha256
         .clone()
         .unwrap();
     let newer = home.scenario("newer");
-    bugsack(&newer, "1.1");
+    serve(&newer, "1.1");
     age_release_memo(&home, jiff::SignedDuration::from_hours(24));
-    json(&log, &home, &["update", "-t", "retail"]).ok();
-    log.assert_eq("at 1.1", &at(&home, "retail", "bugsack"), &"1.1".to_owned());
+    let ran = json(log, &home, &["update", "-t", "retail"]);
+    ran.ok();
+    let update = ran.data()["targets"][0]["tx"].as_str().unwrap().to_owned();
+    for addon in ["bugsack", "atlas"] {
+        log.assert_eq("at 1.1", &at(&home, "retail", addon), &"1.1".to_owned());
+    }
+    let archive = home.env.cache().join("omaddons/blobs").join(&earlier);
+    (home, update, archive)
+}
 
-    log.step("back, from the cache");
-    quiet(&log, &home, &["skip", "bugsack", "--back", "-t", "retail"]).ok();
+/// The client's half of `tx`'s snapshot.
+fn snapshot_dir(home: &Home, tx: &str) -> std::path::PathBuf {
+    home.client("_retail_")
+        .join("Interface/.omaddons/snapshots")
+        .join(tx)
+}
+
+/// History's lines, as they are on disk.
+fn history_lines(home: &Home) -> Vec<String> {
+    fs::read_to_string(home.state().join("history.jsonl"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 26. WoWInterface serves only its current file: an addon goes back from the local
+///     cache while its earlier archive is there, with no request.
+#[test]
+fn back_on_wowinterface_takes_the_cached_archive_first() {
+    let log = tlog!();
+    let (home, _, archive) = on_wowinterface(&log);
+    let ran = quiet_human(&log, &home, &["skip", "bugsack", "--back", "-t", "retail"]);
+    ran.ok();
+    says(
+        &log,
+        &ran,
+        "the files installed before, from the local cache",
+    );
     log.assert_eq("at 1.0", &at(&home, "retail", "bugsack"), &"1.0".to_owned());
     log.assert_eq("marked", &marks(&home, "retail", "bugsack").len(), &1);
+    log.assert_eq(
+        "its archive",
+        &record(&home, "retail").addons["bugsack"].blob_sha256,
+        &archive
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+    );
+}
 
-    log.step("undone, then the earlier archive evicted");
+/// 30. That archive evicted (RG-81): the update's snapshot still holds the folders it
+///     replaced. Going back puts those in, offline, and moves nothing but the addon
+///     named; its preview binds it like any other; it is an update of its own, undone
+///     like one, and it leaves the update's line and its snapshot as they were.
+#[test]
+fn back_takes_the_folders_the_snapshot_kept_when_the_archive_is_gone() {
+    let log = tlog!();
+    let (home, update, archive) = on_wowinterface(&log);
+    fs::remove_file(&archive).unwrap();
+    let addons = home.client("_retail_").join("Interface/AddOns");
+    let kept = tree(&snapshot_dir(&home, &update));
+    let before = record(&home, "retail");
+    let atlas = || {
+        let entry = record(&home, "retail").addons["atlas"].clone();
+        (entry, tree(&addons.join("Atlas")))
+    };
+    let (history, other) = (history_lines(&home), atlas());
+    log.assert_eq(
+        "1.1 dropped a folder",
+        &addons.join("BugSack_Extra").exists(),
+        &false,
+    );
+
+    let back = ["skip", "bugsack", "--back", "--tx", &update, "-t", "retail"];
+    let with = |flag: &'static str| -> Vec<&str> { back.iter().copied().chain([flag]).collect() };
+    log.step("the preview, in words and as a plan");
+    let ran = quiet_human(&log, &home, &with("--dry-run"));
+    ran.ok();
+    says(
+        &log,
+        &ran,
+        &format!(
+            "BugSack 1.1 → 1.0 on retail (preview) · the files installed before, from the snapshot of update {update}"
+        ),
+    );
+    let preview = quiet(&log, &home, &with("--dry-run"));
+    preview.ok();
+    let plan_id = preview.data()["plan_id"].as_str().unwrap().to_owned();
+    log.assert_eq("nothing changed", &history_lines(&home), &history);
+
+    log.step("applied");
+    let applied = quiet(&log, &home, &["apply", &plan_id]);
+    applied.ok();
+    let t = &applied.data()["result"]["targets"][0];
+    log.assert_eq(
+        "the item",
+        &(
+            &t["kind"],
+            &t["items"][0]["status"],
+            &t["items"][0]["from_version"],
+            &t["items"][0]["to_version"],
+        ),
+        &(
+            &json!("update"),
+            &json!("updated"),
+            &json!("1.1"),
+            &json!("1.0"),
+        ),
+    );
+    let (was, now) = (
+        &before.addons["bugsack"],
+        record(&home, "retail").addons["bugsack"].clone(),
+    );
+    log.assert_eq(
+        "1.0, whose release the record names, with no archive",
+        &(
+            now.version.as_str(),
+            ReleaseKey::of_record(&now).map(|key| key.source),
+            now.blob_sha256.as_deref(),
+            now.pinned,
+        ),
+        &(
+            "1.0",
+            ReleaseKey::of_record(was).map(|key| key.source),
+            None,
+            false,
+        ),
+    );
+    log.assert_eq(
+        "its files",
+        &["BugSack/core.lua", "BugSack_Extra/core.lua"]
+            .map(|path| fs::read_to_string(addons.join(path)).unwrap_or_default()),
+        &["-- BugSack 1.0", "-- BugSack_Extra 1.0"].map(str::to_owned),
+    );
+    log.assert_eq(
+        "1.1 is marked",
+        &held(&marks(&home, "retail", "bugsack")),
+        &vec![ReleaseKey::of_record(was)],
+    );
+    log.assert_eq("Atlas as it was", &atlas(), &other);
+
+    log.step("the update's line and its snapshot are what they were");
+    let lines = history_lines(&home);
+    log.assert_eq(
+        "one line more",
+        &lines[..lines.len() - 1].to_vec(),
+        &history,
+    );
+    let line: Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+    log.assert_eq(
+        "an update, which reverts nothing",
+        &(&line["kind"], &line["reverts"]),
+        &(&json!("update"), &Value::Null),
+    );
+    log.assert_eq("its snapshot", &tree(&snapshot_dir(&home, &update)), &kept);
+
+    log.step("undone like any update");
     quiet(&log, &home, &["undo"]).ok();
-    fs::remove_file(home.env.cache().join("omaddons/blobs").join(&earlier)).unwrap();
-    let before = state_of(&home);
-    let ran = quiet(&log, &home, &["skip", "bugsack", "--back", "-t", "retail"]);
-    ran.fails(3, "not_found");
-    log.assert_eq("nothing changed", &state_of(&home), &before);
+    log.assert_eq("at 1.1", &at(&home, "retail", "bugsack"), &"1.1".to_owned());
+    log.assert_eq("no mark", &marks(&home, "retail", "bugsack").len(), &0);
+    log.assert_eq(
+        "the dropped folder gone again",
+        &addons.join("BugSack_Extra").exists(),
+        &false,
+    );
+}
+
+/// 31. A snapshot that no longer holds the addon whole is no way back (RG-81): with one
+///     of its folders gone, or one file in one of them changed, the rollback is
+///     `not_found` and changes nothing, and its fix is the update's undo, which it says
+///     moves the other addon back too. With the snapshot gone altogether, its fix is
+///     the releases listing.
+#[test]
+fn back_is_not_found_once_the_snapshot_no_longer_holds_the_addon() {
+    type Spoil<'a> = &'a dyn Fn(&std::path::Path);
+    let log = tlog!();
+    let cases: [(&str, Spoil<'_>, bool); 3] = [
+        (
+            "one of its folders gone",
+            &|dir| fs::remove_dir_all(dir.join("AddOns/BugSack_Extra")).unwrap(),
+            true,
+        ),
+        (
+            "a file of the player's own in one of them",
+            &|dir| fs::write(dir.join("AddOns/BugSack/mine.lua"), "mine").unwrap(),
+            true,
+        ),
+        (
+            "all of it gone",
+            &|dir| fs::remove_dir_all(dir).unwrap(),
+            false,
+        ),
+    ];
+    for (what, spoil, undoable) in cases {
+        log.step(what);
+        let (home, update, archive) = on_wowinterface(&log);
+        fs::remove_file(&archive).unwrap();
+        spoil(&snapshot_dir(&home, &update));
+        let before = state_of(&home);
+        let ran = quiet(
+            &log,
+            &home,
+            &["skip", "bugsack", "--back", "--tx", &update, "-t", "retail"],
+        );
+        ran.fails(3, "not_found");
+        log.assert_eq("nothing changed", &state_of(&home), &before);
+        let error = &ran.envelope()["error"];
+        let fix = if undoable {
+            json!(["omaddons", "undo", update])
+        } else {
+            json!(["omaddons", "info", "BugSack", "--releases", "-t", "retail"])
+        };
+        log.assert_eq("its fix", &error["fix_argv"], &fix);
+        let message = error["message"].as_str().unwrap_or_default();
+        log.assert_eq(
+            message,
+            &message.ends_with("; undoing that update also moves back Atlas"),
+            &undoable,
+        );
+    }
+}
+
+/// 32. Offline no source can be asked, so the snapshot stands in for one (RG-81): an
+///     addon whose source could be asked for its earlier release goes back to the
+///     snapshot's folders, here past a tag that now serves other bytes.
+#[test]
+fn back_offline_takes_the_snapshot_where_the_source_would_be_asked() {
+    let log = tlog!();
+    let (home, update) = moved_tag(&log);
+    let ran = quiet_human(
+        &log,
+        &home,
+        &["skip", "foo", "--back", "-t", "retail", "--offline"],
+    );
+    ran.ok();
+    says(
+        &log,
+        &ran,
+        &format!("the files installed before, from the snapshot of update {update}"),
+    );
+    let core = home
+        .client("_retail_")
+        .join("Interface/AddOns/Foo/core.lua");
+    log.assert_eq(
+        "not the republished file",
+        &fs::read_to_string(core).unwrap().contains("republished"),
+        &false,
+    );
+    let foo = &record(&home, "retail").addons["foo"];
+    log.assert_eq(
+        "v0, by its key, with no archive",
+        &(
+            foo.version.as_str(),
+            ReleaseKey::of_record(foo),
+            foo.blob_sha256.as_deref(),
+        ),
+        &("v0", gh("foo", "v0"), None),
+    );
 }
 
 /// 28. A line from before transitions were recorded, its snapshots pruned: nothing tells

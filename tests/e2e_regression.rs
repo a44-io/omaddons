@@ -942,7 +942,16 @@ fn r3_through_undo_both_are_marked_and_the_innocent_one_is_offered_again() {
         )],
     );
     fs::remove_file(s.home.env.cache().join("omaddons/blobs").join(&earlier)).unwrap();
-    log.step("errors offers the update's undo, which also moves Foo back");
+    log.step("the update's snapshot still has BugSack 1.0: errors offers BugSack's way back");
+    first_of(&errors(&s), "rollback");
+    log.step("not once that copy changed: the update's undo, which also moves Foo back");
+    let kept = s
+        .home
+        .client("_retail_")
+        .join("Interface/.omaddons/snapshots")
+        .join(&tx)
+        .join("AddOns/BugSack");
+    fs::write(kept.join("mine.lua"), "-- mine").unwrap();
     let v = errors(&s);
     let undo = first_of(&v, "undo");
     assert_eq!(undo, ["omaddons", "undo", tx.as_str()].map(str::to_owned));

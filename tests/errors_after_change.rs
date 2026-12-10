@@ -1406,7 +1406,7 @@ fn each_link_carries_its_own_and_the_top_level_list_only_the_strongest() {
 }
 
 #[test]
-fn a_wowinterface_addon_goes_back_while_its_archive_is_cached_else_undoes() {
+fn a_wowinterface_addon_goes_back_from_the_cache_then_the_snapshot_else_undoes() {
     use common::wowi::{details, wowi_details, wowi_file};
     let log = common::tlog::tlog!();
     let mut s = Scene::new();
@@ -1448,31 +1448,36 @@ fn a_wowinterface_addon_goes_back_while_its_archive_is_cached_else_undoes() {
         &s,
         &BugDb::new(Writer::Modern, 6).entry(error("BugSack", 12, 6, when, 2)),
     );
+    let back = [format!(
+        "omaddons skip BugSack --back --tx {update} -t retail"
+    )];
     let (v, _) = errors(&s, &[]);
     assert_eq!(
         ways_back_of(&v, "BugSack"),
-        [format!(
-            "omaddons skip BugSack --back --tx {update} -t retail"
-        )],
+        back,
         "its earlier archive is cached"
     );
 
-    log.step("the archive evicted: the update's undo");
+    log.step("the archive evicted: the folder is in the update's snapshot still");
     fs::remove_file(s.home.env.cache().join("omaddons/blobs").join(&earlier)).unwrap();
+    let (v, _) = errors(&s, &[]);
+    assert_eq!(ways_back_of(&v, "BugSack"), back);
+
+    log.step("the snapshot's copy is not what was installed: the update's undo");
+    let snapshot = s
+        .home
+        .client("_retail_")
+        .join("Interface/.omaddons/snapshots")
+        .join(&update);
+    fs::write(snapshot.join("AddOns/BugSack/mine.lua"), "-- mine").unwrap();
     let (v, _) = errors(&s, &[]);
     assert_eq!(
         ways_back_of(&v, "BugSack"),
         [format!("omaddons undo {update}")]
     );
 
-    log.step("its snapshot pruned too: nothing, and the line says so");
-    fs::remove_dir_all(
-        s.home
-            .client("_retail_")
-            .join("Interface/.omaddons/snapshots")
-            .join(&update),
-    )
-    .unwrap();
+    log.step("the snapshot pruned: nothing, and the line says so");
+    fs::remove_dir_all(&snapshot).unwrap();
     let (v, _) = errors(&s, &[]);
     assert_eq!(ways_back_of(&v, "BugSack"), Vec::<String>::new());
     let text = human(&s);

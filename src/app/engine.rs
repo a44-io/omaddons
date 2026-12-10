@@ -241,6 +241,20 @@ impl Engine {
         crate::engine::undo::undoable_now(&self.paths, client_dir, entries, at)
     }
 
+    /// `addon` at `release`, as the snapshot of `tx` still holds it on `target` (RG-81).
+    /// Reads only.
+    pub fn kept(
+        &self,
+        target: &crate::model::Target,
+        tx: &crate::model::TxId,
+        addon: &str,
+        release: &crate::model::InstalledRelease,
+    ) -> Option<crate::engine::kept::Kept> {
+        let client = crate::state::paths::ClientPaths::new(&target.client_dir);
+        let key = target.key.as_ref()?;
+        crate::engine::kept::kept(&self.paths, &client, key, tx, addon, release)
+    }
+
     /// The undo of the repair-family line `read.entries[at]`, and the report its run
     /// recorded once its run directory existed (`doctor undo`, §6.11).
     pub fn undo_repair_reported(

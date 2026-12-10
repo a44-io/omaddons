@@ -519,6 +519,20 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The addons besides `addon` that `entry`'s transaction changed, so that its undo would
+/// take back too, by name.
+pub fn others_of(entry: &HistoryEntry, addon: &str) -> Vec<String> {
+    let mut others: Vec<String> = entry
+        .ops
+        .iter()
+        .map(|o| o.addon.clone())
+        .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case(addon))
+        .collect();
+    others.sort_by_key(|a| a.to_ascii_lowercase());
+    others.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    others
+}
+
 /// What `entry`'s transaction did to each addon's installed release, and where that comes
 /// from (design 7.2.1), for the regression guard's judge and `skip --back`:
 ///

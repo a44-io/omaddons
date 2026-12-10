@@ -12,8 +12,13 @@
 #![cfg(test)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::path::PathBuf;
+
+use super::kept::{Kept, kept};
 use super::plan::{AnyFlavorIntent, PinIntent, RequestedChange, RollbackOf};
-use super::testing::{TreeEntry, TxScene};
+use super::retention::{snapshot_of, state_snapshot_of};
+use super::testing::{TreeEntry, TxScene, tree_snapshot};
+use super::undo::{SvPolicy, UndoSelector};
 use crate::error::{ErrorBody, ErrorCode};
 use crate::model::{
     AddonReason, AddonRecord, Channel, InstalledRelease, ReleaseKey, SkipOrigin, SkippedRelease,
@@ -89,8 +94,54 @@ fn rollback(
         rollback: Some(Box::new(RollbackOf {
             expect,
             restore_release_id: back.release_id.clone().filter(|_| release_id),
+            kept: None,
         })),
     }
+}
+
+/// [`rollback`] as `skip --back` builds it when v1's archive is gone: from the snapshot
+/// of the update to v2 (RG-81).
+fn rollback_from(kept: Kept, back: &AddonRecord, expect: InstalledRelease) -> RequestedChange {
+    let mut change = rollback(back, Some(expect), false);
+    if let RequestedChange::Install {
+        blob_sha256,
+        rollback: Some(rollback),
+        ..
+    } = &mut change
+    {
+        *blob_sha256 = None;
+        rollback.kept = Some(kept);
+    }
+    change
+}
+
+/// Foo's v1 in the snapshot of the update to v2, the scene's newest transaction.
+fn kept_v1(scene: &TxScene, v1: &AddonRecord) -> Option<Kept> {
+    let key = crate::discover::registry::read_marker(scene.client.client_dir()).unwrap();
+    kept(
+        &scene.paths,
+        &scene.client,
+        &key,
+        &foo(scene).tx_id,
+        "Foo",
+        &InstalledRelease::of(v1),
+    )
+}
+
+/// The snapshot of the update to v2: its client half, and its state half.
+fn snapshots(scene: &TxScene) -> (PathBuf, PathBuf) {
+    let tx = foo(scene).tx_id;
+    (
+        snapshot_of(&scene.client, &tx),
+        state_snapshot_of(&scene.paths, &tx),
+    )
+}
+
+/// [`at_v2`] with v1's archive evicted.
+fn at_v2_evicted() -> (TxScene, AddonRecord) {
+    let (scene, v1) = at_v2();
+    std::fs::remove_file(scene.paths.blob(v1.blob_sha256.as_deref().unwrap())).unwrap();
+    (scene, v1)
 }
 
 fn foo(scene: &TxScene) -> AddonRecord {
@@ -326,23 +377,243 @@ fn a_rollback_stopped_anywhere_keeps_the_release_and_its_mark_together() {
         );
         foo.version
     };
-    let mut seen = std::collections::BTreeSet::new();
-    for name in super::tx::FAILPOINTS {
+    // From the archive, and from the snapshot that kept the folders (RG-81).
+    let from_archive = || {
         let (scene, v1) = at_v2();
         let expect = InstalledRelease::of(&foo(&scene));
-        let _ = failpoint::with_spec(&format!("{name}=error"), || {
-            scene.run(vec![rollback(&v1, Some(expect.clone()), true)])
-        });
-        seen.insert(consistent(&scene, "after the error", name));
-        // The next command recovers whatever was left.
-        let _ = scene.run(vec![
-            scene.edit("Foo", super::edit::RecordEdit::SetPinned(false)),
-        ]);
-        consistent(&scene, "after recovery", name);
+        (scene, rollback(&v1, Some(expect), true))
+    };
+    let from_snapshot = || {
+        let (scene, v1) = at_v2_evicted();
+        let expect = InstalledRelease::of(&foo(&scene));
+        let kept = kept_v1(&scene, &v1).unwrap();
+        (scene, rollback_from(kept, &v1, expect))
+    };
+    type Make<'a> = &'a dyn Fn() -> (TxScene, RequestedChange);
+    for (from, make) in [
+        ("the archive", &from_archive as Make<'_>),
+        ("the snapshot", &from_snapshot),
+    ] {
+        let mut seen = std::collections::BTreeSet::new();
+        for name in super::tx::FAILPOINTS {
+            let (scene, change) = make();
+            let (folders, state) = snapshots(&scene);
+            let held = (tree_snapshot(&folders), tree_snapshot(&state));
+            let _ = failpoint::with_spec(&format!("{name}=error"), || scene.run(vec![change]));
+            let when = format!("{name}, from {from}");
+            seen.insert(consistent(&scene, "after the error", &when));
+            // The next command recovers whatever was left.
+            let _ = scene.run(vec![
+                scene.edit("Foo", super::edit::RecordEdit::SetPinned(false)),
+            ]);
+            consistent(&scene, "after recovery", &when);
+            assert_eq!(
+                (tree_snapshot(&folders), tree_snapshot(&state)),
+                held,
+                "{when}: the update's snapshot is as it was"
+            );
+        }
+        assert_eq!(
+            seen,
+            ["1".to_owned(), "2".to_owned()].into(),
+            "from {from}: failpoints both before and after the commit"
+        );
     }
+}
+
+/// RG-81: v1's archive gone, the update's snapshot still has its folders. They install as
+/// an ordinary update does, with no source asked; the record says which release it is and
+/// names no archive, for there is none; the update's snapshot is as it was; and the
+/// rollback is undone like any other.
+#[test]
+fn a_rollback_from_the_snapshot_installs_what_it_kept() {
+    let (scene, v1) = at_v2_evicted();
+    let v2 = foo(&scene);
+    let (folders, state) = snapshots(&scene);
+    let held = (tree_snapshot(&folders), tree_snapshot(&state));
+    let kept = kept_v1(&scene, &v1).expect("the snapshot has v1 whole");
+    let done = scene
+        .run(vec![rollback_from(kept, &v1, InstalledRelease::of(&v2))])
+        .unwrap();
+    assert!(done.failures.is_empty(), "{:?}", done.failures);
+    let tx = done.outcomes[0].tx.unwrap();
+    let after = foo(&scene);
     assert_eq!(
-        seen,
-        ["1".to_owned(), "2".to_owned()].into(),
-        "failpoints both before and after the commit"
+        (&after.version, &after.release_id, &after.blob_sha256),
+        (&v1.version, &v1.release_id, &None),
+        "v1, with no archive to name"
     );
+    assert_eq!(
+        std::fs::read_to_string(scene.client.addons().join("Foo/core.lua")).unwrap(),
+        "v1"
+    );
+    assert_eq!(
+        after
+            .skipped_releases
+            .iter()
+            .map(|m| (m.release.clone(), m.origin, m.tx))
+            .collect::<Vec<_>>(),
+        [(ReleaseKey::of_record(&v2), SkipOrigin::Rollback, tx)]
+    );
+    assert_eq!(
+        (tree_snapshot(&folders), tree_snapshot(&state)),
+        held,
+        "the update's snapshot keeps its folders: they were copied"
+    );
+    let entries = crate::state::history::read(
+        &scene.paths,
+        &crate::state::history::HistoryFilter::default(),
+    )
+    .unwrap()
+    .entries;
+    let line = entries.last().unwrap();
+    assert_eq!(
+        (line.tx, line.reverts),
+        (tx, None),
+        "an update, not an undo"
+    );
+    assert_eq!(line.transitions.len(), 1, "{:?}", line.transitions);
+
+    scene.undo(UndoSelector::Tx(tx), SvPolicy::Auto).unwrap();
+    let undone = foo(&scene);
+    assert_eq!(
+        (undone.version.as_str(), undone.skipped_releases.len()),
+        ("2", 0)
+    );
+}
+
+/// What the snapshot must hold for a rollback from it: the addon at that very release,
+/// and every folder of it as it was installed. Anything else, and it has nothing.
+#[test]
+fn a_snapshot_that_is_not_whole_has_nothing_to_go_back_to() {
+    type Spoil<'a> = &'a dyn Fn(&std::path::Path, &std::path::Path);
+    let foo_dir = |folders: &std::path::Path| folders.join("AddOns/Foo");
+    // The client's files index, and beside it its record; the registry is there too.
+    let index = |state: &std::path::Path| {
+        std::fs::read_dir(state)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(".files.json"))
+            .unwrap()
+    };
+    let record = |state: &std::path::Path| index(state).with_extension("").with_extension("json");
+    let cases: [(&str, Spoil<'_>, bool); 10] = [
+        ("as it was left", &|_, _| {}, true),
+        (
+            "its folder gone",
+            &|folders, _| std::fs::remove_dir_all(foo_dir(folders)).unwrap(),
+            false,
+        ),
+        (
+            "its folder a link to one",
+            &|folders, _| {
+                let aside = folders.join("aside");
+                std::fs::rename(foo_dir(folders), &aside).unwrap();
+                std::os::unix::fs::symlink(&aside, foo_dir(folders)).unwrap();
+            },
+            false,
+        ),
+        (
+            "a file changed",
+            &|folders, _| {
+                std::fs::write(foo_dir(folders).join("core.lua"), "the player's own").unwrap();
+            },
+            false,
+        ),
+        (
+            "a file gone",
+            &|folders, _| std::fs::remove_file(foo_dir(folders).join("core.lua")).unwrap(),
+            false,
+        ),
+        (
+            "a file too many",
+            &|folders, _| {
+                std::fs::write(foo_dir(folders).join("mine.lua"), "the player's own").unwrap();
+            },
+            false,
+        ),
+        (
+            "the same file again, its time alone changed",
+            &|folders, _| std::fs::write(foo_dir(folders).join("core.lua"), "v1").unwrap(),
+            true,
+        ),
+        (
+            "no files index",
+            &|_, state| std::fs::remove_file(index(state)).unwrap(),
+            false,
+        ),
+        (
+            "no record",
+            &|_, state| std::fs::remove_file(record(state)).unwrap(),
+            false,
+        ),
+        (
+            "both halves pruned",
+            &|folders, state| {
+                std::fs::remove_dir_all(folders).unwrap();
+                std::fs::remove_dir_all(state).unwrap();
+            },
+            false,
+        ),
+    ];
+    for (what, spoil, whole) in cases {
+        let (scene, v1) = at_v2_evicted();
+        let (folders, state) = snapshots(&scene);
+        spoil(&folders, &state);
+        assert_eq!(kept_v1(&scene, &v1).is_some(), whole, "{what}");
+    }
+
+    // Asked for anything but the release the snapshot recorded.
+    let (scene, v1) = at_v2_evicted();
+    let v2 = foo(&scene);
+    assert!(kept_v1(&scene, &v2).is_none(), "another release");
+    let mut other_bytes = v1.clone();
+    other_bytes.release_id = Some("gh:o/foo@another".to_owned());
+    assert!(kept_v1(&scene, &other_bytes).is_none(), "another tag");
+    let key = crate::discover::registry::read_marker(scene.client.client_dir()).unwrap();
+    let of = |key: &crate::model::TargetKey, tx: &TxId, addon: &str| {
+        kept(
+            &scene.paths,
+            &scene.client,
+            key,
+            tx,
+            addon,
+            &InstalledRelease::of(&v1),
+        )
+        .is_some()
+    };
+    assert!(of(&key, &v2.tx_id, "fOO"), "its name in any case");
+    assert!(!of(&key, &v2.tx_id, "Bar"), "another addon");
+    assert!(!of(&key, &TxId::new(), "Foo"), "another transaction");
+    assert!(
+        !of(&crate::model::TargetKey::new(), &v2.tx_id, "Foo"),
+        "another client"
+    );
+}
+
+/// The offer only compares sizes and times; the install reads every byte. A file that
+/// changed under the same size and time is `not_found`, and nothing is written or moved.
+#[test]
+fn a_snapshot_changed_behind_its_times_is_refused_before_anything_moves() {
+    let (scene, v1) = at_v2_evicted();
+    let v2 = foo(&scene);
+    let (folders, _) = snapshots(&scene);
+    let file = folders.join("AddOns/Foo/core.lua");
+    let at = std::fs::metadata(&file).unwrap().modified().unwrap();
+    std::fs::write(&file, "v9").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+    let kept = kept_v1(&scene, &v1).expect("its sizes and times are the recorded ones");
+    let before = untouched(&scene);
+    let refused = refused(&scene, rollback_from(kept, &v1, InstalledRelease::of(&v2)));
+    assert_eq!(
+        (refused.code, &refused.details["reason"]),
+        (ErrorCode::NotFound, &serde_json::json!("snapshot_changed")),
+        "{refused:?}"
+    );
+    assert_eq!(untouched(&scene), before, "nothing written or moved");
 }

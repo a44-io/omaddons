@@ -6,10 +6,11 @@
 //! newest line that moved the addon to the release installed now. Its `to` must be what
 //! is installed (else `plan_stale`), and its `from`, with the witness recorded then, is
 //! what goes back in: a locked install from the blob cache while the archive is there,
-//! else from the source held to that witness, never a label. `--to V` is the label form:
-//! the release the source serves as V now, said in so many words. Either way the change
-//! is an update that keeps the pin and marks the release it leaves (`origin: rollback`)
-//! in the same commit, and the engine checks both again under the lock (RG-34b).
+//! else from the source held to that witness, else as the snapshot of the transaction
+//! gone back along still holds it (RG-81), never a label. `--to V` is the label form: the
+//! release the source serves as V now, said in so many words. Either way the change is an
+//! update that keeps the pin and marks the release it leaves (`origin: rollback`) in the
+//! same commit, and the engine checks both again under the lock (RG-34b).
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -19,7 +20,7 @@ use crate::app::adopt::hints::{adopt_fixes, adopting};
 use crate::app::approval::{Approval, ApprovalFlags};
 use crate::app::engine::Engine;
 use crate::app::history::kind_name;
-use crate::app::history_items::{Reader, transitions_of};
+use crate::app::history_items::{Reader, others_of, transitions_of};
 use crate::app::intent::{self, StorableArgs, TargetScope};
 use crate::app::outcome::{ItemRequest, ItemStatus, TargetsData, TargetsOutcome};
 use crate::app::precondition::{self, PlanBinding, PlanExtras};
@@ -66,6 +67,8 @@ enum Source {
     Cache,
     /// The archive installed then, from its source, held to its recorded witness.
     Verified(SourceId),
+    /// The folders installed then, which the snapshot of the change after them holds.
+    Snapshot(TxKind, TxId),
     /// `--to`: what the source serves under that label now.
     Label(SourceId),
 }
@@ -86,6 +89,10 @@ pub(super) fn render(w: &mut dyn Write, line: &BackLine) -> std::io::Result<()> 
         Source::Verified(s) => format!(
             "the files installed before, from {}, checked against their recorded hash",
             s.name()
+        ),
+        Source::Snapshot(kind, tx) => format!(
+            "the files installed before, from the snapshot of {} {tx}",
+            kind_name(*kind)
         ),
         Source::Label(s) => format!("{back} as {} serves it now", s.name()),
     };
@@ -212,15 +219,15 @@ fn moved_on(
 }
 
 /// The exact form: the install of `from` that goes back along `entries[at]`'s
-/// transition `t` for `a`, or why it cannot.
+/// transition `t` for `a`, or why it cannot. `offline`: no source can be asked.
 fn exact(
     engine: &Engine,
     blobs: &BlobCache,
     entries: &[HistoryEntry],
     at: usize,
     t: &ReleaseTransition,
-    d: &DiscoveredTarget,
-    a: &AddonRecord,
+    (d, a): (&DiscoveredTarget, &AddonRecord),
+    offline: bool,
 ) -> Result<(RequestedChange, Source, String)> {
     let id = d.target.id.as_str();
     let Some(entry) = entries.get(at) else {
@@ -255,30 +262,23 @@ fn exact(
             id,
         ));
     }
-    let source = match restorable(&a.r#ref, from, blobs) {
-        Restorable::Cached => Source::Cache,
-        Restorable::Fetchable => Source::Verified(SourceId::of(&a.r#ref)),
-        Restorable::No => {
-            let fix = if engine.undoable_now(&d.target.client_dir, entries, at) {
-                Suggestion::command([
-                    "omaddons".to_owned(),
-                    "undo".to_owned(),
-                    entry.tx.to_string(),
-                ])
-            } else {
-                releases_fix(&a.name, id)
-            };
-            return Err(Error::new(
-                ErrorCode::NotFound,
-                format!(
-                    "the files of {} {} are no longer here: its archive is not in the local cache, and {} cannot serve those exact files again; --to {} would install what the source serves under that label now, which may not be them",
-                    a.name,
-                    from.version,
-                    SourceId::of(&a.r#ref).name(),
-                    from.version
-                ),
-                fix,
-            ));
+    let mut kept = None;
+    let mut look = || {
+        kept = engine.kept(&d.target, &entry.tx, &a.name, from);
+        kept.is_some()
+    };
+    let found = restorable(&a.r#ref, from, blobs, &mut look);
+    // Offline no source can be asked, so the snapshot stands in for one.
+    if found == Restorable::Fetchable && offline {
+        look();
+    }
+    let source = match (found, &kept) {
+        (Restorable::Cached, _) => Source::Cache,
+        (_, Some(kept)) => Source::Snapshot(entry.kind, kept.tx),
+        (Restorable::Fetchable, None) => Source::Verified(SourceId::of(&a.r#ref)),
+        (Restorable::Snapshot | Restorable::No, None) => {
+            let undo = engine.undoable_now(&d.target.client_dir, entries, at);
+            return Err(gone(entry, a, from, undo, id));
         }
     };
     let change = RequestedChange::Install {
@@ -295,7 +295,8 @@ fn exact(
         pin: PinIntent::Keep,
         reason: a.reason,
         reinstall: false,
-        blob_sha256: from.witness.blob_sha256.clone(),
+        // The lock on the archive, which a snapshot's folders are none of.
+        blob_sha256: from.witness.blob_sha256.clone().filter(|_| kept.is_none()),
         asset: None,
         revision: from.release.as_ref().and_then(|k| k.revision),
         any_flavor: AnyFlavorIntent::Keep,
@@ -305,9 +306,48 @@ fn exact(
                 .release
                 .as_ref()
                 .map(|k| format!("{}@{}", k.source, k.tag)),
+            kept,
         })),
     };
     Ok((change, source, from.version.clone()))
+}
+
+/// `not_found`: nothing has the files `from`, `a`'s release before `entry`, any more.
+/// The fix is that change's whole undo when it can run (`undo`), with the other addons it
+/// would move back, else the releases listing.
+fn gone(
+    entry: &HistoryEntry,
+    a: &AddonRecord,
+    from: &InstalledRelease,
+    undo: bool,
+    target: &str,
+) -> Error {
+    let (kind, tx) = (kind_name(entry.kind), entry.tx);
+    let others = others_of(entry, &a.name);
+    let (also, fix) = if undo {
+        let also = match others.as_slice() {
+            [] => String::new(),
+            others => format!(
+                "; undoing that {kind} also moves back {}",
+                others.join(", ")
+            ),
+        };
+        let fix = ["omaddons".to_owned(), "undo".to_owned(), tx.to_string()];
+        (also, Suggestion::command(fix))
+    } else {
+        (String::new(), releases_fix(&a.name, target))
+    };
+    Error::new(
+        ErrorCode::NotFound,
+        format!(
+            "the files of {} {} are no longer here: its archive is not in the local cache, {} cannot serve those exact files again, and the snapshot of {kind} {tx} does not hold them as they were; --to {} would install what the source serves under that label now, which may not be them{also}",
+            a.name,
+            from.version,
+            SourceId::of(&a.r#ref).name(),
+            from.version
+        ),
+        fix,
+    )
 }
 
 /// The label form (`--to V`): the release the source serves as V now.
@@ -350,6 +390,7 @@ fn label(to: &str, a: &AddonRecord, id: &str) -> Result<RequestedChange> {
         rollback: Some(Box::new(RollbackOf {
             expect: keyed.then(|| InstalledRelease::of(a)),
             restore_release_id: None,
+            kept: None,
         })),
     })
 }
@@ -517,7 +558,8 @@ pub(super) fn run(ctx: &Context, args: &SkipArgs) -> Result<SkipOutcome> {
                     &id,
                 ));
             };
-            let (change, source, back) = exact(&engine, &blobs, entries, at, &t, d, a)?;
+            let (change, source, back) =
+                exact(&engine, &blobs, entries, at, &t, (d, a), ctx.offline)?;
             (change, source, back, Some(at))
         }
     };
@@ -640,19 +682,21 @@ pub(super) fn run(ctx: &Context, args: &SkipArgs) -> Result<SkipOutcome> {
         }
         t.skips_marked = Some(made);
     }
-    // A fix that names a label is never the way back from a hash mismatch: the
-    // transaction's undo when it can run, else the releases listing.
+    // A fix that names a label is never the way back from a hash mismatch, nor from a
+    // snapshot whose folders did not install after all: the transaction's undo when it
+    // can run, else the releases listing.
     let undo_fix = along
         .filter(|&at| engine.undoable_now(&d.target.client_dir, entries, at))
         .and_then(|at| entries.get(at))
         .map(|e| e.tx);
     for t in &mut data.targets {
         for item in &mut t.items {
-            if let Some(e) = item
-                .error
-                .as_mut()
-                .filter(|e| e.code == ErrorCode::HashMismatch)
-            {
+            if let Some(e) = item.error.as_mut().filter(|e| match source {
+                Source::Snapshot(..) => {
+                    matches!(e.code, ErrorCode::NotFound | ErrorCode::NoCompatibleRelease)
+                }
+                _ => e.code == ErrorCode::HashMismatch,
+            }) {
                 let fix = match undo_fix {
                     Some(tx) => Suggestion::command([
                         "omaddons".to_owned(),

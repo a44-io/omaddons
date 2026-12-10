@@ -72,8 +72,8 @@ pub struct SkipArgs {
     pub version: Option<String>,
     /// Go back to the release before, and pass over the one it leaves
     ///
-    /// The very files installed then, from the local cache or held to their recorded
-    /// hash; it never falls back to a label. Takes one addon.
+    /// The very files installed then, from the local cache, held to their recorded hash,
+    /// or from the undo snapshot; it never falls back to a label. Takes one addon.
     #[arg(long, conflicts_with_all = ["release", "version"])]
     pub back: bool,
     /// With --back: go back from this transaction, as errors suggests

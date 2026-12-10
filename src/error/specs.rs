@@ -275,6 +275,8 @@ pub(crate) const NOT_FOUND: DetailSpec = DetailSpec::Object(&[
     Field::opt("backup", &STR),
     Field::opt("candidates", &STRINGS),
     Field::opt("family", &STR),
+    // With `snapshot_changed`: the addon folder.
+    Field::opt("folder", &STR),
     Field::opt("id", &STR),
     Field::opt("name", &STR),
     // The newest ids where the one asked for matched nothing: backups, or doctor runs.
@@ -285,6 +287,7 @@ pub(crate) const NOT_FOUND: DetailSpec = DetailSpec::Object(&[
     Field::opt(
         "reason",
         &DetailSpec::Enum(&[
+            "snapshot_changed",
             "snapshot_pruned",
             "omarchy_missing",
             "omarchy_shell_unreachable",

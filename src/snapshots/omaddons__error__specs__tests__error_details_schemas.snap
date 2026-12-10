@@ -2365,6 +2365,9 @@ expression: schemas
       "family": {
         "type": "string"
       },
+      "folder": {
+        "type": "string"
+      },
       "id": {
         "type": "string"
       },
@@ -2450,6 +2453,7 @@ expression: schemas
       },
       "reason": {
         "enum": [
+          "snapshot_changed",
           "snapshot_pruned",
           "omarchy_missing",
           "omarchy_shell_unreachable",

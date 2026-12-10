@@ -722,7 +722,8 @@ pub fn unmarked(target: &Target) -> ApprovalWitness {
 
 /// The input an install reads from `location`: a zip outside the blob cache (its SHA-256
 /// is `blob_sha256`), a directory (its listing hash) or a git checkout (its commit). A
-/// download, a cached blob or a WowAce tree is no input: `releases[]` names it.
+/// download, a cached blob or a WowAce tree is no input: `releases[]` names it, and it
+/// names a snapshot's folders too, which install only as that release's own files.
 pub(crate) fn input_of(
     location: &AssetLocation,
     blob_sha256: Option<&str>,
@@ -747,7 +748,8 @@ pub(crate) fn input_of(
         AssetLocation::LocalZip(_)
         | AssetLocation::Url(_)
         | AssetLocation::Deferred { .. }
-        | AssetLocation::WowAceTree { .. } => None,
+        | AssetLocation::WowAceTree { .. }
+        | AssetLocation::Snapshot { .. } => None,
     }
 }
 

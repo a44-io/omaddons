@@ -25,6 +25,7 @@ pub const ROWS: &[Row] = &[
     RUNNING_CLIENT,
     UNDO_CONFLICTS,
     UNDO_LOOKUP,
+    BACK_TO_A_CHANGED_SNAPSHOT,
     TARGET_NOT_FOUND,
     TARGET_AMBIGUOUS,
     USAGE_REFUSALS,
@@ -342,6 +343,34 @@ const UNDO_LOOKUP: Row = Row {
         append_history(&s.home, &line.replace(&tx, &twin));
         out.push(s.json(&["undo", &tx[..10]], 3));
         out
+    },
+};
+
+/// `skip --back` to a folder of the update's snapshot whose bytes changed under the same
+/// size and time, with neither the archive nor the source to be had.
+const BACK_TO_A_CHANGED_SNAPSHOT: Row = Row {
+    id: "back_to_a_snapshot_changed_behind_its_times",
+    keys: &[
+        (ErrorCode::NotFound, "folder"),
+        (ErrorCode::NotFound, "reason"),
+    ],
+    run: || {
+        let s = Scene::new();
+        s.install_foo();
+        let zip = s.zip("foo2");
+        let newer = s.json(&["install", "gh:o/foo", "--file", &zip, "-t", "retail"], 0);
+        let toc = s
+            .home
+            .client("_retail_")
+            .join("Interface/.omaddons/snapshots")
+            .join(tx_of(&newer))
+            .join("AddOns/Foo/Foo.toc");
+        let was = fs::read_to_string(&toc).unwrap();
+        let at = fs::metadata(&toc).unwrap().modified().unwrap();
+        fs::write(&toc, was.replace("Version: 1", "Version: 9")).unwrap();
+        let file = fs::File::options().write(true).open(&toc).unwrap();
+        file.set_modified(at).unwrap();
+        vec![s.json(&["skip", "Foo", "--back", "-t", "retail", "--offline"], 3)]
     },
 };
 

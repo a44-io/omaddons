@@ -15,6 +15,7 @@ use std::path::Path;
 
 use crate::app::errors::{AfterChange, LinkState};
 use crate::app::errors_ledger::still_installed;
+use crate::app::history_items::others_of;
 use crate::app::list::Latest;
 use crate::contract::actions::Action;
 use crate::engine::blobs::BlobCache;
@@ -25,7 +26,7 @@ use crate::errors::ledger::ChangeMark;
 use crate::model::{InstalledRelease, TransitionChange, TxId};
 use crate::resolve::updates::StatusKind;
 use crate::state::history::{HistoryEntry, HistoryFilter};
-use crate::state::paths::Paths;
+use crate::state::paths::{ClientPaths, Paths};
 use crate::state::records::TargetRecord;
 
 /// One way back, in the order they are offered.
@@ -54,17 +55,16 @@ pub struct Facts {
 }
 
 /// The ways back, best first (design 7.4.1): `update` when a newer release is out; then
-/// the rollback of an update whose earlier files can be had; else the transaction's undo
-/// while it can run (an update whose files are gone, a first install, or an undo, whose
-/// own undo is the redo); else nothing more.
+/// the rollback of an update whose earlier files can be had, from wherever they can; else
+/// the transaction's undo while it can run (an update whose files are gone, a first
+/// install, or an undo, whose own undo is the redo); else nothing more.
 pub fn decide(f: Facts) -> Vec<Step> {
     let mut steps = Vec::new();
     if f.newer {
         steps.push(Step::Update);
     }
-    let restorable = matches!(f.restorable, Restorable::Cached | Restorable::Fetchable);
     match f.change {
-        TransitionChange::Updated if restorable => steps.push(Step::Rollback),
+        TransitionChange::Updated if f.restorable.can() => steps.push(Step::Rollback),
         TransitionChange::Updated | TransitionChange::Installed | TransitionChange::Reverted
             if f.undoable =>
         {
@@ -199,15 +199,17 @@ impl<'a> Remedies<'a> {
             return (false, Vec::new());
         };
         let undoable = crate::engine::undo::undoable_now(self.paths, self.client_dir, entries, at);
-        let mut others: Vec<String> = entry
-            .ops
-            .iter()
-            .map(|o| o.addon.clone())
-            .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case(addon))
-            .collect();
-        others.sort_by_key(|a| a.to_ascii_lowercase());
-        others.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        (undoable, others)
+        (undoable, others_of(entry, addon))
+    }
+
+    /// Whether the snapshot of `tx` still holds `addon` at `release`, the one it had
+    /// before that change (RG-81).
+    fn kept(&self, tx: TxId, addon: &str, release: &InstalledRelease) -> bool {
+        let client = ClientPaths::new(self.client_dir);
+        self.record.is_some_and(|record| {
+            crate::engine::kept::kept(self.paths, &client, &record.key, &tx, addon, release)
+                .is_some()
+        })
     }
 
     /// Fills `link.commands` (and `link.undo_also`) with its ways back
@@ -266,11 +268,12 @@ impl<'a> Remedies<'a> {
             .as_ref()
             .filter(|_| changed.change == TransitionChange::Updated)
             .map_or(Restorable::No, |from| {
-                restorable(&a.r#ref, from, &self.blobs)
+                restorable(&a.r#ref, from, &self.blobs, || {
+                    self.kept(link.tx, &a.name, from)
+                })
             });
-        let rollback = matches!(restorable, Restorable::Cached | Restorable::Fetchable);
         // History is read only when the undo is what would be offered.
-        let (undoable, others) = if rollback {
+        let (undoable, others) = if restorable.can() {
             (false, Vec::new())
         } else {
             self.undo_of(link.tx, &a.name)
@@ -681,12 +684,12 @@ mod tests {
     /// Design 7.4.1's table over every combination of its inputs.
     #[test]
     fn the_ways_back_follow_the_table() {
-        use Restorable::{Cached, Fetchable, No};
+        use Restorable::{Cached, Fetchable, No, Snapshot};
         use Step::{Rollback, Undo, Update};
         use TransitionChange::{Installed, Removed, Reverted, Updated};
         for newer in [false, true] {
             for change in [Updated, Installed, Reverted, Removed] {
-                for restorable in [Cached, Fetchable, No] {
+                for restorable in [Cached, Fetchable, Snapshot, No] {
                     for undoable in [false, true] {
                         let got = decide(Facts {
                             newer,

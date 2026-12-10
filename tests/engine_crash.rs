@@ -3,11 +3,12 @@
 //! install, a first install into a client never launched (no `Interface/`), an update
 //! that drops a folder, a removal, and the undo of that update after a play session
 //! (restoring SavedVariables, keeping them, or deferring them while the client runs),
-//! each over SavedVariables. A crash before each journaled rename
-//! (`engine.swap.before_rename=abort@N`), with atomic renames and in the two-rename
-//! fallback, reaches every step of a multi-folder swap. After each crash every folder
-//! is wholly old or wholly new (or absent, between the fallback's two renames), and so
-//! are the SavedVariables; a reader reports the unfinished transaction and changes
+//! and going back from it to the folders its snapshot kept, each over SavedVariables. A
+//! crash before each journaled rename (`engine.swap.before_rename=abort@N`), with
+//! atomic renames and in the two-rename fallback, reaches every step of a multi-folder
+//! swap. After each crash every folder is wholly old or wholly new (or absent, between
+//! the fallback's two renames), and so are the SavedVariables; a reader reports the
+//! unfinished transaction and changes
 //! nothing; the next command that takes the lock recovers it (`journal_recovered`),
 //! after which all folders sit on one side, consistent with the record generation and
 //! history, and the lock file is the same inode. A crash before `prepared` may leave
@@ -61,13 +62,16 @@ mod support {
         UndoKeep,
         /// The same while the client runs: folders revert, the restore is deferred.
         UndoRunning,
+        /// `skip --back` of the update, from the folders its snapshot kept (RG-81):
+        /// given archives are never cached, so nothing else has v1.
+        Back,
     }
 
     impl Op {
         pub fn kind(self) -> &'static str {
             match self {
                 Self::Install | Self::FirstInstall => "install",
-                Self::Update => "update",
+                Self::Update | Self::Back => "update",
                 Self::Remove => "remove",
                 Self::Undo | Self::UndoKeep | Self::UndoRunning => "undo",
             }
@@ -93,6 +97,11 @@ mod support {
                 Self::Remove => {
                     s.install("gh:o/foo", "v1");
                     s.args(&["remove", "Foo"])
+                }
+                Self::Back => {
+                    s.install("gh:o/foo", "v1");
+                    s.install("gh:o/foo", "v2");
+                    s.args(&["skip", "Foo", "--back"])
                 }
                 Self::Undo | Self::UndoKeep | Self::UndoRunning => {
                     s.install("gh:o/foo", "v1");
@@ -430,6 +439,16 @@ mod support {
                 serde_json::Value::Null,
                 "{}",
                 context("an undo of a given archive marks nothing")
+            );
+        }
+        // RG-81: the release gone back from is marked with the change, or not at all.
+        if matches!(op, Op::Back) {
+            let foo = s.view().remove("foo").unwrap_or_default();
+            assert_eq!(
+                foo["skipped_releases"].as_array().map_or(0, Vec::len),
+                usize::from(went_new),
+                "{}",
+                context("the mark goes with the folders")
             );
         }
         let commits = u64::from(went_new) + 1;
@@ -1086,6 +1105,16 @@ fn crash_matrix_undo_keeping_saved_variables() {
 #[test]
 fn crash_matrix_undo_while_the_client_runs() {
     matrix(&tlog!(), Op::UndoRunning);
+}
+
+#[test]
+fn crash_matrix_back_from_a_snapshot() {
+    matrix(&tlog!(), Op::Back);
+}
+
+#[test]
+fn a_crash_at_every_rename_of_a_back_from_a_snapshot() {
+    rename_matrix(&tlog!(), Op::Back);
 }
 
 #[test]

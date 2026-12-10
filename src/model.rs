@@ -1658,6 +1658,24 @@ pub enum AssetLocation {
     /// `LocalDir`.
     #[serde(rename = "wowace_tree")]
     WowAceTree { base: String, revision: u32 },
+    /// The folders `folders` of an earlier transaction's snapshot, directly inside `dir`
+    /// (its `AddOns/`), copied and read like `LocalDir` (RG-81). Made for one plan and
+    /// never written down.
+    #[serde(skip)]
+    Snapshot {
+        dir: PathBuf,
+        folders: Vec<KeptFolder>,
+    },
+}
+
+/// One addon folder a transaction's snapshot holds, and what its files were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptFolder {
+    pub name: FolderName,
+    /// Its spelling in the snapshot.
+    pub spelled: String,
+    /// The tree digest its files had when they were installed (`tree:sha256:<hex>`).
+    pub tree: String,
 }
 
 /// One client metadata entry: `release.json`'s, or a source list's (`source`).

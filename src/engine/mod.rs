@@ -8,6 +8,7 @@ pub mod fence;
 pub mod indexes;
 pub mod inspect;
 pub mod journal;
+pub mod kept;
 pub mod ownership;
 pub mod plan;
 mod preserve;

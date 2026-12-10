@@ -285,6 +285,9 @@ pub struct RollbackOf {
     /// The release id of the release going back to, for its archive in the blob cache:
     /// an offline rollback needs no release memo fact to name it.
     pub restore_release_id: Option<String>,
+    /// The release going back to as a transaction's snapshot holds it, when its archive
+    /// cannot be had: it installs from there, and no source is asked (RG-81).
+    pub kept: Option<super::kept::Kept>,
 }
 
 /// The `plan_stale` of a rollback whose addon is not at the release it goes back from:
@@ -1981,6 +1984,19 @@ pub fn plan(req: &PlanRequest, ctx: &PlanCtx<'_>) -> Result<Plan> {
                     *revision,
                 )
                 .map(Box::new);
+            }
+        }
+        // A rollback to the folders a transaction's snapshot holds (RG-81).
+        for w in &mut wants {
+            if let Want::Install {
+                wanted,
+                intent,
+                local: local @ None,
+                ..
+            } = w
+                && let Some(kept) = intent.rollback.as_ref().and_then(|r| r.kept.as_ref())
+            {
+                *local = Some(Box::new(kept.candidate(wanted.channel)));
             }
         }
         // A WowAce release recorded at its revision (a lock, an exact reinstall) whose
@@ -5391,6 +5407,7 @@ impl TargetPlanner<'_> {
         // source could only answer the tag as it is now.
         let recorded_tree = matches!(wanted.r#ref, Ref::WowAce { .. })
             && local.is_some_and(|l| l.revision.is_some());
+        let from_snapshot = intent.rollback.as_ref().is_some_and(|r| r.kept.is_some());
         // A cached archive carries no rank (a reinstall's, a locked sync's): it wins only
         // clean, so the source's metadata weighs a build that leaves folders out.
         let rankless = |at: usize| (local.is_some() && !recorded_tree) || (cached_first && at == 0);
@@ -5462,8 +5479,9 @@ impl TargetPlanner<'_> {
             // A reinstall's cached archive carries no rank, so a release that loads only
             // as its publisher declares it, or only leaving folders out, is refused: ask
             // the source for the exact release (its blob is still found through the
-            // facts). Offline, the memo answers or the refusal stands as `offline`.
-            if local.is_some() && !recorded_tree {
+            // facts). Offline, the memo answers or the refusal stands as `offline`. A
+            // snapshot's folders are no archive, and no source has them.
+            if local.is_some() && !recorded_tree && !from_snapshot {
                 let fetched = self.ctx.cache.get(std::slice::from_ref(wanted));
                 let source = CandidateSource {
                     file: None,
@@ -5681,12 +5699,16 @@ impl TargetPlanner<'_> {
                 .and_then(|b| b.file_name())
                 .map(|n| n.to_string_lossy().into_owned()),
             revision: winner.candidate.revision,
-            left_out: winner
-                .loadable
-                .skipped
-                .iter()
-                .map(SkippedFolder::left_out)
-                .collect(),
+            left_out: match intent.rollback.as_ref().and_then(|r| r.kept.as_ref()) {
+                // What the release's own install left out, a snapshot never held.
+                Some(kept) => kept.left_out.clone(),
+                None => winner
+                    .loadable
+                    .skipped
+                    .iter()
+                    .map(SkippedFolder::left_out)
+                    .collect(),
+            },
             any_flavor: false,
             // `carry_over` keeps the installed record's marks.
             skipped_releases: Vec::new(),
@@ -5711,7 +5733,8 @@ impl TargetPlanner<'_> {
             expected_hash,
             blob_sha256: winner.loadable.inspected.blob_sha256.clone(),
             deferred: DeferredAsset::of(&winner.candidate.asset.location),
-            asset: Some(winner.candidate.asset.filename.clone()),
+            // A snapshot's folders are no file.
+            asset: (!from_snapshot).then(|| winner.candidate.asset.filename.clone()),
         };
         let input = super::witness::input_of(
             &winner.candidate.asset.location,
@@ -6394,7 +6417,9 @@ impl TargetPlanner<'_> {
         // or a git checkout is no archive at all.
         if let Some(lock) = lock {
             match &candidate.asset.location {
-                AssetLocation::LocalDir(_) | AssetLocation::GitCheckout { .. } => {
+                AssetLocation::LocalDir(_)
+                | AssetLocation::GitCheckout { .. }
+                | AssetLocation::Snapshot { .. } => {
                     return Err(lock_mismatch(r#ref, asset, lock, None, false));
                 }
                 _ => {}
@@ -6466,6 +6491,10 @@ impl TargetPlanner<'_> {
                 let dir = self.checkout(&candidate.asset.filename, url, rev, sha)?;
                 (inspect_dir(&dir, &ctx.limits, ctx.table)?, None)
             }
+            AssetLocation::Snapshot { dir, folders } => (
+                super::kept::inspect(dir, folders, &ctx.limits, ctx.table)?,
+                None,
+            ),
         };
         let verdicts = verify(&inspected, self.target, ctx.table)?;
         let named = r#ref.to_string();
@@ -6895,7 +6924,8 @@ impl TargetPlanner<'_> {
             }
             AssetLocation::LocalZip(_)
             | AssetLocation::LocalDir(_)
-            | AssetLocation::GitCheckout { .. } => {
+            | AssetLocation::GitCheckout { .. }
+            | AssetLocation::Snapshot { .. } => {
                 return Err(Error::internal(format!(
                     "{release_id}: {} is not downloaded",
                     asset.filename
@@ -7599,24 +7629,44 @@ pub enum Restorable {
     /// commit. A prediction: the fetch is held to the witness and may still answer
     /// `hash_mismatch` if the source now serves other bytes.
     Fetchable,
-    /// Neither.
+    /// The snapshot of the transaction that replaced it still holds its folders, as they
+    /// were installed ([`super::kept`]). Works offline.
+    Snapshot,
+    /// None of these.
     No,
+}
+
+impl Restorable {
+    /// Whether there is a way back to those files.
+    pub fn can(self) -> bool {
+        self != Self::No
+    }
 }
 
 /// Whether `prior`, a release the addon whose ref is now `r` had installed, can be had
 /// again exactly. Reads only: it asks no source and writes nothing (not even the blob
-/// index's use time, unlike [`BlobCache::get`]).
+/// index's use time, unlike [`BlobCache::get`]). `kept` answers whether the snapshot of
+/// the transaction that replaced it holds it whole ([`super::kept::kept`]), and is asked
+/// only when nothing else has it.
 ///
 /// - `Cached` when its recorded archive hash names a cached blob that still hashes to it.
 /// - `Fetchable` when its key names which release to ask for, from a source of `r`'s
 ///   kind (an addon re-pointed to another kind of source has no way back to it here),
 ///   and the source's [`OlderReleases`] can be held to the witness: GitHub by the
 ///   archive hash, WowAce by the recorded revision or the hash, git by a full commit.
-/// - `No` otherwise: WoWInterface and Tukui serve only their current file, `url:` and
-///   `file:` have no versions, and a transition recorded before witnesses has none.
+/// - `Snapshot` when its key names a release from a source of `r`'s kind, and `kept`:
+///   WoWInterface and Tukui serve only their current file, and a transition recorded
+///   before witnesses has none to hold a source to.
+/// - `No` otherwise: the snapshot is gone or changed too, or the release has no key
+///   (`url:` and `file:`, whose addons have no versions).
 ///
 /// [`OlderReleases`]: crate::sources::OlderReleases
-pub fn restorable(r: &Ref, prior: &InstalledRelease, blobs: &BlobCache) -> Restorable {
+pub fn restorable(
+    r: &Ref,
+    prior: &InstalledRelease,
+    blobs: &BlobCache,
+    kept: impl FnOnce() -> bool,
+) -> Restorable {
     use crate::sources::OlderReleases;
     let witness = &prior.witness;
     let hash = witness.blob_sha256.as_deref().filter(|h| is_sha256(h));
@@ -7639,6 +7689,8 @@ pub fn restorable(r: &Ref, prior: &InstalledRelease, blobs: &BlobCache) -> Resto
     };
     if held {
         Restorable::Fetchable
+    } else if kept() {
+        Restorable::Snapshot
     } else {
         Restorable::No
     }
@@ -8028,7 +8080,7 @@ mod tests {
     /// writes nothing (no request can be made: it is given no `Http`).
     #[test]
     fn restorable_follows_the_cache_and_the_witness() {
-        use Restorable::{Cached, Fetchable, No};
+        use Restorable::{Cached, Fetchable, No, Snapshot};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let paths = Paths::with_roots(root, root.join("c"), root.join("s"), root.join("k"));
@@ -8170,7 +8222,20 @@ mod tests {
             ),
         ];
         for (why, r, prior, want) in cases {
-            assert_eq!(restorable(&r, &prior, &blobs), want, "{why}");
+            assert_eq!(restorable(&r, &prior, &blobs, || false), want, "{why}");
+            // RG-81: a whole snapshot is the last resort, asked about only then, of a
+            // release that the addon's own kind of source names.
+            let asked = std::cell::Cell::new(false);
+            let found = restorable(&r, &prior, &blobs, || {
+                asked.set(true);
+                true
+            });
+            let ours = prior.release.as_ref().is_some_and(|key| {
+                SourceId::of(&key.source.parse::<Ref>().unwrap()) == SourceId::of(&r)
+            });
+            let kept = want == No && ours;
+            let with_snapshot = if kept { Snapshot } else { want };
+            assert_eq!((found, asked.get()), (with_snapshot, kept), "{why}, kept");
         }
         assert!(
             !paths.blobs_dir().join("index.json").exists(),
